@@ -15,6 +15,7 @@ S5. `SizingMode { ThreeCap, FixedContracts }`, default `ThreeCap`. `FixedContrac
 S6. M-PORT uses `MinOfProposed` (M-PORT rev 2.9): min(proposal, book size). It may reduce or deny, never raise.
 S7. The six batch-1 rebuild strategies of draft PR #149 (PS-02, PS-01, VW-01, AV-02, AV-01, OF-01) arm through the shared sizer as well. Their specs' `Contracts` 2 is the `FixedContracts` value, and `RiskFractionPct` reads as `RiskPct`.
 S8. Short side: the same rule; the same margin row (the higher of long / short, PROPOSED); stocks short at the price per share with no borrow model (PROPOSED).
+S9. Test capital: futures research runs $100,000, stocks / ETFs $50,000 (Decided by Ettienne 2026-11-29 (t771u, relayed by Analyst, his words: *"And then the fifty K capital question, you can make it a hundred thousand K for futures to make sure that they can actually trade."*)). On the provisional margins, full-size NQ still sizes 0 at 30% (programme overview §7.8.5).
 
 ## Owner decisions (2026-11-15 20:06 ET)
 
