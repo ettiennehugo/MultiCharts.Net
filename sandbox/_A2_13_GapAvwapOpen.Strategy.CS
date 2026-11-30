@@ -48,6 +48,7 @@
 // ## 9. Entry and filters
 // All of these must be true: the catalogue setup and the 1 percent risk-budget check.
 // Skip when: the budget fails, a required average is not ready, or the rule's filter fails.
+// Entry cutoff: no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25) minutes of the date-aware flat-by cutoff, or after it (catalogue 2.1, early closes included); evening-session entries are allowed.
 //
 // ## 10. Position sizing and risk
 // Size: 1 contract. journalArm records the planned entry.
@@ -77,13 +78,13 @@
 // ## 15. Dependencies
 // Base class: _VolumeProfileFuturesBase
 // Engines enabled: those set in Create or StartCalc.
-// Engine settings enabled: RollDetection and the other protected settings set in code. They are not strategy inputs.
+// Engine settings enabled: RollDetection = Table (the CME roll-date table from the Data1 profile, contract years 2000-2035, RollTableFromProfile; Off on a non-futures symbol), with the other protected settings set in code. They are not strategy inputs.
 //
 // ## 16. Pitfalls
 // Lookahead: orders are sent from a closed bar for a later bar.
 // Repaint: Not applicable. Closed bars only.
 // Survivorship: Not applicable
-// Rolls: RollDetection Series, unless the file says otherwise.
+// Rolls: RollDetection Table (CME roll-date table), unless the file says otherwise.
 // Data quality: Not yet verified on a chart.
 // Other: ASSUMPTION: Chart is 1-minute. AVWAP from the open is the RTH volume-weighted typical price computed here from 09:30, not the engine slot. 5-minute closes are built from Data1 bar-end times. ATR5 is ATR(14) on Data1, which is ATR of 1-minute bars, not of 5-minute bars. The catalogue text is written for a gap up; a gap down is the mirror. One contract, so branch Hold works a 1R limit and also exits on a close through the AVWAP after 1R; branch Fail targets the prior VAH only.
 //
@@ -97,6 +98,15 @@
 // Effect: selects the arm. It does not resize a position.
 // Interactions: the other settings stay in the protected config
 // Fixed or research-tuned: research-tuned where the catalogue names a sweep
+//
+// Input: NoEntryMinutesBeforeFlat
+// Purpose: no new entry in the last N minutes before the date-aware flat-by cutoff (catalogue 2.1: no new entries after 15:30; flat by 15:55).
+// Default: 25 minutes (owner 2026-11-22 22:50 CT).
+// Units: minutes
+// Range: 0 or more. 0 disables the window (the flat-by cutoff itself still blocks). A negative value acts as 0.
+// Effect: an entry order is not sent when its fill bar (the next bar) would end at or after the cutoff minus N minutes. An early close moves it (ES 13:10 ET flat: none from 12:45 ET). Evening-session entries are not affected.
+// Interactions: the flat-by cutoff (FlatBy, early-close aware).
+// Fixed or research-tuned: fixed
 //
 // ## 18. Acceptance policy
 // Policy: catalogue-default
@@ -152,17 +162,20 @@ namespace PowerLanguage.Strategy
 		private double m_num, m_den, m_stop, m_target, m_failExtreme, m_failTrigger, m_atr;
 		private int m_below, m_atrN;
 		private DateTime m_day = DateTime.MinValue, m_b5 = DateTime.MinValue;
-		private bool m_gapUp, m_tradable, m_failed, m_done, m_holdDead;
+		private bool m_gapUp, m_tradable, m_gapChecked, m_failed, m_done, m_holdDead;
 		private double m_5c, m_prev5c, m_5h, m_5l, m_prevTr;
 
 		[Input] public ESandboxSide Side { get; set; }
 		private double m_restPx; private bool m_restBuy, m_restOn, m_filledSetup; private int m_prevPos, m_fillAnchor, m_restQty = 1;
-		public _A2_13_GapAvwapOpen(object _ctx) : base(_ctx) { Branch = EBranch.Hold;  Side = ESandboxSide.Both; }
+		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
+		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
+		public _A2_13_GapAvwapOpen(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; Branch = EBranch.Hold;  Side = ESandboxSide.Both; }
 
 		protected override void Create()
 		{
 			base.Create();
-			RollDetection = ERollDetection.Series;
+			DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;   // PriorRthProfile() is built from Own RTH profiles; null without this
+			RollDetection = ERollDetection.Table; RollTableFromProfile = true;
 			FlatBy = new TimeSpan(15, 55, 0);
 			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "A213LE", EOrderAction.Buy));
 			m_se = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "A213SE", EOrderAction.SellShort));
@@ -182,9 +195,14 @@ namespace PowerLanguage.Strategy
 
 			if (!Enum.IsDefined(typeof(EBranch), Branch)) throw new ArgumentException("_A2_13_GapAvwapOpen: Branch is not a defined EBranch");
 			NeedsDaily = true;
-			base.StartCalc();
+			DailyConfig.atrRestartOnRoll = false;   // Analyst MC17: the reseed after each quarterly roll left Atr20d NaN ~20 sessions per roll (173 days); PR #46 DECIDED: ATR carries on across rolls
+			DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;   /* Analyst MC17 (A2-13): DevelopingSource is an [Input]; the chart's saved value replaces the Create() value, so re-apply it */ DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc();
 		}
 
+		// Coder 2026-11-22 (Analyst native retest of #152: entries filled after the flat-by cutoff): no entry order is sent on or after
+		// the cutoff bar (session end minus 5 minutes, early-close aware) until 18:00 ET; an order sent on that bar would fill after the cutoff.
+		// Coder 2026-11-22 (owner 22:50 CT): catalogue 2.1 "no new entries after 15:30" as the NoEntryMinutesBeforeFlat input (default 25; 0 = off).
+		private bool entryOpen() { return !gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
 		protected override void CalcBar()
 		{
 			base.CalcBar();
@@ -194,6 +212,7 @@ namespace PowerLanguage.Strategy
 			TimeSpan tod = et.TimeOfDay;
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) newDay(day);
+			if (!m_gapChecked && IsRth()) checkGap(day);
 			if (IsRth()) { double typ = (Bars.High[0] + Bars.Low[0] + Bars.Close[0]) / 3.0; double v = Bars.Volume[0] > 0 ? Bars.Volume[0] : 1; m_num += typ * v; m_den += v; }
 			step5(et);
 			double av = m_den > 0 ? m_num / m_den : double.NaN;
@@ -202,7 +221,7 @@ namespace PowerLanguage.Strategy
 			if (Branch == EBranch.Fail) side = -side;
 			bool sendExits()
 			{
-				if (mustFlatten()) { if (pos > 0) m_lx.Send(); else m_sx.Send(); return true; }
+				if ((mustFlatten() || _SandboxRules.EarlyFlatDue(ToEastern(Bars.Time[0]), Bars.Info.Name, TimeSpan.Zero))) { if (pos > 0) m_lx.Send(); else m_sx.Send(); return true; }
 				if (Branch == EBranch.Hold && pos != 0)
 				{
 					double r = Math.Abs(StrategyInfo.AvgEntryPrice - m_stop);
@@ -221,11 +240,20 @@ namespace PowerLanguage.Strategy
 		private void newDay(DateTime day)
 		{
 			m_day = day; m_num = m_den = 0; m_below = 0; m_done = m_failed = m_holdDead = false; m_failExtreme = double.NaN;
+			m_tradable = m_gapUp = m_gapChecked = false;
+		}
+
+		// The rollover bar (18:00 ET) has no RTH open yet, so the gap is read on the first RTH bar of the day.
+		private void checkGap(DateTime day)
+		{
 			SessionStats s = Session;
+			if (s == null || !(s.rthOpen > 0)) return;
+			m_gapChecked = true;
 			VpExtra prior = PriorRthProfile();
 			double atr = DailyContext != null ? DailyContext.Atr20d : double.NaN;
-			m_tradable = s != null && prior != null && atr > 0 && s.rthOpen > 0 && Math.Abs(s.Gap) >= 0.5 * atr && (s.rthOpen > prior.vah || s.rthOpen < prior.val);
-			m_gapUp = s != null && s.Gap > 0;
+			m_tradable = prior != null && atr > 0 && Math.Abs(s.Gap) >= 0.5 * atr && (s.rthOpen > prior.vah || s.rthOpen < prior.val);
+			m_gapUp = s.Gap > 0;
+			if (journalOn()) trace(ETraceLevel.Journal, $"A2-13 {day:yyyy-MM-dd} gap {s.Gap:F2} open {s.rthOpen:F2} priorVA {(prior != null ? prior.val : double.NaN):F2}-{(prior != null ? prior.vah : double.NaN):F2} atr20d {atr:F2} tradable {m_tradable}");
 		}
 
 		private void hold(TimeSpan tod, double av, int side)
@@ -245,7 +273,7 @@ namespace PowerLanguage.Strategy
 			if (2 * risk * Bars.Info.BigPointValue > equityAvailable(0.01)) { if (journalOn()) trace(ETraceLevel.Error, "A2-13 skipped: multi-contract risk exceeds 1 percent"); m_done = true; return; }
 			if (journalOn()) trace(ETraceLevel.Warning, "multi-contract size 2");
 			m_stop = stop; m_target = Bars.Close[0] + side * risk; m_done = true;
-			if (side > 0) { m_le.Send(2); m_lxStp.Send(m_stop); } else { m_se.Send(2); m_sxStp.Send(m_stop); }
+			if (side > 0) { (entryOpen() ? m_le : null)?.Send(2); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(2); m_sxStp.Send(m_stop); }
 			if (journalOn()) journalArm(side > 0 ? "A213LE" : "A213SE", Bars.Close[0], m_stop, m_target, null);
 		}
 
@@ -262,10 +290,11 @@ namespace PowerLanguage.Strategy
 			VpExtra prior = PriorRthProfile();
 			double target = prior != null ? (m_gapUp ? prior.vah : prior.val) : double.NaN;
 			double risk = Math.Abs(Bars.Close[0] - stop);
-			if (double.IsNaN(target) || side * (target - Bars.Close[0]) <= 0 || 2 * risk * Bars.Info.BigPointValue > equityAvailable(0.01)) { if (journalOn()) trace(ETraceLevel.Error, "A2-13 skipped: multi-contract risk exceeds 1 percent"); m_done = true; return; }
+			if (double.IsNaN(target) || side * (target - Bars.Close[0]) <= 0) { if (journalOn()) trace(ETraceLevel.Journal, "A2-13 skip: prior VA target missing or not ahead of the entry"); m_done = true; return; }
+			if (2 * risk * Bars.Info.BigPointValue > equityAvailable(0.01)) { if (journalOn()) trace(ETraceLevel.Error, "A2-13 skipped: multi-contract risk exceeds 1 percent"); m_done = true; return; }
 			if (journalOn()) trace(ETraceLevel.Warning, "multi-contract size 2");
 			m_stop = stop; m_target = target; m_done = true;
-			if (side > 0) { m_le.Send(2); m_lxStp.Send(m_stop); } else { m_se.Send(2); m_sxStp.Send(m_stop); }
+			if (side > 0) { (entryOpen() ? m_le : null)?.Send(2); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(2); m_sxStp.Send(m_stop); }
 			if (journalOn()) journalArm(side > 0 ? "A213LE" : "A213SE", Bars.Close[0], m_stop, m_target, null);
 		}
 

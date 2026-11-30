@@ -76,13 +76,13 @@
 // ## 15. Dependencies
 // Base class: _VolumeProfileFuturesBase
 // Engines enabled: M-MTF on Data2. The session VWAP slot is on the base.
-// Engine settings enabled: RollDetection = Series. Vwap1Type = Session and Vwap1DataStream = 1, set in code. StartCalc throws if Vwap1Type is not Session. HtfStreams = { 2 }.
+// Engine settings enabled: RollDetection = Table (the CME roll-date table from the Data1 profile, contract years 2000-2035, RollTableFromProfile; Off on a non-futures symbol). Vwap1Type = Session and Vwap1DataStream = 1, set in code. StartCalc throws if Vwap1Type is not Session. HtfStreams = { 2 }.
 //
 // ## 16. Pitfalls
 // Lookahead: the prior close is the session object's prior RTH close, VWAP is the closed slot, and ATR uses HtfClosedBar.
 // Repaint: Not applicable
 // Survivorship: Not applicable
-// Rolls: Series. The splice day is marked done and does not trade.
+// Rolls: Table (CME roll-date table). The splice day is marked done and does not trade.
 // Data quality: the entry test is an exact 15:00 clock match. A missing bar skips the day. Not yet verified on a chart.
 // Other: the v1 kill in the catalogue applies to this 15:00 arm. A2-06 is a different rule and is not this file.
 //
@@ -191,7 +191,7 @@ namespace PowerLanguage.Strategy
 		protected override void Create()
 		{
 			base.Create();
-			RollDetection = ERollDetection.Series;
+			RollDetection = ERollDetection.Table; RollTableFromProfile = true;
 			// VWAP slot 1 = session VWAP on Data1. These VP-base settings are [Input]s on main: set them in code AND do not edit them in
 			// the Format Signal dialog (see the F-VWAP pitfalls).
 			Vwap1Type = EVwapType.Session; Vwap1DataStream = 1;
@@ -203,6 +203,9 @@ namespace PowerLanguage.Strategy
 			m_sxStp = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "VW05SS", EOrderAction.BuyToCover, OrderExit.FromAll));
 		}
 
+		/// <summary>Owner 2026-11-16: the 5-minute ATR reads AtrLength * 5 + 5 Data1 bars back (75 at 14), past MaxBarsBack 49, so it reads the engine ring (see _SandboxRules.RingAgo).</summary>
+		private RingBar lbBar(int ago) { return _SandboxRules.RingAgo(Ring(1), ago); }
+
 		protected override void StartCalc()
 		{
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
@@ -210,11 +213,15 @@ namespace PowerLanguage.Strategy
 			if (AtrLength < 1) throw new ArgumentException("_VW_05_LateDayVwap: AtrLength must be at least 1");
 			HtfStreams = new[] { 2 };
 			if (Entry == EEntry.A206At1529) NeedsDaily = true;   // σ_daily is ATR20d; see the header assumption
-			base.StartCalc();
+			DailyConfig.atrRestartOnRoll = false;   // owner 2026-11-16: carry the 20-day ATR over the roll (PR #46); used only when NeedsDaily is on
+			DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc(); requireRing(1, AtrLength * 5 + 6, "VW-05 lookback");   // MaxBarsBack 49: deep Data1 lookback from the ring
 			if (Vwap1Type != EVwapType.Session) throw new ArgumentException("_VW_05_LateDayVwap: Vwap1Type must be Session");
 			m_stop = double.NaN; m_tradedDay = DateTime.MinValue;
 		}
 
+		// Coder 2026-11-22 (Analyst native retest of #152: entries filled after the flat-by cutoff): no entry order is sent on or after
+		// the cutoff bar (session end minus 5 minutes, early-close aware) until 18:00 ET; an order sent on that bar would fill after the cutoff.
+		private bool entryOpen() { return !gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd)); }   // #146 date-aware cutoff
 		protected override void CalcBar()
 		{
 			base.CalcBar();
@@ -262,7 +269,7 @@ namespace PowerLanguage.Strategy
 			double r = Math.Max(atr, Cfg.costFloorTicks * tick);
 			if (overRiskBudget(r)) { if (journalOn()) trace(ETraceLevel.Journal, $"VW-05 {Bars.Time[0]:yyyy-MM-dd} skip: stop {r / tick:F0} ticks breaches risk budget {Cfg.riskBudgetFraction:P2}"); return; }
 			m_stop = px - a * r;
-			if (a > 0) { m_le.Send(Cfg.contracts); m_lxStp.Send(m_stop); } else { m_se.Send(Cfg.contracts); m_sxStp.Send(m_stop); }
+			if (a > 0) { (entryOpen() ? m_le : null)?.Send(Cfg.contracts); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(Cfg.contracts); m_sxStp.Send(m_stop); }
 			if (journalOn())
 			{
 				var ctx = new Dictionary<string, string> { { "vwap", vwap.ToString("F2") }, { "priorClose", s.priorRthClose.ToString("F2") }, { "atr30", atr.ToString("F2") } };
@@ -296,13 +303,13 @@ namespace PowerLanguage.Strategy
 			for (int k = n - 1; k >= 0; k--)
 			{
 				int begin = k * w;
-				double h = double.MinValue, l = double.MaxValue, c = Bars.Close[begin];
+				double h = double.MinValue, l = double.MaxValue, c = lbBar(begin).c;
 				for (int j = 0; j < w; j++)
 				{
-					h = Math.Max(h, Bars.High[begin + j]);
-					l = Math.Min(l, Bars.Low[begin + j]);
+					h = Math.Max(h, lbBar(begin + j).h);
+					l = Math.Min(l, lbBar(begin + j).l);
 				}
-				double pc = k == n - 1 ? Bars.Close[begin + w] : prevClose;
+				double pc = k == n - 1 ? lbBar(begin + w).c : prevClose;
 				sum += Math.Max(h - l, Math.Max(Math.Abs(h - pc), Math.Abs(l - pc)));
 				prevClose = c;
 			}
