@@ -41,6 +41,8 @@ static class Program
 		FlatByAfterEntry();
 		FlatByExchangeClock();
 		FlatByFromRegularSession();
+		FlatByEarlyClose(); EntryCutoffNextBar();
+		MaxHoldSessions();
 		EmbeddedFillAnchorsStop();
 		Control();
 		Idx();
@@ -59,6 +61,8 @@ static class Program
 		FillBarPartialStopKeepsRemainder();
 		Gx2Source();
 		Gx3Source();
+		GxFillBarUnarmed();
+		ReconfigurePerTrade();
 		Console.WriteLine("ExitEngineTests: " + s_pass.ToString(CultureInfo.InvariantCulture) + " passed, " + s_fail.ToString(CultureInfo.InvariantCulture) + " failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}
@@ -469,7 +473,9 @@ static class Program
 		var ph2 = new ExitPosition();
 		hold.Open(ph2, false, 5000, 5000, 5100, 1, 0.25, 50, 100000, "SE", new DateTime(2024, 6, 3, 10, 0, 0), 0);
 		Check(hold.Manage(ph2, Quiet(false, new DateTime(2024, 6, 4, 15, 55, 0))).Reason == null, "MaxHoldDays 2 holds on day 1");
-		Check(hold.Manage(ph2, Quiet(false, new DateTime(2024, 6, 5, 10, 0, 0))).Reason == "TIME", "MaxHoldDays 2 exits on day 2");
+		// Owner 2026-11-22 11:53 CT ("I mean hold till next session close"): N sessions end at the Nth next session's cutoff.
+		Check(hold.Manage(ph2, Quiet(false, new DateTime(2024, 6, 5, 10, 0, 0))).Reason == null, "MaxHoldDays 2 holds into session 2");
+		Check(hold.Manage(ph2, Quiet(false, new DateTime(2024, 6, 5, 15, 55, 0))).Reason == "TIME", "MaxHoldDays 2 exits at session 2's cutoff");
 
 		var news = Eng(c => c.NewsExitMinutes = 10);
 		Check(!ExitSession.NewsWindow(0, 10, 1) && !ExitSession.NewsWindow(11, 10, 1) && ExitSession.NewsWindow(10, 10, 1) && !ExitSession.NewsWindow(double.NaN, 10, 1), "news window 0 < m < N+B");
@@ -619,6 +625,266 @@ static class Program
 		Check(forced.Resolved && forced.Hhmm == 1555 && forced.Source == "explicit", "an explicit clock is kept once data is ready");
 		ExitSession.FlatByChoice none = ExitSession.ChooseFlatBy(-1, true, "", 0);
 		Check(none.Resolved && none.Hhmm == 1555 && none.Source == "fallback", "the 15:55 fallback is only after data is ready and no regular session exists");
+	}
+
+	// Owner 2026-11-22 "Yes, fix GX for early closes". The fake calendars carry the real exchange-zone ends that
+	// InstrumentFlatCalendar returns (InstrumentTests pins those): CME equity in Central, NYSE in Eastern.
+	static ExitSession.FlatDay CmeEquityCt(DateTime d)
+	{
+		if (d == new DateTime(2023, 4, 7)) return new ExitSession.FlatDay { EndHhmm = 815, Reason = "Good Friday (abbreviated), session ends 08:15 CT" };
+		if (d == new DateTime(2024, 1, 15)) return new ExitSession.FlatDay { EndHhmm = 1200, Reason = "Martin Luther King Jr. Day, session ends 12:00 CT" };
+		if (d == new DateTime(2024, 11, 28)) return new ExitSession.FlatDay { EndHhmm = 1200, Reason = "Thanksgiving, session ends 12:00 CT" };
+		if (d == new DateTime(2024, 11, 29)) return new ExitSession.FlatDay { EndHhmm = 1215, Reason = "Day after Thanksgiving, session ends 12:15 CT" };
+		if (d == new DateTime(2024, 3, 29)) return new ExitSession.FlatDay { Closed = true, EndHhmm = -1, Reason = "Good Friday" };
+		return ExitSession.FlatDay.Regular;
+	}
+
+	static ExitSession.FlatDay NyseEt(DateTime d)
+	{
+		if (d == new DateTime(2024, 11, 28) || d == new DateTime(2024, 7, 4)) return new ExitSession.FlatDay { Closed = true, EndHhmm = -1, Reason = "NYSE holiday" };
+		if (d == new DateTime(2024, 11, 29)) return new ExitSession.FlatDay { EndHhmm = 1300, Reason = "Day after Thanksgiving, session ends 13:00 ET" };
+		if (d == new DateTime(2024, 7, 3)) return new ExitSession.FlatDay { EndHhmm = 1300, Reason = "Independence Day eve, session ends 13:00 ET" };
+		return ExitSession.FlatDay.Regular;
+	}
+
+	static ExitSession CalEng(int flatBy, Func<DateTime, ExitSession.FlatDay> cal)
+	{
+		var e = Eng(c => c.FlatByHHMM = flatBy);
+		e.FlatCalendar = cal;
+		return e;
+	}
+
+	// Coder 2026-11-22 (Analyst Set3: GX-00 fills stamped 14:55:00 CT and 12:10 CT on 2024-11-29): an entry sent at a bar close fills
+	// on the next bar, stamped with its close, so the send bar is blocked when the NEXT bar is at or after the cutoff.
+	static void EntryCutoffNextBar()
+	{
+		Func<DateTime, ExitSession.FlatDay> cme = CmeEquityCt;
+		TimeSpan m1 = TimeSpan.FromMinutes(1);
+		DateTime reg = ExitSession.CutoffFor(new DateTime(2024, 11, 27), 1455, cme(new DateTime(2024, 11, 27))).At;
+		Check(reg == new DateTime(2024, 11, 27, 14, 55, 0), "regular day cutoff 14:55 CT");
+		Check(!ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 53, 0), m1, reg), "14:53 bar may send: it fills on the 14:54 bar");
+		Check(ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 54, 0), m1, reg), "14:54 bar is blocked: it would fill on the 14:55 cutoff bar");
+		Check(ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 55, 0), m1, reg), "the cutoff bar itself is blocked");
+		DateTime early = ExitSession.CutoffFor(new DateTime(2024, 11, 29), 1455, cme(new DateTime(2024, 11, 29))).At;
+		Check(early == new DateTime(2024, 11, 29, 12, 10, 0), "day after Thanksgiving: 12:15 CT close, cutoff 12:10 CT");
+		Check(!ExitSession.EntryBlocked(new DateTime(2024, 11, 29, 12, 8, 0), m1, early), "12:08 bar may send (fill 12:09)");
+		Check(ExitSession.EntryBlocked(new DateTime(2024, 11, 29, 12, 9, 0), m1, early), "12:09 bar is blocked: its fill would be stamped 12:10");
+		Check(ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 55, 0), TimeSpan.Zero, reg) && !ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 54, 0), TimeSpan.Zero, reg), "zero interval (non-time bars) falls back to barClose >= cutoff");
+		Check(ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 50, 0), TimeSpan.FromMinutes(5), reg) && !ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 45, 0), TimeSpan.FromMinutes(5), reg), "5-minute bars: the 14:50 bar is blocked, 14:45 may send");
+	}
+
+	static void FlatByEarlyClose()
+	{
+		Func<DateTime, ExitSession.FlatDay> cme = CmeEquityCt, nyse = NyseEt;
+		// cutoff arithmetic
+		var gf = ExitSession.FlatByCutoff(new DateTime(2023, 4, 6, 10, 0, 0), 1455, cme);
+		Check(gf.At == new DateTime(2023, 4, 6, 14, 55, 0) && gf.EarlyReason == null, "the Thursday before Good Friday 2023 keeps 14:55 CT");
+		gf = ExitSession.FlatByCutoff(new DateTime(2023, 4, 6, 15, 0, 0), 1455, cme);
+		Check(gf.At == new DateTime(2023, 4, 7, 8, 10, 0) && gf.EarlyReason.StartsWith("Good Friday"), "an entry after Thursday's cutoff is due 08:10 CT on Good Friday 2023");
+		gf = ExitSession.FlatByCutoff(new DateTime(2023, 4, 6, 17, 30, 0), 1455, cme);
+		Check(gf.At == new DateTime(2023, 4, 7, 8, 10, 0), "a Thursday-evening Globex entry is due 08:10 CT on Good Friday 2023");
+		var mlk = ExitSession.FlatByCutoff(new DateTime(2024, 1, 12, 15, 0, 0), 1455, cme);
+		Check(mlk.At == new DateTime(2024, 1, 15, 11, 55, 0) && mlk.EarlyReason.StartsWith("Martin Luther King"), "a Friday after-cutoff entry is due 11:55 CT on MLK 2024 (12:00 CT halt), not on the weekend");
+		var mlkEve = ExitSession.FlatByCutoff(new DateTime(2024, 1, 14, 17, 0, 0), 1455, cme);
+		Check(mlkEve.At == new DateTime(2024, 1, 15, 11, 55, 0), "a Sunday-evening entry is due 11:55 CT on MLK 2024");
+		var mlkLate = ExitSession.FlatByCutoff(new DateTime(2024, 1, 15, 11, 55, 0), 1455, cme);
+		Check(mlkLate.At == new DateTime(2024, 1, 16, 14, 55, 0) && mlkLate.EarlyReason == null, "an entry at the MLK cutoff waits for Tuesday 14:55 CT");
+		var tg = ExitSession.FlatByCutoff(new DateTime(2024, 11, 27, 15, 0, 0), 1455, cme);
+		Check(tg.At == new DateTime(2024, 11, 28, 11, 55, 0), "a Wednesday after-cutoff entry is due 11:55 CT on Thanksgiving 2024 (12:00 CT halt)");
+		var tg1 = ExitSession.FlatByCutoff(new DateTime(2024, 11, 29, 9, 0, 0), 1455, cme);
+		Check(tg1.At == new DateTime(2024, 11, 29, 12, 10, 0) && tg1.EarlyReason.StartsWith("Day after Thanksgiving"), "ES on the day after Thanksgiving 2024 is due 12:10 CT");
+		var reg = ExitSession.FlatByCutoff(new DateTime(2024, 6, 3, 10, 0, 0), 1455, cme);
+		Check(reg.At == new DateTime(2024, 6, 3, 14, 55, 0) && reg.EarlyReason == null && reg.At == ExitSession.FlatByDeadline(new DateTime(2024, 6, 3, 10, 0, 0), 1455), "a regular day is unchanged");
+		var regLate = ExitSession.FlatByCutoff(new DateTime(2024, 6, 3, 15, 0, 0), 1455, cme);
+		Check(regLate.At == new DateTime(2024, 6, 4, 14, 55, 0) && regLate.At == ExitSession.FlatByDeadline(new DateTime(2024, 6, 3, 15, 0, 0), 1455), "a regular weekday after-cutoff entry is unchanged");
+		var closed = ExitSession.FlatByCutoff(new DateTime(2024, 3, 28, 15, 0, 0), 1455, cme);
+		Check(closed.At == new DateTime(2024, 4, 1, 14, 55, 0), "a full Good Friday close (2024) is skipped: Thursday after-cutoff entry is due Monday 14:55 CT");
+		Check(ExitSession.FlatByCutoff(new DateTime(2024, 6, 3, 10, 0, 0), 1455, null).At == new DateTime(2024, 6, 3, 14, 55, 0), "no calendar is the old one-clock deadline");
+		// explicit override: the earlier time wins
+		Check(ExitSession.FlatByCutoff(new DateTime(2024, 11, 29, 9, 0, 0), 1000, cme).At == new DateTime(2024, 11, 29, 10, 0, 0), "an explicit FlatByHHMM 10:00 before the early close is kept");
+		var ovr = ExitSession.FlatByCutoff(new DateTime(2024, 11, 29, 9, 0, 0), 1400, cme);
+		Check(ovr.At == new DateTime(2024, 11, 29, 12, 10, 0) && ovr.EarlyReason != null, "an explicit FlatByHHMM 14:00 after the early close gives way to 12:10 CT");
+		// stocks: NYSE half day in Eastern
+		var spy = ExitSession.FlatByCutoff(new DateTime(2024, 11, 29, 10, 0, 0), 1555, nyse);
+		Check(spy.At == new DateTime(2024, 11, 29, 12, 55, 0) && spy.EarlyReason.StartsWith("Day after Thanksgiving"), "a stock on the day after Thanksgiving 2024 is due 12:55 ET");
+		var spyTg = ExitSession.FlatByCutoff(new DateTime(2024, 11, 27, 15, 56, 0), 1555, nyse);
+		Check(spyTg.At == new DateTime(2024, 11, 29, 12, 55, 0), "a stock entry after Wednesday's cutoff skips Thanksgiving and is due 12:55 ET Friday");
+		var spyLate = ExitSession.FlatByCutoff(new DateTime(2024, 11, 29, 12, 58, 0), 1555, nyse);
+		Check(spyLate.At == new DateTime(2024, 12, 2, 15, 55, 0) && spyLate.EarlyReason == null, "a stock entry after the half-day cutoff is held to Monday 15:55 ET");
+		var j3 = ExitSession.FlatByCutoff(new DateTime(2024, 7, 3, 13, 30, 0), 1555, nyse);
+		Check(j3.At == new DateTime(2024, 7, 5, 15, 55, 0), "a stock entry after the Jul 3 2024 half day skips Jul 4 and is due Friday 15:55 ET");
+
+		foreach (bool lng in new[] { true, false })
+		{
+			string side = lng ? "L" : "S";
+			// Good Friday 2023 ES: held from Thursday evening, flattened at 08:10 CT, not carried over the weekend.
+			var e = CalEng(1455, cme);
+			var p = new ExitPosition();
+			e.Open(p, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2023, 4, 6, 15, 30, 0), 0);
+			Check(e.Manage(p, Quiet(lng, new DateTime(2023, 4, 6, 18, 0, 0))).Reason == null, side + " Good Friday: Thursday evening holds");
+			Check(e.Manage(p, Quiet(lng, new DateTime(2023, 4, 7, 8, 9, 0))).Reason == null, side + " Good Friday: 08:09 CT holds");
+			ExitDecision d = e.Manage(p, Quiet(lng, new DateTime(2023, 4, 7, 8, 10, 0)));
+			Check(d.Reason == "FLATBY" && p.FlatNote != null && p.FlatNote.StartsWith("Good Friday"), side + " Good Friday: 08:10 CT is FLATBY with the early-close note");
+			string line = e.CloseLine(p, "FLATBY", 5000, 50, 0, "bar");
+			Check(line.StartsWith("EXIT CLOSE ") && line.EndsWith(" - flat-by early close: Good Friday (abbreviated), session ends 08:15 CT"), side + " EXIT CLOSE names the early close");
+			// The session's last bar is before the cutoff: the first bar at or after it (Sunday's open) exits.
+			var e2 = CalEng(1455, cme);
+			var p2 = new ExitPosition();
+			e2.Open(p2, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2023, 4, 6, 15, 30, 0), 0);
+			Check(e2.Manage(p2, Quiet(lng, new DateTime(2023, 4, 7, 8, 0, 0))).Reason == null, side + " Good Friday 30-min: the 08:00 bar is before the cutoff");
+			Check(e2.Manage(p2, Quiet(lng, new DateTime(2023, 4, 9, 17, 30, 0))).Reason == "FLATBY", side + " Good Friday 30-min: the next bar at or after the cutoff exits");
+			// MLK 2024 holiday halt.
+			var e3 = CalEng(1455, cme);
+			var p3 = new ExitPosition();
+			e3.Open(p3, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2024, 1, 14, 17, 5, 0), 0);
+			Check(e3.Manage(p3, Quiet(lng, new DateTime(2024, 1, 15, 11, 54, 0))).Reason == null, side + " MLK: 11:54 CT holds");
+			Check(e3.Manage(p3, Quiet(lng, new DateTime(2024, 1, 15, 11, 55, 0))).Reason == "FLATBY" && p3.FlatNote.StartsWith("Martin Luther King"), side + " MLK: 11:55 CT is FLATBY");
+			// Day after Thanksgiving 2024 ES.
+			var e4 = CalEng(1455, cme);
+			var p4 = new ExitPosition();
+			e4.Open(p4, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2024, 11, 29, 9, 0, 0), 0);
+			Check(e4.Manage(p4, Quiet(lng, new DateTime(2024, 11, 29, 12, 9, 0))).Reason == null, side + " TG+1 ES: 12:09 CT holds");
+			Check(e4.Manage(p4, Quiet(lng, new DateTime(2024, 11, 29, 12, 10, 0))).Reason == "FLATBY", side + " TG+1 ES: 12:10 CT is FLATBY");
+			// A regular day is unchanged and carries no note.
+			var e5 = CalEng(1455, cme);
+			var p5 = new ExitPosition();
+			e5.Open(p5, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2024, 6, 3, 10, 0, 0), 0);
+			Check(e5.Manage(p5, Quiet(lng, new DateTime(2024, 6, 3, 14, 54, 0))).Reason == null, side + " regular: 14:54 CT holds");
+			Check(e5.Manage(p5, Quiet(lng, new DateTime(2024, 6, 3, 14, 55, 0))).Reason == "FLATBY" && p5.FlatNote == null, side + " regular: 14:55 CT is FLATBY without a note");
+			Check(e5.CloseLine(p5, "FLATBY", 5000, 50, 0, "bar").IndexOf("early close", StringComparison.Ordinal) < 0, side + " regular EXIT CLOSE has no early-close text");
+			// Stock early close (SPY 2024-11-29).
+			var e6 = CalEng(1555, nyse);
+			var p6 = new ExitPosition();
+			e6.Open(p6, lng, 5000, 5000, lng ? 4900 : 5100, 10, 0.01, 1, 100000, "LE", new DateTime(2024, 11, 29, 9, 45, 0), 0);
+			Check(e6.Manage(p6, Quiet(lng, new DateTime(2024, 11, 29, 12, 54, 0))).Reason == null, side + " SPY TG+1: 12:54 ET holds");
+			Check(e6.Manage(p6, Quiet(lng, new DateTime(2024, 11, 29, 12, 55, 0))).Reason == "FLATBY" && p6.FlatNote.StartsWith("Day after Thanksgiving"), side + " SPY TG+1: 12:55 ET is FLATBY");
+			// After-cutoff entry on an early day stays open to the next session's cutoff.
+			var e7 = CalEng(1555, nyse);
+			var p7 = new ExitPosition();
+			e7.Open(p7, lng, 5000, 5000, lng ? 4900 : 5100, 10, 0.01, 1, 100000, "LE", new DateTime(2024, 11, 29, 12, 58, 0), 0);
+			Check(e7.Manage(p7, Quiet(lng, new DateTime(2024, 11, 29, 12, 59, 0))).Reason == null, side + " after-cutoff entry on the half day is held");
+			Check(e7.Manage(p7, Quiet(lng, new DateTime(2024, 12, 2, 9, 31, 0))).Reason == null, side + " ... through Monday's open");
+			Check(e7.Manage(p7, Quiet(lng, new DateTime(2024, 12, 2, 15, 55, 0))).Reason == "FLATBY" && p7.FlatNote == null, side + " ... to Monday 15:55 ET");
+			// A new position on the same ExitPosition clears the note.
+			e.Open(p, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2024, 6, 3, 10, 0, 0), 0);
+			Check(p.FlatNote == null, side + " Open clears the flat-by note");
+		}
+		// Daily bars stay unchanged on an early day.
+		var daily = Mkt();
+		daily.BarKind = EGxBarKind.Day; daily.DailyOrLonger = true; daily.ResolutionLabel = "1 day"; daily.BarMinutes = 1440;
+		var ed = Eng(c => c.FlatByHHMM = 1455, daily);
+		ed.FlatCalendar = cme;
+		var pd = new ExitPosition();
+		ed.Open(pd, true, 5000, 5000, 4900, 1, 0.25, 50, 100000, "LE", new DateTime(2023, 4, 6, 15, 0, 0), 0);
+		Check(ed.Manage(pd, Quiet(true, new DateTime(2023, 4, 7, 15, 0, 0))).Reason == null, "daily bars ignore the early close");
+	}
+
+	// Owner 2026-11-22 11:53 CT, about MaxHoldDays: "I mean hold till next session close". The Globex trading date opens at 17:00 CT.
+	static DateTime GlobexCt(DateTime t) { return ExitSession.RolloverTradingDate(t, 1700); }
+
+	static ExitSession HoldEng(int n, int flatBy, Func<DateTime, ExitSession.FlatDay> cal, Func<DateTime, DateTime> td, ExitMarket? mkt = null)
+	{
+		var e = Eng(c => { c.SessionExit = ESessionExit.HoldOvernight; c.MaxHoldDays = n; c.FlatByHHMM = flatBy; }, mkt);
+		e.FlatCalendar = cal; e.TradingDate = td;
+		return e;
+	}
+
+	static void MaxHoldSessions()
+	{
+		Func<DateTime, ExitSession.FlatDay> cme = CmeEquityCt, nyse = NyseEt;
+		Func<DateTime, DateTime> gx = GlobexCt;
+		// trading dates
+		Check(GlobexCt(new DateTime(2024, 6, 3, 10, 0, 0)) == new DateTime(2024, 6, 3), "an RTH bar is its own trading date");
+		Check(GlobexCt(new DateTime(2024, 6, 3, 16, 0, 0)) == new DateTime(2024, 6, 3), "the 16:00 CT close is still today's date");
+		Check(GlobexCt(new DateTime(2024, 6, 3, 17, 1, 0)) == new DateTime(2024, 6, 4), "a 17:01 CT evening bar is the next trading date");
+		Check(GlobexCt(new DateTime(2024, 6, 2, 17, 1, 0)) == new DateTime(2024, 6, 3) && GlobexCt(new DateTime(2024, 6, 7, 17, 30, 0)) == new DateTime(2024, 6, 10), "Sunday evening is Monday; a Friday evening time rolls to Monday");
+		Check(ExitSession.RolloverTradingDate(new DateTime(2024, 6, 3, 17, 30, 0), -1) == new DateTime(2024, 6, 3), "no rollover is the calendar date");
+		// deadline arithmetic
+		var h = ExitSession.HoldDeadline(new DateTime(2024, 6, 3, 10, 0, 0), 1, 1455, cme, gx);
+		Check(h.At == new DateTime(2024, 6, 4, 14, 55, 0) && h.EntrySession == new DateTime(2024, 6, 3), "ES N=1 Monday 10:00 closes Tuesday 14:55 CT");
+		h = ExitSession.HoldDeadline(new DateTime(2024, 6, 3, 17, 30, 0), 1, 1455, cme, gx);
+		Check(h.At == new DateTime(2024, 6, 5, 14, 55, 0) && h.EntrySession == new DateTime(2024, 6, 4), "ES N=1 Monday-evening entry (Tuesday's session) closes Wednesday 14:55 CT, not Tuesday");
+		Check(ExitSession.HoldDeadline(new DateTime(2024, 6, 3, 10, 0, 0), 1, 1455, cme, null).At == new DateTime(2024, 6, 4, 14, 55, 0), "no trading-date rule uses the calendar date");
+		// weekend
+		h = ExitSession.HoldDeadline(new DateTime(2024, 6, 7, 10, 0, 0), 1, 1455, cme, gx);
+		Check(h.At == new DateTime(2024, 6, 10, 14, 55, 0), "ES N=1 Friday entry closes Monday 14:55 CT");
+		h = ExitSession.HoldDeadline(new DateTime(2024, 6, 7, 10, 0, 0), 3, 1455, cme, gx);
+		Check(h.At == new DateTime(2024, 6, 12, 14, 55, 0), "ES N=3 Friday entry closes Wednesday 14:55 CT");
+		h = ExitSession.HoldDeadline(new DateTime(2024, 6, 9, 17, 5, 0), 1, 1455, cme, gx);
+		Check(h.At == new DateTime(2024, 6, 11, 14, 55, 0) && h.EntrySession == new DateTime(2024, 6, 10), "ES N=1 Sunday-evening entry (Monday's session) closes Tuesday 14:55 CT");
+		// Good Friday 2023 (abbreviated, 08:15 CT) and Good Friday 2024 (closed)
+		h = ExitSession.HoldDeadline(new DateTime(2023, 4, 6, 10, 0, 0), 1, 1455, cme, gx);
+		Check(h.At == new DateTime(2023, 4, 7, 8, 10, 0) && h.EarlyReason.StartsWith("Good Friday"), "ES N=1 Thursday entry closes Good Friday 2023 08:10 CT");
+		h = ExitSession.HoldDeadline(new DateTime(2023, 4, 6, 10, 0, 0), 3, 1455, cme, gx);
+		Check(h.At == new DateTime(2023, 4, 11, 14, 55, 0), "ES N=3 Thursday entry counts Good Friday 2023 and closes Tuesday 14:55 CT");
+		h = ExitSession.HoldDeadline(new DateTime(2024, 3, 28, 10, 0, 0), 1, 1455, cme, gx);
+		Check(h.At == new DateTime(2024, 4, 1, 14, 55, 0), "ES N=1 skips the closed Good Friday 2024: Monday 14:55 CT");
+		h = ExitSession.HoldDeadline(new DateTime(2024, 3, 27, 10, 0, 0), 3, 1455, cme, gx);
+		Check(h.At == new DateTime(2024, 4, 2, 14, 55, 0), "ES N=3 Wednesday entry: Thu, Mon, Tue (Good Friday 2024 skipped)");
+		// MLK 2024 (12:00 CT halt)
+		h = ExitSession.HoldDeadline(new DateTime(2024, 1, 12, 10, 0, 0), 1, 1455, cme, gx);
+		Check(h.At == new DateTime(2024, 1, 15, 11, 55, 0) && h.EarlyReason.StartsWith("Martin Luther King"), "ES N=1 Friday entry closes MLK 2024 11:55 CT");
+		h = ExitSession.HoldDeadline(new DateTime(2024, 1, 11, 17, 30, 0), 3, 1455, cme, gx);
+		Check(h.EntrySession == new DateTime(2024, 1, 12) && h.At == new DateTime(2024, 1, 17, 14, 55, 0), "ES N=3 Thursday-evening entry (Friday's session): MLK, Tue, Wed 14:55 CT");
+		// SPY (no evening session, Eastern)
+		h = ExitSession.HoldDeadline(new DateTime(2024, 11, 27, 10, 0, 0), 1, 1555, nyse, null);
+		Check(h.At == new DateTime(2024, 11, 29, 12, 55, 0) && h.EarlyReason.StartsWith("Day after Thanksgiving"), "SPY N=1 Wednesday entry skips Thanksgiving and closes the half day 12:55 ET");
+		h = ExitSession.HoldDeadline(new DateTime(2024, 11, 27, 10, 0, 0), 3, 1555, nyse, null);
+		Check(h.At == new DateTime(2024, 12, 3, 15, 55, 0), "SPY N=3 Wednesday entry: Fri, Mon, Tue 15:55 ET");
+
+		foreach (bool lng in new[] { true, false })
+		{
+			string side = lng ? "L" : "S";
+			// ES N=1 across a weekend, through Manage: the overnight and Monday's midnight bars hold.
+			var e = HoldEng(1, 1455, cme, gx);
+			var p = new ExitPosition();
+			e.Open(p, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2024, 6, 7, 10, 0, 0), 0);
+			Check(e.Manage(p, Quiet(lng, new DateTime(2024, 6, 7, 14, 55, 0))).Reason == null, side + " N=1 HoldOvernight does not flatten the entry day");
+			Check(e.Manage(p, Quiet(lng, new DateTime(2024, 6, 9, 17, 1, 0))).Reason == null, side + " N=1 Sunday evening holds");
+			Check(e.Manage(p, Quiet(lng, new DateTime(2024, 6, 10, 0, 1, 0))).Reason == null, side + " N=1 just after midnight holds (the old rule closed here)");
+			Check(e.Manage(p, Quiet(lng, new DateTime(2024, 6, 10, 14, 54, 0))).Reason == null, side + " N=1 Monday 14:54 CT holds");
+			ExitDecision d = e.Manage(p, Quiet(lng, new DateTime(2024, 6, 10, 14, 55, 0)));
+			Check(d.Reason == "TIME" && p.HoldNote != null, side + " N=1 Monday 14:55 CT is TIME");
+			string line = e.CloseLine(p, "TIME", 5000, 50, 0, "bar");
+			Check(line.EndsWith(" - max hold: 1 session after 2024-06-07, cutoff 2024-06-10 14:55"), side + " EXIT CLOSE names the hold: " + line.Substring(Math.Max(0, line.Length - 70)));
+			// ES N=1 evening entry
+			var ev = HoldEng(1, 1455, cme, gx);
+			var pv = new ExitPosition();
+			ev.Open(pv, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2024, 6, 3, 17, 30, 0), 0);
+			Check(ev.Manage(pv, Quiet(lng, new DateTime(2024, 6, 4, 14, 55, 0))).Reason == null, side + " N=1 evening entry holds through its own session's cutoff");
+			Check(ev.Manage(pv, Quiet(lng, new DateTime(2024, 6, 5, 14, 55, 0))).Reason == "TIME", side + " N=1 evening entry closes the following date's cutoff");
+			// ES N=3 across Good Friday 2023
+			var g3 = HoldEng(3, 1455, cme, gx);
+			var pg = new ExitPosition();
+			g3.Open(pg, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2023, 4, 6, 10, 0, 0), 0);
+			Check(g3.Manage(pg, Quiet(lng, new DateTime(2023, 4, 7, 8, 10, 0))).Reason == null, side + " N=3 holds through Good Friday's cutoff");
+			Check(g3.Manage(pg, Quiet(lng, new DateTime(2023, 4, 11, 14, 54, 0))).Reason == null, side + " N=3 Tuesday 14:54 holds");
+			Check(g3.Manage(pg, Quiet(lng, new DateTime(2023, 4, 11, 14, 55, 0))).Reason == "TIME", side + " N=3 Tuesday 14:55 CT is TIME");
+			// ES N=1 into Good Friday 2023 / MLK 2024: the early cutoff, and the first bar at or after it
+			var gf = HoldEng(1, 1455, cme, gx);
+			var pf = new ExitPosition();
+			gf.Open(pf, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2023, 4, 6, 10, 0, 0), 0);
+			Check(gf.Manage(pf, Quiet(lng, new DateTime(2023, 4, 7, 8, 0, 0))).Reason == null, side + " N=1 Good Friday 08:00 holds");
+			Check(gf.Manage(pf, Quiet(lng, new DateTime(2023, 4, 9, 17, 30, 0))).Reason == "TIME" && pf.HoldNote.Contains("Good Friday"), side + " N=1 Good Friday: the next bar after 08:10 CT exits");
+			var ml = HoldEng(1, 1455, cme, gx);
+			var pm = new ExitPosition();
+			ml.Open(pm, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2024, 1, 12, 10, 0, 0), 0);
+			Check(ml.Manage(pm, Quiet(lng, new DateTime(2024, 1, 15, 11, 54, 0))).Reason == null && ml.Manage(pm, Quiet(lng, new DateTime(2024, 1, 15, 11, 55, 0))).Reason == "TIME", side + " N=1 MLK 2024 closes 11:55 CT");
+			// SPY N=1
+			var sp = HoldEng(1, 1555, nyse, null);
+			var ps = new ExitPosition();
+			sp.Open(ps, lng, 5000, 5000, lng ? 4900 : 5100, 10, 0.01, 1, 100000, "LE", new DateTime(2024, 6, 3, 15, 0, 0), 0);
+			Check(sp.Manage(ps, Quiet(lng, new DateTime(2024, 6, 4, 9, 31, 0))).Reason == null, side + " SPY N=1 next open holds (the old rule closed here)");
+			Check(sp.Manage(ps, Quiet(lng, new DateTime(2024, 6, 4, 15, 55, 0))).Reason == "TIME", side + " SPY N=1 closes the next session at 15:55 ET");
+		}
+		// Daily bars: N bars of the chart, the fill bar counted.
+		var daily = Mkt();
+		daily.BarKind = EGxBarKind.Day; daily.DailyOrLonger = true; daily.ResolutionLabel = "1 day"; daily.BarMinutes = 1440;
+		var ed = HoldEng(3, 1455, cme, gx, daily);
+		var pd = new ExitPosition();
+		ed.Open(pd, true, 5000, 5000, 4900, 1, 0.25, 50, 100000, "LE", new DateTime(2024, 6, 6, 0, 0, 0), 0);
+		Check(ed.Manage(pd, Quiet(true, new DateTime(2024, 6, 6, 0, 0, 0))).Reason == null && ed.Manage(pd, Quiet(true, new DateTime(2024, 6, 7, 0, 0, 0))).Reason == null, "daily N=3 holds bars 1 and 2");
+		Check(ed.Manage(pd, Quiet(true, new DateTime(2024, 6, 10, 0, 0, 0))).Reason == "TIME" && pd.HoldNote == "3 bars", "daily N=3 exits on bar 3 across the weekend");
 	}
 
 	static void EmbeddedFillAnchorsStop()
@@ -1100,6 +1366,40 @@ static class Program
 		Check(held.Manage(q, back).Reason == "STOP" && !q.Open, "the initial stop still flattens the runner");
 	}
 
+	// Coder 2026-11-22 (Analyst #152 recheck, A2-28: 64 trades, 0 T1 fills): an embedded host that changes TargetMode / BreakEven
+	// between trades. Start resolved the first trade's SingleTarget; without Reconfigure the next ScaleOutThenRunner plan has no T1.
+	static void ReconfigurePerTrade()
+	{
+		var e = Eng(c => { c.Id = "A228"; c.Embedded = true; c.InitialStop = EInitialStop.EntryProvided; c.TargetMode = ETargetMode.SingleTarget; c.T1Unit = ETriggerUnit.Points; c.T1Value = 0; c.T1ScalePct = 50; c.FinalTargetUnit = ETriggerUnit.Points; c.FinalTargetValue = 20; c.BreakEven = EBreakEven.Off; c.TrailMode = ETrailMode.None; c.SingleLotMode = ESingleLotMode.ExitAtT1; });
+		Check(!e.T1On && e.BeDisabled, "the first trade (no valid void) resolves SingleTarget, BreakEven off");
+		// Next trade: a valid void 5 points ahead, mu_major 20 points ahead, BreakEven AfterT1 (A2-28's armGx).
+		e.Config.TargetMode = ETargetMode.ScaleOutThenRunner; e.Config.T1Value = 5; e.Config.BreakEven = EBreakEven.AfterT1;
+		var stale = new ExitPosition();
+		e.Open(stale, true, 5000, 4990, 5000, 4990, 2, 0.25, 50, 100000, "A228LE", new DateTime(2024, 3, 11, 10, 0, 0), 1);
+		Check(double.IsNaN(stale.T1Level) && stale.T1Qty == 0, "without Reconfigure the second trade keeps the first trade's modes: no T1 (the A2-28 bug)");
+		Check(e.Reconfigure() && e.T1On && !e.BeDisabled && e.Effective.TargetMode == ETargetMode.ScaleOutThenRunner, "Reconfigure while flat picks up ScaleOutThenRunner and BreakEven AfterT1");
+		Check(!e.Reconfigure(), "Reconfigure is a no-op when nothing changed");
+		var p = new ExitPosition();
+		var when = new DateTime(2024, 3, 11, 10, 0, 0);
+		e.Open(p, true, 5000, 4990, 5000, 4990, 2, 0.25, 50, 100000, "A228LE", when, 2);
+		Check(Near(p.T1Level, 5005) && p.T1Qty == 1 && Near(p.FinalLevel, 5020) && p.OpenQty == 2, "2 lots: T1 1 lot at the void (entry + 5), the runner at mu_major (entry + 20)");
+		var touch = Bar(true, 5005.25, 4999, 5004);
+		touch.High = 5005.25; touch.Low = 4999; touch.Close = 5004; touch.DeferPartial = true; touch.TimeEt = when.AddMinutes(5);
+		var d = e.Manage(p, touch);
+		WorkingExit w = ExitSession.OrdersAfter(d, p, 2);
+		Check(d.Reason == null && d.SendT1 && d.T1Qty == 1 && w.T1 && w.T1Qty == 1 && w.Stop && w.StopQty == 2, "a touch at the void sends a 1-lot T1 limit; the stop still covers 2");
+		int closed = e.ConfirmReduced(p, 1, 50);
+		Check(closed == 1 && p.T1Filled && p.OpenQty == 1, "MC filling the T1 limit leaves a 1-lot runner");
+		var next = Bar(true, 5009, 5003, 5008);
+		next.High = 5009; next.Low = 5003; next.Close = 5008; next.DeferPartial = true; next.TimeEt = when.AddMinutes(6);
+		e.Manage(p, next);
+		double be = ExitSession.BreakEvenStop(true, 5000, e.Config.BreakEvenOffsetTicks, 0.25);
+		Check(Near(p.Stop, be) && p.Open, "after T1 the runner's stop moves to break-even (entry)");
+		var back = Bar(true, 5004, be - 0.5, be - 0.25);
+		back.High = 5004; back.Low = be - 0.5; back.Close = be - 0.25; back.DeferPartial = true; back.TimeEt = when.AddMinutes(7);
+		Check(e.Manage(p, back).Reason == "STOP" && !p.Open, "the runner exits at break-even, not at the initial stop");
+	}
+
 	static void EmbeddedFillDefersT1()
 	{
 		var e = Eng(c => { c.Id = "TH"; c.Embedded = true; c.T1ScalePct = 50; c.SingleLotMode = ESingleLotMode.ExitAtT1; c.BreakEven = EBreakEven.AfterT1; c.BreakEvenOffsetTicks = 1; c.TrailMode = ETrailMode.None; });
@@ -1215,6 +1515,11 @@ static class Program
 		foreach (string name in inputs)
 			Check(gx.IndexOf("[Input] public ", StringComparison.Ordinal) >= 0 && gx.IndexOf(" " + name + " { get; set; }", StringComparison.Ordinal) >= 0, "wrapper input " + name);
 		Check(inputs.Length == 48, "48 inputs");
+		int apply = src.IndexOf("void gxApplyFlatBy()", StringComparison.Ordinal);
+		Check(apply >= 0 && src.IndexOf("gxAttachFlatCalendar(m_gx);", apply, StringComparison.Ordinal) > apply, "embedded GX attaches the flat-by calendar after resolving");
+		Check(src.IndexOf("if (s.TradingDate == null) s.TradingDate = gxTradingDate;", StringComparison.Ordinal) >= 0 && src.IndexOf("ExitSession.RolloverTradingDate(exchangeTime, roll)", StringComparison.Ordinal) >= 0, "the host attaches the Globex trading-date rule for MaxHoldDays sessions");
+		Check(gx.IndexOf("gxResolveFlatBy(m_wrap.Config, FlatByHHMM); gxAttachFlatCalendar(m_wrap);", StringComparison.Ordinal) >= 0, "the wrapper attaches the flat-by calendar after resolving");
+		Check(src.IndexOf("InstrumentFlatCalendar.Of(p.calendar, day)", StringComparison.Ordinal) >= 0 && src.IndexOf("ExitSession.ExchangeHhmm(day, et, findTz(\"Eastern Standard Time\"), p.exchangeZone)", StringComparison.Ordinal) >= 0, "the host reads the profile calendar and moves its ET end into the exchange zone");
 		Check(gx.IndexOf("PortfolioPublish { get { return false; } }", StringComparison.Ordinal) >= 0, "wrapper does not publish pm.ver");
 		Check(gx.IndexOf("EOrderAction.Buy,", StringComparison.Ordinal) < 0 && gx.IndexOf("EOrderAction.SellShort", StringComparison.Ordinal) < 0, "wrapper has no entry order");
 		Check(csproj.IndexOf("_GX_00_TestHost", StringComparison.Ordinal) < 0 && csproj.IndexOf("sandbox\\", StringComparison.Ordinal) < 0 && csproj.IndexOf("sandbox/", StringComparison.Ordinal) < 0, "test host is not in PLStudies.csproj");
@@ -1263,5 +1568,86 @@ static class Program
 		foreach (string f in new[] { "_StopsAndTargets.Strategy.CS", "_Stops_And_Targets.Strategy.CS", "_ExitStatic.Strategy.CS", "_StpOrLim_Exit.Strategy.CS", "_ExitHalfRiskHalfRoll.Strategy.CS" })
 			if (File.ReadAllText(Path.Combine(root, f)).IndexOf("SUPERSEDED by GX", StringComparison.Ordinal) >= 0) n++;
 		Check(n == 5, "five legacy exit studies marked superseded");
+	}
+	static string MethodBody(string src, string signature)
+	{
+		int at = src.IndexOf(signature, StringComparison.Ordinal);
+		if (at < 0) return "";
+		int brace = src.IndexOf('{', at);
+		if (brace < 0) return "";
+		int depth = 0;
+		for (int i = brace; i < src.Length; i++)
+		{
+			if (src[i] == '{') depth++;
+			else if (src[i] == '}')
+			{
+				depth--;
+				if (depth == 0) return src.Substring(at, i - at + 1);
+			}
+		}
+		return src.Substring(at);
+	}
+
+	static void GxFillBarUnarmed()
+	{
+		string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+		string src = File.ReadAllText(Path.Combine(root, "_CustomSignal.Strategy.CS"));
+		string dv11 = File.ReadAllText(Path.Combine(root, "sandbox", "_DV_11_VWAPTrendFailure.Strategy.CS"));
+		string rules = File.ReadAllText(Path.Combine(root, "sandbox", "_SandboxRules.Function.CS"));
+
+		Check(src.IndexOf("protected bool GxArmed { get { return m_gxArmed; } }", StringComparison.Ordinal) >= 0, "GxArmed is a protected read-only property");
+		Check(src.IndexOf("protected bool GxFillBarStopped { get { return m_gxFillStopLogged; } }", StringComparison.Ordinal) >= 0, "GxFillBarStopped is a protected read-only property");
+		Check(src.IndexOf("protected void exitDisarm()", StringComparison.Ordinal) >= 0, "exitDisarm exists");
+
+		string snap = MethodBody(src, "private void gxSnapArmMark()");
+		Check(snap.IndexOf("this.NetProfit", StringComparison.Ordinal) >= 0 && snap.IndexOf("this.TotalTrades", StringComparison.Ordinal) >= 0, "exitPlan snapshots NetProfit and TotalTrades");
+		Check(src.IndexOf("gxSnapArmMark();", StringComparison.Ordinal) >= 0 && src.IndexOf("try { m_gxArmNet = this.NetProfit; m_gxHaveArmNet = true; } catch (Exception) { m_gxHaveArmNet = false; }\n\t\t\tgxSendFillBarStop();", StringComparison.Ordinal) < 0, "exitPlan uses gxSnapArmMark rather than NetProfit alone");
+
+		string closed = MethodBody(src, "private bool gxArmTradeClosed()");
+		Check(closed.IndexOf("this.NetProfit != m_gxArmNet", StringComparison.Ordinal) >= 0 && closed.IndexOf("this.TotalTrades != m_gxArmTrades", StringComparison.Ordinal) >= 0, "a 0-dollar fill-bar stop is still detected via TotalTrades");
+
+		string note = MethodBody(src, "private void gxNoteEmbeddedFillStop()");
+		Check(note.IndexOf("if (!gxArmTradeClosed()) return;", StringComparison.Ordinal) >= 0 && note.IndexOf("m_gxArmed = false;", StringComparison.Ordinal) >= 0 && note.IndexOf("m_gxFillStopLogged = true;", StringComparison.Ordinal) >= 0, "FILLBAR-STOP sets GxArmed false and GxFillBarStopped true");
+		Check(note.IndexOf("if (m_gxFillStopLogged || !m_gxArmed || !m_gxHaveArmNet) return;", StringComparison.Ordinal) < 0, "FILLBAR-STOP no longer requires a NetProfit change");
+
+		string bar = MethodBody(src, "protected void exitBar()");
+		Check(bar.IndexOf("if (!m_gxArmed && !m_gxGate.EngineOpen) return;", StringComparison.Ordinal) >= 0, "the original unarmed-flat early return remains for non-embedded paths");
+		int silent = bar.IndexOf("if (!m_gxArmed && !m_gxGate.EngineOpen) return;", StringComparison.Ordinal);
+		int guard = bar.IndexOf("if (m_gxOrders && !m_gxArmed && !m_gxGate.EngineOpen)", StringComparison.Ordinal);
+		Check(guard >= 0 && silent > guard, "the unarmed-position safeguard runs before the silent return");
+		Check(bar.IndexOf("gxFlattenUnarmed(pos);", StringComparison.Ordinal) >= 0, "exitBar flattens an unarmed embedded position");
+		Check(bar.IndexOf("EXIT Info: GX UNARMED-FLAT", StringComparison.Ordinal) >= 0, "the flat bar after an emergency close is logged");
+
+		string flat = MethodBody(src, "private void gxFlattenUnarmed(int pos)");
+		Check(flat.IndexOf("if (!m_gxUnarmedLogged)", StringComparison.Ordinal) >= 0 && flat.IndexOf("EXIT Error: GX UNARMED-POSITION", StringComparison.Ordinal) >= 0, "unarmed flatten logs Error once");
+		Check(flat.IndexOf("traceAlways(ETraceLevel.Error", StringComparison.Ordinal) >= 0, "the unarmed Error is written even when TraceLevel is None");
+		Check(flat.IndexOf("m_gxLX.Send(qty)", StringComparison.Ordinal) >= 0 && flat.IndexOf("m_gxSX.Send(qty)", StringComparison.Ordinal) >= 0, "emergency flatten covers Long and Short");
+		Check(flat.IndexOf("EOrderAction.Buy,", StringComparison.Ordinal) < 0 && flat.IndexOf("EOrderAction.SellShort", StringComparison.Ordinal) < 0 && flat.IndexOf("m_gxLE", StringComparison.Ordinal) < 0 && flat.IndexOf("m_gxSE", StringComparison.Ordinal) < 0, "emergency flatten is close-only and does not flip a side");
+		Check(flat.IndexOf("m_gxExitReason = \"UNARMED\";", StringComparison.Ordinal) >= 0, "the emergency flatten records reason UNARMED");
+
+		string disarm = MethodBody(src, "protected void exitDisarm()");
+		Check(disarm.IndexOf("StrategyInfo.MarketPosition != 0", StringComparison.Ordinal) >= 0 && disarm.IndexOf("m_gxArmed = false;", StringComparison.Ordinal) >= 0, "exitDisarm is a no-op while a position is open");
+
+		string reset = MethodBody(src, "private void gxResetRun()");
+		Check(reset.IndexOf("m_gxHaveArmTrades = false;", StringComparison.Ordinal) >= 0 && reset.IndexOf("m_gxUnarmedLogged = false;", StringComparison.Ordinal) >= 0 && reset.IndexOf("m_gxEmergencyFlat = false;", StringComparison.Ordinal) >= 0, "StartCalc clears the unarmed-safeguard state");
+
+		// Normal trade path is unchanged: a live, armed position still opens the engine and sends GX exits.
+		Check(bar.IndexOf("if (m_gxGate.BeginPosition(gxPositionEntryTime()))", StringComparison.Ordinal) >= 0 && bar.IndexOf("gxSendWorkingStop(longSide, guard)", StringComparison.Ordinal) >= 0 && bar.IndexOf("GenerateStopLoss", StringComparison.Ordinal) < 0, "a normal in-position bar still opens the engine and sends working exits");
+		string plan = MethodBody(src, "protected double exitPlan(bool longSide, double plannedEntry, double structuralStop, int qty, ExitMarket mkt, string entryOrderName)");
+		Check(plan.IndexOf("m_gxArmed = true;", StringComparison.Ordinal) >= 0 && plan.IndexOf("gxSendFillBarStop();", StringComparison.Ordinal) >= 0 && plan.IndexOf("m_gxFillStopLogged = false;", StringComparison.Ordinal) >= 0, "a fresh exitPlan still arms GX and the fill-bar stop");
+
+		// DV-11 resting-limit loop: after exitBar, an unarmed arm is cleared and not resent; fill-bar stop sets m_done.
+		string calc = MethodBody(dv11, "protected override void CalcBar()");
+		int exitAt = calc.IndexOf("exitBar();", StringComparison.Ordinal);
+		int unarmedAt = calc.IndexOf("if (m_arm > 0 && !GxArmed)", StringComparison.Ordinal);
+		int sendLoop = calc.IndexOf("if (m_arm > 0)", unarmedAt + 1, StringComparison.Ordinal);
+		Check(exitAt >= 0 && unarmedAt > exitAt && sendLoop > unarmedAt, "DV-11 checks !GxArmed after exitBar before the resting resend");
+		string unarmed = unarmedAt >= 0 && sendLoop > unarmedAt ? calc.Substring(unarmedAt, sendLoop - unarmedAt) : "";
+		Check(unarmed.IndexOf("m_arm = 0;", StringComparison.Ordinal) >= 0 && unarmed.IndexOf("if (GxFillBarStopped) m_done = true;", StringComparison.Ordinal) >= 0 && unarmed.IndexOf("sendLimit()", StringComparison.Ordinal) < 0, "DV-11 clears the arm and ends the session after a fill-bar stop, and does not resend");
+		string loop = sendLoop >= 0 ? calc.Substring(sendLoop) : "";
+		Check(loop.IndexOf("exitDisarm();", StringComparison.Ordinal) >= 0, "DV-11 disarms GX when the resting limit expires unfilled");
+
+		// Other resting GX strategies already go through Rest(TradesToday), which sees a same-bar fill-and-stop.
+		Check(rules.IndexOf("entriesToday is the strategy's entry count", StringComparison.Ordinal) >= 0 && rules.IndexOf("public static ERest Rest(int position, int entriesToday, ref int seenEntries", StringComparison.Ordinal) >= 0, "Rest(TradesToday) already treats a fill-bar stop as a fill");
 	}
 }
