@@ -48,6 +48,7 @@
 // ## 9. Entry and filters
 // All of these must be true: the example's entry conditions, and the 1 percent risk-budget check when the example has one.
 // Skip when: the example journals a skip, a roll day when the example skips rolls, or the risk budget fails.
+// Entry cutoff: no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25) minutes of the date-aware flat-by cutoff, or after it (catalogue 2.1, early closes included); evening-session entries are allowed.
 //
 // ## 10. Position sizing and risk
 // Size: 1 contract where the example fixes size. journalArm records the planned entry.
@@ -76,7 +77,7 @@
 // ## 15. Dependencies
 // Base class: _VolumeProfileFuturesBase
 // Engines enabled: those the example turns on in Create or StartCalc.
-// Engine settings enabled: RollDetection and the other protected settings the example sets. They are not strategy inputs.
+// Engine settings enabled: RollDetection = Table (the CME roll-date table from the Data1 profile, contract years 2000-2035, RollTableFromProfile; Off on a non-futures symbol), with the other protected settings the example sets. They are not strategy inputs.
 //
 // ## 16. Pitfalls
 // Lookahead: orders are sent from a closed bar for a later bar. HTF reads use HtfClosedBar when the example does.
@@ -87,15 +88,17 @@
 // Other: this is a port of the worked example, not a new rule set. ASSUMPTION: the example's labelled choices stand until an owner changes them.
 //
 // ## 17. Parameters
-// This file declares no strategy [Input] besides the inherited TraceLevel.
-// Input: none
-// Purpose: Not applicable
-// Default: Not applicable
-// Units: Not applicable
-// Range: Not applicable
-// Effect: Not applicable
-// Interactions: Not applicable
+// Strategy inputs besides the inherited TraceLevel are listed below.
 // Fixed or research-tuned: Not applicable
+//
+// Input: NoEntryMinutesBeforeFlat
+// Purpose: no new entry in the last N minutes before the date-aware flat-by cutoff (catalogue 2.1: no new entries after 15:30; flat by 15:55).
+// Default: 25 minutes (owner 2026-11-22 22:50 CT).
+// Units: minutes
+// Range: 0 or more. 0 disables the window (the flat-by cutoff itself still blocks). A negative value acts as 0.
+// Effect: an entry order is not sent when its fill bar (the next bar) would end at or after the cutoff minus N minutes. An early close moves it (ES 13:10 ET flat: none from 12:45 ET). Evening-session entries are not affected.
+// Interactions: the flat-by cutoff (FlatBy, early-close aware).
+// Fixed or research-tuned: fixed
 //
 // ## 18. Acceptance policy
 // Policy: catalogue-default
@@ -166,13 +169,15 @@ namespace PowerLanguage.Strategy
 		private double m_vah, m_w, m_spv, m_sp2v, m_sv, m_trigger = double.NaN, m_stop, m_target;
 
 		[Input] public ESandboxSide Side { get; set; }
-		private double m_restPx; private bool m_restBuy, m_restOn, m_filledSetup; private int m_prevPos, m_fillAnchor, m_restQty = 1;
-		public _AV_11_BreakAvwapPullback(object _ctx) : base(_ctx) { Side = ESandboxSide.Both; }
+		private double m_restPx; private bool m_restBuy, m_restOn, m_filledSetup; private int m_bookEntries; private int m_prevPos, m_fillAnchor, m_restQty = 1;
+		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
+		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
+		public _AV_11_BreakAvwapPullback(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; Side = ESandboxSide.Both; }
 
 		protected override void Create()
 		{
 			base.Create();
-			RollDetection = ERollDetection.Series;
+			RollDetection = ERollDetection.Table; RollTableFromProfile = true;
 			DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;
 			PriceActionConfig.enabled = true; PriceActionConfig.dataStream = 2;
 			FlatBy = Cfg.flat;
@@ -190,7 +195,7 @@ namespace PowerLanguage.Strategy
 			_SandboxRules.ApplyPit(Bars.Info.Name, ref m_rthStart, ref m_rthEnd, ref m_rthValueEnd, Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero);
 
 		if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
- base.StartCalc(); m_day = DateTime.MinValue; }
+ DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;   /* Analyst MC17 (A2-13): DevelopingSource is an [Input]; the chart's saved value replaces the Create() value, so re-apply it */ DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc(); m_day = DateTime.MinValue; }
 
 		private int m_nativeSeen = -1;
 		private bool takeNative()
@@ -203,6 +208,10 @@ namespace PowerLanguage.Strategy
 			return true;
 		}
 
+		// Coder 2026-11-22 (Analyst native retest of #152: entries filled after the flat-by cutoff): no entry order is sent on or after
+		// the cutoff bar (session end minus 5 minutes, early-close aware) until 18:00 ET; an order sent on that bar would fill after the cutoff.
+		// Coder 2026-11-22 (owner 22:50 CT): catalogue 2.1 "no new entries after 15:30" as the NoEntryMinutesBeforeFlat input (default 25; 0 = off).
+		private bool entryOpen() { return !gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
 		protected override void CalcBar()
 		{
 			base.CalcBar();
@@ -216,7 +225,7 @@ namespace PowerLanguage.Strategy
 			{
 				m_done = true;
 				bool invalid = m_longBreak ? c < m_vah - d : c > m_val + d;
-				if (mustFlatten() || invalid)
+				if ((mustFlatten() || _SandboxRules.EarlyFlatDue(ToEastern(Bars.Time[0]), Bars.Info.Name, TimeSpan.Zero)) || invalid)
 				{
 					if (StrategyInfo.MarketPosition > 0) m_lx.Send(); else m_sx.Send();
 					return true;
@@ -226,15 +235,15 @@ namespace PowerLanguage.Strategy
 				return true;
 			
 			}
+			if (sandboxBook()) return;   // before any position return, so Rest() sees the fill: one attempt per anchor per day
 			if (StrategyInfo.MarketPosition != 0 && sendExits()) return;
 			TimeSpan tod = ToEastern(Bars.Time[0]).TimeOfDay;
 			if (m_done || !m_ok || !IsRth()) return;
-			if (sandboxBook()) return;
 			if (!double.IsNaN(m_trigger))
 			{
 				m_restPx = m_trigger; m_restBuy = m_longBreak; m_restOn = true; m_restQty = Cfg.contracts;
-				if (m_longBreak) { m_leStp.Send(m_trigger, Cfg.contracts); m_lxStp.Send(m_stop); }
-				else { m_seStp.Send(m_trigger, Cfg.contracts); m_sxStp.Send(m_stop); }
+				if (m_longBreak) { (entryOpen() ? m_leStp : null)?.Send(m_trigger, Cfg.contracts); m_lxStp.Send(m_stop); }
+				else { (entryOpen() ? m_seStp : null)?.Send(m_trigger, Cfg.contracts); m_sxStp.Send(m_stop); }
 				return;
 			}
 			if (!takeNative()) return;
@@ -274,8 +283,8 @@ namespace PowerLanguage.Strategy
 			if (!double.IsNaN(m_trigger))
 			{
 				m_restPx = m_trigger; m_restBuy = m_longBreak; m_restOn = true; m_restQty = Cfg.contracts;
-				if (m_longBreak) { m_leStp.Send(m_trigger, Cfg.contracts); m_lxStp.Send(m_stop); }
-				else { m_seStp.Send(m_trigger, Cfg.contracts); m_sxStp.Send(m_stop); }
+				if (m_longBreak) { (entryOpen() ? m_leStp : null)?.Send(m_trigger, Cfg.contracts); m_lxStp.Send(m_stop); }
+				else { (entryOpen() ? m_seStp : null)?.Send(m_trigger, Cfg.contracts); m_sxStp.Send(m_stop); }
 			}
 		}
 
@@ -287,19 +296,25 @@ namespace PowerLanguage.Strategy
 			if (comp != null) { m_vah = comp.vah; m_val = comp.val; m_w = comp.vah - comp.val; m_ok &= m_w > 0; }
 		}
 
+		private DateTime m_bookDay = DateTime.MinValue;
 		private bool sandboxBook()
 		{
+			DateTime bookDay = tradingDayKey(Bars.Time[0]);   // Analyst MC17 (A2-32/A2-35): one trade per anchor per day, so a fill on an earlier
+			if (bookDay != m_bookDay) { m_bookDay = bookDay; m_filledSetup = false; m_bookEntries = 0; }   // trading day never blocks today (Rest returned Done forever)
 			int anchor = 0;
-			bool window = !_SandboxRules.PastFlat(sessionClock(Bars.Time[0]), Bars.Info.Name, m_rthValueEnd);
-			ERest step = _SandboxRules.Rest(StrategyInfo.MarketPosition, ref m_prevPos, ref m_filledSetup, ref m_fillAnchor, anchor, ref m_restOn, window);
+			bool window = !gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd));
+			ERest step = _SandboxRules.Rest(StrategyInfo.MarketPosition, TradesToday, ref m_bookEntries, ref m_prevPos, ref m_filledSetup, ref m_fillAnchor, anchor, ref m_restOn, window);
 			if (step == ERest.Done) { m_done = true; return true; }
 			if (step != ERest.Resend) return false;
+			// Coder 2026-11-22: the resend carries the protective stop sent with the entry, and the short side is resent too
+			// (its branch was empty, so the short stop entry was cancelled after its first bar).
 			if (m_restBuy)
 			{
-				m_leStp.Send(m_restPx, m_restQty);
+				(entryOpen() ? m_leStp : null)?.Send(m_restPx, m_restQty); m_lxStp.Send(m_stop);
 			}
 			else
 			{
+				(entryOpen() ? m_seStp : null)?.Send(m_restPx, m_restQty); m_sxStp.Send(m_stop);
 			}
 			return true;
 		}

@@ -25,7 +25,7 @@
 // Exit: see section 13.
 //
 // ## 5. Timing
-// Signal evaluated: closed bar only, after base.CalcBar.
+// Signal evaluated: closed bar only, after base.CalcBar; the daily check runs once, on the first RTH bar of the trading day (09:30 ET open).
 // Order sent: the order type named in the catalogue (market next bar, stop, or limit).
 // Can fill: the next bar, or later for a resting stop or limit. IOG is disabled.
 //
@@ -78,13 +78,13 @@
 // ## 15. Dependencies
 // Base class: _VolumeProfileFuturesBase
 // Engines enabled: set in Create.
-// Engine settings enabled: set in code. They are not strategy inputs.
+// Engine settings enabled: set in code. RollDetection = Table (the CME roll-date table from the Data1 profile, contract years 2000-2035, RollTableFromProfile; Off on a non-futures symbol). They are not strategy inputs.
 //
 // ## 16. Pitfalls
 // Lookahead: orders from a closed bar.
 // Repaint: Not applicable.
 // Survivorship: Not applicable
-// Rolls: RollDetection Series when the base is the futures profile base.
+// Rolls: RollDetection Table (CME roll-date table) when the base is the futures profile base.
 // Data quality: Not yet verified on a chart.
 // Other: ASSUMPTION: The heading is a blackout layer on other entries. It has no entry. ASSUMPTION: the core blackout is the first 15 minutes after RthStart. This file journals that window and does not send an order.
 //
@@ -147,18 +147,22 @@ namespace PowerLanguage.Strategy
 	{
 		private DateTime m_day = DateTime.MinValue;
 		public _TS_07_OpeningNoiseObservation(object _ctx) : base(_ctx) { }
-		protected override void Create() { base.Create(); RollDetection = ERollDetection.Series; }
+		protected override void Create() { base.Create(); RollDetection = ERollDetection.Table; RollTableFromProfile = true; }
 		protected override void StartCalc()
 		{
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 			_SandboxRules.ApplyPit(Bars.Info.Name, ref m_rthStart, ref m_rthEnd, ref m_rthValueEnd, Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero);
-			base.StartCalc();
+			DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc();
 		}
+		private bool m_noiseEnded;
 		protected override void CalcBar()
 		{
-			base.CalcBar(); if (Bars.Status != EBarState.Close) return;
-			DateTime day = GlobexDate(Bars.Time[0]); if (day == m_day) return; m_day = day;
-			bool noise = IsRth() && sessionClock(Bars.Time[0]) < m_rthStart.Add(TimeSpan.FromMinutes(15)); if (journalOn()) trace(ETraceLevel.Journal, "TS-07 opening noise " + noise + ". Filter only, no order.");
+			base.CalcBar(); if (Bars.Status != EBarState.Close) return; exitBar();
+			if (!IsRth()) return;   // Coder 2026-11-22: the daily check runs on the first RTH bar (09:30 ET open), not the first Globex bar (18:00 ET), so it sees the session
+			DateTime day = GlobexDate(Bars.Time[0]);
+			bool noise = sessionClock(Bars.Time[0]) < m_rthStart.Add(TimeSpan.FromMinutes(15));
+			if (day != m_day) { m_day = day; m_noiseEnded = false; if (journalOn()) trace(ETraceLevel.Journal, "TS-07 opening noise " + noise + ". Filter only, no order."); }
+			if (!noise && !m_noiseEnded) { m_noiseEnded = true; if (journalOn()) trace(ETraceLevel.Journal, "TS-07 opening noise False (the 15-minute window after the RTH open has ended). Filter only, no order."); }
 		}
 
 		private double widen(bool buy, double entry, double stop)

@@ -42,7 +42,7 @@
 // ## 8. Data
 // Chart: Data1 = 1-minute. Data2 = 5-minute.
 // Data1: the chart. Tests use data through 2024-12-31 only.
-// Data2: Not applicable unless CalcBar reads it.
+// Data2: the same instrument on 5-minute bars (owner rule: Data2 = native timeframe). CalcBar reads closed Data2 bars only, through HtfClosedBar.
 // Further series: Not applicable
 // Warmup: the average or profile the rule names.
 //
@@ -78,13 +78,13 @@
 // ## 15. Dependencies
 // Base class: _VolumeProfileFuturesBase
 // Engines enabled: set in Create.
-// Engine settings enabled: set in code. They are not strategy inputs.
+// Engine settings enabled: set in code. RollDetection = Table (the CME roll-date table from the Data1 profile, contract years 2000-2035, RollTableFromProfile; Off on a non-futures symbol). They are not strategy inputs.
 //
 // ## 16. Pitfalls
 // Lookahead: orders from a closed bar.
 // Repaint: Not applicable.
 // Survivorship: Not applicable
-// Rolls: RollDetection Series when the base is the futures profile base.
+// Rolls: RollDetection Table (CME roll-date table) when the base is the futures profile base.
 // Data quality: Not yet verified on a chart.
 // Other: ASSUMPTION: The heading gates a host. It has no entry. ASSUMPTION: the core is two contractions, the second at most 0.75 times the first and at most 0.75 times the 5-minute ATR, and the last contraction's volume at most 0.85 times the prior 20-bar volume. This file journals that state.
 //
@@ -147,27 +147,56 @@ namespace PowerLanguage.Strategy
 	{
 		
 		private DateTime m_day = DateTime.MinValue;
+		// Coder 2026-11-22: Data2 (the native timeframe) read through the M-MTF closed-bar rule. newNativeBar() is true once per new
+		// closed Data2 bar; nativeBar(ago) is the ago-th closed Data2 bar; nativeAtr(n) is the mean true range of the last n closed bars.
+		private DateTime m_nativeTime = DateTime.MinValue;
+		private bool nativeReady(int ago) { return IsExist(2) && BarsOfData(2).CurrentBar > ago + 2; }
+		private bool newNativeBar()
+		{
+			if (!nativeReady(0)) return false;
+			DateTime t; double o, h, l, c, v; HtfClosedBar(2, 0, out t, out o, out h, out l, out c, out v);
+			if (t == m_nativeTime) return false;
+			m_nativeTime = t; return true;
+		}
+		private void nativeBar(int ago, out double o, out double h, out double l, out double c, out double v) { DateTime t; HtfClosedBar(2, ago, out t, out o, out h, out l, out c, out v); }
+		private double nativeAtr(int n)
+		{
+			if (!nativeReady(n)) return double.NaN;
+			double sum = 0, o, h, l, c, v, po, ph, pl, pc, pv;
+			for (int k = 0; k < n; k++)
+			{
+				nativeBar(k, out o, out h, out l, out c, out v); nativeBar(k + 1, out po, out ph, out pl, out pc, out pv);
+				sum += Math.Max(h, pc) - Math.Min(l, pc);
+			}
+			return sum / n;
+		}
 		public _A2_79_IntradayVolatilityContraction(object _ctx) : base(_ctx) { }
-		protected override void Create() { base.Create(); RollDetection = ERollDetection.Series; }
+		protected override void Create() { base.Create(); RollDetection = ERollDetection.Table; RollTableFromProfile = true; }
+		/// <summary>Analyst MC17 run: Data1 lookback past MaxBarsBack 49 comes from the engine ring (see _SandboxRules.RingAgo).</summary>
+		private RingBar lbBar(int ago) { return _SandboxRules.RingAgo(Ring(1), ago); }
+
 		protected override void StartCalc()
 		{
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 			_SandboxRules.ApplyPit(Bars.Info.Name, ref m_rthStart, ref m_rthEnd, ref m_rthValueEnd, Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero);
-			base.StartCalc();
+			DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc(); requireRing(1, 2000, "A2-79 lookback");   /* Analyst MC17: deep Data1 lookback without raising MaxBarsBack 49 */
 		}
 		protected override void CalcBar()
 		{
 			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
-			base.CalcBar(); if (Bars.Status != EBarState.Close || !IsRth() || Bars.CurrentBar < 40) return;
-			TimeSpan t = sessionClock(Bars.Time[0]); if (((int)t.TotalMinutes) % 5 != 0) return;
-			DateTime day = GlobexDate(Bars.Time[0]); if (day == m_day) return; m_day = day;
-			double r1 = 0, r2 = 0, v1 = 0, v2 = 0;
-			for (int i = 0; i < 5; i++) { r1 = Math.Max(r1, Bars.High[i] - Bars.Low[i]); v1 += Bars.Volume[i]; r2 = Math.Max(r2, Bars.High[5 + i] - Bars.Low[5 + i]); v2 += Bars.Volume[5 + i]; }
+			base.CalcBar(); if (Bars.Status != EBarState.Close) return; exitBar(); if (!IsRth() || Bars.CurrentBar < 40) return;
+			// Coder 2026-11-22: r1 / r2 are the ranges of the last two closed Data2 5-minute bars and the baseline is the mean range and
+			// volume of the 14 closed 5-minute bars before them (it used 1-minute ranges as if they were 5-minute bars).
+			if (!newNativeBar() || !nativeReady(16)) return;
+			// Coder 2026-11-22: every closed RTH 5-minute bar is tested (it tested only the first stamp of each day)
+			double o, h, l, c, v1, v2, r1, r2;
+			nativeBar(0, out o, out h, out l, out c, out v1); r1 = h - l;
+			nativeBar(1, out o, out h, out l, out c, out v2); r2 = h - l;
 			double atr = 0, baseVol = 0;
-			for (int k = 2; k < 16; k++) { atr += Bars.High[k * 5] - Bars.Low[k * 5]; baseVol += Bars.Volume[k * 5]; }
+			for (int k = 2; k < 16; k++) { double kv; nativeBar(k, out o, out h, out l, out c, out kv); atr += h - l; baseVol += kv; }
 			atr /= 14; baseVol /= 14;
-			bool gate = r1 <= 0.75 * r2 && r1 <= 0.75 * atr && baseVol > 0 && v1 <= 0.85 * baseVol * 5;
-			if (journalOn()) trace(ETraceLevel.Journal, "A2-79 contraction gate " + gate + ". No order.");
+			bool gate = r1 <= 0.75 * r2 && r1 <= 0.75 * atr && baseVol > 0 && v1 <= 0.85 * baseVol;
+			if (gate && journalOn()) trace(ETraceLevel.Journal, "A2-79 contraction gate True. No order.");
 		}
 
 		private double widen(bool buy, double entry, double stop)

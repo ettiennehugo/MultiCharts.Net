@@ -40,7 +40,7 @@ static class Program
 	static void Main()
 	{
 		Validation(); Presets(); Warmup(); IndicatorsMatchNaive(); FlatTops(); LabelsAndEqual(); Breakouts(); Bos(); OutOfOrder();
-		ResetEqualsFresh(); Roll(); MonotonicAndImmutable(); CandleRules(); ChangedXor(); StepClosedOnly(); ZigZag();
+		ResetEqualsFresh(); Roll(); RollResetAtSplice(); MonotonicAndImmutable(); CandleRules(); ChangedXor(); StepClosedOnly(); ZigZag();
 		ExtraCanon(); ExtraIndependent(); ExtraSharing(); ExtraRollOnData2(); PresetPerField();
 		Console.WriteLine($"PriceActionTests: {s_pass} passed, {s_fail} failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
@@ -249,6 +249,26 @@ static class Program
 		Check(seqBefore > 0, "fixture formed pivots before the roll");
 	}
 
+	// Owner ruling 2026-11-23 13:31 CT: a late splice re-fires OnRoll on the switch bar (host rollResetOn): pivots, structure and ATR
+	// after the switch are built only from post-switch bars; two "roll reset" lines (reopen, switch)
+	static void RollResetAtSplice()
+	{
+		var j = new List<string>();
+		var e = Eng(Cfg(k => { k.atrLength = 10; k.volumeLength = 10; }), j);
+		var pre = RandomBars(200, 3, 4000); var mid = RandomBars(40, 5, 4000); var post = RandomBars(60, 4, 4060);
+		int n = 0;
+		for (int i = 0; i < 200; i++, n++) e.Add(n, T0.AddMinutes(n), pre[i][0], pre[i][1], pre[i][2], pre[i][3], pre[i][4]);
+		DateTime reopen = T0.AddMinutes(n); e.OnRoll(reopen);
+		for (int i = 0; i < 40; i++, n++) e.Add(n, T0.AddMinutes(n), mid[i][0], mid[i][1], mid[i][2], mid[i][3], mid[i][4]);   // old contract after the reopen
+		DateTime sw = T0.AddMinutes(n); e.OnRoll(sw);
+		Check(e.LastHigh() == null && e.Structure() == EStructure.Unknown && !e.IsWarm, "13:31 re-reset: state cleared again at the switch bar");
+		var piv = new List<_Pivot>();
+		for (int i = 0; i < 60; i++, n++) { e.Add(n, T0.AddMinutes(n), post[i][0], post[i][1], post[i][2], post[i][3], post[i][4]); if (e.NewPivotHigh) piv.Add(e.LastHigh()); if (e.NewPivotLow) piv.Add(e.LastLow()); }
+		double tr = 0; for (int i = 50; i < 60; i++) { double pc = post[i - 1][3]; tr += Math.Max(post[i][1], pc) - Math.Min(post[i][2], pc); }
+		Check(piv.Count > 0 && piv.All(p => p.extremeTime >= sw) && Near(e.Atr, tr / 10), "13:31 re-reset: pivots and ATR after the switch from post-switch bars only");
+		Check(j.Count(s => s.Contains("roll reset at")) == 2 && j.Any(s => s.Contains("roll reset at " + reopen.ToString("yyyy-MM-dd HH:mm:ss"))) && j.Any(s => s.Contains("roll reset at " + sw.ToString("yyyy-MM-dd HH:mm:ss"))), "13:31 re-reset: journal 'roll reset' at the reopen and at the switch");
+	}
+
 	// [H2][H4] 2000 bars: bar numbers and seq strictly increasing; pivot fields never change (snapshot compare)
 	static void MonotonicAndImmutable()
 	{
@@ -337,6 +357,16 @@ static class Program
 		for (int i = 0; i < 6; i++) Mid(e, n++, 110 - 2 * i);   // down 10
 		for (int i = 0; i < 6; i++) Mid(e, n++, 100 + 2 * i);
 		Check(e.PivotCount(0, true) >= 1 && e.PivotCount(0, false) >= 1 && e.LastHigh().price == 111, "AtrZigZag alternates high/low pivots");
+		// Coder 2026-11-22: a wide bar that makes the leg's new low cannot confirm that low itself (high/low order unknown).
+		var z = Eng(Cfg(k => { k.pivotMode = EPivotMode.AtrZigZag; k.atrLength = 3; k.volumeLength = 3; k.atrMultiple = 2; }));
+		int m = 0; for (int i = 0; i < 4; i++) Feed(z, m++, 100, 101, 99, 100);
+		for (int i = 0; i < 6; i++) Feed(z, m++, 100 - 2 * i, 101 - 2 * i, 99 - 2 * i, 100 - 2 * i);   // down: undecided -> down leg
+		int lowsBefore = z.PivotCount(0, false);
+		Feed(z, m, 88, 120, 80, 119);   // new low 80 and a high 40 above it on the same bar
+		bool sameBar = z.PivotCount(0, false) > lowsBefore && z.LastLow().confirmBar == z.LastLow().extremeBar;
+		Check(!sameBar, "AtrZigZag never confirms a low on its own bar");
+		m++; Feed(z, m, 119, 121, 117, 120);
+		Check(z.PivotCount(0, false) > lowsBefore && z.LastLow().price == 80 && z.LastLow().confirmBar > z.LastLow().extremeBar, "AtrZigZag confirms that low on the next bar");
 	}
 
 	// ---------------------------------------------------------------- Phase 3 S5: a second PRICEACTION instance

@@ -151,6 +151,10 @@ namespace PowerLanguage.Function
 		public double SegmentOneR;
 		public double ClosedSegmentR;
 		public string RiskFlag = "";
+		/// <summary>Set when the flat-by that fired was moved earlier by that day's early close or holiday halt. EXIT CLOSE appends it.</summary>
+		public string FlatNote;
+		/// <summary>Set when MaxHoldDays closed the trade (TIME): the session count and the cutoff date. EXIT CLOSE appends it.</summary>
+		public string HoldNote;
 		public string T1PlanSource = "";
 		public double PlannedStop;
 		public double PlannedRPrice;
@@ -502,6 +506,28 @@ namespace PowerLanguage.Function
 			}
 		}
 
+		/// <summary>Coder 2026-11-22 (Analyst #152 recheck: A2-28 never filled T1): Start resolves Effective and the feature gates
+		/// (T1On, FinalOn, BreakEven, trail) once per run, so an embedded host that sets GxConfig per trade (TargetMode, BreakEven,
+		/// T1ScalePct, ...) kept the first trade's modes for the whole run. exitPlan calls this while flat: it re-resolves from the
+		/// current Config and re-applies the gates. Returns true when a mode changed; that change gets one START line.</summary>
+		public bool Reconfigure()
+		{
+			var scratch = new List<string>();
+			ExitEffective e = ExitEffective.Resolve(Config, scratch);
+			if (InvalidReason(e.InitialStop, Config, Config.Embedded) != null) e.InitialStop = EInitialStop.AtrMultiple;
+			string pkg = ExitEffective.Hash(e, Config);
+			if (pkg == Package) return false;
+			bool t1 = T1On, fin = FinalOn, beT = BeUsesTrigger, beOff = BeDisabled, trT = TrailUsesTrigger;
+			ExitEffective was = Effective; bool first = Package == null;
+			Effective = e;
+			Package = pkg;
+			ApplyFeatureGates();
+			bool changed = first || t1 != T1On || fin != FinalOn || beT != BeUsesTrigger || beOff != BeDisabled || trT != TrailUsesTrigger
+				|| was.TargetMode != e.TargetMode || was.BreakEven != e.BreakEven || was.TrailMode != e.TrailMode || was.SingleLotMode != e.SingleLotMode;
+			if (changed) { NoteFallbacks(); Log.Add(StartLine(Config, Effective, Package)); }
+			return changed;
+		}
+
 		void ApplyFeatureGates()
 		{
 			T1On = Effective.TargetMode == ETargetMode.ScaleOutThenRunner && Config.T1ScalePct > 0;
@@ -735,7 +761,7 @@ namespace PowerLanguage.Function
 			p.DisasterCalling = false; p.BeDone = false; p.T1Filled = false; p.TrailOn = false; p.T1Skipped = false; p.FinalSkipped = false;
 			p.GapThroughStop = longSide ? fill <= initialStop : fill >= initialStop;
 			p.TrailThroughNext = false; p.AddCount = 0; p.RealizedDollars = 0; p.SegmentRealized = 0; p.ClosedSegmentR = 0;
-			p.MaeTradeDollars = 0; p.MaeOpenDollars = 0; p.RiskFlag = "";
+			p.MaeTradeDollars = 0; p.MaeOpenDollars = 0; p.RiskFlag = ""; p.FlatNote = null; p.HoldNote = null;
 			p.Lots.Clear(); p.Lots.Add(new ExitLot { Fill = fill, Qty = qty });
 			p.SegmentQty = qty;
 			p.PlannedRPrice = Math.Abs(plannedEntry - plannedStop);
@@ -887,6 +913,16 @@ namespace PowerLanguage.Function
 			return x.Hour * 100 + x.Minute;
 		}
 
+		/// <summary>Short journal label for an exchange zone: CT, ET, or the zone id.</summary>
+		public static string ZoneLabel(TimeZoneInfo z)
+		{
+			if (z == null) return "exchange time";
+			string id = z.Id ?? "";
+			if (id == "Central Standard Time" || id == "America/Chicago") return "CT";
+			if (id == "Eastern Standard Time" || id == "America/New_York") return "ET";
+			return id;
+		}
+
 		public static bool TryClock(int hhmm, out int hour, out int minute)
 		{
 			hour = hhmm / 100;
@@ -905,11 +941,76 @@ namespace PowerLanguage.Function
 			return same.AddDays(1);
 		}
 
+		/// <summary>Coder 2026-11-22 (Analyst Set3: GX-00 fills stamped exactly 14:55:00 CT, and 12:10 CT on an early close): an entry
+		/// order sent at a bar's close fills on the NEXT bar, which MultiCharts stamps with that bar's close time. So an entry is
+		/// blocked when the next bar (barClose + barInterval) is at or after the cutoff, not only when this bar is. barInterval is the
+		/// chart bar size (zero for non-time bars, which falls back to barClose >= cutoff).</summary>
+		public static bool EntryBlocked(DateTime barClose, TimeSpan barInterval, DateTime cutoff)
+		{
+			if (barInterval < TimeSpan.Zero || barInterval > TimeSpan.FromDays(1)) barInterval = TimeSpan.Zero;
+			return barClose + barInterval >= cutoff;
+		}
+
 		public static DateTime CutoffOn(DateTime day, int hhmm)
 		{
 			int hour, minute;
 			if (!TryClock(hhmm, out hour, out minute)) return DateTime.MaxValue;
 			return new DateTime(day.Year, day.Month, day.Day, hour, minute, 0);
+		}
+
+		/// <summary>One exchange-zone trading date from the market's holiday calendar. Closed = no session that date. EndHhmm is the
+		/// early session end (the earlier of the holiday halt and the early RTH close) in the exchange zone, or -1 on a regular day.
+		/// Reason names the day for the journal, e.g. "Good Friday (abbreviated), session ends 08:15 CT".</summary>
+		public struct FlatDay
+		{
+			public bool Closed;
+			public int EndHhmm;
+			public string Reason;
+			public static FlatDay Regular { get { return new FlatDay { EndHhmm = -1 }; } }
+		}
+
+		public struct FlatCutoff
+		{
+			public DateTime At;
+			/// <summary>Null on a regular cutoff. Otherwise the FlatDay.Reason of the early day that moved it.</summary>
+			public string EarlyReason;
+		}
+
+		/// <summary>The flat-by cutoff on one trading date: the earlier of flatByHHMM and that date's early end minus 5 minutes.
+		/// An explicit FlatByHHMM override is the flatByHHMM here, so the earlier of the override and the early close wins.</summary>
+		public static FlatCutoff CutoffFor(DateTime day, int flatByHHMM, FlatDay info)
+		{
+			var c = new FlatCutoff { At = CutoffOn(day, flatByHHMM) };
+			if (info.EndHhmm < 0) return c;
+			int early = FlatByFromSessionEnd(info.EndHhmm);
+			int hour, minute;
+			if (!TryClock(early, out hour, out minute)) return c;
+			DateTime at = CutoffOn(day, early);
+			if (at < c.At) { c.At = at; c.EarlyReason = string.IsNullOrEmpty(info.Reason) ? "early close" : info.Reason; }
+			return c;
+		}
+
+		/// <summary>Date-aware FlatByDeadline (owner 2026-11-22: "Yes, fix GX for early closes"). The first cutoff strictly after the
+		/// entry, walking exchange-zone dates from the entry date: Saturdays, Sundays and calendar-closed dates have no cutoff, and each
+		/// open date's cutoff is CutoffFor. An entry at or after a date's cutoff waits for the next open date's cutoff (the 2026-11-12
+		/// rule). The exit then fires on the first bar at or after that time, which on a short session can be the next session's first
+		/// bar. A null calendar is the old one-clock FlatByDeadline.</summary>
+		public static FlatCutoff FlatByCutoff(DateTime entry, int flatByHHMM, Func<DateTime, FlatDay> calendar)
+		{
+			var none = new FlatCutoff { At = DateTime.MaxValue };
+			int hour, minute;
+			if (entry == DateTime.MinValue || !TryClock(flatByHHMM, out hour, out minute)) return none;
+			if (calendar == null) return new FlatCutoff { At = FlatByDeadline(entry, flatByHHMM) };
+			for (int i = 0; i < 15; i++)
+			{
+				DateTime day = entry.Date.AddDays(i);
+				if (day.DayOfWeek == DayOfWeek.Saturday || day.DayOfWeek == DayOfWeek.Sunday) continue;
+				FlatDay info = calendar(day);
+				if (info.Closed) continue;
+				FlatCutoff c = CutoffFor(day, flatByHHMM, info);
+				if (c.At > entry) return c;
+			}
+			return new FlatCutoff { At = FlatByDeadline(entry, flatByHHMM) };
 		}
 
 		/// <summary>Five minutes before a regular-session end. The carry-over rule stays in FlatByDeadline.</summary>
@@ -991,13 +1092,71 @@ namespace PowerLanguage.Function
 			if (p == null || p.FillTime == DateTime.MinValue) return false;
 			// Owner 2026-11-12 15:28 ET, clock amended 2026-11-15: FillTime and TimeEt are already in the
 			// instrument's exchange zone. FlatByHHMM and RthCloseHHMM are clocks in that same zone.
-			DateTime deadline = FlatByDeadline(p.FillTime, Config.FlatByHHMM);
+			// Owner 2026-11-22: the cutoff is per trading date (FlatCalendar): the earliest of the regular flat-by, that date's
+			// holiday halt and its early close, each minus 5 minutes.
+			FlatCutoff cut = FlatByCutoff(p.FillTime, Config.FlatByHHMM, FlatCalendar);
+			DateTime deadline = cut.At;
+			string why = cut.EarlyReason;
 			if (bar.EarlyClose && bar.RthCloseHHMM > 0)
 			{
 				DateTime earlyAt = CutoffOn(bar.TimeEt.Date, MinusMinutes(bar.RthCloseHHMM, 5));
-				if (earlyAt > p.FillTime && earlyAt < deadline) deadline = earlyAt;
+				if (earlyAt > p.FillTime && earlyAt < deadline) { deadline = earlyAt; why = "early close"; }
 			}
-			return bar.TimeEt >= deadline;
+			bool hit = bar.TimeEt >= deadline;
+			p.FlatNote = hit ? why : null;
+			return hit;
+		}
+
+		/// <summary>The exchange-zone holiday calendar for date-aware flat-by. Null keeps one FlatByHHMM for every date. The host sets
+		/// it from the instrument profile (InstrumentFlatCalendar). Off-MC tests set it directly.</summary>
+		public Func<DateTime, FlatDay> FlatCalendar;
+
+		/// <summary>Exchange time to its trading date. Null is the calendar date. The host sets the CME Globex rule (RolloverTradingDate at
+		/// 17:00 CT) for CME calendars, so an evening bar belongs to the next trading date.</summary>
+		public Func<DateTime, DateTime> TradingDate;
+
+		/// <summary>The trading date of exchange time t when a new session opens at rolloverHhmm (exchange clock): at or after it the
+		/// time belongs to the next date. Saturday and Sunday roll to Monday (the Sunday-evening Globex open). rolloverHhmm &lt; 0 = none.</summary>
+		public static DateTime RolloverTradingDate(DateTime t, int rolloverHhmm)
+		{
+			DateTime d = t.Date;
+			if (rolloverHhmm >= 0 && Hhmm(t) >= rolloverHhmm) d = d.AddDays(1);
+			while (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday) d = d.AddDays(1);
+			return d;
+		}
+
+		public struct HoldCutoff
+		{
+			public DateTime At;
+			/// <summary>The entry session's trading date and the Nth trading date after it, whose cutoff is At.</summary>
+			public DateTime EntrySession, Session;
+			public string EarlyReason;
+		}
+
+		/// <summary>Owner 2026-11-22 11:53 CT, about MaxHoldDays: "I mean hold till next session close". MaxHoldDays N counts trading
+		/// sessions: the exit is due at the flat-by cutoff (CutoffFor: session end minus 5, early-close and halt aware) of the Nth open
+		/// trading date after the entry session. The entry session is tradingDate(entry) (an evening Globex entry belongs to the next
+		/// date, so N = 1 is the date after that). Weekends and calendar-closed dates are not sessions.</summary>
+		public static HoldCutoff HoldDeadline(DateTime entry, int sessions, int flatByHHMM, Func<DateTime, FlatDay> calendar, Func<DateTime, DateTime> tradingDate)
+		{
+			var r = new HoldCutoff { At = DateTime.MaxValue };
+			int hour, minute;
+			if (entry == DateTime.MinValue || sessions < 1 || !TryClock(flatByHHMM, out hour, out minute)) return r;
+			DateTime start = tradingDate != null ? tradingDate(entry).Date : entry.Date;
+			r.EntrySession = start;
+			int count = 0;
+			for (int i = 1; i <= sessions * 3 + 15; i++)
+			{
+				DateTime d = start.AddDays(i);
+				if (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday) continue;
+				FlatDay info = calendar != null ? calendar(d) : FlatDay.Regular;
+				if (info.Closed) continue;
+				if (++count < sessions) continue;
+				FlatCutoff c = CutoffFor(d, flatByHHMM, info);
+				r.At = c.At; r.Session = d; r.EarlyReason = c.EarlyReason;
+				return r;
+			}
+			return r;
 		}
 
 		public bool TimeHit(ExitPosition p, DateTime barEt)
@@ -1010,7 +1169,24 @@ namespace PowerLanguage.Function
 			}
 			if (Config.MaxHoldDays > 0 && p.FillTime != DateTime.MinValue)
 			{
-				if ((barEt.Date - p.FillTime.Date).TotalDays >= Config.MaxHoldDays) return true;
+				int n = Config.MaxHoldDays;
+				string unit = n == 1 ? " session" : " sessions";
+				if (MappedTf == "D1")
+				{
+					// Daily or longer: N bars of the chart, the fill bar counted (the same count as TimeStopBars).
+					if (p.ClosedBars < n) return false;
+					p.HoldNote = n.ToString(CultureInfo.InvariantCulture) + (n == 1 ? " bar" : " bars");
+					return true;
+				}
+				int hour, minute;
+				if (!TryClock(Config.FlatByHHMM, out hour, out minute))
+					return (barEt.Date - p.FillTime.Date).TotalDays >= n;   // no resolved cutoff yet: the old calendar-day count
+				HoldCutoff h = HoldDeadline(p.FillTime, n, Config.FlatByHHMM, FlatCalendar, TradingDate);
+				if (barEt < h.At) return false;
+				p.HoldNote = n.ToString(CultureInfo.InvariantCulture) + unit + " after " + h.EntrySession.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+					+ ", cutoff " + h.At.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+					+ (h.EarlyReason != null ? " (" + h.EarlyReason + ")" : "");
+				return true;
 			}
 			return false;
 		}
@@ -1339,7 +1515,9 @@ namespace PowerLanguage.Function
 				+ " reason=" + reason + " R=" + Ratio2(r) + " Rorig=" + (double.IsNaN(ro) ? "" : Ratio2(ro))
 				+ " plannedRiskPct=" + pp + " plannedRiskPctPeak=" + pk + " actualRiskPct=" + ap + " actualToPlanned=" + ra
 				+ " realizedPnlPct=" + rp + " mae=$" + Money(p.MaeTradeDollars) + " maeScope=" + maeScope
-				+ " equity=$" + Money(p.EquityAtEntry) + (flag.Length > 0 ? " riskFlag=" + flag : "");
+				+ " equity=$" + Money(p.EquityAtEntry) + (flag.Length > 0 ? " riskFlag=" + flag : "")
+				+ (reason == "FLATBY" && !string.IsNullOrEmpty(p.FlatNote) ? " - flat-by early close: " + p.FlatNote : "")
+				+ (reason == "TIME" && !string.IsNullOrEmpty(p.HoldNote) ? " - max hold: " + p.HoldNote : "");
 		}
 
 		/// <summary>A scale-out that leaves a runner. EXIT CLOSE is only for the bar the position goes flat.</summary>
@@ -1632,7 +1810,7 @@ namespace PowerLanguage.Strategy
 			gxNoteOrder();
 			if (m_wrap != null) gxAttachSession(m_wrap, m_wrapPos);
 			base.CalcBar();
-			if (m_wrap != null) gxResolveFlatBy(m_wrap.Config, FlatByHHMM);
+			if (m_wrap != null) { gxResolveFlatBy(m_wrap.Config, FlatByHHMM); gxAttachFlatCalendar(m_wrap); }
 			if (m_inert || m_wrap == null) return;
 			if (!m_started && Bars.Status == EBarState.Close)
 			{
