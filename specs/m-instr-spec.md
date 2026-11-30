@@ -672,7 +672,7 @@ Rules:
 | `Future:ZN` | $2,063 | $2,063 | 206300 | PROVISIONAL |
 | `Future:6E` | $2,090 | $2,090 | 209000 | PROVISIONAL |
 
-Consequence (programme overview §7.8.5): at the old $50,000 test capital and `AllocationPct` 30, qA = 0 for ES, NQ and GC. Ettienne set futures test capital to $100,000 on 2026-11-29 (t771u). On these rows ES and GC then size 1 and NQ still sizes 0.
+Consequence (programme overview §7.8.5): at the old $50,000 test capital and `AllocationPct` 30, qA = 0 for ES, NQ and GC. Ettienne set futures test capital to $100,000 on 2026-11-29 (t771u). At 30% on these rows ES and GC size 1 and NQ 0. With the futures default `AllocationPct` of 50% (Decided by Ettienne 2026-11-29 20:51 CT), ES 1, NQ 1, GC 2, MES 17, MNQ 10, CL 3, ZN 24 and 6E 23.
 
 **Task (code, later PR, not in this docs PR):** T-MG1 adds the map, the profile field, the INSTR line and the loud failure, with MI tests for a missing row, a present row, and a stock (no row read). GX-armed studies change too: `exitPlan` fills `mkt.FloorTicks` from `gxFloorTicks()` when it is 0, so the GX floor on NQ / CL / 6E goes from none to the profile floor. ES is unchanged (it already has a row). The floor lines in those files are unchanged by #144–#147 (`f7b2c56`).
 
