@@ -1,5 +1,7 @@
 # Strategy specs, batch 1: programme overview and shared rules
 
+**Rev 1.12 (draft), Sunday 29 Nov 2026, America/Chicago (CT).** Rev 1.12: position sizing, **Decided by Ettienne 2026-11-29** (20:31 CT, verbatim: *"Follow your recommendations yes to all six, and margin on question two."*). §7.8 is rewritten. Every signal sizes as the minimum of an allocation cap (`AllocationPct` 30%, measured against initial margin per contract for futures and price per share for stocks), a risk cap (`RiskPct` 1%, structural stop) and an ADV cap (`MaxAdvPct` 20% of the 20-day ADV, current day excluded). A cap at 0 means skip and log, never 1 contract. The new M-PORT mode `MinProposed` takes min(`pm.qtyCode`, book size). All sandbox signals use the shared sizer and `portfolioArm`, and `FixedContracts` is kept for mechanics tests. §4 cost-floor bullet, §7.2, §7.5 and §7.7 are aligned. `Cfg.riskBudgetFraction` is retired. Open items are marked PROPOSED in §7.8.6. Audit: `docs/audits/sizing-audit-2026-11-29.md`. Rev 1.11 is used by open PR #153 (stock / ETF cost rows), so this PR skips to 1.12.
+
 **Rev 1.10 (draft), Sunday 29 Nov 2026, America/Chicago (CT).** Rev 1.10: merges #148 (rev 1.9: decisions 1 and 2 of 2026-11-22 and the 12:41 ET floor confirmations) with decision 4 of 2026-11-22, Confirmed by Ettienne 2026-11-22 (*"Yes, confirm all four decisions as written."*, about 12:20 ET, relayed to Analyst): **Bar Magnifier is OFF by default** (§4 Fills). This matches the GX spec §8.7 rule (off for any result compared with Portfolio Trader, which has no magnifier). Magnifier-on runs become a labelled sensitivity check.
 
 **Rev 1.9 (draft), Sunday 22 Nov 2026, America/Chicago (CT).** Rev 1.9: decisions 1 and 2 of 2026-11-22, Confirmed by Ettienne 2026-11-22 (*"Yes, confirm all four decisions as written."*, about 12:20 ET, relayed to Analyst). (1) Rolls: the CME roll-date table is the roll rule for every futures root, not just ES/NQ; the gap on a table date is a confirmation journal, and a large off-table gap is a Warning (§7.6). (2) Costs: the NQ / CL / 6E rows are now required; each market has its own floor; a missing cost row fails loudly (§4, §9 item 1). The GC / ZN / MNQ floors were PROPOSED in rev 1.9 and are now confirmed: **rev 1.9 update, 12:41 ET, Confirmed by Ettienne 2026-11-22 (via Educator card):** MNQ 35, GC 16 and ZN 13 floors with the ZN tenth-cent unit; k = 1.0 × daily ATR(20); an empty roll table throws; stocks and ETFs need approved cost rows before a floor-using study runs; OF-01 data stays ≤ 2024-12-31 (§4, §7.6, §10). **Rev 1.8 (draft), Wednesday 11 Nov 2026, America/New_York (EST).** Rev 1.8: Ettienne's short-side answers (Ettienne 2026-11-11 09:52 ET: *"1. Yes, flag it and don't trade it.  2. Yes, and big-winner rule applies to it.  3. Accept them for now and we can clarify them using testing - note that in the signals that testing needs to confirm the short side trades. 4. Get their own values.  5. Yes, trail the whole position, log an info message.  6. Make it an input setting using an enum  7. Yes keep it the same - we might have to change it later on for the short side so make a note of that."*): a losing side is flagged and not traded (§6 item 12, §7.9 item 8); AV-01 short approved, `Side` default `Both`, big-winner rule on both sides; own-mirror shorts accepted pending test confirmation (§7.9 item 11); separate Long/Short numeric inputs (§7.9 item 12); T1 already passed at the fill ⇒ skip T1, trail everything, Info line (§7.2a); AV-02 `TradesPerDay` enum; YV-12 Day-2 filter side-blind for now. Rev 1.7: short-side review (Ettienne 2026-11-11 09:36 ET: *"Please review the strategies thoroughly and make sure that where shorts are involved, we have clarity around handling the short scenario's."*). New §7.9 *Short-side conventions*; §7.1 short order names; §7.3 and §7.7 written for both sides; every batch-1 spec gets an explicit short table (§5a). No owner-approved rule changes meaning. Rev 1.6: R re-based on each add fill (§7.7), owner-approved 22:35 ET, consistent with PR #118 §3a. Rev 1.5: Ettienne's answers of 22:06 ET. Adds are allowed where they make sense, via clear inputs (§7.7); add inputs on VW-01, AV-02 and AV-01. The 09:30–09:45 block's source and the 09:31 variant are in §7.6a. Rev 1.4: Ettienne approved the rev 1.3 catalogue changes at 20:31 ET (*"These changes are fine, just document any variations (if there are true variation) and make it so that we can invoke them from the Input parameters."*). Every spec now lists its variants in §8.1, all selectable via Inputs (§3 rule 8), and multi-value inputs are typed enums (§3 rule 9, 20:34 ET). Rev 1.3 applies Ettienne's Kindle findings from Keller Book 1 (Ch 3.3, 4.3, 6.3), Keller Book 4 (§2.4, §8.4) and Dale *Volume Profile* (Setup #2) to PS-02, PS-01, VW-01 and OF-01 (§11). It adds MFE/MAE to the EXIT line (§8). Rev 1.2: holdout scope confirmed by Ettienne at 19:53 ET (*"18 months for OF-01 only is fine."*), and OF-01 refined from Trader Dale's book. Rev 1.1 applied Ettienne's answers of 19:44 ET (PR #117): *"1. $17 and yes, add costs for NQ, CL and 6E as well. 2. use 2 contracts, yes you can exit everything on the first target - ultimately I'd like to use dynamic position sizing based on percentage risk of the account. 3. re-scope the holdout period to be about 18 months or even 12 months. 4. yes, use the big-winner rule. 5. give a parameter for the number of minutes to exit before news (as integers in terms of minutes) and disable it when 0 or negative."* Rev 1.0: Prepared by Analyst (Grok Bot) for Coder. Requested by Ettienne, 19:12 ET: *"Yes, please write them up. Refer to the relevant books/sources if necessary to refine the specs."* Extra requirement, 19:14 ET: *"Also be cognizant of any trade management and exit rules relevant to the strategies and please create clarity around those aspects as well in the spec."*
@@ -83,7 +85,7 @@ No new web search was needed for batch 1. The catalogue already carries the exte
 | GC / ZN | $15.02 / $18.945 | Provisional figures; not batch-1 markets except as later replications. Rows to add (T-C1b). Floors **Confirmed by Ettienne 2026-11-22 (via Educator card)**, with the M-INSTR §9.1 tenth-cent unit for ZN (its $15.625 tick is not a whole number of cents) | 16 (= ⌈1502 × 10 / 1000⌉) / 13 (= ⌈18945 × 10 / 15625⌉ in tenths of a cent) |
 
 - The non-ES totals already include one tick of slippage (Page). Do not add that tick twice.
-- **Cost floor (Cat. §2.1, decided 2026-10-23):** stop distance = max(structural stop, cost floor). The trade is skipped and logged only if the widened stop breaches the per-trade risk budget (1% of equity). Size is never shrunk to fit a wider stop. In code this is M7: set `InstrumentConfig.applyCostFloor = true` in `Create()` for the primary arm and pass the widened stop to `sizeForRisk(…, widenedStop)` / `portfolioArm(…, widenedStop)`. NQ, CL and 6E get cost rows in `InstrumentConfig.costs` (owner, 2026-11-10; Coder checklist §9 item 1). Until those rows exist, M7 refuses on those roots with `unknown-field:cost`. **Rev 1.9 (Confirmed by Ettienne 2026-11-22):** each market's floor comes from its own cost row through the instrument profile, never from a hard-coded 14 ticks. A study that needs a floor on a root with no cost row stops with an Error and `unknown-field:cost`. It must not run with no floor, a 1-tick floor or the ES floor (`specs/m-instr-spec.md` rev 2.6 §9.1).
+- **Cost floor (Cat. §2.1, decided 2026-10-23):** stop distance = max(structural stop, cost floor). The trade is skipped and logged only if the widened stop breaches the per-trade risk budget (1% of equity, a fixed hard cap). Size is never shrunk to fit a wider stop. **Rev 1.12:** the size itself comes from §7.8's three caps (allocation, risk on the **structural** stop, ADV). The widened stop is only tested against the 1% cap, and "never shrunk" is defined in §7.8.5. In code this is M7: set `InstrumentConfig.applyCostFloor = true` in `Create()` for the primary arm and pass the widened stop to `sizeForRisk(…, widenedStop)` / `portfolioArm(…, widenedStop)`. NQ, CL and 6E get cost rows in `InstrumentConfig.costs` (owner, 2026-11-10; Coder checklist §9 item 1). Until those rows exist, M7 refuses on those roots with `unknown-field:cost`. **Rev 1.9 (Confirmed by Ettienne 2026-11-22):** each market's floor comes from its own cost row through the instrument profile, never from a hard-coded 14 ticks. A study that needs a floor on a root with no cost row stops with an Error and `unknown-field:cost`. It must not run with no floor, a 1-tick floor or the ES floor (`specs/m-instr-spec.md` rev 2.6 §9.1).
 - **MultiCharts costs:** every round trip above already contains one tick of slippage in total. In MC Strategy Properties, set Commission per contract per side = (round trip − one tick) / 2 and Slippage per contract per side = half a tick. ES: commission $2.25 per side, slippage $6.25 per side ($4.50 + $12.50 = $17.00). NQ: $2.24 + $2.50; CL: $2.36 + $5.00; 6E: $2.46 + $3.125. This is arithmetic on the confirmed convention, not a new figure. The offline evaluator uses the same totals.
 - **Fills in backtest (rev 1.10, Confirmed by Ettienne 2026-11-22):** **Bar Magnifier OFF by default** for every chart and every result, so chart and Portfolio Trader runs use the same bar-resolution fills (PT has no magnifier; `specs/generic-exit-manager-spec.md` §8.7 already requires off for any PT-compared result; F9). The fill bar is Data1: run on a fine enough Data1 rather than relying on the magnifier. A magnifier-on rerun (1-minute detail on 5m/15m charts in W-M, tick detail only inside the verified tick window) is an optional **sensitivity check**. It is labelled `magnifier(1m|tick)`, it is never the primary or the PT-reconciled result, and a large change is reported as a note. Where a strategy spec still says "Bar Magnifier 1m" or "tick detail" (AV-01 §5, OF-01 §2), read it as that sensitivity run. *Superseded (rev ≤ 1.8):* "Bar Magnifier on, at 1-minute detail on 5m/15m charts (W-M), tick detail only inside the verified tick window." Label every result with the detail used. Limits fill only on trade-through (Cat. §2.1). Where a bar touches both stop and target and the magnifier cannot resolve the order, evaluation assumes **stop first**: the offline trade-list check re-scores those trades as stop-outs. Report the count.
 - **Stresses (Page proposal):** +1 adverse tick per executed side, and separately 2× total cost, on the same trade list. Catalogue §2.1 also requires 2 ticks at the open and around news, plus a 1% tail of 4 R losses. These are offline post-processing on the journal unless MC can model them natively. Say which in the run sheet.
@@ -138,7 +140,7 @@ Each spec has its own dedicated **Trade management and exits** section with the 
 ### 7.1 Order set (both sides)
 | Purpose | MC order (typed) | Name pattern | Notes |
 |---|---|---|---|
-| Entry | `OrderCreator.Stop` / `MarketNextBar` / `Limit` with `Contracts.UserSpecified`, `EOrderAction.Buy` | `<ID>LE` (e.g. `PS02LE`) | Size = coded qty, or the MM's `EntryContracts` in Portfolio Trader |
+| Entry | `OrderCreator.Stop` / `MarketNextBar` / `Limit` with `Contracts.UserSpecified`, `EOrderAction.Buy` | `<ID>LE` (e.g. `PS02LE`) | Size = the §7.8 proposed size (or `FixedContracts` in mechanics tests), or the MM's `EntryContracts` in Portfolio Trader |
 | Protective stop | `OrderCreator.Stop`, `EOrderAction.Sell`, `OrderExit.FromAll` | `<ID>LS` | **Re-sent on every closed bar while in a position.** Never moved away from the trade |
 | First target (partial) | `OrderCreator.Limit`, `Contracts.UserSpecified`, `EOrderAction.Sell` | `<ID>LT1` | Quantity = T1 qty (§7.2) |
 | Final target | `OrderCreator.Limit`, `OrderExit.FromAll` | `<ID>LT` | Used only where the spec has a final fixed target |
@@ -156,9 +158,9 @@ Each spec has its own dedicated **Trade management and exits** section with the 
 
 ### 7.2 Contract split and the 1-contract case
 - Partial scale-outs use the **actual open position** (`StrategyInfo.MarketPosition`, absolute value), not the coded size. The MM may have changed the size (§7.5).
-- q ≥ 2: T1 qty = ⌊q / 2⌋; runner = q − ⌊q / 2⌋ (the runner gets the odd contract). With the fixed 2-contract test size this is 1 + 1. The odd-lot case only arises when the MM or a future %-risk size (§7.8) gives an odd q. **PROPOSED – owner to confirm** (the catalogue says "50%" without an odd-lot rule).
+- q ≥ 2: T1 qty = ⌊q / 2⌋; runner = q − ⌊q / 2⌋ (the runner gets the odd contract). With the 2-contract mechanics size (`FixedContracts` = 2, §7.8.4) this is 1 + 1. Under the default `ThreeCap` sizing (§7.8) and the MM, q can be any whole number, so the odd-lot case is routine. **PROPOSED – owner to confirm** (the catalogue says "50%" without an odd-lot rule).
 - q = 1: the spec's `SingleLotMode` input decides, default `ExitAtT1` = the whole position exits at T1, matching the Page's note that one lot exits entirely at +1 R in `_ExitHalfRiskHalfRoll`. The alternative `RunnerOnly` skips T1 and manages the single lot as the runner. Changing it is a new trial. Default accepted by the owner (2026-11-10: "yes you can exit everything on the first target").
-- Test size is **2 contracts** on charts (owner, 2026-11-10: "use 2 contracts"), full-size ES/NQ (CL/6E later), so the scale-out rule is exercised. The Page notes that a genuine half-exit study needs ≥ 2 lots.
+- **Rev 1.12:** the 2-contract size (owner, 2026-11-10: "use 2 contracts") is now the `FixedContracts` default for **mechanics tests** only (§7.8.4), on full-size ES/NQ (CL/6E later), so the scale-out rule is exercised. The Page notes that a genuine half-exit study needs ≥ 2 lots. Research runs use `SizingMode = ThreeCap`. *Superseded (rev ≤ 1.11):* "Test size is 2 contracts on charts."
 
 ### 7.2a T1 already passed at the entry fill (all specs)
 **Owner-approved 2026-11-11 09:52 ET** (answer 5: *"Yes, trail the whole position, log an info message."*). If the entry fills at or beyond T1 (long: fill ≥ T1; short: fill ≤ T1; e.g. a gap or a fast bar through the target), T1 is **not sent**. The whole position becomes the runner: the spec's trail is active from the fill as if T1 had filled (Trail-mode activation rules do not apply), the initial stop stays until the trail tightens it, and any final target / destination limit beyond T1 still applies. One Info line: `<ID> Info: T1-SKIPPED side(<±1>) fill(<px>) t1(<px>) past(<ticks>) qty(<q>) action(trail-all)`. The journal flags the trade `t1Skipped = 1`, and reports count these trades per side. Applies to every batch-1 spec and candidate with a T1; the same rule is proposed for the GX exit engine (PR #119 §4.2).
@@ -180,11 +182,11 @@ When several exit conditions fire on the same bar, the order below decides which
 After items 4–9, management updates (BE, trail, T1 re-send) are computed for the next bar only if the position is still open and no market exit was sent.
 
 ### 7.5 Interaction with the portfolio money manager (M-PORT, Portfolio Trader only)
-- The strategy arms every pending entry through `sizeForRisk(Bars, entry, structuralStop, riskFraction, limits, widenedStop)` (which calls `portfolioArm` on Data1 in PT), on every bar the entry is pending, after `base.CalcBar()`. While in a position it calls `portfolioStop(currentStop)` whenever the stop moves (BE or trail).
-- **The MM may:** deny an entry (heat, cluster, total cap, per-trade budget, max positions, drawdown stage, daily stop, session/weekly throttle, kill, stale); set the entry size (`EntryContracts` > 0; RiskParity sizing by default); leave coded size (`EntryContracts = −1`); block all entries (`EntryContracts = 0`); force-close (`ForceClosePosition`, fills at bar T close); pause a flat strategy (`Paused = true`, which blocks **all** fills, so the MM only pauses once flat).
+- The strategy arms every pending entry through the shared sizer and `portfolioArm(side, entry, structuralStop, q, widenedStop)`, or through `sizeForRisk(…, widenedStop)`, which calls `portfolioArm` on Data1 in PT. **Rev 1.12:** q is the §7.8.1 proposed size and is published as `pm.qtyCode`. This applies to every sandbox signal too (D6), on every bar the entry is pending, after `base.CalcBar()`. While in a position it calls `portfolioStop(currentStop)` whenever the stop moves (BE or trail).
+- **The MM may:** deny an entry (heat, cluster, total cap, per-trade budget, max positions, drawdown stage, daily stop, session/weekly throttle, kill, stale); set the entry size (`EntryContracts` > 0; rev 1.12: in `MinProposed` mode n = min(`pm.qtyCode`, book size), so the MM may shrink the proposal but never raise it, §7.8.2); leave coded size (`EntryContracts = −1`); block all entries (`EntryContracts = 0`); force-close (`ForceClosePosition`, fills at bar T close); pause a flat strategy (`Paused = true`, which blocks **all** fills, so the MM only pauses once flat).
 - **The MM never:** resizes an open position, moves a stop or target, or sets `AllowExits = false`. Protective exits always remain the strategy's job.
 - ES and NQ share cluster `EQIDX`, so the cluster cap treats them as one correlated position (Cat. §2.1 "ES and NQ count as one").
-- On a chart (no PT) `sizeForRisk` skips when the widened risk exceeds 1% of equity, and `portfolioArm` is a no-op.
+- On a chart (no PT) the sizer skips when the widened risk exceeds the 1% hard cap, and `portfolioArm` is a no-op. Only layer 1 (§7.8.1) applies.
 - PT setting: *Max % Capital at Risk per Position* ≥ 1% (manual §4.16.1), or PT silently drops approved orders.
 
 ### 7.6 Sessions, news, holidays, rolls (shared)
@@ -230,7 +232,7 @@ After items 4–9, management updates (BE, trail, T1 re-send) are computed for t
     - `AddStopMode`, type `public enum EAddStopMode { RaiseToAddLow, KeepCurrent }`, default `RaiseToAddLow`: on an add fill, the stop for the **whole** position moves up to the add trigger's structural low − 1 tick. It is one-way (§7.3) and never lowered. **Short:** the same member moves the whole-position stop **down** to the add trigger's structural **high** + 1 tick (a new lower high), and it is never raised. The member name stays `RaiseToAddLow` for both sides (one enum per Prog §3 rule 9); its meaning is "tighten to the add trigger's structural extreme". `KeepCurrent` leaves the stop where it is.
   - **Add trigger:** spec-specific (each spec's §5 Adds row). It is always the spec's own entry trigger firing again in the trade direction while the position is open. Each add uses its own order name (`<ID>LA1`, `<ID>LA2`, … long; `<ID>SA1`, `<ID>SA2`, … short) so the journal can separate legs.
   - **Exits:** adds join the runner. T1 and the split rule (§7.2) use the **initial** position only, so the 2-contract test keeps its 1 + 1 split. Adds exit with the runner by trail, stop, invalidation, news or FlatBy. Maximum chart size = `Contracts` + `MaxAdds` × `AddContracts` (2 + 2 × 1 = 4 by default for a spec that adds).
-  - **Risk (chart):** before arming an add, compute the total open risk = Σ contracts × |entry_i − new stop| × BigPointValue, using the stop the add would set. Skip the add (`SKIP add-risk`) if this is > `MaxRiskPct`% of equity (1%). Adds are logged as `<ID> ADD n() qty() px() newStop() openRisk()`.
+  - **Risk (chart):** before arming an add, compute the total open risk = Σ contracts × |entry_i − new stop| × BigPointValue, using the stop the add would set. Skip the add (`SKIP add-risk`) if this is > `MaxRiskPct`% of equity (1%, the §7.8.3 hard cap). **PROPOSED (rev 1.12):** `AddContracts` stays a fixed count; sizing an add with the three caps waits for the add-legs spec (§7.8.6 item 8). Adds are logged as `<ID> ADD n() qty() px() newStop() openRisk()`.
   - **R is re-based on each add fill** (**Owner-approved 2026-11-10 22:35 ET** (Ettienne, PR #118 answer 2: *"the stop in general would move for the second entry so the risk calculation should be adjusted"*; applied here for consistency with PR #118 §3a)). This replaces rev 1.5's "R stays the initial position's R". It uses the same rules as PR #118 (`specs/m-port-add-legs-spec.md` §3a), so chart and Portfolio Trader R agree:
     - **When:** on the bar the add **fills** (the position grows in the trade direction). Never on the arm, and never for a non-add fill.
     - **New 1R:** `R1 = max(0, side × (close of the fill bar − new whole-position stop)) × BigPointValue × contracts after the add`. That is the full post-add risk at the stop the add set. `side` = +1 long, −1 short, so for a short `R1 = max(0, new stop − close) × BigPointValue × contracts`. PR #118 uses the same close (`pm.px`), so both sides compute the same 1R.
@@ -255,22 +257,100 @@ After items 4–9, management updates (BE, trail, T1 re-send) are computed for t
 - Re-entry after a stop-out follows each spec. The default is **no re-entry on the same setup instance** (one attempt per setup), which matches the Example 26/27 `m_done` behaviour. Adds are not re-entries.
 - **Specs with add inputs:** VW-01, AV-02 and AV-01 (default `None`; their sources do not add). Candidate YV-11 (default `OnNewPullback`; adds are part of Malyarovich's method). PS-02, PS-01 and OF-01 have none: they are single break/retest or first-test setups, and OF-01's chained new imbalances move the stop rather than add size (Dale; Keller 6.3 "rungs").
 
-### 7.8 FUTURE: dynamic position sizing by % account risk (not a batch-1 test setting)
-Ettienne, 2026-11-10: *"ultimately I'd like to use dynamic position sizing based on percentage risk of the account."*
+### 7.8 Position sizing: three caps per signal, then the portfolio (rev 1.12, Decided by Ettienne 2026-11-29)
+**Owner decision, 2026-11-29 20:31 CT (verbatim):** *"Follow your recommendations yes to all six, and margin on question two."* His model, given earlier the same evening: every signal sizes from an equity allocation %, a risk % and a maximum % of average daily volume (default 20%), takes the smallest of the three, and the portfolio signal then adjusts that size in the book. He also said `Cfg.riskBudgetFraction` was being used wrongly as the total needed to open a trade. The code audit behind this section is `docs/audits/sizing-audit-2026-11-29.md` (on `origin/main` @ `3d5a2e4`; the line numbers below are the same on `77c0446`).
 
-**What already exists (checked on `main` @ 47ffda2):**
-- **M-PORT supports it in Portfolio Trader.** `_PortMM.Function.CS` `PortMmConfig.sizing = EPortSizing.RiskParity` is the default. `_PortMath.Size` computes contracts = ⌊mult × `riskPerTrade` × book equity / R$⌋. The Starter profile uses `riskPerTrade` 0.005 and the hard cap `maxTradeRisk` 0.01. Here R$ is the strategy's armed risk per contract from `sizeForRisk` / `portfolioArm` (widened stop). `_PortfolioRiskManager` writes the result to `EntryContracts`.
-- **`EntryContracts` semantics (Check 7, 2026-11-10):** −1 = the strategy's coded size; 0 blocks every entry; > 0 = the MM's size. Under `EPortSizing.CodeSize` the MM returns −1 and skips, rather than scales, an entry when a throttle multiplier is below 1 (T-P13). `PortMmConfig` has no inputs; the profile is changed by a `_PortfolioRiskManager` subclass overriding `Config` (as `_PortfolioRiskManager_ScaledBook` does).
-- **On a chart,** the base `sizeForRisk(Bars, entry, stop, riskFraction, limits, widenedStop)` already returns units ≈ equity × riskFraction / (|entry − stop| × BPV).
+This section replaces the rev ≤ 1.11 text *"FUTURE: dynamic position sizing by % account risk (not a batch-1 test setting)"*, which said: chart tests use fixed `Contracts` = 2, PT uses M-PORT RiskParity, and a later `ESizingMode { FixedContracts, PercentRisk }` needs a separate go-ahead. That go-ahead is the decision above. The six decisions are numbered D1–D6 below. Everything marked **PROPOSED** is still open for Ettienne.
 
-**Batch 1:**
-- Chart tests use fixed `Contracts` = 2 (owner).
-- Portfolio Trader runs use M-PORT's existing RiskParity sizing through the existing `sizeForRisk` / `portfolioArm` calls. No new sizing code is written in batch 1.
+#### 7.8.1 Layer 1: the signal's proposed size (charts and Portfolio Trader)
+**Inputs (D1, D6).** Every trading strategy has these native `[Input]`s, with the same names everywhere:
 
-**Later (needs a separate owner go-ahead):** a native input `SizingMode` (enum `ESizingMode { FixedContracts, PercentRisk }`, default FixedContracts) on chart runs.
-- `PercentRisk` uses `sizeForRisk(…, RiskFractionPct / 100, limits, widenedStop)`, with `limits.maxQty` as a hard cap.
-- The odd-lot split rule (§7.2) and `SingleLotMode` then matter whenever q is odd or 1.
-- Changing the sizing mode is a new trial. It needs R-based (not $-based) comparison across runs.
+| Input | Type | Default | Meaning |
+|---|---|---|---|
+| `SizingMode` | `public enum ESizingMode { ThreeCap, FixedContracts }` | `ThreeCap` | `ThreeCap` = the three caps below. `FixedContracts` = mechanics tests only (§7.8.4) |
+| `AllocationPct` | double, % of equity, (0, 100] | **30** | The most equity the position may use (allocation cap) |
+| `RiskPct` | double, % of equity, (0, 1] | **1** | Money lost if the structural stop is hit (risk cap) |
+| `MaxAdvPct` | double, % of ADV, (0, 100] | **20** | The most of average daily volume the position may be (ADV cap) |
+| `FixedContracts` | int, ≥ 1 | **2** | Size in `FixedContracts` mode (owner, 2026-11-10: *"use 2 contracts"*, so T1 is exercised); 1 for single-lot tests |
+
+**PROPOSED (placement):** each strategy declares the five inputs itself, as with `Side` (§3 rule 9), and passes them to one shared sizer on `_CustomSignal`. That keeps M-PORT §0's "no new `[Input]`s on `_CustomSignal`" rule. The alternative is to declare them once on `_CustomSignal`, which needs that rule changed.
+
+**The three caps.** E = the sizing equity (`equityAvailable()` with no fraction: `InitialCapital + NetProfit` on a chart; see the PROPOSED equity-base item in §7.8.6). Each cap is computed in whole contracts (futures) or shares (stocks / ETFs), and each is **floored**:
+1. **Allocation cap** qA (D2).
+   - **Futures:** qA = ⌊AllocationPct/100 × E / initial margin per contract⌋. The initial margin comes from the root's margin row in the instrument profile (`specs/m-instr-spec.md` §9.0, a required data item; the values are provisional until Ettienne confirms them).
+   - **Stocks / ETFs:** qA = ⌊AllocationPct/100 × E / entry price per share⌋.
+   - Today's `equityBasedPositionSize` (`_CustomSignal` L4236–4276) divides by the raw price, with no margin and no BigPointValue. That is right for stocks and **wrong for futures**. The futures leg must use the margin row (`capByNotional`, L4213–4231, already takes a per-contract amount).
+2. **Risk cap** qR = ⌊RiskPct/100 × E / (|entry − structural stop| × BigPointValue)⌋. It is sized on the **structural** stop (P1, decided 2026-10-29). A long's stop is below the entry and a short's is above it. A stop on the wrong side, or at the entry, means `SKIP size: bad-stop`.
+3. **ADV cap** qV = ⌊MaxAdvPct/100 × ADV20⌋ (D3). ADV20 = the mean daily volume, in contracts or shares, of the **20 completed trading days before the entry's trading day**. The current day is excluded. Today's `volumeBasedPositionSize` (L4337–4360) uses `Math.Round` and averages whatever series it is given (a 1-minute Data1 would give 1-minute volume). The shared sizer floors and uses daily bars.
+
+**Size.** q = min(qA, qR, qV). After that, the existing hard caps `SizingLimits.maxQty`, the notional cap and `roundLots` apply unchanged (M-PORT rev 2.7 §5.1 P1 note: Ettienne 2026-10-31 and 2026-11-01).
+
+**Zero size (D4).** If any cap gives 0 (or q is 0 after the hard caps), the trade is **skipped and logged**. It is never forced to 1 contract:
+`<ID> SKIP size: cap(<alloc|risk|adv|maxQty|notional>) qA() qR() qV() eq() margin|px() adv20()`.
+The `ARM` line (§8) gains `qA() qR() qV() bind(<alloc|risk|adv|fixed>)`.
+
+**Cost floor (unchanged rule, new wording).** The widened stop (§4) never changes q. After sizing, if q × |entry − widened stop| × BigPointValue > **1% of E**, the trade is skipped (`SKIP per-trade budget`). This 1% is a fixed hard cap (`_PortArm.TradeBudgetFraction` = 0.01, `_PortMM.Function.CS` L444; M-PORT `maxTradeRisk`), not `RiskPct`. In PT the MM applies it (M-PORT §5.2).
+
+**Short side (explicit).** Shorts use the same inputs and the same three caps. There are no separate Long/Short sizing inputs.
+- Allocation: a short future uses the same initial margin per contract as a long. A short stock uses the entry price per share (**PROPOSED:** borrow availability, short-sale margin and borrow fees are not modelled).
+- Risk: the distance is stop − entry, with the stop above the entry.
+- ADV: the same ADV20.
+- Zero size, the 1% hard cap and the MM rules are the same as for a long.
+
+#### 7.8.2 Layer 2: the portfolio (Portfolio Trader only, D5)
+- Every trading strategy arms its pending entry through `portfolioArm(side, entry, structuralStop, q, widenedStop)` (or `sizeForRisk`, which calls it on Data1), with **q from §7.8.1 as `pm.qtyCode`** (D6, §7.5).
+- New M-PORT sizing mode `MinProposed` (`specs/m-port-spec.md` §5.3): n = min(`pm.qtyCode`, book size). The book size is today's RiskParity n = ⌊m × `riskPerTrade` × book / `pm.R$`⌋ (structural), where m includes the drawdown and weekly-halve multipliers. So the MM can **shrink** the signal's size, not only skip it. It never raises it.
+- After n is fixed, the 1% hard cap, the heat, cluster and total (`TotalRiskCapPct`, default 10) caps and max positions still **deny, never trim** (P1).
+- On a chart there is no book: only layer 1 and the 1% hard cap apply.
+
+#### 7.8.3 Which number is which (0.5% vs 1%)
+| Number | Layer | Role |
+|---|---|---|
+| `RiskPct` 1% (default) | 1, signal | Sizes on the structural stop (qR) |
+| 1% hard cap (`TradeBudgetFraction`, `maxTradeRisk`) | 1 on charts, 2 in PT | Skip if the **widened** risk is over 1% of equity. Never sizes |
+| `riskPerTrade` 0.5% (M-PORT Starter, PF-04) | 2, book | The book size inside `MinProposed` (and RiskParity). Not a signal default |
+| `heatCap` 1.5%, `clusterCap` 0.75%, `TotalRiskCapPct` 10% | 2, book | Deny, never trim |
+
+Consequence: in PT under the Starter profile, the book size (0.5%) is smaller than a signal's 1% risk cap. So whenever the risk cap binds, the MM halves it and the effective risk is 0.5% at the structural stop. **PROPOSED:** whether Starter `riskPerTrade` moves to 0.01. It stays 0.005 until Ettienne decides.
+
+#### 7.8.4 Fixed-contracts mode and the 1 vs 2 contract conflict
+- Research runs (chart and PT) use `SizingMode = ThreeCap`.
+- `FixedContracts` keeps fixed-size runs for **mechanics tests**: T1 split, scale-out, order plumbing and GX checks. q = `FixedContracts` (default 2, per the owner's 2026-11-10 rule; 1 for single-lot tests).
+- The 1% hard-cap skip still applies in `FixedContracts` mode, as today.
+- Results are labelled `sizing(fixed:<n>)`. **PROPOSED:** those results count as mechanics evidence only, never as sizing or performance evidence.
+- This replaces "size as coded (1 contract)" (`specs/sandbox-test-protocol.md` §5.0) and the "eight files trade 2 contracts" rule (`specs/sandbox-coding-plan.md` decision 10) as sizing rules.
+
+#### 7.8.5 What "never shrink" means (one rule for all specs)
+Size can be **reduced** only by:
+- (a) the three caps;
+- (b) the `maxQty`, notional and `roundLots` hard caps;
+- (c) in PT `MinProposed` mode, the book size, including the MM's drawdown and weekly-halve multipliers.
+
+Size is **never** reduced to fit a cost-floored stop, the 1% hard cap, or the heat, cluster or total caps. Those skip or deny the whole trade.
+
+#### 7.8.6 `Cfg.riskBudgetFraction` and what changes in code (Coder; not in this docs PR)
+- `Cfg.riskBudgetFraction` (default 0.01) is **only** the 1% skip threshold today: `Cfg.contracts × stopDist × BPV > equityAvailable(Cfg.riskBudgetFraction)` compares stop-loss dollars, and it is not opening cash. It is defined in 31 sandbox files and 7 root `_Test` slots. About 122 sandbox files inline the same rule as `equityAvailable(0.01)` in `budget(...)` (audit §5).
+- It is **retired**. Sizing uses `RiskPct` (qR), and the skip uses the fixed 1% hard cap. Each strategy states both explicitly.
+- **PROPOSED (names):** rename `equityAvailable`'s parameter `maxCustomRiskEquityPerPosPercent` (L3594–3660), so one helper is never asked to mean both opening cash and a loss budget.
+- **Shared sizer:** one `_CustomSignal` method returns q and the per-cap trace. It covers allocation (margin for futures, price for stocks), structural risk, ADV20 (daily, current day excluded, floored), the hard caps, zero-size skip, the `FixedContracts` mode and the 1% widened-risk skip off-PT. It either extends `sizeForRisk` (L4067–4119) or wraps it.
+- **Sandbox (D6):** every trading sandbox signal moves to the shared sizer and `portfolioArm`. Today only `_OF_07_BurstExtremeBreak` calls `portfolioArm`, and almost none call `sizeForRisk`.
+- **GX:** the GX arm (`_CustomSignal` L4814) sizes with `_PortArm.TradeBudgetFraction` (1%) instead of the shared sizer (`specs/generic-exit-manager-spec.md` §5).
+- **M-PORT:** `EPortSizing.MinProposed` in `_PortMath.Size` (`_PortMM.Function.CS` L649–660).
+
+**PROPOSED (open, not decided):**
+1. Input placement (§7.8.1).
+2. Margin values. Every row is provisional until confirmed. **PROPOSED:** one margin per root for all backtest years, and micros use their own row.
+3. A futures root with no margin row under `ThreeCap` fails loudly (`unknown-field:margin`), as a missing cost row does.
+4. ADV20 source: daily bars from Data1's trading-day sessions. A 24h chart therefore counts ETH volume. Fewer than 20 completed days means `SKIP size: adv-warmup`.
+5. The equity base E: the chart's `InitialCapital + NetProfit` against the PT book (audit Q13).
+6. Whether Starter `riskPerTrade` moves from 0.005 to 0.01 (§7.8.3).
+7. Whether the 1% hard cap stays fixed when `RiskPct` = 1%. With both at 1%, a trade whose cost floor widens the stop beyond the structural one by more than the rounding slack is skipped. The alternative, sizing on the widened stop, shrinks size to fit the floor, which P1 rejected.
+8. Adds: `AddContracts` stays fixed, and post-add total risk is checked against the 1% hard cap (§7.7). An add sized by the three caps waits for the add-legs spec (PR #118).
+9. Gross allocation across a book (five signals at 30% = 150%) is not capped by M-PORT. Only the stop-risk caps bind (audit Q11).
+10. Short stocks: price-per-share allocation with no borrow model (§7.8.1).
+11. Renaming `equityAvailable`'s parameter (§7.8.6).
+12. `FixedContracts` results are mechanics evidence only (§7.8.4).
+13. `MinProposed` becomes the default for both M-PORT profiles (`specs/m-port-spec.md` §5.1).
 
 ### 7.9 Short-side conventions (all batch-1 specs)
 Added rev 1.7 for Ettienne's review request (2026-11-11 09:36 ET). Each spec's **§5a** writes out its own short rules; this section fixes what they share. Where a source (book or video) describes only the long side, the spec's short rule is marked **PROPOSED (mirror; source long-only)**.
@@ -357,12 +437,13 @@ Still open:
 1. `NewsExitMinutes` default 0 (disabled) for all six, tier-1 releases only; and `EventConfig.allowPartialCoverage = true`?
 2. Top-1% trim rounding: K = max(1, ⌈1% × winning trades⌉)?
 3. Entry cut-off 60 min before an early close, flatten 5 min before.
-4. Odd-lot split (runner gets the odd contract) for MM-sized or future %-risk positions.
+4. Odd-lot split (runner gets the odd contract) for MM-sized or three-cap-sized positions (rev 1.12: these are now the default, §7.8).
 5. Older @ES/@NQ minute history (2016–2022): is it downloaded and flushed? Until then everything is a smoke test.
 6. ~~**Short side (rev 1.7, §7.9):** if the combined strategy passes but one side is net negative, does that side fail (run the other side only as a new registered trial), or does the combined result stand? PROPOSED: the losing side is flagged and not traded.~~ **Owner-approved 2026-11-11 09:52 ET**: flagged and not traded (§6 item 12).
 7. ~~**AV-01 short mirror**~~ **Owner-approved 2026-11-11 09:52 ET**: approved, `Side` default `Both`, big-winner rule applies (AV-01 §5a).
 8. ~~**Short mirrors not stated by the sources** (marked "PROPOSED (mirror; source long-only)" in each §5a): accept the mechanical mirrors as written, or check the books (Keller B1 Ch 4.3 for down trend days, Dale for selling stacks) first?~~ **Owner-approved 2026-11-11 09:52 ET**: accepted for now, to be confirmed by testing (§7.9 item 11).
 9. ~~**Paired-input sweep:** run the registered sweep per side (2 × 8 configs) rather than crossed (64), with each side's primary cell frozen first (§7.9 item 12)? PROPOSED: per side.~~ **Owner-approved 2026-11-11 10:08 ET** (Ettienne: *"1. Yes   2. Yes   3. Yes   4. Yes"*): per side (2 × 8 configs), the other side's primary frozen.
+10. **(rev 1.12) Position-sizing items still PROPOSED:** the 13 items in §7.8.6 (input placement, margin values, missing margin row, ADV source and warm-up, equity base, Starter `riskPerTrade`, 1% hard cap vs `RiskPct`, adds, gross allocation, short stocks, renames, `FixedContracts` evidence, `MinProposed` as default).
 
 ## 11. PROPOSED rules to check against the books and videos (separate review)
 

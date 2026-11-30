@@ -1,4 +1,11 @@
-# M-INSTR spec: per-instrument profile layer (InstrumentProfile) — rev 2.6.1 (2026-11-22)
+# M-INSTR spec: per-instrument profile layer (InstrumentProfile) — rev 2.9 (2026-11-29)
+
+**Rev 2.9, Sunday 2026-11-29 (CT). Position sizing (Decided by Ettienne 2026-11-29, 20:31 CT, verbatim: *"Follow your recommendations yes to all six, and margin on question two."*).**
+- New §9.0: the profile side of the three-cap sizer (programme overview rev 1.12 §7.8). For futures, allocation is measured against **initial margin per contract**; for stocks, against the price per share.
+- New required data item: `InstrumentConfig.margins` / `InstrumentProfile.initialMargin`, keyed `<Class>:<ROOT>`. The values are **provisional (TBD) until Ettienne confirms them**.
+- §9 item 1 is marked as today's code, not the target.
+- §5.1 and §5.3 gain the margin field.
+- Docs only. Rev numbers 2.7–2.8.1 are used by open PR #153 (stock / ETF cost rows), so this PR is 2.9.
 
 **Rev 2.6.1, 2026-11-22 (ET). Owner answers and Coder review folded in.** Ettienne answered the rev 2.6 open questions at 12:41 ET (**Confirmed by Ettienne 2026-11-22 (via Educator card)**): (a) the MNQ 35, GC 16 and ZN 13 tick floors are approved, with the ZN tenth-cent unit change (§9.1 rules 2 and 7); (b) k = 1.0 × daily ATR(20) for both the confirmation flag and the off-table Warning (§7.1 item 4); (c) Table mode with an empty `RollDates` set throws an error, no auto-fill (§7.1 item 5); (d) stocks and ETFs need an approved cost row before any floor-using study may run on them (§9.1 rule 5); (e) OF-01 data stays at ≤ 2024-12-31. Coder's review of 2026-11-22 (12:38 ET), each point re-checked against `bd0eeb5` and the #144–#147 stack tip `f7b2c56`, adds §7.1 items 9–10 (the T-R2 roll-offset interaction with the carried ATR, and the fixed roll years) and §9.1 rules 7–8 (hash re-pin, T-C1 is not trade-neutral). Still open: the T-R2 roll-offset option (§7.1 item 9).
 
@@ -30,6 +37,7 @@ Tuned parameters (thresholds, bandwidths, gap sizes, degrees) are **not** in pro
 | 2 | 2026-11-02 | Coder review (37 items, Appendix A) applied, each re-verified on `7dbdb1b`. **Sessions come from the chart (Q1/Q2 DECIDED by Ettienne):** no session/RTH windows in any preset; trading day, day open and session end derive from typed `Bars.Sessions`; RTH-window presets dropped. Q3–Q10 DECIDED (accepted recommendations). One throw-vs-degrade rule (R13). Lint scoped to MC enums with an allow-list. `_InstrProbe` retired in its own PR. Gate0Tests updated with the G0 tick change. ringBars kept literal. §9 aligned with the `willArm` code; cost floor is new opt-in behaviour. Audit 70 rows (8 added, 5 corrected, counts fixed). F1 widened, F3 second bug. `pointValue` → `bigPointValue`. M1 split four ways (+ probe retirement), M6 per engine. New questions N1–N6. |
 | 2.1 | 2026-11-03 | Ettienne 2026-11-03 09:47 ET: *"1 to 5 is fine, on 6 keep that dump in the same directory as the created standard log file"*. N1–N5 DECIDED as recommended; N6 DECIDED: `_InstrDump` writes `MCInstrDump_<symbol>_<yyyyMMdd-HHmmss>-<pid>.txt` into the directory of the host's standard `MCSignal*.csv` log, through the host's existing resolver (§4.4); no new hardcoded path. N4 becomes approved degraded mode D7. Status APPROVED for implementation. |
 | 2.2 | 2026-11-03 | Base: rev 2.1 as merged in `origin/main` @ `6853398` (PR #89). **§4.3 root rule rewritten** (rev 2.1 steps 3–4 turned ESZ2024 into ESZ2024): leading digits + letter run, drop a final month letter followed by a digit when the run has ≥ 2 letters; MI-T2 gains ESZ2024, 'ES 12-24', ESZ24:XCME, CLZ2026, EUR/USD, BRK.B, Z4. **PR-M0 dump results** (Ettienne's 13 `_InstrDump` runs, §4.4.2): CONFIRMED `Bars.Sessions` filled at StartCalc and identical on the first bar (R12 now reads at StartCalc, re-checks on the first bar), session/bar times follow the chart time zone, per-series sessions, multiple sessions per day kept, `SessionName` value, 6E priceScale within the 1e-9 tolerance, SPY facts, CL/GC tick and big point value. **New MC behaviour:** on the GLOBEX template `LastBarInSession` did not fire at the 15:15 break, only at 16:00 → new **R14** (session ends from the Sessions list end times) and **MI-T16**. Still OPEN (awaiting Ettienne): Portfolio Trader second symbol not dumped; 6E Default session vs session-end bars (QuoteManager zone). B1/B2 not run (commented out in the build). |
+| 2.9 | 2026-11-29 | **Decided by Ettienne 2026-11-29** (*"Follow your recommendations yes to all six, and margin on question two."*). New §9.0: three-cap sizing (allocation against initial margin per contract for futures and price per share for stocks; risk on the structural stop; 20-day ADV with the current day excluded; 0 ⇒ skip). New `margins` / `initialMargin` data item with provisional TBD values; a missing row fails loudly under `ThreeCap` (PROPOSED). §9 item 1 is labelled as today's code. Docs only. (2.7–2.8.1 are on open PR #153.) |
 | 2.6.1 | 2026-11-22 | **Confirmed by Ettienne 2026-11-22 (via Educator card)**, 12:41 ET: MNQ 35 / GC 16 / ZN 13 floors and the ZN tenth-cent unit; k = 1.0 × ATR(20); empty table throws; stock / ETF cost rows required (rule 5). Coder review folded in: §7.1 items 9–10 (T-R2 offset option, still open; fixed roll years; ATR warm-up), §9.1 rules 7–8 (profile-hash re-pin; T-C1 changes NQ / CL / 6E trades). Docs only. |
 | 2.6 | 2026-11-22 | **Confirmed by Ettienne 2026-11-22** (decisions 1 and 2 of 2026-11-22). New §7.1 `rollMode` note: Table is the roll rule for futures, with a gap confirmation journal, an off-table gap Warning and a loud failure on an empty table; Series / SeriesOrTable are diagnostics only. New §9.1: NQ 948, CL 1472 and 6E 1117 cost rows; per-market floors from the §9.4 formula (NQ 19, CL 15, 6E 18); missing floor = Error + `unknown-field:cost`, never 0, 1 or 14 ticks; ZN integer-cent limit. GC 16, ZN 13 and MNQ 35 floors and the gap factor k are **PROPOSED, pending owner approval**. R9 updated. Docs only. |
 | 2.5.13 | 2026-11-10 | **PR-M8 un-parked.** Ettienne 10:24 ET, verbatim: *"Yes, build M8 from Analyst's table; 6E pins may move"* and *"Change ES 2021-12-24 to a full close only if G0, D9a and the ES pins still match"*. 09:46–09:47 ET, relayed: *"if we can at least hit the main days considered holidays I think it is fine. We can potentially later on add functionality to detect pauses etc."* Product calendars `CmeRates` / `CmeFx` / `CmeEnergy` / `CmeMetals` for 2016–2026. S4 stays for `NyseStandIn` and for dates outside the table. 6E pins move with `cal=`. The 08:07 ET park quote is withdrawn. |
@@ -422,6 +430,7 @@ The PR-M0 question (did @CL not start?) is moot. Ettienne's earlier @6E rerun is
 | `roll` | `ERollRule` + params | preset | §8.2 |
 | `sessionsPerYear` | int | class | 252 / 365 / 260 (FX **VERIFY**) |
 | `cost` | `CostModel { roundTripCents (long), source }` | `InstrumentConfig.costs` | Unknown when absent |
+| `initialMargin` (rev 2.9) | long, whole USD per contract, or Unknown | `InstrumentConfig.margins` (§9.0) | Futures allocation cap. Unknown when absent; under `ThreeCap` sizing a future with no row fails loudly (PROPOSED, §9.0). Not used for stocks |
 | `costFloorTicks` | int | §9 (integer cents); computed **only when a preset matched**, with the preset tick/bpv (IP L778–779) | -1 = Unknown (no preset, no cost, or invalid config); printed `floor(Unknown)` |
 | `cluster` | string | preset | EQIDX / RATES / ENERGY / METALS, plus 6E `FX_EUR`. The portfolio seed uses this when set; the old switch remains the fallback (M6f) |
 | `volumeBasis`, `volumeQuality` | | `Info.BVO` + class | R7 |
@@ -443,6 +452,7 @@ The PR-M0 question (did @CL not start?) is moot. Ettienne's earlier @6E rerun is
     - **configHash:** not affected. On `5c9ccd2` `InstrumentConfig.Canon()` (IP L413–424) is called only by tests (IT L457, L546); it is not part of the RUN line (CS L2296–2302: `inputs[…]`, `event[EventConfig.Canon()]`, profileHash suffix) or of any engine `configHash` (e.g. `_DvpEngine` hashes `DvpConfig.Canon()` only). If a later PR (PR-M7 cost floor) puts `InstrumentConfig.Canon()` into a hash, it must be with the class+root keys from the start.
     - **M3 behaviour (as merged, superseded by PR-M4):** keyed by **root only** (IP L398, `CostFor(root)` L426–430; keys trimmed uppercase): a stock and a future with the same root share a cost (a stock ticker `ES` shows `cost(17.00 …)`, IT L609–611). M3 limits the damage by computing the floor only for a matched preset (§9).
 - `applyCostFloor` (PR-M7, default false).
+- `margins` (rev 2.9, §9.0): **asset class + root** → initial margin per contract in whole USD (`long`), same key format and class-mismatch rule as `costs`; one `marginSource` string. Values provisional until Ettienne confirms them.
 - `dataNotes`: root → note string.
 - `enabled = false` skips `buildProfiles()` with one Info line `INSTR off (InstrumentConfig.enabled = false): no profiles, no cross-checks` (CS L2392–2396 @5c9ccd2): no INSTR lines, no RUN suffix.
 - An invalid config (`Validate() != null`) is the log-only refusal `unknown-field:config`; its `overrides` row is not trusted for the cross-check (§6.2).
@@ -599,7 +609,7 @@ Here "rollMode" means the existing `_CustomSignal.RollDetection` property (`ERol
 ---
 
 ## 9. Sizing and costs (R8, R9): as the code is on `7dbdb1b`
-1. q = 1% risk on the structural stop (CS-4 `sizeForRisk`, L2921), then `maxQty` (L2943) and the notional cap (L2945–2949) **reduce** q (Info when they bind). q never grows.
+1. **(Today's code; the target is §9.0, rev 2.9.)** q = 1% risk on the structural stop (CS-4 `sizeForRisk`, L2921), then `maxQty` (L2943) and the notional cap (L2945–2949) **reduce** q (Info when they bind). q never grows.
 2. `willArm = m_portOn && bars == Bars` (L2957).
    - **Not willArm** (M-PORT off, or Data2..N): if q × stop × bigPointValue > 1% × equity the entry is **skipped**, Info "trade skipped" (L2958–2968).
    - **willArm** (portfolio Data1): the order goes to `portfolioArm` (L2970) and `_PortMM` applies deny-not-reduce. M-INSTR changes nothing here.
@@ -608,6 +618,51 @@ Here "rollMode" means the existing `_CustomSignal.RollDetection` property (`ERol
 4a. **As merged (M2/M3, IP `CostModel.FloorTicks` L379–389, Build L778–779 @5c9ccd2).** The floor is computed **only when a preset matched and the config is valid**, using the preset's tick and bigPointValue; otherwise `costFloorTicks = -1` (`floor(Unknown)`). A known cost with a negative cents value refuses `unknown-field:cost`; the non-integer tickValue is `mismatch:tickValue` (enforced in M3). Rationale: with M3's root-only keys (§5.3), a stock ticker `ES` must not get a floor from the ES future's cost. **PR-M4 (D1 DECIDED):** costs are keyed by class + root (§5.3), so the cost itself can no longer cross classes; the preset gate stays. PR-M4 also prints why the floor is Unknown: `floor(Unknown src=no-preset|no-cost|cost-class-mismatch|config-invalid)` (§6.1); `cost-class-mismatch` = a row exists for the root under another class and was not used.
 5. Costs: `p.cost` from `InstrumentConfig.costs` (cents), keyed by **asset class + root** from PR-M4 (§5.3, D1 DECIDED 2026-11-04; M3 keys by root only). DECIDED: `Future:ES` 1700, `Future:MES` 250. Other roots: the method is DECIDED (Q3, IBKR fee per side ×2 + one tick slippage per side ×2), but the per-root IBKR fees are a **data input from Ettienne**; until given, cost = Unknown and cost users throw (S5).
 
+
+### 9.0 Rev 2.9: position sizing with three caps, and the per-market margin rows (Decided by Ettienne 2026-11-29; margin values provisional)
+**Decision (Ettienne, 2026-11-29 20:31 CT, verbatim):** *"Follow your recommendations yes to all six, and margin on question two."*
+
+The normative rule is `specs/strategies/00-programme-overview.md` rev 1.12 §7.8. This subsection gives the profile's part of it. It replaces item 1 above as the target behaviour. Item 1 still describes the code as it is today.
+
+**1. Proposed size.** q = min(qA, qR, qV), each cap floored, then the existing `maxQty`, notional and `roundLots` hard caps.
+- qA, allocation against `AllocationPct` (default 30%):
+  - Future: ⌊`AllocationPct`/100 × E / `initialMargin`⌋.
+  - Stock / ETF: ⌊`AllocationPct`/100 × E / entry price per share⌋.
+- qR, risk on the **structural** stop (default `RiskPct` 1%): ⌊`RiskPct`/100 × E / (|entry − stop| × bigPointValue)⌋.
+- qV, ADV: ⌊`MaxAdvPct`/100 × ADV20⌋. ADV20 is the mean daily volume over the 20 completed trading days before the entry's trading day, current day excluded, and the trading day comes from §4.5.
+- q = 0 from any cap ⇒ skip and log. Never force 1.
+- The cost floor (§9 item 3, §9.1) widens the stop only for the fixed 1% skip test (hard cap `_PortArm.TradeBudgetFraction` 0.01). It never changes q.
+- **Short side:** the same caps. The margin per contract is the same as for a long. A short stock uses the price per share (PROPOSED: no borrow or short-margin model). The risk distance is stop − entry.
+
+**2. Why the allocation leg changes.** `equityBasedPositionSize` (`_CustomSignal` L4236–4276 on `77c0446`) computes ⌊equity × fraction / entry price⌋ with no margin and no bigPointValue. That is correct for stocks only. For a future it treats one contract as costing one index point. The futures leg uses `initialMargin` instead. `capByNotional` (L4213–4231) already documents "futures: margin per contract".
+
+**3. New required data item: initial margin per contract (Coder, task T-M1; not in this docs PR).**
+- `InstrumentConfig.margins`: **asset class + root** → initial margin per contract in **whole US dollars** (`long`), with the same `<Class>:<ROOT>` key format and class-mismatch rule as `costs` (§5.3). One `marginSource` string is printed `margin(<$> src=…)` in the INSTR line.
+- `InstrumentProfile.initialMargin` (§5.1): Unknown when there is no row.
+- **PROPOSED:** under `SizingMode = ThreeCap`, a future with no margin row logs an Error and throws `unknown-field:margin` at StartCalc, the same loud-failure rule as a missing cost row (§9.1 rule 4). There is never a silent fallback to price, notional or 1 contract. Stocks and ETFs need no margin row.
+- **PROPOSED:** margins stay out of the profile canon, so adding them does not move the profile-hash pins.
+
+| Margin key | Initial margin per contract | Status |
+|---|---|---|
+| `Future:ES` | **TBD** | **Provisional, needs confirmation by Ettienne** (IBKR / CME initial margin for his account) |
+| `Future:MES` | **TBD** | Provisional, needs confirmation |
+| `Future:NQ` | **TBD** | Provisional, needs confirmation |
+| `Future:MNQ` | **TBD** | Provisional, needs confirmation |
+| `Future:CL` | **TBD** | Provisional, needs confirmation |
+| `Future:6E` | **TBD** | Provisional, needs confirmation |
+| `Future:GC` | **TBD** | Provisional, needs confirmation |
+| `Future:ZN` | **TBD** | Provisional, needs confirmation |
+
+The figures are left TBD on purpose. Margins change over time, they are not in the repo, and no figure has been given by Ettienne. **PROPOSED:**
+- one static margin per root for every backtest year, recorded with its source date;
+- micros (MES, MNQ) use their own rows with the same percentages as the full-size contracts.
+
+**4. Other open items (PROPOSED).**
+- ADV20 is built from Data1's trading-day sessions, so a 24h chart counts ETH volume. Fewer than 20 completed days ⇒ `SKIP size: adv-warmup`.
+- The equity base E (chart against the PT book).
+- Renaming `equityAvailable`'s `maxCustomRiskEquityPerPosPercent` parameter (L3594–3660), which mixes allocation and risk.
+
+The full list is programme overview §7.8.6.
 
 ### 9.1 Rev 2.6 / 2.6.1: cost rows, per-market floors and the loud-failure rule (Confirmed by Ettienne 2026-11-22; MNQ / GC / ZN floors, ZN unit and rule 5 Confirmed by Ettienne 2026-11-22 (via Educator card))
 
