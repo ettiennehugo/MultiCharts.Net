@@ -1,6 +1,6 @@
 # Batch 1: full-spec rebuild plan (GX-5), one PR per strategy
 
-**Rev 1.1, Sunday 22 Nov 2026 (ET).** Coder's review (12:38 ET) and Ettienne's 12:41 ET answers folded in, each Coder point re-checked against `bd0eeb5`, `4135815` (#145) and `f7b2c56` (#147 tip at the time; AV-02 re-checked on `d559676`): §0 hostGate attribution corrected (#145); §7 corrected (#146 is a draft at `6d05819`, not merged); check D's baseline is now an open decision for Ettienne; AV-02's overnight hold is being fixed by Coder on #147; Coder's size estimates added (§7); OF-01 stays ≤ 2024-12-31 (**Confirmed by Ettienne 2026-11-22 (via Educator card)**). **Rev 1, Sunday 22 Nov 2026 (CT).** Prepared by Analyst (Grok Bot) for Coder. **Decision 3 of 2026-11-22, Confirmed by Ettienne 2026-11-22** (*"Yes, confirm all four decisions as written."*, about 12:20 ET, relayed to Analyst): the batch-1 strategies must be the **full spec versions** in `specs/strategies/` (01 PS-02, 02 PS-01, 03 VW-01, 04 AV-02, 05 AV-01, 06 OF-01; Rev 1.6–1.7, shared rules in the programme overview R1.8 / 1.9), not the engines-manual worked-example ports now in `sandbox/`. That includes **GX-5**: one PR per strategy, each with an equivalence re-check (`specs/generic-exit-manager-spec.md` §8.6). Docs only; code is Coder's.
+**Rev 1.2, Sunday 29 Nov 2026 (ET).** Check D decided: **D2 adopted (Confirmed by Ettienne 2026-11-29)** (*"On 149, lets do option 2 for now. If we run into issues we can revert to implementing the option 1 checks."*, 20:20 ET / 19:20 CT). D1 is retained as the fallback if D2 hits issues (the sandbox file's behaviour itself is suspected wrong, a spec rule the journal assertions cannot cover, or a trade difference that cannot be traced to the expected-difference list). Each strategy's acceptance checks use the D2 form. Size estimates are Coder's non-doubled figures. `origin/main` merged in (includes #148 and #157). **Rev 1.1, Sunday 22 Nov 2026 (ET).** Coder's review (12:38 ET) and Ettienne's 12:41 ET answers folded in, each Coder point re-checked against `bd0eeb5`, `4135815` (#145) and `f7b2c56` (#147 tip at the time; AV-02 re-checked on `d559676`): §0 hostGate attribution corrected (#145); §7 corrected (#146 is a draft at `6d05819`, not merged); check D's baseline is now an open decision for Ettienne; AV-02's overnight hold is being fixed by Coder on #147; Coder's size estimates added (§7); OF-01 stays ≤ 2024-12-31 (**Confirmed by Ettienne 2026-11-22 (via Educator card)**). **Rev 1, Sunday 22 Nov 2026 (CT).** Prepared by Analyst (Grok Bot) for Coder. **Decision 3 of 2026-11-22, Confirmed by Ettienne 2026-11-22** (*"Yes, confirm all four decisions as written."*, about 12:20 ET, relayed to Analyst): the batch-1 strategies must be the **full spec versions** in `specs/strategies/` (01 PS-02, 02 PS-01, 03 VW-01, 04 AV-02, 05 AV-01, 06 OF-01; Rev 1.6–1.7, shared rules in the programme overview R1.8 / 1.9), not the engines-manual worked-example ports now in `sandbox/`. That includes **GX-5**: one PR per strategy, each with an equivalence re-check (`specs/generic-exit-manager-spec.md` §8.6). Docs only; code is Coder's.
 
 **Basis.** Every gap below was checked against the code on `origin/main` @ `bd0eeb5`; line numbers are on that commit. The source was Educator's map (`educator-notes/spec-code-map.md` §4). Where I could not confirm a map claim, or confirmed it with a correction, the entry says so. The strategy specs themselves are **not edited**. I found no internal inconsistency that needs a spec change. The notes in §8 are cross-document points only.
 
@@ -16,7 +16,7 @@ Shared gaps, verified at bd0eeb5 on all six files:
 - **Stale headers:** PS-01 L133–134 says GX is "not in this build", but GX is on main.
 
 Each PR:
-1. A **new file** with the spec's class name, so the sandbox port stays available as a reference (whether it is the check-D baseline is open, see check D): `_PS_02_BalanceBreakClose` already matches, so its PR rewrites in place and keeps the port at a tagged commit. The others are `_PS_01_BalanceBreakPullback` (matches), `_VW_01_TrendDayVwapPullback`, `_AV_02_ImpulseAvwapHigherLow`, `_AV_01_SwingHighAvwapReclaim` and `_OF_01_StackedImbalanceRetest` (matches). Lifecycle stays `sandbox` (header §1), and the files stay out of `PLStudies.csproj` unless Ettienne promotes them.
+1. A **new file** with the spec's class name, so the sandbox port stays available as the check-D (D2) comparison target (see check D): `_PS_02_BalanceBreakClose` already matches, so its PR rewrites in place and keeps the port at a tagged commit. The others are `_PS_01_BalanceBreakPullback` (matches), `_VW_01_TrendDayVwapPullback`, `_AV_02_ImpulseAvwapHigherLow`, `_AV_01_SwingHighAvwapReclaim` and `_OF_01_StackedImbalanceRetest` (matches). Lifecycle stays `sandbox` (header §1), and the files stay out of `PLStudies.csproj` unless Ettienne promotes them.
 2. Rules exactly as the spec's §4 / §5 / §5a. Inputs as §8 and §8.1 (typed enums; default constructor = primary rule). Logging as §9. Coder checklist §12.
 3. Prerequisites: the roll and cost-floor engine tasks T-R1, T-C1 and T-C2 (`specs/sandbox-roll-floor-migration.md`) are merged first. GX flat-by early close (#146) is merged first for the intraday strategies. The enum-input MiniPC check (Prog §9 item 1) is recorded.
 4. Rebase on #144 / #145 / #147 once they merge: they edit the same six sandbox files. For example, #145 (`4135815`) adds the `hostGate` calls before AV-02's entry orders (none on `bd0eeb5` or #144 `2df89f0`; the call sites appear in #145 and are kept on `f7b2c56`).
@@ -26,10 +26,10 @@ Each PR:
 - **A. Off-MC unit tests** for the MC-free parts: the state machine, the split rule, same-bar precedence (Prog §9 item 5).
 - **B. Native compile** on the MiniPC (F7 only; one temporary `Compile Include`, not committed).
 - **C. Determinism:** two identical chart runs give identical normalised journals.
-- **D. GX-5 equivalence re-check: baseline OPEN, Ettienne to decide** (GX spec §8.6; Analyst, MiniPC, ≤ 2024 data). GX spec §8.6 says the engine version must match "the hand-coded version" trade for trade (same entries, exit bars, exit prices, exit reasons and R), assuming each strategy already had a hand-coded PR #117 §7 exit. **No such hand-coded full-spec exit exists** (Coder review, verified: §8.6 replaces "its hand-coded PR #117 §7 exits"; the sandbox ports are manual-example strategies, already partly on GX `SingleTarget` or on local `sendExits`, see §0). Options:
-  - **D1. Hand-coded baseline:** each PR first builds the full-spec strategy with hand-coded exits, then the GX version, and matches them trade for trade as §8.6 says. Faithful to §8.6, but each PR needs both versions, which roughly doubles the work (§7 sizes).
-  - **D2. Port behaviour plus spec-rule assertions:** build only the GX version. Compare it with the current sandbox file's behaviour as an explained delta list (entries that should match do; every difference is traced to a spec rule), and add assertions for each spec exit rule from the journal (T1 at 1 W for half, trail / runner rules, flat-by, failed-break, `T1-SKIPPED`). Cheaper, but not the trade-for-trade equivalence §8.6 describes, so §8.6 would need a one-line amendment.
-  Until Ettienne picks one, check D is defined by that choice; checks A–C and E–F are unaffected.
+- **D. GX-5 equivalence re-check: D2 adopted (Confirmed by Ettienne 2026-11-29)** (GX spec §8.6; Analyst, MiniPC, ≤ 2024 data). GX spec §8.6 says the engine version must match "the hand-coded version" trade for trade (same entries, exit bars, exit prices, exit reasons and R), assuming each strategy already had a hand-coded PR #117 §7 exit. **No such hand-coded full-spec exit exists** (Coder review, verified: §8.6 replaces "its hand-coded PR #117 §7 exits"; the sandbox ports are manual-example strategies, already partly on GX `SingleTarget` or on local `sendExits`, see §0). Ettienne chose **D2 for now**, with **D1 retained as the fallback** if D2 hits issues (*"On 149, lets do option 2 for now. If we run into issues we can revert to implementing the option 1 checks."*, 20:20 ET / 19:20 CT, 2026-11-29).
+  - **D2 (adopted).** Build only the GX full-spec version. Compare it trade for trade with the current sandbox file (same entries, exit bars, exit prices, exit reasons and R where they should match). Every difference goes on an expected-difference list and is traced to a place where the sandbox file deviates from the spec. Plus per-rule journal assertions for each rule the strategy's spec actually has, long and short reported separately: entry window, stops, targets, scale-outs, BE, trailing, time stops, flat-by / holiday, same-bar exits. Where the current sandbox file is long-only (VW-01, AV-02, AV-01), the trade-by-trade comparison covers the long side only; the short side is covered by the journal assertions. D2 is not the trade-for-trade equivalence §8.6 describes against a hand-coded full-spec exit, so §8.6 would need a one-line amendment when the first strategy PR lands.
+  - **D1 (fallback).** Each PR first builds the full-spec strategy with hand-coded exits, then the GX version, and matches them trade for trade as §8.6 says. Faithful to §8.6, but that PR then needs both versions, which roughly doubles the work.
+  - **What counts as a D2 issue that triggers the D1 fallback:** the sandbox file's own behaviour is suspected wrong (it is not a trustworthy comparison target); a spec rule cannot be covered by the journal assertions; or a trade difference cannot be traced to the expected-difference list and the assertions do not resolve it.
 - **E. Spec acceptance** (§11 of each spec): 0 Errors except the expected `skipped: multi-contract risk exceeds 1 percent`; the journal lines of §9 are present; floors per market; Table rolls with the confirmation journal.
 - **F. Portfolio Trader one-row reconciliation** against the chart, with Bar Magnifier off. PT has none, and decision 4 makes off the default.
 
@@ -53,7 +53,7 @@ Each PR:
 - Shared items as in §0.
 
 **PR scope:** a rewrite in place to spec §4 / §5 / §5a / §8, with GX `ScaleOutThenRunner` + EX-05 trail, the failed-break exit and the `Variant` enum (primary / BookSpec A2-41).
-**Specific checks:** a failed-break exit fires on a re-entry into value; `PS02LT1` is half the position; `T1-SKIPPED` lines; BookSpec variant parity with the old 0.30 W behaviour as a delta list.
+**Specific checks:** check D (D2): trade-by-trade vs the current sandbox file with an expected-difference list (including BookSpec variant parity with the old 0.30 W behaviour), plus the §0 per-rule journal assertions, long and short reported separately. A failed-break exit fires on a re-entry into value; `PS02LT1` is half the position; `T1-SKIPPED` lines.
 **Windows:** §0.
 
 ## 2. PS-01: `_PS_01_BalanceBreakPullback` (spec 02, Rev 1.6)
@@ -66,7 +66,7 @@ Each PR:
 - Shared items as in §0.
 
 **PR scope:** GX migration (GX-5) plus `BalancePoc` stop, runner and spec inputs. Reuse PS-02's break / acceptance state machine (Prog §9 item 2).
-**Specific checks:** stop = comp.poc ∓ `StopBufferTicks`, widened to the floor; runner target logged; check D per Ettienne's baseline choice.
+**Specific checks:** check D (D2): trade-by-trade vs the current sandbox file with an expected-difference list (including the stop change from the pivot-plus-floor port to `BalancePoc`, and the move from a full exit at 1 W to 50% at 1 W plus runner), plus the §0 per-rule journal assertions, long and short reported separately. Stop = comp.poc ∓ `StopBufferTicks`, widened to the floor; runner target logged.
 
 ## 3. VW-01: `_VW_01_TrendDayFirst` → `_VW_01_TrendDayVwapPullback` (spec 03, Rev 1.7)
 
@@ -80,7 +80,7 @@ Each PR:
 - `hostGate` (L244) is never called on bd0eeb5.
 
 **PR scope:** a new file with the spec's class name; RTH VWAP accumulator; 5m Data2 slope; POC-migration leg; PRICEACTION HL; acceptance-across exit; EX-04 trail; adds input (Prog §7.7); short side with the UNCONFIRMED header.
-**Specific checks:** the RTH VWAP resets at 09:30 ET, not 18:00; the trend-day classifier is logged at ≥ 10:30 ET; `AcceptAcrossExit` fires.
+**Specific checks:** check D (D2): trade-by-trade vs the current sandbox file on the long side, with an expected-difference list (RTH VWAP vs Globex-session VWAP, 5m Data2 slope vs the 1m ATR5 / 5-minute alignment gate, PRICEACTION HL vs the 5-bar low, EX-04 / `AcceptAcrossExit` vs `TrailMode.None`); the short side is new and is covered by the journal assertions, long and short reported separately. The RTH VWAP resets at 09:30 ET, not 18:00; the trend-day classifier is logged at ≥ 10:30 ET; `AcceptAcrossExit` fires.
 
 ## 4. AV-02: `_AV_02_ImpulseOriginAVWAP` → `_AV_02_ImpulseAvwapHigherLow` (spec 04, Rev 1.7)
 
@@ -94,7 +94,7 @@ Each PR:
 - `hostGate` (L214) is never called on bd0eeb5.
 
 **PR scope:** a new file; 15m Data1 per spec §2; intraday window; flat at 15:45 ET; `TradesPerDay` enum; trail / `TargetMode` {ImpulseHigh, Trail}; adds; short side (swing-high anchor) with the UNCONFIRMED header.
-**Specific checks:** **zero positions held past the 15:45 ET bar on any day** of 2023–2024; on early-close days, the last bar ending ≥ 5 min before the close; no entries outside 09:45–15:00 ET; the trades-per-day cap holds.
+**Specific checks:** check D (D2): trade-by-trade vs the current sandbox file on the long side, with an expected-difference list (15m Data1 / impulse-origin anchor vs the 1m approximations, the 09:45–15:00 ET window and 15:45 ET flat, trail / adds); the short side is new and is covered by the journal assertions, long and short reported separately. **Zero positions held past the 15:45 ET bar on any day** of 2023–2024; on early-close days, the last bar ending ≥ 5 min before the close; no entries outside 09:45–15:00 ET; the trades-per-day cap holds.
 
 ## 5. AV-01: `_AV_01_SwingHighAVWAP` → `_AV_01_SwingHighAvwapReclaim` (spec 05, Rev 1.7)
 
@@ -107,7 +107,7 @@ Each PR:
 - `hostGate` (L233) is never called.
 
 **PR scope:** a new file; Data2 60m; prior-close SMA50 filter; swing-high target; 20-session max hold; roll-ahead flatten using the Table roll dates (`IsRollWindow`); big-winner-trend policy; short side, owner-approved (`Side` default `Both`).
-**Specific checks:** no position is held across a Table roll date; max hold ≤ 20 sessions; weekend holding is allowed.
+**Specific checks:** check D (D2): trade-by-trade vs the current sandbox file on the long side, with an expected-difference list (prior-close SMA50 vs the current-bar SMA, 60m Data2 vs the clock-hour proxy, 20-session max hold vs 10, roll-ahead flatten); the short side is new (`Side` default `Both`) and is covered by the journal assertions, long and short reported separately. No position is held across a Table roll date; max hold ≤ 20 sessions; weekend holding is allowed.
 
 ## 6. OF-01: `_OF_01_StackedImbalanceRetest` (spec 06, Rev 1.6, data-gated)
 
@@ -125,7 +125,7 @@ Each PR:
 - `contracts = 1` (L153); local `sendExits` (L213), no GX.
 
 **PR scope:** spec §4 zone store (life, `MinAwayBars` arming, first-test-spent logic including ETH, and the limit working on the test bar); 30m aggregator; `DaleHvn` target; aggression trail; variant K; GX migration.
-**Specific checks:** a unit test per first-test path: armed bar, then a limit-working test bar, then fill / no fill → spent; ETH test → spent; no limit on the previous bar → the test is logged as `missed-no-order`. One trade per zone at most.
+**Specific checks:** check D (D2): trade-by-trade vs the current sandbox file with an expected-difference list (zone life, `MinAwayBars`, ETH first-test, `DaleHvn` / aggression trail vs fixed 1 R, close-top filter off by default), plus the §0 per-rule journal assertions, long and short reported separately. A unit test per first-test path: armed bar, then a limit-working test bar, then fill / no fill → spent; ETH test → spent; no limit on the previous bar → the test is logged as `missed-no-order`. One trade per zone at most.
 **Window:** the spec's W-T runs from 2024-10-28 to the day before the rolling cut (2025-04-30 as of 2026-11-10, Prog §5.1). **This plan stops at 2024-12-31**, about 45 sessions; the rest stays held out (**Confirmed by Ettienne 2026-11-22 (via Educator card)**).
 
 ---
@@ -138,9 +138,7 @@ Each PR:
 
 Each PR is opened only after the previous one merged. Analyst runs checks D–F after each.
 
-**Rough sizes (Coder's estimates, 2026-11-22):** PS-02 1–2 d; PS-01 1–2 d; VW-01 about 2 d; AV-02 about 2 d; AV-01 2–3 d; OF-01 3+ d. Each roughly doubles if check D needs a hand-coded baseline (option D1).
-
-**Open for Ettienne:** the check-D baseline, D1 or D2.
+**Rough sizes (Coder's estimates, 2026-11-22, non-doubled under D2):** PS-02 1–2 d; PS-01 1–2 d; VW-01 about 2 d; AV-02 about 2 d; AV-01 2–3 d; OF-01 3+ d. These do not include a hand-coded baseline. If a D2 issue triggers the D1 fallback on a strategy, that PR's size roughly doubles.
 
 ## 8. Cross-document notes (no strategy spec edited)
 - AV-01 spec L60 ("Bar Magnifier 1m on Data1") and OF-01 L54 ("tick detail inside the verified tick window") predate decision 4 (Bar Magnifier off by default). Under programme overview rev 1.9 those become the labelled magnifier sensitivity runs.
