@@ -2,12 +2,24 @@
 
 **Date:** 15 Nov 2026. **Branch:** `cursor/sandbox-coding-plan-adb0`, from `origin/main` at the PR 124 merge.
 
-**Rev 1.1, 29 Nov 2026 (CT), docs only.** Owner decisions of 2026-11-29 on position sizing added (decision 13 below). Decision 10 and "PF and PS sizing" are amended. Programme overview rev 1.12 §7.8 holds the full rule.
+**Rev 2 (draft), 29 Nov 2026 (CT):** position-sizing decisions below; decision 2's last sentence and decision 10 are amended. Docs only.
+
+## Owner decisions, position sizing (2026-11-29 20:31 CT, Decided by Ettienne)
+Ettienne (t769u): *"Follow your recommendations yes to all six, and margin on question two."* The full rule is programme overview rev 1.12 §7.8.
+
+S1. Every trading sandbox file sizes with the shared base-class sizer: q = min(allocation cap, risk cap, ADV cap) from `AllocationPct` 30, `RiskPct` 1 and `MaxAdvPct` 20. These replace `Cfg.riskBudgetFraction` and the inlined `equityAvailable(0.01)` / `budget()` checks (about 158 files, audit §5).
+S2. Futures allocation uses the initial margin per contract from the M-INSTR §9.3 margin row (provisional figures; a missing row fails loudly). Stocks use the price per share.
+S3. ADV = 20 completed daily bars, excluding the current day. A zero cap skips and logs; size is never forced to 1.
+S4. Every entry file arms in Portfolio Trader with q as `qtyCode`, through `exitPlan()` or `portfolioArm` / `sizeForRisk`. This is a lint-checked rule (programme overview §7.8.4, PROPOSED lint). On `77c0446`, 157 of 223 files arm through `exitPlan()` with the coded size; the 43 entry files listed in §7.8.4 do not arm and must be changed.
+S5. `SizingMode { ThreeCap, FixedContracts }`, default `ThreeCap`. `FixedContracts` (default 2, PROPOSED) is the mechanics test mode.
+S6. M-PORT uses `MinOfProposed` (M-PORT rev 2.9): min(proposal, book size). It may reduce or deny, never raise.
+S7. The six batch-1 rebuild strategies of draft PR #149 (PS-02, PS-01, VW-01, AV-02, AV-01, OF-01) arm through the shared sizer as well. Their specs' `Contracts` 2 is the `FixedContracts` value, and `RiskFractionPct` reads as `RiskPct`.
+S8. Short side: the same rule; the same margin row (the higher of long / short, PROPOSED); stocks short at the price per share with no borrow model (PROPOSED).
 
 ## Owner decisions (2026-11-15 20:06 ET)
 
 1. Flat-by is five minutes before that market's regular close, in its own exchange zone. The close comes from the session template when that end is a daytime session, otherwise from the sandbox table: ES/NQ 16:00 ET (flat 14:55 CT), CL 14:30 ET (flat 13:25 CT once NYMEX is Central), GC 13:30 ET (flat 12:25 CT once COMEX is Central), ZN and 6E 15:00 ET, stocks 16:00 ET (flat 15:55). An earlier catalogue clock is still an Eastern time converted by `_SandboxRules.FlatBy`. PR #141 maps NYMEX, COMEX, XNYM and XCEC to Central; this sandbox helper follows that map.
-2. Every GX host carries `ESandboxGate` and `ESandboxExit`, both default Off. The gate values are ValueMigration (RG-01), Balance (RG-02), DayType (RG-04), Noise (RG-05), Trend (RG-06), Compression (RG-08), ThreeFamily (RG-09) and FitRegime (RG-10). The exit values are HvnTarget (EX-01), NakedPoc (EX-02), BalanceWidth (EX-03), Partial1R (EX-07), FixedR (EX-08), Partial15R (EX-13), BreakEven3R (A2-73) and FreeRoll (A2-74). RG-07 is the trading subclass of A2-56, not a second switch. EX-04, EX-05, EX-06, EX-09, EX-10, EX-11 and EX-12 are not GX modes; their files journal the host condition. A scale exit uses 2 contracts.
+2. Every GX host carries `ESandboxGate` and `ESandboxExit`, both default Off. The gate values are ValueMigration (RG-01), Balance (RG-02), DayType (RG-04), Noise (RG-05), Trend (RG-06), Compression (RG-08), ThreeFamily (RG-09) and FitRegime (RG-10). The exit values are HvnTarget (EX-01), NakedPoc (EX-02), BalanceWidth (EX-03), Partial1R (EX-07), FixedR (EX-08), Partial15R (EX-13), BreakEven3R (A2-73) and FreeRoll (A2-74). RG-07 is the trading subclass of A2-56, not a second switch. EX-04, EX-05, EX-06, EX-09, EX-10, EX-11 and EX-12 are not GX modes; their files journal the host condition. A scale exit uses 2 contracts (rev 2: in `FixedContracts` mechanics runs; under `ThreeCap` the shared sizer sets q and q = 1 follows `SingleLotMode`).
 3. `RollDetection` is turned off in `StartCalc` when the instrument is not a future.
 4. Data1 is 1-minute. Data2 is the idea's native timeframe, declared on the `// Chart:` line. A file that emulates a higher bar requires Data2 and logs an Error when it is missing.
 5. A priced stop or limit entry is stored and resent each bar until 15:55 exchange time, or until the file's own clock window ends. One fill of that setup per day. A market entry is not a resting order.
@@ -15,28 +27,9 @@
 7. Files whose heading says the other side is a mirror take `ESandboxSide`, default Both. A2-27, AV-11 and OF-01 code the side that was missing.
 8. VX files do not trade. They log an Error that VIX data is unavailable. HV20 is not a substitute.
 9. CL, GC, ZN and 6E use the pit table in `_SandboxRules.ApplyPit` when the chart name matches. Other symbols keep the base session.
-10. A2-04, A2-13, A2-28, A2-32, A2-35, A2-45, A2-46 and PS-03 trade 2 contracts. A Warning is logged when that size is used, and an Error when the two-contract risk exceeds 1 percent. The same Warning and Error apply when a GX host's scale exit is on. **Amended by decision 13 (2026-11-29):**
-    - These eight files size like every other signal (`SizingMode = ThreeCap`).
-    - Their 2-contract size becomes `SizingMode = FixedContracts`, `FixedContracts = 2`, for mechanics runs of the scale-out.
-    - The 1% check is the fixed hard-cap skip (Info `SKIP per-trade budget`), the same rule on every signal.
-    - A three-cap size of 1 on a scale-out host follows `SingleLotMode` (programme overview §7.2).
+10. A2-04, A2-13, A2-28, A2-32, A2-35, A2-45, A2-46 and PS-03 trade 2 contracts. A Warning is logged when that size is used, and an Error when the two-contract risk exceeds 1 percent. The same Warning and Error apply when a GX host's scale exit is on. **Rev 2 (S1, S5):** the fixed 2 contracts is now the `FixedContracts` mechanics setting for these eight files and for GX scale exits; research runs use the shared sizer. The 1-percent check stays as the widened-risk skip.
 11. A2-53 keeps a plain protective stop. The catalogue note says the sandbox does not stop-and-reverse.
 12. An own-exit file sends its protective stop on the same bar as the entry. GX hosts leave the stop to GX.
-13. **Position sizing (Decided by Ettienne 2026-11-29, 20:31 CT, verbatim: *"Follow your recommendations yes to all six, and margin on question two."*).**
-    - **Shared sizer (D6).** Every trading sandbox signal uses the shared `_CustomSignal` sizer and arms through `portfolioArm` (or `sizeForRisk`, which calls it). Today only `_OF_07_BurstExtremeBreak` calls `portfolioArm`.
-    - **Inputs (D1).** Each signal declares the same native inputs: `SizingMode` (`ESizingMode { ThreeCap, FixedContracts }`, default `ThreeCap`), `AllocationPct` 30, `RiskPct` 1, `MaxAdvPct` 20 and `FixedContracts` 2 (placement PROPOSED, programme overview §7.8.1).
-    - **Size (D2–D4).** Size = min(allocation cap, risk cap, ADV cap):
-      - futures allocation is measured against the initial margin row (M-INSTR rev 2.9 §9.0, provisional values); stocks against the price per share;
-      - ADV = 20 completed daily bars, current day excluded;
-      - a cap at 0 ⇒ skip and log, never 1.
-    - **Short side.** Shorts use the same caps, with stop − entry as the risk distance.
-    - **Retired.** `Cfg.riskBudgetFraction` (31 sandbox files, 7 root `_Test` slots) and the inlined `equityAvailable(0.01)` inside `budget(...)` (about 122 files) are retired. Sizing reads `RiskPct`, and the 1% widened-risk skip is the shared hard cap. File list: `docs/audits/sizing-audit-2026-11-29.md` §5.
-    - **Order of work (PROPOSED).**
-      1. The shared sizer, margin rows (T-M1) and `MinProposed` land first, each in its own PR.
-      2. Sandbox files then migrate in slot batches.
-      3. Each migrated file is re-checked with `tests/SandboxCompile` and native F7.
-      4. A file that is not yet migrated is labelled `sizing(coded:<n>)` in results.
-
 
 Deleted, because the catalogue merges them or says they do not exist: DV-04, DV-05, DV-10, DV-12, DV-13, DV-14, DV-17, DV-18, DV-19, DV-21, DV-24, PS-26. Their hosts are PS-12, PS-14, VW-08, AV-02, AV-11, AV-08, OF-08, OF-05, OF-06, DV-02, EX-01. There is no PS-26.
 
@@ -63,7 +56,7 @@ Ten signals were already in `sandbox/` from PR 124. The owner decisions apply to
 
 **RG.** Each RG idea becomes a sandbox filter the entry calls, plus an enum or bool on the entry (`RgFilter`, default off so the entry's trade list does not change). The filter class lives in the sandbox file or a sandbox function whose class name is the file stem. `_RegimeEngine` and `_RegimeGate` stay as they are. RG-03 is already the ATR-tercile arm on `_A2_63_RegimeGate`.
 
-**PF and PS sizing.** Portfolio ideas become a sandbox note or a sandbox signal that only journals the sleeve weights. They do not add inputs to `_PortMM` or `_PortfolioRiskManager`. **Rev 1.1:** per-signal sizing is decision 13, not a PF idea. PF-04 (0.5% / 1.5% heat) and PF-06 (12% vol target) are book-level (layer 2) rules. M-PORT's new `MinProposed` mode (m-port-spec rev 2.9) is a code change to `_PortMath.Size`, not a new MM input. PS-26 and the other PS rows are entries unless the row is explicitly a book-level risk rule. A2-40 and A2-59 are cost models, kind `sizing-portfolio`, not new order logic.
+**PF and PS sizing.** Portfolio ideas become a sandbox note or a sandbox signal that only journals the sleeve weights. They do not add inputs to `_PortMM` or `_PortfolioRiskManager`. (Rev 2: the one sanctioned `_PortMM` change is the M-PORT rev 2.9 `MinOfProposed` mode, in its own PR. PF-04 and PF-06 stay book-level rules, layer 2, and do not replace the signal's three caps.) PS-26 and the other PS rows are entries unless the row is explicitly a book-level risk rule. A2-40 and A2-59 are cost models, kind `sizing-portfolio`, not new order logic.
 
 **Engine ids.** VPF, VPB, CS, VP, IX and EV are infrastructure names already covered by the engines. They do not get a second strategy file.
 
