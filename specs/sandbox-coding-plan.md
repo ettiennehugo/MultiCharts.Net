@@ -2,7 +2,7 @@
 
 **Date:** 15 Nov 2026. **Branch:** `cursor/sandbox-coding-plan-adb0`, from `origin/main` at the PR 124 merge.
 
-**Rev 2 (draft), 29 Nov 2026 (CT):** position-sizing decisions below; decision 2's last sentence and decision 10 are amended. Docs only.
+**Rev 2 (draft), 29 Nov 2026 (CT):** position-sizing decisions below; decision 2's last sentence and decision 10 are amended. Docs only. **2026-11-30 (t777u):** a same-bar book-allocation tie is broken at random with a fixed `TieBreakSeed` (S6; M-PORT §5.3b).
 
 ## Owner decisions, position sizing (2026-11-29 20:31 CT, Decided by Ettienne)
 Ettienne (t769u): *"Follow your recommendations yes to all six, and margin on question two."* The full rule is programme overview rev 1.12 §7.8.
@@ -12,7 +12,7 @@ S2. Futures allocation uses the initial margin per contract from the M-INSTR §9
 S3. ADV = 20 completed daily bars, excluding the current day. A zero cap skips and logs; size is never forced to 1.
 S4. Every entry file arms in Portfolio Trader with q as `qtyCode`, through `exitPlan()` or `portfolioArm` / `sizeForRisk`. This is a lint-checked rule (programme overview §7.8.4, PROPOSED lint). On `77c0446`, 157 of 223 files arm through `exitPlan()` with the coded size; the 43 entry files listed in §7.8.4 do not arm and must be changed.
 S5. `SizingMode { ThreeCap, FixedContracts }`, default `ThreeCap`. `FixedContracts` (default 2, PROPOSED) is the mechanics test mode.
-S6. M-PORT uses `MinOfProposed` (M-PORT rev 2.9): min(proposal, book size, remaining book allocation). It may reduce or deny, never raise. It becomes the default once coded (Decided by Ettienne 2026-11-29 20:51 CT). Book allocation is first come, first served, capped at 100% of book equity (t773u). In PT the caps use the Portfolio book equity, and Starter `riskPerTrade` is 1%.
+S6. M-PORT uses `MinOfProposed` (M-PORT rev 2.9): min(proposal, book size, remaining book allocation). It may reduce or deny, never raise. It becomes the default once coded (Decided by Ettienne 2026-11-29 20:51 CT). Book allocation is first come, first served, capped at 100% of book equity (t773u). When two or more signals request allocation on the same bar at the same time, the order among them is chosen at random by a seeded generator; the seed is the portfolio-level input `TieBreakSeed` (default `1`), so a rerun of the same backtest is reproducible and a different seed can change the order (Decided by Ettienne 2026-11-30, t777u). First-come, first-served across different times is unchanged. In PT the caps use the Portfolio book equity, and Starter `riskPerTrade` is 1%.
 S7. The six batch-1 rebuild strategies of draft PR #149 (PS-02, PS-01, VW-01, AV-02, AV-01, OF-01) arm through the shared sizer as well. Their specs' `Contracts` 2 is the `FixedContracts` value, and `RiskFractionPct` reads as `RiskPct`.
 S8. Short side: the same rule; the same margin row (the higher of long / short, PROPOSED); stocks short at the price per share with no borrow model (PROPOSED).
 S9. Test capital: futures research runs $100,000, stocks / ETFs $50,000 (Decided by Ettienne 2026-11-29 (t771u, relayed by Analyst, his words: *"And then the fifty K capital question, you can make it a hundred thousand K for futures to make sure that they can actually trade."*)). With the futures `AllocationPct` default of 50%, every futures row sizes at least 1 contract on the provisional margins (programme overview §7.8.5).
