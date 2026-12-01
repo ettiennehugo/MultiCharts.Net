@@ -202,9 +202,10 @@ namespace PowerLanguage.Strategy
 			HvnStrengthFloor = 0.35;
 			TargetAtTouch = true;
 
-			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "LEDDR", EOrderAction.Buy));
-			m_lxStop = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "LXStp", EOrderAction.Sell, OrderExit.FromAll));
-			m_lxTgt = OrderCreator.Limit(new SOrderParameters(Contracts.Default, "LXTgt", EOrderAction.Sell, OrderExit.FromAll));
+			//RB-14: UserSpecified so the computed Send(qty) sizes are the order sizes (every Send in this file passes a qty)
+			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "LEDDR", EOrderAction.Buy));
+			m_lxStop = OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, "LXStp", EOrderAction.Sell, OrderExit.FromAll));
+			m_lxTgt = OrderCreator.Limit(new SOrderParameters(Contracts.UserSpecified, "LXTgt", EOrderAction.Sell, OrderExit.FromAll));
 		}
 
 		protected override void StartCalc()

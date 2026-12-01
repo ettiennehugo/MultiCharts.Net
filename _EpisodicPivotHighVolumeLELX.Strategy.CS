@@ -194,7 +194,12 @@ namespace PowerLanguage.Strategy
 			if (m_minuteTimeFrame.Time[0].TimeOfDay >= m_marketOpenTime.TimeOfDay && m_minuteTimeFrame.Time[0].TimeOfDay <= m_marketCloseTime.TimeOfDay)
 			{
 				entryPrice = m_minuteTimeFrame.Close[0];
-				risk = entryPrice - IntradayLow - StopLossBuffer;    //NOTE: Here we use the LOW and not the open as this might be a reentry.
+				risk = rthRisk(entryPrice, IntradayLow, StopLossBuffer);    //RB-11: distance to the stop IntradayLow - StopLossBuffer. NOTE: Here we use the LOW and not the open as this might be a reentry.
+				if (risk <= 0)
+				{
+					trace(ETraceLevel.Debug, $"CalcBar - entry skipped: risk {risk} <= 0 (entry {entryPrice}, intraday low {IntradayLow}, buffer {StopLossBuffer})");
+					return;
+				}
 			}
 			else
 			{
@@ -208,7 +213,7 @@ namespace PowerLanguage.Strategy
 					trace(ETraceLevel.Warning, $"CalcBar - backtest fallback using close price {entryPrice} instead of Ask");
 				}
 
-				risk = entryPrice - StopLossBuffer;   //pre-/post-market entries use tighter stop-loss
+				risk = preMarketEntryRisk(StopLossBuffer);   //RB-05: the pre-/post-market stop is entry - StopLossBuffer, so the risk is the buffer (was entry - buffer, a price)
 			}
 
 			//default entry size to absolute size since it's the override

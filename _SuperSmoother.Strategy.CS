@@ -33,6 +33,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void Create()
 		{
+			base.Create();   //RB-18: initialise _CustomSignal state (holidays, profiles, journal, intraday state)
 			//initialize input parameters
 			Period = DEFAULT_PERIOD;
 			RiskBasedPositionSizing = false;
@@ -53,6 +54,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			base.StartCalc();   //RB-18: initialise _CustomSignal state (holidays, profiles, journal, intraday state)
 			//initialize functions used
 			m_superSmoother.Length = Period;
 			m_superSmoother.Instrument = Bars;
@@ -62,6 +64,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void CalcBar()
 		{
+			base.CalcBar();   //RB-18: initialise _CustomSignal state (holidays, profiles, journal, intraday state)
 			switch (Environment.CalcReason)
 			{
 				case CalculationReason.Default:

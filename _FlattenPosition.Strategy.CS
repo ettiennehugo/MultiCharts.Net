@@ -37,9 +37,9 @@ namespace PowerLanguage.Strategy
 		{
 			int brokerPosition = StrategyInfo.MarketPositionAtBroker;
 			if (brokerPosition > 0)
-				m_lx.Send(brokerPosition);
+				m_lx.Send(Math.Abs(brokerPosition));
 			else if (brokerPosition < 0)
-				m_sx.Send(brokerPosition);
+				m_sx.Send(Math.Abs(brokerPosition));   //RB-07: Send takes a positive quantity; the short side passed a negative one
 		}
 
 		//methods

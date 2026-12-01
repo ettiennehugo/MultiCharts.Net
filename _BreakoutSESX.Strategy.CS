@@ -75,12 +75,12 @@ namespace PowerLanguage.Strategy
 					m_tradingTimeframe.Time[0].TimeOfDay <= m_endTime.TimeOfDay)
 			{
 				double range = IntradayOpen - IntradayClose;	//bar must be bearish to yield a positive range range expansion
-				double rangePct = (IntradayClose != 0.0) ? range / IntradayClose : 0.0;
+				double rangePct = bearishRangePct(IntradayOpen, IntradayClose);   //RB-01: relative to the open, like _BreakoutLELX
 
 				if (m_averageRange.Value != double.MaxValue) // trace test if we have a valid average range
 					trace(ETraceLevel.Debug, $"sendEntry - testing for bearish range expansion - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value})");
 
-				if (range < 0.0 && m_averageRange.Value < rangePct)
+				if (bearishExpansion(IntradayOpen, IntradayClose, m_averageRange.Value))   //RB-01: was range < 0.0, which can never pass with a positive average
 				{
 					trace(ETraceLevel.Info, $"sendEntry - bearish range expansion detected - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value})");
 					m_entry.Send(positionSize());
@@ -88,5 +88,18 @@ namespace PowerLanguage.Strategy
 			}
 		}
 
+		// <rb-pure> RB-01
+		/// <summary>RB-01: (open - close) / open, 0 when open is 0.</summary>
+		public static double bearishRangePct(double open, double close)
+		{
+			return open != 0.0 ? (open - close) / open : 0.0;
+		}
+
+		/// <summary>RB-01: a bearish range expansion is a down move (open &gt; close) whose range percent exceeds the average range.</summary>
+		public static bool bearishExpansion(double open, double close, double averageRange)
+		{
+			return open - close > 0.0 && averageRange < bearishRangePct(open, close);
+		}
+		// </rb-pure>
 	}
 }

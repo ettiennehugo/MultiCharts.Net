@@ -155,7 +155,12 @@ namespace PowerLanguage.Strategy
 			}
 
 			//determine the risk based on the entry day low
-			double risk = m_minuteTimeFrame.Close[0] - IntradayLow - StopLossBuffer;    //NOTE: Here we use the LOW and not the open as this might be a reentry.
+			double risk = _EpisodicPivotBase.rthRisk(m_minuteTimeFrame.Close[0], IntradayLow, StopLossBuffer);    //RB-11: distance to the stop IntradayLow - StopLossBuffer. NOTE: Here we use the LOW and not the open as this might be a reentry.
+			if (risk <= 0)
+			{
+				trace(ETraceLevel.Debug, $"Entry skipped: risk {risk} <= 0 (close {m_minuteTimeFrame.Close[0]}, intraday low {IntradayLow}, buffer {StopLossBuffer})");
+				return;
+			}
 			
 			//determine the entry size based on the available equity, risk and volume
 			int equityBasedSize = equityBasedPositionSize(m_minuteTimeFrame.Close[0], MaximumEquityPerPosPercent, UseRoundLots);
