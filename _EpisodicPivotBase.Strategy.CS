@@ -169,8 +169,14 @@ namespace PowerLanguage.Strategy
 			//determine the entry day risk that was taken
 			double entryRisk = 0.0;
 			if (m_marketOpenTime.TimeOfDay <= entryDate.TimeOfDay && m_marketCloseTime.TimeOfDay >= entryDate.TimeOfDay)   //NOTE: This assumes entry times are based on the Exchange times since the market open/close times would be based on exchange times.
-				//Entry was taken during market hours
-				entryRisk = StrategyInfo.AvgEntryPrice - (daysCount == 0 ? IntradayLow : m_dailyTimeFrame.Low.Lowest(daysCount, 0));
+			{
+				//Entry was taken during market hours. Use the same date-keyed window as the RB-12 stop (Analyst #164):
+				//Low.Lowest(daysCount, 0) drops the entry day on the session's last bar (Data2[0] becomes today), entryRisk
+				//can go near-zero or negative, and the tight-stop check (gated on Status==Close) only runs on that wrong bar.
+				double windowLow = entryWindowLow(entryDate);
+				entryRisk = rthEntryRisk(StrategyInfo.AvgEntryPrice, windowLow);
+				trace(ETraceLevel.Debug, $"CalcBar - RTH entry risk {entryRisk} = AvgEntry({StrategyInfo.AvgEntryPrice}) - entryWindowLow({windowLow})");
+			}
 			else
 			{
 				//Entry was taken pre-post-market hours: the stop is entry - StopLossBuffer (below), so the risk distance is the buffer (RB-04)
@@ -239,10 +245,18 @@ namespace PowerLanguage.Strategy
 			///		b.If the stock is in a bullish overextension - use a specific percentage above the 10MA as overextension measure
 			///		c.If the stock shoot up on the EP day they tend to reverse course, e.g. 20%+ exit full position on EP day
 			///		d.Once the position is up 10x/20x of the risk tighten the trailing stop to the most recent bar low.
-			if (daysCount == FirstExitDaysCount && m_dailyTimeFrame.Status == EBarState.Close && m_dailyTimeFrame.High[daysCount] > IntradayClose)  //a.
+			//a. same Data2 shift as the old Lowest(daysCount, 0) window: High[daysCount] on the session's last bar (the only bar
+			//   this check runs on) is the day before the entry, not the EP day's high. Find that high by date.
+			if (daysCount == FirstExitDaysCount && m_dailyTimeFrame.Status == EBarState.Close)
 			{
-				trace(ETraceLevel.Info, $"CalcBar - exiting position with {m_lxAll.Info.Name + "NBH"} since close after {FirstExitDaysCount} days did not break the high of the EP day.");
-				m_lxAll.Send(m_lxAll.Info.Name + "NBH"); // NBH = no break high
+				int entryDayAgo;
+				if (!dailyBarForDate(m_dailyTimeFrame, entryDate, out entryDayAgo))
+					trace(ETraceLevel.Warning, $"CalcBar - no daily bar for entry date {entryDate:yyyy-MM-dd} in the lookback, skipping the no-break-high check");
+				else if (m_dailyTimeFrame.High[entryDayAgo] > IntradayClose)
+				{
+					trace(ETraceLevel.Info, $"CalcBar - exiting position with {m_lxAll.Info.Name + "NBH"} since close after {FirstExitDaysCount} days did not break the high of the EP day (entry day high {m_dailyTimeFrame.High[entryDayAgo]}, close {IntradayClose}).");
+					m_lxAll.Send(m_lxAll.Info.Name + "NBH"); // NBH = no break high
+				}
 			}
 
 			//NOTE: We need to disable the bullish overextension initially since on an episodic pivot the stock will almost certainly be overextended for the first
@@ -312,7 +326,7 @@ namespace PowerLanguage.Strategy
 			return low;
 		}
 
-		// <rb-pure> RB-03/04/05/11/13 pure helpers (tests/RootStrategyTests extracts this region)
+		// <rb-pure> RB-03/04/05/11/13 plus the RB-03 entryRisk-window follow-up (tests/RootStrategyTests extracts this region)
 		/// <summary>RB-03: open R in price units: (close - avgEntry) / risk; NaN when the risk is not positive.</summary>
 		public static double openR(double close, double avgEntry, double risk)
 		{
@@ -335,6 +349,45 @@ namespace PowerLanguage.Strategy
 		public static double rthRisk(double close, double intradayLow, double stopLossBuffer)
 		{
 			return close - (intradayLow - stopLossBuffer);
+		}
+
+		/// <summary>RB-03 follow-up: RTH entry risk in price units, AvgEntry minus the date-keyed entry-window low (same low the RB-12 stop uses).</summary>
+		public static double rthEntryRisk(double avgEntry, double windowLow)
+		{
+			return avgEntry - windowLow;
+		}
+
+		/// <summary>Min of the lows of visible daily bars (Time &lt;= now) dated on or after the entry date. A session-last bar
+		/// that newly exposes today does not drop the entry day. NaN if no such bar is visible.</summary>
+		public static double entryWindowLowFromDaily(Func<int, DateTime> timeAt, Func<int, double> lowAt, int count, DateTime now, DateTime entryDate)
+		{
+			double min = double.MaxValue;
+			bool any = false;
+			for (int i = 0; i < count; ++i)
+			{
+				DateTime t = timeAt(i);
+				if (t > now) continue;                 //no lookahead
+				if (t.Date < entryDate.Date) break;    //walked past the entry date
+				min = Math.Min(min, lowAt(i));
+				any = true;
+			}
+			return any ? min : double.NaN;
+		}
+
+		/// <summary>The old Lowest(daysCount, 0) over bars visible at now (Time &lt;= now). NaN if fewer than daysCount bars are visible.</summary>
+		public static double lowestDaysCountWindow(Func<int, DateTime> timeAt, Func<int, double> lowAt, int count, DateTime now, int daysCount)
+		{
+			if (daysCount <= 0) return double.NaN;
+			double min = double.MaxValue;
+			int seen = 0;
+			for (int i = 0; i < count && seen < daysCount; ++i)
+			{
+				DateTime t = timeAt(i);
+				if (t > now) continue;
+				min = Math.Min(min, lowAt(i));
+				seen++;
+			}
+			return seen >= daysCount ? min : double.NaN;
 		}
 
 		/// <summary>RB-13: half of the position, 0 when there is no whole half (1 share).</summary>

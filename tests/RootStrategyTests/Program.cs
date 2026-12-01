@@ -167,6 +167,41 @@ static class Program
 		Check(epBase.Contains("dayLow = entryWindowLow(") && epBase.Contains("private double entryWindowLow(DateTime entryDate)"), "RB-12 base stop uses the entry-window low");
 		Check(Regex.IsMatch(Body(epBase, "private double entryWindowLow(DateTime entryDate)") ?? "", @"Math\.Min\(m_entryDayLow, m_laterDaysLow\)"), "RB-12 min(entry day low, later days low)");
 
+		// RB-03 follow-up (Analyst #164, _EpisodicPivotLELX on AMD, 11/6 15:15 entry): entryRisk used Lowest(daysCount, 0).
+		// On every mid-session bar that was 3.52; on the 16:00 bar, Data2[0] becomes today and the window drops the entry day
+		// (11/7 and 11/8: risk -0.62, openR NaN; 11/11: risk 0.13, openR 17.9, false EPLXTSL on 11/12). The tight-stop check
+		// is gated on Status==Close, so it only ever ran on the wrong bar.
+		{
+			// newest first: Mon 11/11, Fri 11/8, Thu 11/7, Wed 11/6 (entry), Tue 11/5
+			DateTime[] d2t = { new DateTime(2024, 11, 11, 16, 0, 0), new DateTime(2024, 11, 8, 16, 0, 0), new DateTime(2024, 11, 7, 16, 0, 0), new DateTime(2024, 11, 6, 16, 0, 0), new DateTime(2024, 11, 5, 16, 0, 0) };
+			double[] d2l = { 99.87, 100.62, 100.62, 96.48, 95.00 };
+			Func<int, DateTime> tAt = i => d2t[i];
+			Func<int, double> lAt = i => d2l[i];
+			DateTime entry = new DateTime(2024, 11, 6);
+			const double avg = 100.0, close = 102.327;   // +2.327: true openR = 2.327/3.52 ≈ 0.66; old 16:00 openR = 2.327/0.13 = 17.9
+			DateTime mid7 = new DateTime(2024, 11, 7, 15, 15, 0), end7 = new DateTime(2024, 11, 7, 16, 0, 0);
+			DateTime mid11 = new DateTime(2024, 11, 11, 15, 15, 0), end11 = new DateTime(2024, 11, 11, 16, 0, 0);
+			Func<DateTime, double> datedRisk = now => Ep.rthEntryRisk(avg, Ep.entryWindowLowFromDaily(tAt, lAt, d2t.Length, now, entry));
+			Check(Near(datedRisk(mid7), 3.52) && Near(datedRisk(end7), 3.52) && Near(datedRisk(mid11), 3.52) && Near(datedRisk(end11), 3.52),
+				"RB-03 follow-up: date-keyed entryRisk stays 3.52 mid-session and on 16:00 bars");
+			Check(datedRisk(end7) > 0 && datedRisk(end11) > 0, "RB-03 follow-up: risk stays positive on the session-last bar");
+			double oldEnd7 = Ep.rthEntryRisk(avg, Ep.lowestDaysCountWindow(tAt, lAt, d2t.Length, end7, 1));
+			double oldMid7 = Ep.rthEntryRisk(avg, Ep.lowestDaysCountWindow(tAt, lAt, d2t.Length, mid7, 1));
+			double oldEnd11 = Ep.rthEntryRisk(avg, Ep.lowestDaysCountWindow(tAt, lAt, d2t.Length, end11, 3));
+			double oldMid11 = Ep.rthEntryRisk(avg, Ep.lowestDaysCountWindow(tAt, lAt, d2t.Length, mid11, 3));
+			Check(Near(oldMid7, 3.52) && Near(oldMid11, 3.52) && oldEnd7 < 0 && Near(oldEnd11, 0.13),
+				"RB-03 follow-up: the old Lowest(daysCount,0) window is 3.52 mid-session, negative on 11/7 16:00, 0.13 on 11/11 16:00");
+			Check(double.IsNaN(Ep.openR(close, avg, oldEnd7)), "RB-03 follow-up: old 11/7 16:00 risk is negative, openR is NaN");
+			Check(Ep.tightStopFires(Ep.openR(close, avg, oldEnd11), 10) && Near(Ep.openR(close, avg, oldEnd11), 17.9),
+				"RB-03 follow-up: old 11/11 16:00 risk 0.13 arms the tight stop at openR 17.9");
+			Check(!Ep.tightStopFires(Ep.openR(close, avg, datedRisk(end11)), 10) && Near(Ep.openR(close, avg, datedRisk(end11)), 2.327 / 3.52),
+				"RB-03 follow-up: date-keyed risk leaves the real openR (~0.66) under the threshold");
+		}
+		Check(!epBase.Contains("Low.Lowest(daysCount") && epBase.Contains("entryRisk = rthEntryRisk(StrategyInfo.AvgEntryPrice, windowLow)") && epBase.Contains("windowLow = entryWindowLow(entryDate)"),
+			"RB-03 follow-up: RTH entryRisk uses entryWindowLow on every bar");
+		Check(!epBase.Contains("High[daysCount]") && (Body(epBase, "protected override void CalcBar()") ?? "").Contains("dailyBarForDate(m_dailyTimeFrame, entryDate, out entryDayAgo)"),
+			"RB-03 follow-up: the no-break-high exit uses the entry-day high by date");
+
 		// RB-13: half exit only when up and a whole half exists
 		Check(Ep.halfExitSize(1) == 0 && Ep.halfExitSize(3) == 1 && Ep.halfExitSize(4) == 2 && Ep.halfExitSize(-3) == 1, "RB-13 position 1 -> 0, 3 -> 1, 4 -> 2, -3 -> 1");
 		Check(epBase.Contains("CurrentPosition.OpenProfit > 0") && Regex.IsMatch(epBase, @"if \(up && size >= 1\)"), "RB-13 gated on OpenProfit > 0 and size >= 1");
