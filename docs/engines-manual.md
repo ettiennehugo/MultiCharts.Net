@@ -7038,7 +7038,7 @@ One subsection per row of the catalogue's §2.4 table (31 rows), in the catalogu
 | 5.6 | F-SESS — Session stats (VPF-2) and RTH/ETH profile streams (VPF-3) | ✓ Done on main. |
 | 5.7 | F-ROLL — Roll-splice flag (VPF-4) | ✓ Done on main. |
 | 5.8 | F-CAL — CME holidays / half-days (VPF-6), CmeSessionClock (VPF-7) | ✓ Done on main. |
-| 5.9 | F-OF — Order-flow helpers (VPF-5) and the FlowQuality chain | ✓ Done on main |
+| 5.9 | F-OF — Order-flow helpers (VPF-5) and the FlowQuality chain | ✓ Done on main (relocation to `_CustomSignal` specified, T-OF) |
 | 5.10 | F-VWAP — VWAP engine, 3 slots with σ | ✓ Done on main |
 | 5.11 | F-CONF — Confluence engine | ✓ Done on main |
 | 5.12 | F-TM — Trade-management primitives (CS-7) | ✓ Done on main. |
@@ -7055,7 +7055,7 @@ One subsection per row of the catalogue's §2.4 table (31 rows), in the catalogu
 | 5.23 | M-PORT — Portfolio-level sizing/throttles | ◐ Coded on main (81f82b5); live checks 7, 10, 11, 12 pending |
 | 5.24 | M-COST — Style-dependent slippage, p90 stop slippage, haircut | ◐ Not a module: MC native Commission/Slippage + the optional cost filter |
 | 5.25 | M-GMM — Bootstrap POC, KDE sweep, GMM/BIC, entropy, KL | ✓ Available on main |
-| 5.26 | M-GEX — External daily GEX file | ✗ Deferred: no code on main |
+| 5.26 | M-GEX — External daily GEX file | ✗ Deferred: no code on main (deferred by Ettienne 2026-11-30) |
 | 5.27 | VP helpers — Range profile, weekly profiles, per-bar ladders, entropy/Parkinson/V(p)/T(p), FVG detector (VP-1…VP-6) | ✓ Available on main |
 | 5.28 | A2-33 — Matched-control level study; Kaplan–Meier / Cox level death | ◐ Available except Cox |
 | 5.29 | Gate0 — Gate-0 measurement: level families vs seeded placebos; G0-b canaries | ✓ Available on main |
@@ -7450,6 +7450,8 @@ protected override void CalcBar()
 **Why it exists.** Bid/ask volume shows who was aggressive inside a bar; stacked imbalances mark one-sided pressure across several prices.
 
 **Where.** `_VolumeProfileFuturesBase.Strategy.CS` · `OrderFlowEnabled`, `BarDelta`, `CumDelta`, `DiagonalImbalances`, `StackedImbalances`, `Absorption`; `_OrderFlow.Function.CS` · `FlowValue`, `FlowQuality`, `FlowSource`, `StackedResult`
+
+**Planned relocation (2026-11-30, T-OF; not yet on main).** Ettienne asked for order flow on every signal (t784u, t786u). `specs/toolkit-orderflow-sandboxrules-spec.md` Part A moves the host into `_CustomSignal` as an opt-in, lazily created component with the same names and signatures. Strategies on `_VolumeProfileFuturesBase` keep working unchanged. A strategy that derives directly from `_CustomSignal` will be able to set `OrderFlowEnabled = true` too. Until that PR merges, use the futures base as below. This section's "Where" will be updated in that PR.
 
 **Key signatures.**
 
@@ -8349,7 +8351,7 @@ protected override void CalcBar()
 
 ### 5.26 M-GEX — External daily GEX file
 
-**Status on main a07257a.** ✗ Deferred: no code on main (data-blocked).
+**Status on main a07257a.** ✗ Deferred: no code on main (data-blocked). **Deferred by Ettienne 2026-11-30** (t786u: *"We can hold off on 3 for now."*). The research on sources and design is in `specs/toolkit-orderflow-sandboxrules-spec.md` §D.
 
 **Where.** —
 

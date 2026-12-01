@@ -26,6 +26,8 @@ Suggested order: (2) the sizer and margin rows, then (3) the migration in batche
 2. **Three-cap `proposeSize` + per-strategy Inputs + margin rows:** 2 PRs, about 4–5 dev-days. ADV20 is a **daily volume accumulator in `_DailyContext`** (plus DailyTests), not a 20-session 1-minute lookback, which would hit MaxBarsBack. **Leave `equityBasedPositionSize` alone** (15 callers).
 3. **Migration + lint:** 6–8 stacked PRs of about 30 files each, plus 1 small lint PR. About 6–10 dev-days of code; Analyst's native reruns will take longer. Every trade list changes, so all slot-result baselines are rerun. Until the migration, `EXIT Journal: GX ARM … qty=` and the MM skip lines that print risk as `Rw × qtyCode` show the coded quantity, not the filled `n`.
 
+**2026-11-30 (T-SR):** the `_SandboxRules` helpers named in the decisions below are being promoted into permanent toolkit homes and the file deleted after the #159 migration (Ettienne t784u / t786u). Each migration PR also switches its files to the new homes. See `specs/toolkit-orderflow-sandboxrules-spec.md` Part B and §C.
+
 ## Owner decisions (2026-11-15 20:06 ET)
 
 1. Flat-by is five minutes before that market's regular close, in its own exchange zone. The close comes from the session template when that end is a daytime session, otherwise from the sandbox table: ES/NQ 16:00 ET (flat 14:55 CT), CL 14:30 ET (flat 13:25 CT once NYMEX is Central), GC 13:30 ET (flat 12:25 CT once COMEX is Central), ZN and 6E 15:00 ET, stocks 16:00 ET (flat 15:55). An earlier catalogue clock is still an Eastern time converted by `_SandboxRules.FlatBy`. PR #141 maps NYMEX, COMEX, XNYM and XCEC to Central; this sandbox helper follows that map.

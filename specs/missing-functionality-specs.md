@@ -23,7 +23,7 @@ Source module list: `trading-idea-catalogue.md` lines 165–178. Citations: **PG
 | PRICEACTION, M-AVWAP, M-MTF, M-TOD, M-DAILY, M-XMKT, M-TICK, M-PORT | Specified here |
 | **M-NEWS** | **Deferred** (user). `NewsBar` anchor reserved and inert; blackout ideas stay gated (F-TM entry window off for those); `_EconomicCalendar` port is a later item |
 | **M-GMM** (bootstrap, KDE sweep, GMM/BIC, entropy, KL; 9 ideas) | **Deferred / next batch** — those ideas stay gated |
-| **M-GEX** (external daily file; 1 idea) | **Deferred**; when done, as an ASCII QuoteManager symbol added as Data n (M-XMKT/M-DAILY stream) |
+| **M-GEX** (external daily file; 1 idea) | **Deferred**; when done, as an ASCII QuoteManager symbol added as Data n (M-XMKT/M-DAILY stream). **Deferred by Ettienne 2026-11-30** (t786u: *"We can hold off on 3 for now."*); research notes in `specs/toolkit-orderflow-sandboxrules-spec.md` §D |
 | **M-COST** | **Not a module** (rev 2: CS-2 removed). Mapping: MC native Commission/Slippage + the optional cost filter (Rev 2.2 Q1) + G0-a done offline from the journal (dxFeed signal price vs IB fill, Rev 2.7 §A6) |
 | VP-base helpers (range profile [t0,t1], weekly profile stream, per-bar profile ladder, entropy/Parkinson/V(p)/T(p), A2-33 harness) | **Out of scope** of this document — VP-base items |
 
