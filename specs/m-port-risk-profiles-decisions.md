@@ -16,7 +16,7 @@ Analysts settled without you: P3 starter drawdown steps 3/6/10%; P4 keep the per
 
 ## P1 — How 0.5% per-trade sizing coexists with "never shrink size" and the 14-tick floor — **DECIDED (Ettienne Hugo, 2026-10-29)**
 **Decision:** "size from the structural stop; skip if the widened risk is over 1%; caps deny". (Supersedes the v2 recommendation, option b, which sized on the floored stop and so shrank size.)
-- n = floor(m × riskPerTrade × book / structural R$), riskPerTrade 0.005.
+- n = floor(m × riskPerTrade × book / structural R$), riskPerTrade 0.005. **Superseded for the Starter profile on 2026-11-29 20:51 CT (Ettienne): riskPerTrade 0.01** (M-PORT rev 2.9 §5.1; programme overview rev 1.12 §7.8.2 item 3). **2026-11-30:** `ForProfile(ScaledBook)` must pin `riskPerTrade = 0.005` explicitly (the field default is shared; about 10 `PortMMTests` expectations use 0.005), so the Starter change does not move ScaledBook. The rest of P1 stands.
 - The strategy widens the stop to max(structural, 14 ticks) and the trade is skipped if n × widened R$ > 1% of book; n is never recomputed.
 - The MM checks heat and cluster caps on the widened risk n × widened R$ and denies; it never trims.
 - Schema (checked on origin/main @800bce7, `_PortKeys` L24): only `pm.R$` exists. `pm.R$` stays the structural R$; new optional `pm.R$w` = widened R$ (absent ⇒ = `pm.R$`); `pm.riskNew` = `pm.R$w` × qtyCode. `pm.ver` stays 1 (Analyst 2 agreed, v3 review); the MM and all publishers must ship from the same build.
