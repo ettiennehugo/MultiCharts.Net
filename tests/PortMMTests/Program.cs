@@ -58,9 +58,9 @@ static class Program
 	}
 
 	/// <summary>A publisher with pm.unitCost; R$ 500 (book 100k at 1% ⇒ nBook 2), one contract proposed unless qty says otherwise.</summary>
-	static PortStratView U(int i, double unit, EPortState st = EPortState.Armed, int qty = 1, int pos = 0, double pnl = 0, double r = 500, int side = 1)
+	static PortStratView U(int i, double unit, EPortState st = EPortState.Armed, int qty = 1, int pos = 0, double pnl = 0, double r = 500, int side = 1, double alloc = double.NaN)
 	{
-		var x = V(i, st, side, r, qty, "C" + i, pos, pnl); x.unitCost = unit; return x;
+		var x = V(i, st, side, r, qty, "C" + i, pos, pnl); x.unitCost = unit; x.allocPct = alloc; return x;
 	}
 
 	static List<PortStratView> L(params PortStratView[] a) { return new List<PortStratView>(a); }
@@ -82,6 +82,15 @@ static class Program
 			var pd = new Dictionary<string, object>(); Action<string, object> set = (k, v) => pd[k] = v;
 			_PortArm.Init(set);
 			Check(_PortKeys.UnitCost == "pm.unitCost" && double.IsNaN((double)pd[_PortKeys.UnitCost]), "rev 2.9 §5.3b item 2: key pm.unitCost, NaN until armed");
+			Check(_PortKeys.AllocPct == "pm.allocPct" && double.IsNaN((double)pd[_PortKeys.AllocPct]), "#160 Q2: key pm.allocPct, NaN until armed");
+			_PortArm.Write(set, 500, double.NaN, 2, UA, 50);
+			Check(Near((double)pd[_PortKeys.AllocPct], 50), "#160 Q2: portfolioArm writes pm.allocPct (percent)");
+			_PortArm.Write(set, 500, double.NaN, 2, UA, 0); bool z = double.IsNaN((double)pd[_PortKeys.AllocPct]);
+			_PortArm.Write(set, 500, double.NaN, 2, UA, 101); bool o = double.IsNaN((double)pd[_PortKeys.AllocPct]);
+			_PortArm.Write(set, 500, double.NaN, 2, UA);
+			Check(z && o && double.IsNaN((double)pd[_PortKeys.AllocPct]), "#160 Q2: allocPct outside (0, 100] or not given -> NaN (no stale value)");
+			Check(_PortArm.DefaultAllocPct(true, false) == 50 && _PortArm.DefaultAllocPct(false, true) == 30 && double.IsNaN(_PortArm.DefaultAllocPct(false, false)), "#160 Q2: default AllocationPct futures 50, stocks / ETFs 30, other classes none (overview §7.8.1)");
+			Check(_PortMath.CeilingSize(50, 100000, UA) == 1 && _PortMath.CeilingSize(30, 100000, 150) == 200 && _PortMath.CeilingSize(double.NaN, 100000, UA) == int.MaxValue && _PortMath.CeilingSize(50, 100000, 50000) == 1, "#160 Q2: ceiling = floor(allocPct/100 x book / unitCost)");
 			_PortArm.Write(set, 500, double.NaN, 2, UA);
 			Check(Near((double)pd[_PortKeys.UnitCost], UA) && (int)pd[_PortKeys.QtyCode] == 2, "rev 2.9: portfolioArm writes pm.unitCost with pm.qtyCode");
 			_PortArm.Write(set, 500, double.NaN, 2);
@@ -94,7 +103,7 @@ static class Program
 		// T-P30 / T-P31: n = min(qtyCode, nBook)
 		{
 			var j = new List<string>(); var d = MOP(j).Decide(D0, B0, true, L(U(0, UA, qty: 1)));
-			Check(d[0].allowEntries && d[0].entryContracts == 1 && j.Any(x => x == "PORT Info: allow S0#0 proposed(1) book(2) alloc(3) n(1) bind(Proposal) unit $28601.00 committed $0.00 of book $100000.00"),
+			Check(d[0].allowEntries && d[0].entryContracts == 1 && j.Any(x => x == "PORT Info: allow S0#0 proposed(1) book(2) alloc(3) n(1) bind(Proposal) ceiling(none) remaining(3) unit $28601.00 committed $0.00 of book $100000.00"),
 				$"T-P30: qtyCode 1 < nBook 2 -> n = qtyCode, bind(Proposal) ({string.Join(" | ", j)})");
 			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(0, 1000, qty: 5)));
 			Check(d[0].allowEntries && d[0].entryContracts == 2 && j.Any(x => x.StartsWith("PORT Info: allow S0#0 proposed(5) book(2) alloc(100) n(2) bind(Book)")), $"T-P31: nBook 2 < qtyCode 5 -> n = nBook, bind(Book) ({string.Join(" | ", j)})");
@@ -174,19 +183,19 @@ static class Program
 		// T-P36: first come, first served across bars; exit releases
 		{
 			var j = new List<string>(); var m = MOP(j);
-			var d1 = m.Decide(D0, B0, true, L(U(0, UA), U(1, UB, EPortState.Flat), U(2, UA, EPortState.Flat)));
-			var d2 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1), U(1, UB), U(2, UA, EPortState.Flat)));
+			var d1 = m.Decide(D0, B0, true, L(U(0, UA, alloc: 50), U(1, UB, EPortState.Flat, alloc: 50), U(2, UA, EPortState.Flat, alloc: 50)));
+			var d2 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, alloc: 50), U(1, UB, alloc: 50), U(2, UA, EPortState.Flat, alloc: 50)));
 			Check(d1[0].allowEntries && d1[0].entryContracts == 1 && d2[1].allowEntries && d2[1].entryContracts == 1 && Near(m.Committed, UA), "T-P36: A bar 1 n 1, B bar 2 n 1");
-			var d3 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1), U(1, UB, EPortState.Long, pos: 1), U(2, UA)));
+			var d3 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, alloc: 50), U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(2, UA, alloc: 50)));
 			Check(Near(m.Committed, 74628) && !d3[2].allowEntries && d3[2].reason == "book allocation"
 				&& j.Contains("PORT Info: S2#2 skipped: book allocation remaining $25372.00 < unit $28601.00 (committed $74628.00 of book $100000.00)"), $"T-P36: committed 74 628, C bar 3 denied book allocation ({d3[2].reason} | {j.Last()})");
-			var d4 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pos: 0), U(1, UB, EPortState.Long, pos: 1), U(2, UA, EPortState.Flat)));
+			var d4 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pos: 0, alloc: 50), U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(2, UA, EPortState.Flat, alloc: 50)));
 			Check(Near(m.Committed, UB), "T-P36: A exits bar 4 -> its 28 601 released");
-			var d5 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat), U(1, UB, EPortState.Long, pos: 1), U(2, UA)));
+			var d5 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, alloc: 50), U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(2, UA, alloc: 50)));
 			Check(d5[2].allowEntries && d5[2].entryContracts == 1, $"T-P36: C re-arms bar 5 -> n 1 ({d5[2].reason})");
 			int skips = j.Count(x => x.Contains("skipped: book allocation"));
-			m.Decide(D0, B0, true, L(U(0, UA), U(1, UB, EPortState.Long, pos: 1), U(2, UA, EPortState.Long, pos: 1), U(3, UB)));
-			m.Decide(D0, B0, true, L(U(0, UA), U(1, UB, EPortState.Long, pos: 1), U(2, UA, EPortState.Long, pos: 1), U(3, UB)));
+			m.Decide(D0, B0, true, L(U(0, UA, alloc: 50), U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(2, UA, EPortState.Long, pos: 1, alloc: 50), U(3, UB, alloc: 50)));
+			m.Decide(D0, B0, true, L(U(0, UA, alloc: 50), U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(2, UA, EPortState.Long, pos: 1, alloc: 50), U(3, UB, alloc: 50)));
 			Check(j.Count(x => x.Contains("skipped: book allocation")) == skips + 2, "rev 2.9: the book allocation skip is journalled once per strategy while it lasts");
 		}
 
@@ -276,6 +285,45 @@ static class Program
 			d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, pnl: 5000), U(1, UB, EPortState.Long, pos: 1, pnl: 5000), U(2, UA, qty: 2)));
 			Check(!m.BelowCommitted && d[2].allowEntries && d[2].entryContracts == 1 && j.Any(x => x.Contains("book(2) alloc(1) n(1) bind(BookAllocation)")) && j.Count(x => x.StartsWith("PORT Info: book equity back above")) == 1,
 				$"T-P42: equity recovers to 110 000 without an exit -> allowed up to the new remainder 35 372 (n 1 of 2) ({d[2].reason})");
+		}
+
+		// T-P43 (#160 Q1, Ettienne 2026-11-30 "use current-step equity"): nBook, the AllocationPct ceiling and the book remainder use the
+		// book of the SAME Decide call (Σ pm.pnl the strategies wrote earlier in this MM step), never the previous step's book.
+		{
+			var j = new List<string>(); var m = MOP(j);
+			var d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat), U(1, UA, qty: 10, r: 100, alloc: 50)));
+			Check(d[1].entryContracts == 1, "T-P43: book 100 000 -> ceiling 50% / 28 601 = 1");
+			d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pnl: 100000), U(1, UA, qty: 10, r: 100, alloc: 50)));
+			Check(d[1].allowEntries && d[1].entryContracts == 3 && j.Any(x => x.Contains("ceiling(50% = 3) remaining(6)") && x.EndsWith("of book $200000.00")),
+				$"T-P43: same-step book 200 000 -> ceiling 3, remaining 6, nBook 20, n 3 (not last step's 1) ({d[1].entryContracts} | {j.LastOrDefault()})");
+			d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pnl: -60000), U(1, UA, qty: 10, r: 100, alloc: 50)));
+			Check(!d[1].allowEntries && d[1].reason == "allocation ceiling" && j.Contains("PORT Info: S1#1 skipped: allocation ceiling 50% of book $40000.00 = $20000.00 < unit $28601.00"),
+				$"T-P43: same-step book 40 000 -> ceiling 20 000 < unit, denied on this step ({d[1].reason})");
+			d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pnl: -60000), U(1, UA, qty: 10, r: 100, side: 1, alloc: 50)));
+			Check(!d[1].allowEntries && Near(m.Book, 40000), $"T-P43: MM Book is the same-step book ({m.Book})");
+		}
+
+		// T-P44 (#160 Q2): per-strategy AllocationPct ceiling together with the book remainder: cap = min(own ceiling, remaining)
+		{
+			var j = new List<string>(); var d = MOP(j).Decide(D0, B0, true, L(U(0, UA, qty: 5, r: 100, alloc: 50)));
+			Check(d[0].allowEntries && d[0].entryContracts == 1 && j.Any(x => x.StartsWith("PORT Info: allow S0#0 proposed(5) book(10) alloc(1) n(1) bind(Allocation) ceiling(50% = 1) remaining(3)")),
+				$"T-P44: ceiling 50% x 100 000 / 28 601 = 1 binds below remaining 3 -> n 1 bind(Allocation) ({string.Join(" | ", j)})");
+			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(0, UA, qty: 5, r: 100, alloc: 20)));
+			Check(!d[0].allowEntries && d[0].reason == "allocation ceiling" && j.Contains("PORT Info: S0#0 skipped: allocation ceiling 20% of book $100000.00 = $20000.00 < unit $28601.00"), $"T-P44: 20% ceiling < one unit -> denied allocation ceiling ({d[0].reason})");
+			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(0, 20000, qty: 5, r: 100, alloc: 50)));
+			Check(d[1].allowEntries && d[1].entryContracts == 2 && j.Any(x => x.Contains("alloc(2) n(2) bind(BookAllocation) ceiling(50% = 2) remaining(2)")), $"T-P44: ceiling 2 = remaining 2 -> bind(BookAllocation) ({string.Join(" | ", j)})");
+			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(0, UA, qty: 5, r: 100, alloc: 90)));
+			Check(d[1].allowEntries && d[1].entryContracts == 1 && j.Any(x => x.Contains("alloc(1) n(1) bind(BookAllocation) ceiling(90% = 3) remaining(1)")), "T-P44: a 90% ceiling still gets only the remainder (first come, first served)");
+			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(0, 150, qty: 400, r: 2, alloc: 30)));
+			Check(d[0].allowEntries && d[0].entryContracts == 200 && j.Any(x => x.Contains("proposed(400) book(500) alloc(200) n(200) bind(Allocation) ceiling(30% = 200) remaining(666)")), "T-P44: stock 30% of 100 000 at $150 = 200 sh ceiling");
+			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(0, UA, qty: 5, r: 100)));
+			Check(d[0].allowEntries && d[0].entryContracts == 3 && j.Count(x => x.Contains("no pm.allocPct")) == 1 && j.Any(x => x.Contains("ceiling(none) remaining(3)")), "T-P44: no pm.allocPct -> book remainder only, noted once");
+			var rp = MP(EPortProfile.Starter).Decide(D0, B0, true, L(U(0, UA, qty: 1, alloc: 1)));
+			Check(rp[0].allowEntries && rp[0].entryContracts == 2, "T-P44: RiskParity ignores pm.allocPct");
+			var m2 = MOP(); m2.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, alloc: 50)));
+			var r2 = U(0, UA, EPortState.Long, 1, pos: 1, side: -1, alloc: 50); r2.riskOpen = 500;
+			var x2 = m2.Decide(D0, B0, true, L(r2));
+			Check(x2[0].allowEntries && x2[0].entryContracts == 1, "T-P44: a reversal gets its own ceiling on the current book after releasing its closing leg");
 		}
 
 		// reversal under MinOfProposed: the closing leg's commitment is released

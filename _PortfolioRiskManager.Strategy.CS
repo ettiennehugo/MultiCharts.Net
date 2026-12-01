@@ -151,6 +151,7 @@ namespace PowerLanguage.Strategy
 			v.rDollarW = num(pd, _PortKeys.RDollarW);
 			o = get(pd, _PortKeys.QtyCode); v.qtyCode = o is int ? (int)o : 0;
 			v.unitCost = num(pd, _PortKeys.UnitCost);   // rev 2.9 §5.3b: margin (future) or price (stock) per unit; NaN = not published
+			v.allocPct = num(pd, _PortKeys.AllocPct);   // rev 2.9 §5.3b item 1: AllocationPct (percent); NaN = not published
 			v.riskOpen = num(pd, _PortKeys.RiskOpen); if (double.IsNaN(v.riskOpen)) v.riskOpen = 0;
 			v.vol = num(pd, _PortKeys.Vol);
 			v.pnl = num(pd, _PortKeys.Pnl); if (double.IsNaN(v.pnl)) v.pnl = 0;

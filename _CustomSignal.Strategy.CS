@@ -2063,8 +2063,10 @@ namespace PowerLanguage.Strategy
 		/// unitCost (rev 2.9, M-PORT §5.3b, optional) = capital one contract or share commits for the book allocation under sizing
 		/// MinOfProposed: the initial margin per contract for a future, the entry price per share for a stock. Published as pm.unitCost
 		/// (NaN when not given, not finite or &lt;= 0; the MM then denies "no unitCost" under MinOfProposed only).
+		/// allocPct (rev 2.9, §5.3b item 1, optional) = the strategy's AllocationPct in percent (0, 100], published as pm.allocPct. When not
+		/// given, the overview §7.8.1 default for Data1's class is published: 50 for a future, 30 for a stock or ETF, NaN otherwise.
 		/// </summary>
-		protected void portfolioArm(int side, double entry, double stop, int qtyCode, double widenedStop = double.NaN, double unitCost = double.NaN)
+		protected void portfolioArm(int side, double entry, double stop, int qtyCode, double widenedStop = double.NaN, double unitCost = double.NaN, double allocPct = double.NaN)
 		{
 			if (!m_portOn) return;
 			warnWidenedCloser(entry, stop, widenedStop);
@@ -2072,9 +2074,17 @@ namespace PowerLanguage.Strategy
 			double rd = Math.Abs(entry - stop) * bpv;
 			if (!(rd > 0) || double.IsNaN(rd) || double.IsInfinity(rd)) return;
 			m_portRDollar = rd; m_portStop = _PortArm.ActiveStop(entry, stop, widenedStop, bpv); m_portArmBar = Bars.CurrentBar;
-			_PortArm.Write((k, v) => MyPortfolioData[k] = v, rd, _PortArm.RDollarW(entry, stop, widenedStop, bpv), qtyCode, unitCost);
+			_PortArm.Write((k, v) => MyPortfolioData[k] = v, rd, _PortArm.RDollarW(entry, stop, widenedStop, bpv), qtyCode, unitCost, double.IsNaN(allocPct) ? portDefaultAllocPct() : allocPct);
 			MyPortfolioData[_PortKeys.Side] = side > 0 ? 1 : -1;
 			if (StrategyInfo.MarketPosition == 0) MyPortfolioData[_PortKeys.State] = (int)EPortState.Armed;
+		}
+
+		/// <summary>M-PORT rev 2.9: the default AllocationPct for Data1 (typed Bars.Info.Category; a failing read gives NaN, never throws).</summary>
+		private double portDefaultAllocPct()
+		{
+			ESymbolCategory cat;
+			try { cat = Bars.Info.Category; } catch (Exception) { return double.NaN; }
+			return _PortArm.DefaultAllocPct(isFuturesCategory(cat), cat == ESymbolCategory.Stock);
 		}
 
 		/// <summary>M-PORT: the active protective stop of the open position (for pm.riskOpen). Defaults to the armed active stop (the widened stop when portfolioArm got a valid one, else the structural stop; rev 2.7); call it to trail or move to breakeven.</summary>

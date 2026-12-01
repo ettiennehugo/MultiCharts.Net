@@ -45,6 +45,10 @@ namespace PowerLanguage.Function
 		/// entry price per share). Written by portfolioArm with pm.qtyCode on every arm (NaN when the host gave none, so no stale value survives).
 		/// The MM freezes it at the fill. Read only under EPortSizing.MinOfProposed.</summary>
 		public const string UnitCost = "pm.unitCost";
+		/// <summary>Rev 2.9 (M-PORT §5.3b item 1, overview §7.8.1 item 11; Ettienne 2026-11-30 on #160 Q2): the strategy's AllocationPct, a
+		/// percent in (0, 100] (50 = 50%), written at the arm with pm.qtyCode. Under MinOfProposed the MM caps the entry at
+		/// floor(allocPct/100 × current book / pm.unitCost) as well as by the book's remaining capital. NaN = not published (book remainder only).</summary>
+		public const string AllocPct = "pm.allocPct";
 		// book-level values written by the MM into CommonPortfolioData
 		public const string Mult = "pm.mult", Heat = "pm.heat", Dd = "pm.dd", Rho = "pm.rho";
 		public const string Profile = "pm.profile", Uncorr = "pm.uncorr", Uncorr03 = "pm.uncorr03";
@@ -430,6 +434,8 @@ namespace PowerLanguage.Function
 		public int qtyCode;
 		/// <summary>pm.unitCost (rev 2.9 §5.3b): $ committed per contract or share; NaN = not published.</summary>
 		public double unitCost = double.NaN;
+		/// <summary>pm.allocPct (rev 2.9 §5.3b item 1): AllocationPct in percent (0, 100]; NaN = not published.</summary>
+		public double allocPct = double.NaN;
 		/// <summary>pm.stamp (bar time of the last publish); MinValue = unknown. Journal only (tie line).</summary>
 		public DateTime stamp = DateTime.MinValue;
 		public double riskOpen;
@@ -519,13 +525,30 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>The keys portfolioArm writes; pm.R$w and pm.unitCost are always written (NaN when not given) so no stale value survives.</summary>
-		public static void Write(Action<string, object> set, double rDollar, double rDollarW, int qtyCode, double unitCost = double.NaN)
+		public static void Write(Action<string, object> set, double rDollar, double rDollarW, int qtyCode, double unitCost = double.NaN, double allocPct = double.NaN)
 		{
 			set(_PortKeys.RDollar, rDollar);
 			set(_PortKeys.RDollarW, rDollarW);
 			set(_PortKeys.QtyCode, qtyCode);
 			set(_PortKeys.RiskNew, RiskNew(rDollar, rDollarW, qtyCode));
 			set(_PortKeys.UnitCost, UnitCostOrNaN(unitCost));
+			set(_PortKeys.AllocPct, AllocPctOrNaN(allocPct));
+		}
+
+		/// <summary>Overview §7.8.1 AllocationPct defaults (Decided by Ettienne 2026-11-29 20:51 CT): futures 50%, stocks and ETFs 30%.</summary>
+		public const double AllocPctFuture = 50, AllocPctStock = 30;
+
+		/// <summary>pm.allocPct as published: the percent when in (0, 100], else NaN (the MM then caps by the book remainder only).</summary>
+		public static double AllocPctOrNaN(double allocPct)
+		{
+			return allocPct > 0 && allocPct <= 100 ? allocPct : double.NaN;
+		}
+
+		/// <summary>The default AllocationPct portfolioArm publishes when the host passes none: 50 for a future, 30 for a stock or ETF, NaN for
+		/// any other class (no own ceiling; the book remainder still applies).</summary>
+		public static double DefaultAllocPct(bool isFuture, bool isStock)
+		{
+			return isFuture ? AllocPctFuture : isStock ? AllocPctStock : double.NaN;
 		}
 
 		/// <summary>pm.unitCost as published: the value when finite and &gt; 0, else NaN (the MM then denies "no unitCost" under MinOfProposed).</summary>
@@ -535,7 +558,7 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>startPortfolio initialisation of pm.R$w and pm.unitCost.</summary>
-		public static void Init(Action<string, object> set) { set(_PortKeys.RDollarW, double.NaN); set(_PortKeys.UnitCost, double.NaN); }
+		public static void Init(Action<string, object> set) { set(_PortKeys.RDollarW, double.NaN); set(_PortKeys.UnitCost, double.NaN); set(_PortKeys.AllocPct, double.NaN); }
 	}
 
 	/// <summary>CS-4 round lots under the hard caps (M-PORT rev 2.7, PR-E; Ettienne 2026-11-01: "roundLots should not override the maxQty
@@ -692,6 +715,16 @@ namespace PowerLanguage.Function
 			return (int)Math.Floor(mult * c.riskPerTrade * book / rDollar + 1e-9);
 		}
 
+		/// <summary>Per-strategy allocation ceiling in units: floor(allocPct/100 × book / unitCost); int.MaxValue when allocPct is not published.</summary>
+		public static int CeilingSize(double allocPct, double book, double unitCost)
+		{
+			double a = _PortArm.AllocPctOrNaN(allocPct);
+			if (double.IsNaN(a)) return int.MaxValue;
+			if (!(unitCost > 0) || double.IsInfinity(unitCost) || !(book > 0)) return 0;
+			double q = Math.Floor(a / 100.0 * book / unitCost + 1e-9);
+			return q >= int.MaxValue ? int.MaxValue : (int)q;
+		}
+
 		/// <summary>rev 2.9 §5.3b item 3: nAlloc = floor(max(0, book − committed) / unitCost); 0 for an unknown unit cost.</summary>
 		public static int AllocSize(double book, double committed, double unitCost)
 		{
@@ -773,6 +806,7 @@ namespace PowerLanguage.Function
 		private sealed class Commitment { public int pos; public double unitCost = double.NaN; }
 		private readonly Dictionary<int, Commitment> m_commit = new Dictionary<int, Commitment>();
 		private HashSet<int> m_unitWarned;
+		private readonly HashSet<int> m_allocWarned = new HashSet<int>();
 		private bool m_belowCommitted;
 		private readonly Dictionary<int, string> m_allowLogged = new Dictionary<int, string>();
 		private readonly SortedDictionary<int, string> m_publisherIds = new SortedDictionary<int, string>();
@@ -854,6 +888,12 @@ namespace PowerLanguage.Function
 			return committed > book + 1e-9
 				? $"PORT Info: {id}#{index} skipped: book allocation remaining $0 (committed ${committed:0.00} > book ${book:0.00})"
 				: $"PORT Info: {id}#{index} skipped: book allocation remaining ${rem:0.00} < unit ${unitCost:0.00} (committed ${committed:0.00} of book ${book:0.00})";
+		}
+
+		/// <summary>The per-strategy ceiling deny line (§5.3b item 1): AllocationPct x current book is below one unit.</summary>
+		public static string CeilingSkipLine(string id, int index, double allocPct, double book, double unitCost)
+		{
+			return $"PORT Info: {id}#{index} skipped: allocation ceiling {allocPct:0.##}% of book ${book:0.00} = ${allocPct / 100.0 * book:0.00} < unit ${unitCost:0.00}";
 		}
 
 		/// <summary>Deny with a full journal line (deduped like skip: once per strategy and reason).</summary>
@@ -1068,13 +1108,22 @@ namespace PowerLanguage.Function
 					unit = _PortArm.UnitCostOrNaN(s.unitCost);
 					if (double.IsNaN(unit)) { skip(d[i], s, "no unitCost", $"pm.unitCost({s.unitCost}) qtyCode({s.qtyCode}) committed ${committed:0.00} book ${book:0.00}"); continue; }
 					ownCommit = rv ? commitmentOf(s.index) : 0;   // reversal: its closing leg's commitment is released, like its open risk (rev 2.5)
+					// Every equity-dependent cap is computed here from THIS step's book (#160 Q1, Ettienne 2026-11-30): the MM runs after all
+					// strategies (Check 7 L1) and reads their same-step pm.pnl by reference (L6 sameRef), so book is current, not last step's.
 					int nBook = _PortMath.BookSize(config, m, book, s.rDollar);
-					int nAlloc = _PortMath.AllocSize(book, committed - ownCommit, unit);
-					if (nAlloc < config.minContracts) { skipLine(d[i], s, "book allocation", AllocationSkipLine(s.id, s.index, book, committed - ownCommit, unit)); continue; }
+					double pct = _PortArm.AllocPctOrNaN(s.allocPct);
+					if (double.IsNaN(pct) && m_allocWarned.Add(s.index))
+						journal?.Invoke($"PORT Info: {s.id}#{s.index} no pm.allocPct - its allocation is capped by the book remainder only (noted once)");
+					int nCeil = _PortMath.CeilingSize(pct, book, unit);   // own ceiling: AllocationPct x current book (§5.3b item 1)
+					int nRem = _PortMath.AllocSize(book, committed - ownCommit, unit);   // first come, first served remainder
+					int nAlloc = Math.Min(nCeil, nRem);
+					if (nRem < config.minContracts) { skipLine(d[i], s, "book allocation", AllocationSkipLine(s.id, s.index, book, committed - ownCommit, unit)); continue; }
+					if (nCeil < config.minContracts) { skipLine(d[i], s, "allocation ceiling", CeilingSkipLine(s.id, s.index, pct, book, unit)); continue; }
 					q = Math.Min(s.qtyCode, Math.Min(nBook, nAlloc));
 					if (q < config.minContracts) { skip(d[i], s, "size < minContracts", $"proposed({s.qtyCode}) book({nBook}) alloc({nAlloc}) n({q}) mult {m:0.###} R$ {s.rDollar}"); continue; }
-					string bind = q == s.qtyCode ? "Proposal" : q == nBook ? "Book" : "BookAllocation";
-					allowNote = $"proposed({s.qtyCode}) book({nBook}) alloc({nAlloc}) n({q}) bind({bind}) unit ${unit:0.00} committed ${committed - ownCommit:0.00} of book ${book:0.00}";
+					string bind = q == s.qtyCode ? "Proposal" : q == nBook ? "Book" : q == nCeil && nCeil < nRem ? "Allocation" : "BookAllocation";
+					string ceilTxt = double.IsNaN(pct) ? "none" : $"{pct:0.##}% = {nCeil}";
+					allowNote = $"proposed({s.qtyCode}) book({nBook}) alloc({nAlloc}) n({q}) bind({bind}) ceiling({ceilTxt}) remaining({nRem}) unit ${unit:0.00} committed ${committed - ownCommit:0.00} of book ${book:0.00}";
 					nq = q;
 				}
 				else
