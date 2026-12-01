@@ -6,14 +6,14 @@
 
   "_liveIds": "optional array of pm.id counted as live for the uncorr/uncorr03 advisory; omit = every publishing strategy",
 
-  "_sizing": "CodeSize (EntryContracts = -1, the strategy's own CS-4 size) | RiskParity (equal $ risk per entry) | VolTarget (equal share of book vol x IDM)",
+  "_sizing": "CodeSize (EntryContracts = -1, the strategy's own CS-4 size) | RiskParity (equal $ risk per entry) | VolTarget (equal share of book vol x IDM) | MinOfProposed (rev 2.9: n = min(pm.qtyCode, RiskParity book size, book allocation by pm.unitCost); not the default)",
   "sizing": "RiskParity",
 
   "_bookVolTarget": "VolTarget only: annualised book volatility target, (0, 5)",
   "bookVolTarget": 0.12,
 
   "_riskPerTrade": "RiskParity: book fraction risked per new entry at multiplier 1, (0, 1)",
-  "riskPerTrade": 0.005,
+  "riskPerTrade": 0.01,
 
   "_maxTradeRisk": "hard per-trade cap: n x widened R$ (pm.R$w, else pm.R$) > this x book => skip (never resized), (0, 0.01], >= riskPerTrade",
   "maxTradeRisk": 0.01,

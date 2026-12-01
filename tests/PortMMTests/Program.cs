@@ -41,6 +41,265 @@ static class Program
 		Check(PortfolioClusters.Seed(null, "AAPL") == "AAPL" && PortfolioClusters.Seed(null, "spy") == "SPY", "M6f no profile: a stock stays its raw root");
 	}
 
+	// ---- rev 2.9 §5.3a / §5.3b / §5.3c: sizing MinOfProposed, book allocation, arm order, tie-break (T-P30..T-P42, T-P37b, T-P37c) ----
+	const double UA = 28601, UB = 46027;   // §5.3b item 8 unit costs (initial margin per contract)
+
+	/// <summary>Starter + MinOfProposed with the other caps set out of the way (§5.3b item 8): maxPositions, heat, cluster, total cap,
+	/// daily stop and drawdown steps cannot bind, so each test sees only the sizing and the book allocation.</summary>
+	static _PortMM MOP(List<string> j = null, int seed = 1, Action<PortMmConfig> f = null)
+	{
+		return MP(EPortProfile.Starter, c =>
+		{
+			c.sizing = EPortSizing.MinOfProposed; c.tieBreakSeed = seed;
+			c.maxPositions = 50; c.heatCap = 1; c.clusterCap = 1; c.totalRiskCap = 1;
+			c.dailyLossStop = 0.9; c.dailyLossFlatten = 0.95; c.ddSteps = new[] { new PortDdStep(0.99, 1) };
+			if (f != null) f(c);
+		}, j);
+	}
+
+	/// <summary>A publisher with pm.unitCost; R$ 500 (book 100k at 1% ⇒ nBook 2), one contract proposed unless qty says otherwise.</summary>
+	static PortStratView U(int i, double unit, EPortState st = EPortState.Armed, int qty = 1, int pos = 0, double pnl = 0, double r = 500, int side = 1)
+	{
+		var x = V(i, st, side, r, qty, "C" + i, pos, pnl); x.unitCost = unit; return x;
+	}
+
+	static List<PortStratView> L(params PortStratView[] a) { return new List<PortStratView>(a); }
+
+	static void MinOfProposedTests()
+	{
+		const double B0 = 100000;
+		// config, enum, keys
+		Check((int)EPortSizing.MinOfProposed == 3 && (int)EPortSizing.CodeSize == 0 && (int)EPortSizing.RiskParity == 1 && (int)EPortSizing.VolTarget == 2, "rev 2.9: EPortSizing.MinOfProposed = 3, no renumbering");
+		Check(new PortMmConfig().sizing == EPortSizing.RiskParity && PortMmConfig.ForProfile(EPortProfile.ScaledBook).sizing == EPortSizing.RiskParity, "rev 2.9 §5.3c item 1: RiskParity stays the default");
+		{
+			var w = new List<string>(); var pc = PortMmConfigLoader.Parse("{ \"sizing\": \"MinOfProposed\" }", new PortMmConfig(), w);
+			Check(pc.sizing == EPortSizing.MinOfProposed && w.Count == 0, "rev 2.9: JSON sizing MinOfProposed parses");
+			w.Clear(); pc = PortMmConfigLoader.Parse("{ \"sizing\": \"MinOfProposal\" }", new PortMmConfig(), w);
+			Check(pc.sizing == EPortSizing.RiskParity && w.Count == 1 && w[0].Contains("MinOfProposed"), "rev 2.9: a bad sizing name warns and lists MinOfProposed");
+			Check(new PortMmConfig().tieBreakSeed == 1 && new PortMmConfig().ToString().Contains("tieBreakSeed(1)"), "rev 2.9: tieBreakSeed default 1, on the RUN line");
+		}
+		{
+			var pd = new Dictionary<string, object>(); Action<string, object> set = (k, v) => pd[k] = v;
+			_PortArm.Init(set);
+			Check(_PortKeys.UnitCost == "pm.unitCost" && double.IsNaN((double)pd[_PortKeys.UnitCost]), "rev 2.9 §5.3b item 2: key pm.unitCost, NaN until armed");
+			_PortArm.Write(set, 500, double.NaN, 2, UA);
+			Check(Near((double)pd[_PortKeys.UnitCost], UA) && (int)pd[_PortKeys.QtyCode] == 2, "rev 2.9: portfolioArm writes pm.unitCost with pm.qtyCode");
+			_PortArm.Write(set, 500, double.NaN, 2);
+			Check(double.IsNaN((double)pd[_PortKeys.UnitCost]), "rev 2.9: no unitCost given -> NaN (not a stale value)");
+			_PortArm.Write(set, 500, double.NaN, 2, -5); bool neg = double.IsNaN((double)pd[_PortKeys.UnitCost]);
+			_PortArm.Write(set, 500, double.NaN, 2, double.PositiveInfinity);
+			Check(neg && double.IsNaN((double)pd[_PortKeys.UnitCost]), "rev 2.9: unitCost <= 0 or infinite -> NaN");
+		}
+
+		// T-P30 / T-P31: n = min(qtyCode, nBook)
+		{
+			var j = new List<string>(); var d = MOP(j).Decide(D0, B0, true, L(U(0, UA, qty: 1)));
+			Check(d[0].allowEntries && d[0].entryContracts == 1 && j.Any(x => x == "PORT Info: allow S0#0 proposed(1) book(2) alloc(3) n(1) bind(Proposal) unit $28601.00 committed $0.00 of book $100000.00"),
+				$"T-P30: qtyCode 1 < nBook 2 -> n = qtyCode, bind(Proposal) ({string.Join(" | ", j)})");
+			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(0, 1000, qty: 5)));
+			Check(d[0].allowEntries && d[0].entryContracts == 2 && j.Any(x => x.StartsWith("PORT Info: allow S0#0 proposed(5) book(2) alloc(100) n(2) bind(Book)")), $"T-P31: nBook 2 < qtyCode 5 -> n = nBook, bind(Book) ({string.Join(" | ", j)})");
+			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(0, 40000, qty: 5)));
+			Check(d[0].allowEntries && d[0].entryContracts == 2 && j.Any(x => x.StartsWith("PORT Info: allow S0#0 proposed(5) book(2) alloc(2) n(2) bind(Book) ")), "T-P31: nBook == nAlloc -> bind(Book)");
+			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(0, 40000, qty: 5, r: 100)));
+			Check(d[0].allowEntries && d[0].entryContracts == 2 && j.Any(x => x.StartsWith("PORT Info: allow S0#0 proposed(5) book(10) alloc(2) n(2) bind(BookAllocation)")), $"rev 2.9: book allocation binds -> bind(BookAllocation) ({string.Join(" | ", j)})");
+			var rp = MP(EPortProfile.Starter).Decide(D0, B0, true, L(U(0, UA, qty: 1)));
+			Check(rp[0].allowEntries && rp[0].entryContracts == 2, "rev 2.9: RiskParity unchanged (ignores qtyCode and unitCost, n = nBook 2 at 1%)");
+		}
+
+		// T-P32: the weekly halve scales n under MinOfProposed instead of denying (CodeSize denies)
+		{
+			var j = new List<string>(); var m = MOP(j);
+			m.Decide(D0, B0, true, L(U(0, 1000, EPortState.Long, 2, pos: 2)));
+			m.Decide(D0, B0, true, L(U(0, 1000, EPortState.Flat, 2, pos: 0, pnl: -3000)));   // -3000 / (500 x 2) = -3R: weekly halve
+			var d = m.Decide(D0.AddDays(1), B0, true, L(U(0, 1000, qty: 10, pnl: -3000, r: 100)));
+			int full = (int)Math.Floor(0.01 * (B0 - 3000) / 100 + 1e-9), half = (int)Math.Floor(0.5 * 0.01 * (B0 - 3000) / 100 + 1e-9);
+			Check(d[0].allowEntries && d[0].entryContracts == half && half == 4 && full == 9, $"T-P32: weekly halve -> n {d[0].entryContracts} (half of nBook {full}), not denied ({d[0].reason})");
+			var cm = MM(c => c.sizing = EPortSizing.CodeSize);
+			cm.Decide(D0, B0, true, L(U(0, 1000, EPortState.Long, 2, pos: 2)));
+			cm.Decide(D0, B0, true, L(U(0, 1000, EPortState.Flat, 2, pos: 0, pnl: -3000)));
+			var cd = cm.Decide(D0.AddDays(1), B0, true, L(U(0, 1000, qty: 10, pnl: -3000, r: 100)));
+			Check(!cd[0].allowEntries && cd[0].reason == "throttle under CodeSize", $"T-P32: same history under CodeSize denies ({cd[0].reason})");
+		}
+
+		// T-P33 / T-P34 and the unitCost deny
+		{
+			var d = MOP().Decide(D0, B0, true, L(U(0, UA, qty: 0)));
+			Check(!d[0].allowEntries && d[0].reason == "no qtyCode", $"T-P33: qtyCode 0 -> no qtyCode ({d[0].reason})");
+			d = MOP().Decide(D0, B0, true, L(U(0, UA, qty: -1)));
+			Check(!d[0].allowEntries && d[0].reason == "no qtyCode", "T-P33: qtyCode < 0 -> no qtyCode");
+			d = MOP().Decide(D0, B0, true, L(U(0, UA, qty: 3, r: 2000)));
+			Check(!d[0].allowEntries && d[0].reason == "size < minContracts", $"T-P34: nBook 0 -> size < minContracts ({d[0].reason})");
+			d = MOP().Decide(D0, B0, true, L(U(0, double.NaN, qty: 1)));
+			Check(!d[0].allowEntries && d[0].reason == "no unitCost", $"rev 2.9 §5.3b item 2: unitCost NaN -> no unitCost ({d[0].reason})");
+			d = MOP().Decide(D0, B0, true, L(U(0, 0, qty: 1)));
+			Check(!d[0].allowEntries && d[0].reason == "no unitCost", "rev 2.9 §5.3b item 2: unitCost 0 -> no unitCost");
+			d = MOP().Decide(D0, B0, true, L(V(0, qty: 1)));
+			Check(!d[0].allowEntries && d[0].reason == "no unitCost" && MP(EPortProfile.Starter).Decide(D0, B0, true, L(V(0, qty: 1)))[0].allowEntries, "rev 2.9 §5.3b item 7: no unitCost denies under MinOfProposed only");
+		}
+
+		// T-P35 / T-P40 property: never n > qtyCode, n > 0 when allowed, Σ committed <= book on every step (constant book)
+		{
+			var rng = new _Rng(_Rng.Seed(2935, 40)); bool okN = true, okC = true; int allowed = 0, denied = 0; string bad = "";
+			for (int run = 0; run < 40; run++)
+			{
+				var m = MOP(seed: run + 1); int ns = 6; var pos = new int[ns]; var unit = new double[ns]; var armed = new bool[ns]; var qty = new int[ns]; var rd = new double[ns];
+				for (int k = 0; k < ns; k++) unit[k] = 5000 + rng.NextInt(60000);
+				for (int step = 0; step < 60; step++)
+				{
+					var l = new List<PortStratView>();
+					for (int k = 0; k < ns; k++)
+					{
+						if (pos[k] != 0 && rng.NextInt(4) == 0) pos[k] = rng.NextInt(2) == 0 ? 0 : Math.Sign(pos[k]) * Math.Max(1, Math.Abs(pos[k]) / 2);   // exit / partial exit
+						if (pos[k] == 0 && !armed[k] && rng.NextInt(3) == 0) { armed[k] = true; qty[k] = 1 + rng.NextInt(6); rd[k] = 100 + rng.NextInt(900); }
+						var x = U(k, unit[k], pos[k] != 0 ? EPortState.Long : armed[k] ? EPortState.Armed : EPortState.Flat, qty[k], pos[k], 0, rd[k] > 0 ? rd[k] : 500);
+						l.Add(x);
+					}
+					var d = m.Decide(D0, B0, true, l);
+					double sum = m.Committed;
+					for (int k = 0; k < ns; k++)
+					{
+						if (!d[k].allowEntries) { if (armed[k] && pos[k] == 0) denied++; continue; }
+						allowed++;
+						if (!(d[k].entryContracts > 0 && d[k].entryContracts <= qty[k])) { okN = false; bad = $"run {run} step {step} S{k} n {d[k].entryContracts} qty {qty[k]}"; }
+						sum += d[k].entryContracts * unit[k];
+						pos[k] = d[k].entryContracts; armed[k] = false;   // fills on the next step
+					}
+					if (sum > B0 + 1e-6) { okC = false; bad = $"run {run} step {step} committed {sum}"; }
+				}
+			}
+			Check(okN && allowed > 100, $"T-P35: never n > qtyCode, n > 0 ({allowed} allowed) {bad}");
+			Check(okC && denied > 20, $"T-P40: committed + allowed this step <= book on every step ({denied} denied) {bad}");
+		}
+
+		// T-P36: first come, first served across bars; exit releases
+		{
+			var j = new List<string>(); var m = MOP(j);
+			var d1 = m.Decide(D0, B0, true, L(U(0, UA), U(1, UB, EPortState.Flat), U(2, UA, EPortState.Flat)));
+			var d2 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1), U(1, UB), U(2, UA, EPortState.Flat)));
+			Check(d1[0].allowEntries && d1[0].entryContracts == 1 && d2[1].allowEntries && d2[1].entryContracts == 1 && Near(m.Committed, UA), "T-P36: A bar 1 n 1, B bar 2 n 1");
+			var d3 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1), U(1, UB, EPortState.Long, pos: 1), U(2, UA)));
+			Check(Near(m.Committed, 74628) && !d3[2].allowEntries && d3[2].reason == "book allocation"
+				&& j.Contains("PORT Info: S2#2 skipped: book allocation remaining $25372.00 < unit $28601.00 (committed $74628.00 of book $100000.00)"), $"T-P36: committed 74 628, C bar 3 denied book allocation ({d3[2].reason} | {j.Last()})");
+			var d4 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pos: 0), U(1, UB, EPortState.Long, pos: 1), U(2, UA, EPortState.Flat)));
+			Check(Near(m.Committed, UB), "T-P36: A exits bar 4 -> its 28 601 released");
+			var d5 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat), U(1, UB, EPortState.Long, pos: 1), U(2, UA)));
+			Check(d5[2].allowEntries && d5[2].entryContracts == 1, $"T-P36: C re-arms bar 5 -> n 1 ({d5[2].reason})");
+			int skips = j.Count(x => x.Contains("skipped: book allocation"));
+			m.Decide(D0, B0, true, L(U(0, UA), U(1, UB, EPortState.Long, pos: 1), U(2, UA, EPortState.Long, pos: 1), U(3, UB)));
+			m.Decide(D0, B0, true, L(U(0, UA), U(1, UB, EPortState.Long, pos: 1), U(2, UA, EPortState.Long, pos: 1), U(3, UB)));
+			Check(j.Count(x => x.Contains("skipped: book allocation")) == skips + 2, "rev 2.9: the book allocation skip is journalled once per strategy while it lasts");
+		}
+
+		// T-P37 / T-P37b: same-step tie in seeded random order, exactly one allowed, reproducible
+		{
+			Func<int, List<string>, PortDecision[]> tie = (seed, j) =>
+			{
+				var m = MOP(j, seed);
+				m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1), U(1, UB, EPortState.Flat), U(2, UB, EPortState.Flat)));
+				var b = U(1, UB); b.stamp = new DateTime(2024, 3, 11, 9, 31, 0); var dd = U(2, UB); dd.stamp = b.stamp;
+				return m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1), b, dd));
+			};
+			var j1 = new List<string>(); var t1 = tie(1, j1); var j1b = new List<string>(); var t1b = tie(1, j1b);
+			int win1 = t1[1].allowEntries ? 1 : 2;
+			Check(t1[1].allowEntries != t1[2].allowEntries && t1[3 - win1].reason == "book allocation", $"T-P37: seed 1 -> exactly one of B / D allowed ({t1[1].reason} / {t1[2].reason})");
+			Check(t1b[1].allowEntries == t1[1].allowEntries && t1b[2].allowEntries == t1[2].allowEntries && j1.SequenceEqual(j1b), "T-P37: a rerun with the same seed gives the identical order and journal");
+			string tl = j1.FirstOrDefault(x => x.StartsWith("PORT Info: tie on"));
+			Check(tl == $"PORT Info: tie on 2024-03-11 09:31 seed(1): S{win1}#{win1} > S{3 - win1}#{3 - win1}", $"T-P37: tie journalled once with bar and seed ({tl})");
+			Check(j1.Count(x => x.StartsWith("PORT Info: tie on")) == 1, "T-P37: one tie line");
+			int flip = -1;
+			for (int seed = 2; seed <= 64 && flip < 0; seed++)
+			{
+				var t = tie(seed, new List<string>());
+				Check(t[1].allowEntries != t[2].allowEntries, $"T-P37b: seed {seed} still exactly one allowed");
+				if (t[3 - win1].allowEntries) flip = seed;
+			}
+			Check(flip > 0, $"T-P37b: a different seed flips the order (seed {flip})");
+			Check(_PortMath.TieKey(1, 5, 2) == _PortMath.TieKey(1, 5, 2) && _PortMath.TieKey(1, 5, 2) == _Rng.Seed(1, 5, 2) && _PortMath.TieKey(1, 5, 2) != _PortMath.TieKey(2, 5, 2), "rev 2.9: tie key is the counter-based _Rng hash of (seed, arm step, index)");
+			Check(!System.Text.RegularExpressions.Regex.IsMatch(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "../../../../../_PortMM.Function.CS")), @"new\s+(System\.)?Random\s*\("), "rev 2.9: no System.Random in _PortMM");
+		}
+
+		// T-P37c: different bars stay first come, first served whatever the seed (D has the lower index and the higher score)
+		{
+			bool ok = true; string why = "";
+			for (int seed = 1; seed <= 32; seed++)
+			{
+				var m = MOP(null, seed);
+				Func<EPortState, int, PortStratView> E = (st, p) => U(4, UB, st, pos: p);
+				m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1), U(1, UB, EPortState.Flat), U(2, UB, EPortState.Flat), E(EPortState.Long, 1)));
+				var b = U(2, UB); b.score = 0.1;
+				var x2 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1), U(1, UB, EPortState.Flat), b, E(EPortState.Long, 1)));   // B arms bar 2: no room
+				var dd = U(1, UB); dd.score = 9;
+				var x3 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1), dd, b, E(EPortState.Flat, 0)));                        // E exits; D arms bar 3
+				if (!(x2[2].reason == "book allocation" && x3[2].allowEntries && !x3[1].allowEntries && x3[1].reason == "book allocation")) { ok = false; why = $"seed {seed}: {x2[2].reason} {x3[2].reason} {x3[1].reason}"; }
+			}
+			Check(ok, $"T-P37c: B armed bar 2, D bar 3 -> B first for every seed, pm.score ignored {why}");
+		}
+
+		// T-P38: partial exit releases its share at the frozen unit cost
+		{
+			var m = MOP();
+			m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, 3, pos: 3), U(1, UB, EPortState.Flat)));
+			var d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, 3, pos: 3), U(1, UB)));
+			Check(Near(m.Committed, 3 * UA) && !d[1].allowEntries && d[1].reason == "book allocation", "T-P38: 3 x 28 601 = 85 803 committed, B denied");
+			d = m.Decide(D0, B0, true, L(U(0, 99999, EPortState.Long, 3, pos: 1), U(1, UB)));
+			Check(Near(m.Committed, UA) && d[1].allowEntries && d[1].entryContracts == 1, $"T-P38: partial exit 3 -> 1 releases 2 x 28 601 (frozen unit, not the new 99 999), B allowed ({m.Committed})");
+			d = m.Decide(D0, B0, true, L(U(0, 99999, EPortState.Short, 1, pos: -2), U(1, UB, EPortState.Long, pos: 1)));
+			Check(Near(m.Committed, 2 * 99999 + UB), "rev 2.9: a flip re-freezes the unit cost of the new position (short commits like a long)");
+		}
+
+		// T-P39: stock, unitCost = entry price per share
+		{
+			var j = new List<string>(); var m = MOP(j);
+			var d = m.Decide(D0, B0, true, L(U(0, 150, qty: 400, r: 2)));
+			Check(d[0].allowEntries && d[0].entryContracts == 400, "T-P39: stock 400 sh at $150, nBook 500, nAlloc 666 -> n 400 (Proposal)");
+			m = MOP(j); j.Clear();
+			d = m.Decide(D0, B0, true, L(U(1, 125, EPortState.Short, 400, pos: -400, r: 2, side: -1), U(0, 150, qty: 400, r: 2)));
+			Check(Near(m.Committed, 50000) && d[1].allowEntries && d[1].entryContracts == 333 && j.Any(x => x.Contains("alloc(333) n(333) bind(BookAllocation)")), $"T-P39: a 400 sh short at $125 commits 50 000 -> n 333 ({d[1].entryContracts} {string.Join(" | ", j)})");
+		}
+
+		// T-P41 / T-P42: equity below committed blocks new entries only; recovery by exit or by equity
+		{
+			var j = new List<string>(); var m = MOP(j);
+			m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1), U(1, UB, EPortState.Long, pos: 1), U(2, UA, EPortState.Flat)));
+			Check(Near(m.Committed, 74628) && !m.BelowCommitted, "T-P41: committed 74 628 of 100 000");
+			var d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, pnl: -15000), U(1, UB, EPortState.Long, pos: 1, pnl: -15000), U(2, UA)));
+			Check(m.BelowCommitted && !d[0].forceClose && !d[1].forceClose && !d[0].pause && !d[1].pause && !d[2].allowEntries && d[2].reason == "book allocation"
+				&& j.Contains("PORT Info: S2#2 skipped: book allocation remaining $0 (committed $74628.00 > book $70000.00)"), $"T-P41: book 70 000 < committed -> no ForceClose, new arm denied remaining $0 ({d[2].reason} | {j.LastOrDefault()})");
+			m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, pnl: -15000), U(1, UB, EPortState.Long, pos: 1, pnl: -15000), U(2, UA)));
+			Check(j.Count(x => x.StartsWith("PORT Warning: book equity below committed allocation")) == 1, "T-P41: one Warning while the state lasts");
+			d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, pnl: -15000), U(1, UB, EPortState.Flat, pos: 0, pnl: -15000), U(2, UA)));
+			Check(!m.BelowCommitted && Near(m.Committed, UA) && d[2].allowEntries && d[2].entryContracts == 1 && j.Count(x => x.StartsWith("PORT Info: book equity back above committed allocation")) == 1, $"T-P41: B exits (committed 28 601) -> next arm allowed, one Info ({d[2].reason})");
+
+			j.Clear(); m = MOP(j);
+			m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1), U(1, UB, EPortState.Long, pos: 1), U(2, UA, EPortState.Flat)));
+			m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, pnl: -15000), U(1, UB, EPortState.Long, pos: 1, pnl: -15000), U(2, UA, qty: 2)));
+			d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, pnl: 5000), U(1, UB, EPortState.Long, pos: 1, pnl: 5000), U(2, UA, qty: 2)));
+			Check(!m.BelowCommitted && d[2].allowEntries && d[2].entryContracts == 1 && j.Any(x => x.Contains("book(2) alloc(1) n(1) bind(BookAllocation)")) && j.Count(x => x.StartsWith("PORT Info: book equity back above")) == 1,
+				$"T-P42: equity recovers to 110 000 without an exit -> allowed up to the new remainder 35 372 (n 1 of 2) ({d[2].reason})");
+		}
+
+		// reversal under MinOfProposed: the closing leg's commitment is released
+		{
+			var m = MOP(null, 1, c => c.fillCheckEvals = 0);
+			m.Decide(D0, B0, true, L(U(0, UB, EPortState.Long, pos: 1), U(1, UA, EPortState.Long, pos: 1)));
+			var r = U(0, UB, EPortState.Long, 1, pos: 1, side: -1); r.riskOpen = 500;
+			var d = m.Decide(D0, B0, true, L(r, U(1, UA, EPortState.Long, pos: 1)));
+			Check(d[0].allowEntries && d[0].allowShort && d[0].entryContracts == 1, $"rev 2.9: a reversal sees the book without its own closing leg ({d[0].reason})");
+		}
+
+		// §5.3c item 6: never-Armed publisher warning (all sizing modes)
+		{
+			var m = MP(EPortProfile.Starter);
+			m.Decide(D0, B0, true, L(V(0), V(1, EPortState.Flat), V(2, EPortState.Flat)));
+			m.Decide(D0, B0, true, L(V(0, EPortState.Long, pos: 2), V(1, EPortState.Flat), V(2, EPortState.Armed)));
+			var w = m.NeverArmedWarnings();
+			Check(w.Count == 1 && w[0].StartsWith("PORT Warning: S1#1 was never Armed in this run (2 MM evaluations)"), $"§5.3c item 6: one Warning for the publisher that never armed ({string.Join(" | ", w)})");
+			var np = new PortStratView { index = 3, id = "X", publishes = false };
+			m.Decide(D0, B0, true, L(V(0, EPortState.Long, pos: 2), V(1, EPortState.Flat), V(2, EPortState.Flat), np));
+			Check(m.NeverArmedWarnings().Count == 1, "§5.3c item 6: a non-publisher is not warned");
+		}
+	}
+
 	static void Main()
 	{
 		// config
@@ -411,7 +670,7 @@ static class Program
 			vc = new PortMmConfig { riskPerTrade = 0.015 }; Check(vc.Validate() != null, "riskPerTrade > maxTradeRisk -> invalid");
 			var mw = new List<string>(); var mc = PortMmConfigLoader.Parse("{ \"maxTradeRisk\": 0.02 }", new PortMmConfig(), mw);
 			Check(Near(mc.maxTradeRisk, 0.01) && mw.Count > 0, "T-P10 add: JSON maxTradeRisk 0.02 rejected -> defaults");
-			mw.Clear(); mc = PortMmConfigLoader.Parse("{ \"maxTradeRisk\": 0.008 }", new PortMmConfig(), mw);
+			mw.Clear(); mc = PortMmConfigLoader.Parse("{ \"maxTradeRisk\": 0.008 }", new PortMmConfig { riskPerTrade = 0.005 }, mw);   // rev 2.9: Starter riskPerTrade 0.01 > 0.008
 			Check(Near(mc.maxTradeRisk, 0.008) && mw.Count == 0, "JSON maxTradeRisk 0.008 accepted");
 			Check(!System.Text.RegularExpressions.Regex.IsMatch(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "../../../../../_PortMM.Function.CS")), @"q\s*=\s*qMax|Math\.Floor\(room"), "no rev 1 heat-room trimming left in _PortMM");
 		}
@@ -574,21 +833,24 @@ static class Program
 			Check(st.profile == EPortProfile.Starter && Near(st.bookVolTarget, 0.12) && Near(st.heatCap, 0.015) && Near(st.clusterCap, 0.0075) && st.maxPositions == 2 && dds(st) == "0.03>0.5,0.06>0.25,0.1>0", "T-P1: Starter values (§5.1)");
 			Check(sb.profile == EPortProfile.ScaledBook && Near(sb.bookVolTarget, 0.10) && Near(sb.heatCap, 0.04) && Near(sb.clusterCap, 0.02) && sb.maxPositions == 6 && dds(sb) == "0.05>0.5,0.1>0.25,0.15>0", "T-P1: ScaledBook values (§5.1)");
 			Check(new PortMmConfig().ToString() == st.ToString() && dds(new PortMmConfig()) == dds(st), "T-P1: new PortMmConfig() equals Starter");
-			var sbx = sb.Copy(); sbx.profile = EPortProfile.Starter; sbx.bookVolTarget = 0.12; sbx.heatCap = 0.015; sbx.clusterCap = 0.0075; sbx.maxPositions = 2; sbx.ddSteps = st.ddSteps;
+			var sbx = sb.Copy(); sbx.profile = EPortProfile.Starter; sbx.bookVolTarget = 0.12; sbx.heatCap = 0.015; sbx.clusterCap = 0.0075; sbx.maxPositions = 2; sbx.ddSteps = st.ddSteps; sbx.riskPerTrade = 0.01;
+			Check(Near(st.riskPerTrade, 0.01) && Near(new PortMmConfig().riskPerTrade, 0.01) && Near(sb.riskPerTrade, 0.005), "T-P1 rev 2.9: Starter riskPerTrade 1%, ScaledBook pinned at 0.5% (§5.1)");
 			Check(sbx.ToString() == st.ToString(), "T-P1: every other field identical in both profiles");
 
-			// T-P2 starter heat, book 1M: heat 15 000, cluster 7 500, per-trade 10 000
-			var d2 = MP(EPortProfile.Starter).Decide(D0, 1000000, true, new List<PortStratView> { W(0, 500, "A"), W(1, 500, "B") });
+			// T-P2 starter heat, book 1M: heat 15 000, cluster 7 500, per-trade 10 000. Rev 2.9: Starter riskPerTrade is 1%; these cap
+			// tests keep their 0.5% sizes (n 10 at R$ 500) by pinning riskPerTrade, so they still test the caps, not the book fraction.
+			Func<EPortProfile, _PortMM> MP5 = pf => MP(pf, c => c.riskPerTrade = 0.005);
+			var d2 = MP5(EPortProfile.Starter).Decide(D0, 1000000, true, new List<PortStratView> { W(0, 500, "A"), W(1, 500, "B") });
 			Check(d2[0].allowEntries && d2[1].allowEntries && d2[0].entryContracts == 10 && d2[1].entryContracts == 10, "T-P2: two 5 000 entries in different clusters allowed");
-			d2 = MP(EPortProfile.Starter).Decide(D0, 1000000, true, new List<PortStratView> { W(0, 500, "A"), W(1, 500, "A") });
+			d2 = MP5(EPortProfile.Starter).Decide(D0, 1000000, true, new List<PortStratView> { W(0, 500, "A"), W(1, 500, "A") });
 			Check(d2[0].allowEntries && !d2[1].allowEntries && d2[1].reason == "cluster cap", "T-P2: same cluster second 5 000 -> 10 000 > 7 500 cluster cap");
-			d2 = MP(EPortProfile.Starter).Decide(D0, 1000000, true, new List<PortStratView> { W(0, 100, "A"), W(1, 100, "B"), W(2, 100, "C") });
+			d2 = MP5(EPortProfile.Starter).Decide(D0, 1000000, true, new List<PortStratView> { W(0, 100, "A"), W(1, 100, "B"), W(2, 100, "C") });
 			Check(d2[0].allowEntries && d2[1].allowEntries && !d2[2].allowEntries && d2[2].reason == "maxPositions", $"T-P2: third denied by maxPositions 2 with heat room ({d2[2].reason})");
-			d2 = MP(EPortProfile.Starter).Decide(D0, 1000000, true, new List<PortStratView> { W(0, 900, "A"), W(1, 900, "B") });
+			d2 = MP5(EPortProfile.Starter).Decide(D0, 1000000, true, new List<PortStratView> { W(0, 900, "A"), W(1, 900, "B") });
 			Check(d2[0].allowEntries && d2[0].entryContracts == 10 && !d2[1].allowEntries && d2[1].reason == "heat cap", $"T-P2: 9 000 + 9 000 -> second heat cap, first keeps n ({d2[1].reason})");
 
 			// T-P20 P2 (c)
-			Func<EPortProfile, List<PortStratView>, PortDecision[]> D = (pf, l) => MP(pf).Decide(D0, 1000000, true, l);
+			Func<EPortProfile, List<PortStratView>, PortDecision[]> D = (pf, l) => MP5(pf).Decide(D0, 1000000, true, l);
 			var e = D(EPortProfile.Starter, new List<PortStratView> { W(0, 900, "EQ") });
 			Check(e[0].allowEntries && e[0].entryContracts == 10, "T-P20 (i): lone ES 9 000 > cluster 7 500 in an empty cluster -> allowed, n unchanged");
 			Check(D(EPortProfile.Starter, new List<PortStratView> { W(0, 750, "EQ") })[0].allowEntries && D(EPortProfile.Starter, new List<PortStratView> { W(0, 1000, "EQ") })[0].allowEntries, "T-P20 (i): 7 500 and 10 000 allowed");
@@ -750,10 +1012,11 @@ static class Program
 				Check(!p5[0].allowEntries && p5[0].reason == "session stop" && !p5[0].forceClose && p5[1].allowEntries, "T-P5: 2 losses (winner between) -> session stop, other strategy allowed, no force-close" + L);
 				Check(PR(t1, D0.AddDays(1))[0].allowEntries, "T-P5: allowed on next pm.day" + L);
 				cum[0] = 0; var wj = new List<string>(); var t3 = MP(pf, null, wj);
-				Func<int> full = () => (int)Math.Floor(0.005 * (100000000 + cum[0]) / 500 + 1e-9);
+				double rpt = PortMmConfig.ForProfile(pf).riskPerTrade;   // rev 2.9: Starter 0.01, ScaledBook 0.005
+				Func<int> full = () => (int)Math.Floor(rpt * (100000000 + cum[0]) / 500 + 1e-9);
 				TR(t3, D0, -2.9); Check(PR(t3, D0.AddDays(1))[0].entryContracts == full(), "T-P6: -2.9R -> full size" + L);
 				TR(t3, D0.AddDays(1), -0.1); var h6 = PR(t3, D0.AddDays(2))[0];
-				Check(h6.allowEntries && h6.entryContracts == (int)Math.Floor(0.5 * 0.005 * (100000000 + cum[0]) / 500 + 1e-9), "T-P6: -3.0R -> halved" + L);
+				Check(h6.allowEntries && h6.entryContracts == (int)Math.Floor(0.5 * rpt * (100000000 + cum[0]) / 500 + 1e-9), "T-P6: -3.0R -> halved" + L);
 				TR(t3, D0.AddDays(2), -3); var o6 = PR(t3, D0.AddDays(3))[0];
 				Check(!o6.allowEntries && o6.reason == "weekly observe" && wj.Any(x => x.Contains("PORT observe")), "T-P6: -6R -> observe" + L);
 				var r6 = PR(t3, new DateTime(2024, 3, 17))[0];
@@ -761,6 +1024,7 @@ static class Program
 			}
 		}
 		M6fCluster();
+		MinOfProposedTests();
 		Console.WriteLine($"PortMMTests: {s_pass} passed, {s_fail} failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}

@@ -2060,8 +2060,11 @@ namespace PowerLanguage.Strategy
 		/// widenedStop (rev 2, optional) = the stop the order carries after a cost floor; publishes pm.R$w (NaN when not given,
 		/// not finite or closer than stop). pm.R$ stays the structural $/contract. rev 2.7 (PR-E): a valid widenedStop is also the
 		/// active stop (pm.riskOpen right after the fill); otherwise the structural stop is.
+		/// unitCost (rev 2.9, M-PORT §5.3b, optional) = capital one contract or share commits for the book allocation under sizing
+		/// MinOfProposed: the initial margin per contract for a future, the entry price per share for a stock. Published as pm.unitCost
+		/// (NaN when not given, not finite or &lt;= 0; the MM then denies "no unitCost" under MinOfProposed only).
 		/// </summary>
-		protected void portfolioArm(int side, double entry, double stop, int qtyCode, double widenedStop = double.NaN)
+		protected void portfolioArm(int side, double entry, double stop, int qtyCode, double widenedStop = double.NaN, double unitCost = double.NaN)
 		{
 			if (!m_portOn) return;
 			warnWidenedCloser(entry, stop, widenedStop);
@@ -2069,7 +2072,7 @@ namespace PowerLanguage.Strategy
 			double rd = Math.Abs(entry - stop) * bpv;
 			if (!(rd > 0) || double.IsNaN(rd) || double.IsInfinity(rd)) return;
 			m_portRDollar = rd; m_portStop = _PortArm.ActiveStop(entry, stop, widenedStop, bpv); m_portArmBar = Bars.CurrentBar;
-			_PortArm.Write((k, v) => MyPortfolioData[k] = v, rd, _PortArm.RDollarW(entry, stop, widenedStop, bpv), qtyCode);
+			_PortArm.Write((k, v) => MyPortfolioData[k] = v, rd, _PortArm.RDollarW(entry, stop, widenedStop, bpv), qtyCode, unitCost);
 			MyPortfolioData[_PortKeys.Side] = side > 0 ? 1 : -1;
 			if (StrategyInfo.MarketPosition == 0) MyPortfolioData[_PortKeys.State] = (int)EPortState.Armed;
 		}

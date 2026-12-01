@@ -13,7 +13,8 @@ namespace PowerLanguage.Strategy
 	/// = session stop; weekly closed-trade R <= weeklyHalveR (-3) halves size, <= weeklyObserveR (-6) = observe only) and per-strategy
 	/// kill switches (ForceClosePosition, then Paused once flat). It never blocks exits. Logic lives in _PortMM (_PortMM.Function.CS, unit-tested off-MC).
 	/// One [Input] (Ettienne, 2026-10-31): TotalRiskCapPct = outer ceiling on the combined widened open risk of all strategies,
-	/// % of book, (0, 100], default 10. Everything else: subclass and override Config.
+	/// % of book, (0, 100], default 10. Rev 2.9 (M-PORT §5.3b item 6, Ettienne 2026-11-30): TieBreakSeed = seed of the same-step tie
+	/// order under sizing MinOfProposed (default 1; same seed = same order on a rerun). Everything else: subclass and override Config.
 	/// </summary>
 	public class _PortfolioRiskManager : PortfolioSignalObject
 	{
@@ -25,7 +26,11 @@ namespace PowerLanguage.Strategy
 		/// over it is skipped (never size-cut). Applies on top of heatCap; the tighter binds. Invalid values: warning, then default/clamp.</summary>
 		[Input] public double TotalRiskCapPct { get; set; }
 
-		public _PortfolioRiskManager(object _ctx) : base(_ctx) { TotalRiskCapPct = _PortRiskCap.DefaultPct; }
+		/// <summary>Rev 2.9 (§5.3b item 6): seed for breaking a tie between entries that arm on the same step under sizing MinOfProposed
+		/// (deterministic _Rng, never System.Random). Default 1; a rerun with the same seed gives the same order. Unused by other sizing modes.</summary>
+		[Input] public int TieBreakSeed { get; set; }
+
+		public _PortfolioRiskManager(object _ctx) : base(_ctx) { TotalRiskCapPct = _PortRiskCap.DefaultPct; TieBreakSeed = 1; }
 
 		/// <summary>Risk profile (spec §5.1a). Starter here; _PortfolioRiskManager_ScaledBook overrides. Switching is manual only.</summary>
 		protected virtual EPortProfile Profile { get { return EPortProfile.Starter; } }
@@ -57,6 +62,7 @@ namespace PowerLanguage.Strategy
 			foreach (string i in info) Output.WriteLine("PORT Info: " + i);
 			string capWarn;
 			cfg = cfg.Copy(); cfg.totalRiskCap = _PortRiskCap.Fraction(TotalRiskCapPct, out capWarn);
+			cfg.tieBreakSeed = TieBreakSeed;
 			if (capWarn != null) Output.WriteLine("PORT Warning: " + capWarn);
 			m_mm = new _PortMM { config = cfg, configFallback = fb };
 			m_mm.journal = s => Output.WriteLine(s);
@@ -65,7 +71,11 @@ namespace PowerLanguage.Strategy
 
 		private bool m_fallback;
 
-		protected override void StopCalc() { m_mm = null; }
+		protected override void StopCalc()
+		{   // rev 2.9 §5.3c item 6: once per strategy, a publisher that never armed trades nothing with the MM
+			if (m_mm != null && m_mm.Step > 0) foreach (string w in m_mm.NeverArmedWarnings()) Output.WriteLine(w);
+			m_mm = null;
+		}
 
 		protected override void CalcBar()
 		{
@@ -140,6 +150,7 @@ namespace PowerLanguage.Strategy
 			v.rDollar = num(pd, _PortKeys.RDollar);
 			v.rDollarW = num(pd, _PortKeys.RDollarW);
 			o = get(pd, _PortKeys.QtyCode); v.qtyCode = o is int ? (int)o : 0;
+			v.unitCost = num(pd, _PortKeys.UnitCost);   // rev 2.9 §5.3b: margin (future) or price (stock) per unit; NaN = not published
 			v.riskOpen = num(pd, _PortKeys.RiskOpen); if (double.IsNaN(v.riskOpen)) v.riskOpen = 0;
 			v.vol = num(pd, _PortKeys.Vol);
 			v.pnl = num(pd, _PortKeys.Pnl); if (double.IsNaN(v.pnl)) v.pnl = 0;
@@ -148,6 +159,7 @@ namespace PowerLanguage.Strategy
 			v.uRet = get(pd, _PortKeys.URet) as _PortReturns;
 			o = get(pd, _PortKeys.Day); if (o is DateTime) { v.day = (DateTime)o; if (day == DateTime.MinValue) day = v.day; }
 			o = get(pd, _PortKeys.Stamp);
+			if (o is DateTime) v.stamp = (DateTime)o;   // rev 2.9: names the bar of a same-step tie in the journal
 			if (!(o is DateTime)) v.stale = true;
 			else if (sig != null)
 			{
