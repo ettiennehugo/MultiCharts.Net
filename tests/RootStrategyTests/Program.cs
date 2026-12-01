@@ -90,6 +90,40 @@ static class Program
 		string exit2 = Body(ddr2, "void calcBarExit()");
 		Check(exit2 != null && exit2.Contains("stopAction(m_price.Close[0], m_stopLoss)") && exit2.Contains("m_lxStopMarket.Send(") && !exit2.Contains("if (m_stopLoss < m_price.Close[0])"), "RB-06 calcBarExit sends market or stop, never nothing");
 
+		// #164 regression (Analyst, LELX2 @ES 5m, LEDDR 2024-09-11 09:55 never exited): the position rallies through its target on
+		// the fill bar and never trades back to the stop. The old exit rule only sent the target while close < target, so no exit
+		// was ever live again; the fixed rule (sendTarget + stopAction) keeps a target limit out on every bar.
+		{
+			double entry = 5413.5, stop = 5403.5, target = 5423.5;
+			// bars after the fill bar: open, high, low, close - a straight rally, every low above the stop
+			double[][] bars = new double[40][];
+			bars[0] = new[] { 5414.0, 5430.0, 5412.0, 5428.0 };   // fill bar: closes above the target
+			for (int k = 1; k < bars.Length; k++) { double o = 5428.0 + 5 * k; bars[k] = new[] { o, o + 4, o - 2, o + 3 }; }
+			Func<bool, int> exitBar = fixedRule =>
+			{
+				bool tgtLive = false, stpLive = false, mktLive = false;
+				for (int k = 0; k < bars.Length; k++)
+				{
+					double o = bars[k][0], h = bars[k][1], l = bars[k][2], c = bars[k][3];
+					if (k > 0 && (mktLive || (tgtLive && h >= target) || (stpLive && l <= stop))) return k;   // orders from the previous close fill here
+					// orders sent at this bar's close for the next bar
+					if (fixedRule)
+					{
+						tgtLive = Ddr.sendTarget(target);
+						Ddr.EStopAction a = Ddr.stopAction(c, stop);
+						mktLive = a == Ddr.EStopAction.Market; stpLive = a == Ddr.EStopAction.Stop;
+					}
+					else { tgtLive = target > c; stpLive = stop < c; mktLive = false; }   // the shipped 873fe9a rule
+				}
+				return -1;
+			};
+			Check(exitBar(false) == -1, "#164 old rule: position that closes above its target is never exited (reproduces the stuck LEDDR)");
+			Check(exitBar(true) == 1, "#164 fixed rule: the target limit is live on the next bar and fills");
+			Check(Ddr.sendTarget(target) && !Ddr.sendTarget(0) && !Ddr.sendTarget(double.NaN), "#164 sendTarget: any real target, not 0/NaN");
+			Check(entry < target, "#164 scenario sanity");
+		}
+		Check(!exit2.Contains("m_targetPrice > m_price.Close[0]") && exit2.Contains("if (sendTarget(m_targetPrice))") && exit2.Contains("m_lxTgt.Send(m_targetPrice, qty)"), "#164 calcBarExit sends the target on every bar");
+
 		// RB-07: _FlattenPosition sends positive quantities
 		string flat = Src("_FlattenPosition.Strategy.CS");
 		Check(flat.Contains("m_sx.Send(Math.Abs(brokerPosition))") && flat.Contains("m_lx.Send(Math.Abs(brokerPosition))"), "RB-07 Math.Abs on both sides");
@@ -185,6 +219,14 @@ static class Program
 			Check(File.ReadAllText(Path.Combine(s_root, f)).Contains("// Entry: none (template)"), "RB-17 " + f + " template comment");
 			Check((Body(s, "override void StartCalc()") ?? "").Contains("Output.WriteLine("), "RB-17 " + f + " StartCalc notes it is a template");
 			Check(Regex.IsMatch(s, @"public class \w+ : SignalObject"), "RB-17 " + f + " stays concrete");
+		}
+
+		// RB-47: _AdaptiveSuperSmootherCross short orders have their own names (MC refused to load duplicate names)
+		{
+			string asc = Src("_AdaptiveSuperSmootherCross.Strategy.CS");
+			var names = Regex.Matches(asc, @"new SOrderParameters\([^,]+, ""(\w+)""").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
+			Check(names.Count == 4 && names.Distinct().Count() == 4, "RB-47 four distinct order names (" + string.Join(",", names) + ")");
+			Check(asc.Contains("\"AssSE\", EOrderAction.SellShort") && asc.Contains("\"AssSX\", EOrderAction.BuyToCover"), "RB-47 AssSE / AssSX");
 		}
 
 		// RB-18: SuperSmoother family calls the base first

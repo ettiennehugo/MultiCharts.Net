@@ -192,9 +192,14 @@ namespace PowerLanguage.Strategy
 			// RB-14: the exits are UserSpecified now, so they carry the whole open position explicitly (FromAll)
 			int qty = Math.Abs(StrategyInfo.MarketPosition);
 
-			// optional safety: only send limit if it is above the market
-			if (m_targetPrice > m_price.Close[0])
+			// #164 fix: the target limit goes out on EVERY bar. It used to be skipped while the close was at/above the target, so a
+			// position that rallied through its target in one bar never got a target again and was held until price came back to
+			// the stop (Analyst: LEDDR 2024-09-11 09:55 held to the end of the data). A sell limit at/below the market fills on the
+			// next bar at the open or better, which takes the profit.
+			if (sendTarget(m_targetPrice))
 				m_lxTgt.Send(m_targetPrice, qty);
+			else
+				trace(ETraceLevel.Warning, $"calcBarExit - no valid target price ({m_targetPrice}) for the open position");
 
 			// RB-06: a bar that closed at or through the stop leaves the position unprotected by a stop order; exit at market instead
 			if (stopAction(m_price.Close[0], m_stopLoss) == EStopAction.Market)
@@ -213,6 +218,13 @@ namespace PowerLanguage.Strategy
 		public static EStopAction stopAction(double close, double stop)
 		{
 			return close <= stop ? EStopAction.Market : EStopAction.Stop;
+		}
+
+		/// <summary>#164: the target limit is sent whenever the target is a real price, wherever the close is (a marketable
+		/// limit fills next bar); only a NaN / non-positive target (no entry state) is skipped.</summary>
+		public static bool sendTarget(double target)
+		{
+			return !double.IsNaN(target) && !double.IsInfinity(target) && target > 0;
 		}
 		// </rb-pure>
 
