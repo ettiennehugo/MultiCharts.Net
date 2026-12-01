@@ -142,7 +142,7 @@ namespace PowerLanguage.Function
 		public int minContracts = 1;
 		/// <summary>MM evaluations after an approved entry with no position before the one-per-strategy "PT Max % Capital at Risk
 		/// per Position" warning (MC does not expose that PT setting to studies; spec §8 step 5). 0 = off.</summary>
-		public int fillCheckEvals = 3;
+		public int fillCheckEvals = 3;   // #160: counted in the publisher's own bars (new pm.stamp), MM evaluations only when pm.stamp is absent
 		public double idmCap = 2.5;
 		/// <summary>Outer hard ceiling on the combined WIDENED open + new risk of all strategies, fraction of book (0.10 = 10%).
 		/// Set by the _PortfolioRiskManager TotalRiskCapPct [Input] (spec §5.4 item 0); both it and heatCap apply, the tighter binds.</summary>
@@ -354,12 +354,27 @@ namespace PowerLanguage.Function
 			if (err != null) { warnings.Add($"PortMmConfig: code Config invalid ({err}), using ForProfile({profile})"); code = PortMmConfig.ForProfile(profile); fallback = true; }
 			string used = fallback ? $"ForProfile({profile})" : "code Config";
 			if (pathError != null) { warnings.Add($"PortMmConfig: ConfigPath failed ({pathError}), using {used} (config=fallback)"); fallback = true; return code; }
-			if (string.IsNullOrWhiteSpace(path)) return code;
+			if (string.IsNullOrWhiteSpace(path)) return code;   // ConfigPath intentionally empty: the code Config, config=ok, silent
 			bool rejected, unreadable;
-			PortMmConfig c = LoadFile(path, code, warnings, info, out rejected, out unreadable);
-			if (rejected) { warnings.Add($"PortMmConfig: '{path}' rejected, using ForProfile({profile}) (config=fallback)"); c = PortMmConfig.ForProfile(profile); fallback = true; }
-			else if (unreadable) { warnings.Add($"PortMmConfig: '{path}' not loaded, using {used} (config=fallback)"); fallback = true; }
+			string full = FullPath(path);   // #160 native check: name the path as resolved (MyDocuments may be OneDrive\Documents)
+			var lw = new List<string>();
+			PortMmConfig c = LoadFile(full, code, lw, info, out rejected, out unreadable);
+			if (unreadable)
+			{   // missing or unreadable: ONE Warning naming the resolved path and the limits used
+				string why = lw.Count > 0 ? lw[0].Replace("PortMmConfig: ", "") : "not loaded";
+				warnings.Add($"PortMmConfig: ConfigPath {why}{(full != path ? $" (ConfigPath '{path}')" : "")}, using {used} (config=fallback)");
+				fallback = true;
+				return c;
+			}
+			warnings.AddRange(lw);
+			if (rejected) { warnings.Add($"PortMmConfig: '{full}' rejected, using ForProfile({profile}) (config=fallback)"); c = PortMmConfig.ForProfile(profile); fallback = true; }
 			return c;
+		}
+
+		/// <summary>The absolute path a ConfigPath resolves to (Path.GetFullPath); the text as given when it cannot be resolved.</summary>
+		public static string FullPath(string path)
+		{
+			try { return Path.GetFullPath(path); } catch (Exception) { return path; }
 		}
 
 		public static PortMmConfig Clone(PortMmConfig d)
@@ -415,6 +430,50 @@ namespace PowerLanguage.Function
 		private static void bad(List<string> w, JProperty p, string expected)
 		{
 			w.Add($"PortMmConfig: bad value for '{p.Name}' ({p.Value.ToString(Formatting.None)}); expected {expected}; keeping the default");
+		}
+	}
+
+	/// <summary>The MC-free part of _PortfolioRiskManager.view: fills a PortStratView from a strategy's published keys (get = the
+	/// IPortfolioData lookup, null when the key is absent). Shared with tests/PortMMTests so a host-free publisher fixture exercises the
+	/// same key parsing as Portfolio Trader. Returns v.publishes (pm.ver == _PortKeys.Version); the caller sets index, paused, position
+	/// (sign from IStrategy, replaced by pm.pos), currencyOk, the id of a non-publisher and the stale check (needs the strategy's bars).</summary>
+	public static class _PortView
+	{
+		public static bool Read(PortStratView v, Func<string, object> get, ref DateTime day)
+		{
+			object ver = get(_PortKeys.Ver);
+			v.publishes = ver is int && (int)ver == _PortKeys.Version;
+			if (!v.publishes) return false;
+			v.id = get(_PortKeys.Id) as string ?? "";
+			v.cluster = get(_PortKeys.Cluster) as string ?? "";
+			object o;
+			o = get(_PortKeys.State); v.state = o is int ? (EPortState)(int)o : EPortState.Flat;
+			o = get(_PortKeys.Side); v.side = o is int ? (int)o : 0;
+			o = get(_PortKeys.Pos); if (o is int) v.position = (int)o;
+			v.rDollar = Num(get, _PortKeys.RDollar);
+			v.rDollarW = Num(get, _PortKeys.RDollarW);
+			o = get(_PortKeys.QtyCode); v.qtyCode = o is int ? (int)o : 0;
+			v.unitCost = Num(get, _PortKeys.UnitCost);   // rev 2.9 §5.3b: margin (future) or price (stock) per unit; NaN = not published
+			v.allocPct = Num(get, _PortKeys.AllocPct);   // rev 2.9 §5.3b item 1: AllocationPct (percent); NaN = not published
+			v.riskOpen = Num(get, _PortKeys.RiskOpen); if (double.IsNaN(v.riskOpen)) v.riskOpen = 0;
+			v.vol = Num(get, _PortKeys.Vol);
+			v.pnl = Num(get, _PortKeys.Pnl); if (double.IsNaN(v.pnl)) v.pnl = 0;
+			v.score = Num(get, _PortKeys.Score);
+			v.ret = get(_PortKeys.Ret) as _PortReturns;
+			v.uRet = get(_PortKeys.URet) as _PortReturns;
+			o = get(_PortKeys.Day); if (o is DateTime) { v.day = (DateTime)o; if (day == DateTime.MinValue) day = v.day; }
+			o = get(_PortKeys.Stamp);
+			if (o is DateTime) v.stamp = (DateTime)o;   // the publisher's own bar time: tie bar label, stale check, fill check (own bars)
+			else v.stale = true;
+			return true;
+		}
+
+		public static double Num(Func<string, object> get, string key)
+		{
+			object o = get(key);
+			if (o is double) return (double)o;
+			if (o is int) return (int)o;
+			return double.NaN;
 		}
 	}
 
@@ -793,7 +852,10 @@ namespace PowerLanguage.Function
 		private readonly HashSet<int> m_rwWarned = new HashSet<int>();
 		// approved-but-unfilled entries (lazy: allocated on the first approval); PT drops orders silently when its
 		// "Max % Capital at Risk per Position" is below the approved risk, and studies cannot read that setting
-		private sealed class PendingFill { public int qty; public double risk; public int evals; public bool approved; }
+		/// <summary>evals = the publisher's OWN new bars seen since the approval (#160 native check: a Daily MSFT armed in a 5-minute book
+		/// must not be counted on the portfolio clock). lastStamp = the pm.stamp last counted; DateTime.MinValue = no pm.stamp, so every
+		/// MM evaluation counts (the pre-#160 behaviour).</summary>
+		private sealed class PendingFill { public int qty; public double risk; public int evals; public bool approved; public DateTime lastStamp = DateTime.MinValue; }
 		private Dictionary<int, PendingFill> m_pendingFill;
 		private HashSet<int> m_fillWarned;
 
@@ -810,6 +872,7 @@ namespace PowerLanguage.Function
 		private bool m_belowCommitted;
 		private readonly Dictionary<int, string> m_allowLogged = new Dictionary<int, string>();
 		private readonly SortedDictionary<int, string> m_publisherIds = new SortedDictionary<int, string>();
+		private readonly SortedDictionary<int, string> m_nonPublisherIds = new SortedDictionary<int, string>();   // never published pm.ver
 		private readonly HashSet<int> m_everArmed = new HashSet<int>();
 
 		/// <summary>Capital committed by open positions (|pos| × frozen pm.unitCost) at the start of the last Decide; 0 unless MinOfProposed.</summary>
@@ -830,13 +893,35 @@ namespace PowerLanguage.Function
 			return l;
 		}
 
+		/// <summary>#160 native check (Analyst 2026-11-30): a strategy that never published a valid pm.ver in any evaluation (e.g.
+		/// _TestPortArm, a signal with PortfolioPublish off, or a pm.ver mismatch) is denied every entry by the MM ("no pm.ver") and so
+		/// trades nothing; one PORT Warning per such strategy at the end of the run. Warning only: nothing about its handling changes.</summary>
+		public List<string> NeverPublishedWarnings()
+		{
+			var l = new List<string>();
+			foreach (var kv in m_nonPublisherIds)
+				l.Add($"PORT Warning: {kv.Value}#{kv.Key} never published pm.ver {_PortKeys.Version} in this run ({m_step} MM evaluations): the MM denied all its entries (no pm.ver) - turn PortfolioPublish on, or run it without the MM");
+			return l;
+		}
+
+		/// <summary>What _PortfolioRiskManager.StopCalc journals: nothing before the first evaluation, else the never-Armed warnings
+		/// (§5.3c item 6) then the never-published warnings, each once per strategy, table order.</summary>
+		public List<string> StopCalcLines()
+		{
+			var l = new List<string>();
+			if (m_step <= 0) return l;
+			l.AddRange(NeverArmedWarnings());
+			l.AddRange(NeverPublishedWarnings());
+			return l;
+		}
+
 		/// <summary>All modes: remember publishers, the strategies that ever armed, and the step each current pending entry first appeared.</summary>
 		private void trackArming(IList<PortStratView> v)
 		{
 			foreach (var s in v)
 			{
-				if (!s.publishes) { m_armSince.Remove(s.index); continue; }
-				m_publisherIds[s.index] = s.id;
+				if (!s.publishes) { m_armSince.Remove(s.index); if (!m_publisherIds.ContainsKey(s.index)) m_nonPublisherIds[s.index] = s.id; continue; }
+				m_publisherIds[s.index] = s.id; m_nonPublisherIds.Remove(s.index);
 				bool pending = s.state == EPortState.Armed || isReversal(s);
 				if (!pending) { m_armSince.Remove(s.index); continue; }
 				m_everArmed.Add(s.index);
@@ -929,7 +1014,7 @@ namespace PowerLanguage.Function
 		{
 			if (m_pendingFill == null) { m_pendingFill = new Dictionary<int, PendingFill>(); m_fillWarned = new HashSet<int>(); }
 			PendingFill p;
-			if (!m_pendingFill.TryGetValue(s.index, out p)) { p = new PendingFill(); m_pendingFill[s.index] = p; }
+			if (!m_pendingFill.TryGetValue(s.index, out p)) { p = new PendingFill { lastStamp = s.stamp }; m_pendingFill[s.index] = p; }   // the arm bar itself is not counted
 			p.qty = qty; p.risk = risk; p.approved = true;   // latest approval; evals keeps counting while it stays unfilled
 		}
 
@@ -944,8 +1029,14 @@ namespace PowerLanguage.Function
 				if (!m_pendingFill.TryGetValue(s.index, out p)) continue;
 				if (s.state != EPortState.Armed || !p.approved) { m_pendingFill.Remove(s.index); continue; }   // withdrew or no longer approved: not a drop
 				p.approved = false;
+				bool ownBars = s.stamp != DateTime.MinValue;
+				if (ownBars)
+				{   // count only when the publisher has a new bar of its own; MM steps on other instruments' bars are not fill chances
+					if (s.stamp <= p.lastStamp) continue;
+					p.lastStamp = s.stamp;
+				}
 				if (++p.evals >= config.fillCheckEvals && m_fillWarned.Add(s.index))
-					journal?.Invoke($"PORT Warning: {s.id}#{s.index} entry approved (qty {(p.qty)}, risk ${p.risk:0.00}) but no position after {p.evals} MM evaluations - " +
+					journal?.Invoke($"PORT Warning: {s.id}#{s.index} entry approved (qty {(p.qty)}, risk ${p.risk:0.00}) but no position after {p.evals} {(ownBars ? "of its own bars" : "MM evaluations")} - " +
 						"likely Portfolio Trader 'Max % Capital at Risk per Position' set below the approved risk; it must be >= 1% (maxTradeRisk)");
 			}
 		}

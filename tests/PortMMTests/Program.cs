@@ -65,6 +65,125 @@ static class Program
 
 	static List<PortStratView> L(params PortStratView[] a) { return new List<PortStratView>(a); }
 
+	/// <summary>#160 (c): host-free stand-in for a _CustomSignal publisher. It writes the same keys in the same places as
+	/// startPortfolio (StartCalc), portfolioBar (every bar) and portfolioArm, into a dictionary the MM reads through _PortView.Read,
+	/// the parser _PortfolioRiskManager.view uses. publishVer false = a _TestPortArm-style signal (pm.stamp only, no pm.ver).</summary>
+	sealed class PublisherFixture
+	{
+		public readonly Dictionary<string, object> pd = new Dictionary<string, object>();
+		public readonly int index; readonly bool m_ver; int m_armBar = -1, m_bar;
+		public PublisherFixture(int index, string id, bool publishVer = true)
+		{
+			this.index = index; m_ver = publishVer;
+			if (!publishVer) return;
+			Action<string, object> set = (k, v) => pd[k] = v;
+			pd[_PortKeys.Ver] = _PortKeys.Version; pd[_PortKeys.Id] = id; pd[_PortKeys.Family] = ""; pd[_PortKeys.Cluster] = "";
+			pd[_PortKeys.Ret] = new _PortReturns(); pd[_PortKeys.URet] = new _PortReturns(); pd[_PortKeys.RiskNew] = 0.0;
+			_PortArm.Init(set); pd[_PortKeys.State] = (int)EPortState.Flat;
+		}
+		public void Bar(DateTime t, int pos = 0, double pnl = 0)
+		{
+			m_bar++; pd[_PortKeys.Stamp] = t;
+			if (!m_ver) return;
+			pd[_PortKeys.Eq] = 100000 + pnl; pd[_PortKeys.Pnl] = pnl; pd[_PortKeys.Pos] = pos;
+			pd[_PortKeys.State] = (int)(pos > 0 ? EPortState.Long : pos < 0 ? EPortState.Short : EPortState.Flat);
+			pd[_PortKeys.RiskOpen] = 0.0; pd[_PortKeys.OpenR] = double.NaN; pd[_PortKeys.Score] = double.NaN; pd[_PortKeys.Day] = t.Date;
+			if (m_armBar != m_bar) { pd[_PortKeys.RiskNew] = 0.0; pd[_PortKeys.Side] = 0; }
+		}
+		public void Arm(int side, double rDollar, int qty, double unitCost = double.NaN, double allocPct = double.NaN)
+		{
+			m_armBar = m_bar;
+			_PortArm.Write((k, v) => pd[k] = v, rDollar, double.NaN, qty, unitCost, allocPct);
+			pd[_PortKeys.Side] = side > 0 ? 1 : -1;
+			object o; if (pd.TryGetValue(_PortKeys.Pos, out o) && (int)o == 0) pd[_PortKeys.State] = (int)EPortState.Armed;
+		}
+		public PortStratView View(ref DateTime day)
+		{
+			var v = new PortStratView { index = index };
+			if (!_PortView.Read(v, k => { object o; return pd.TryGetValue(k, out o) ? o : null; }, ref day)) v.id = "_TestPortArm";
+			return v;
+		}
+	}
+
+	static List<PortStratView> Views(params PublisherFixture[] f) { var day = DateTime.MinValue; var l = new List<PortStratView>(); foreach (var x in f) l.Add(x.View(ref day)); return l; }
+
+	static void NativeCheckTests()
+	{
+		// #160 (a): a configured ConfigPath whose file is missing / unreadable / unparseable -> ONE Warning naming the resolved path, config=fallback;
+		// only an intentionally empty ConfigPath is config=ok and silent. The limits after a fallback are the code Config (RiskParity), unchanged.
+		{
+			var w = new List<string>(); var inf = new List<string>(); bool fb;
+			var code = PortMmConfig.ForProfile(EPortProfile.Starter);
+			string rel = "pr160-missing-" + Guid.NewGuid().ToString("N") + "/mm-minofproposed.json", full = System.IO.Path.GetFullPath(rel);
+			var rc = PortMmConfigLoader.Resolve(code, EPortProfile.Starter, rel, w, inf, out fb);
+			Check(fb && rc.sizing == EPortSizing.RiskParity && w.Count == 1 && w[0] == $"PortMmConfig: ConfigPath file not found '{full}' (ConfigPath '{rel}'), using code Config (config=fallback)",
+				$"#160 (a): relative ConfigPath missing -> one Warning naming the resolved absolute path, config=fallback, RiskParity ({string.Join(" | ", w)})");
+			string bad = System.IO.Path.GetTempFileName(); System.IO.File.WriteAllText(bad, "{ \"sizing\": \"MinOfProposed\", ");
+			w.Clear(); rc = PortMmConfigLoader.Resolve(code, EPortProfile.Starter, bad, w, inf, out fb); System.IO.File.Delete(bad);
+			Check(fb && rc.sizing == EPortSizing.RiskParity && w.Count(x => x.Contains(bad) && x.EndsWith("(config=fallback)")) == 1, $"#160 (a): unparseable JSON -> Warning naming the path, config=fallback, RiskParity ({string.Join(" | ", w)})");
+			string ok = System.IO.Path.GetTempFileName(); System.IO.File.WriteAllText(ok, "{ \"sizing\": \"MinOfProposed\" }");
+			w.Clear(); rc = PortMmConfigLoader.Resolve(code, EPortProfile.Starter, ok, w, inf, out fb); System.IO.File.Delete(ok);
+			Check(!fb && rc.sizing == EPortSizing.MinOfProposed && w.Count == 0, "#160 (a): a file that loads -> config=ok, no Warning");
+			foreach (string empty in new[] { null, "", "  " })
+			{
+				w.Clear(); rc = PortMmConfigLoader.Resolve(code, EPortProfile.Starter, empty, w, inf, out fb);
+				Check(!fb && w.Count == 0 && rc.sizing == EPortSizing.RiskParity, $"#160 (a): intentionally empty ConfigPath ('{empty}') -> config=ok, silent");
+			}
+			Check(System.Text.RegularExpressions.Regex.IsMatch(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "../../../../../_PortfolioRiskManager.Strategy.CS")), @"protected static string MyDocumentsPath\(params string\[\] parts\)"), "#160 (a): MyDocumentsPath helper for ConfigPath overrides");
+		}
+
+		// #160 (b): fill check counted in the publisher's OWN bars (new pm.stamp), not MM evaluations on the portfolio clock
+		{
+			Func<List<string>, int> nw = l => l.Count(x => x.Contains("Max % Capital at Risk per Position"));
+			DateTime d1 = new DateTime(2024, 9, 3, 16, 0, 0), d2 = d1.AddDays(1), d3 = d1.AddDays(2), d4 = d1.AddDays(3);
+			Func<int, DateTime, EPortState, int, PortStratView> S = (i, t, st, pos) => { var x = V(i, st, pos: pos); x.stamp = t; return x; };
+			var j = new List<string>(); var m = MM(null, j);
+			for (int k = 0; k < 12; k++)   // MSFT Daily armed at d1; the book steps every 5 minutes (ES) for an hour with no new MSFT bar
+				m.Decide(D0, 1000000, true, new List<PortStratView> { S(0, d1, EPortState.Armed, 0), S(1, new DateTime(2024, 9, 4, 9, 30, 0).AddMinutes(5 * k), EPortState.Flat, 0) });
+			Check(nw(j) == 0, "#160 (b): 12 five-minute book steps without a new Daily bar -> no fill warning (was: warned after 3)");
+			m.Decide(D0, 1000000, true, new List<PortStratView> { S(0, d2, EPortState.Long, 1), S(1, new DateTime(2024, 9, 4, 10, 35, 0), EPortState.Flat, 0) });
+			Check(nw(j) == 0, "#160 (b): filled on its next Daily bar -> no warning");
+			j.Clear(); m = MM(null, j);
+			m.Decide(D0, 1000000, true, new List<PortStratView> { S(0, d1, EPortState.Armed, 0) });
+			foreach (var t in new[] { d1, d1, d2, d2, d3 }) m.Decide(D0, 1000000, true, new List<PortStratView> { S(0, t, EPortState.Armed, 0) });
+			Check(nw(j) == 0, "#160 (b): 2 own bars after the arm -> not yet");
+			m.Decide(D0, 1000000, true, new List<PortStratView> { S(0, d4, EPortState.Armed, 0) });
+			var fw = j.FirstOrDefault(x => x.Contains("Max % Capital")) ?? "";
+			Check(nw(j) == 1 && fw.Contains("no position after 3 of its own bars"), $"#160 (b): 3 own bars approved without a fill -> one Warning, in own bars ({fw})");
+			j.Clear(); m = MM(null, j);   // a 1-minute publisher: one own bar per MM step, same as before
+			for (int k = 0; k < 4; k++) m.Decide(D0, 1000000, true, new List<PortStratView> { S(0, new DateTime(2024, 9, 4, 9, 30, 0).AddMinutes(k), EPortState.Armed, 0) });
+			Check(nw(j) == 1 && j.Any(x => x.Contains("after 3 of its own bars")), "#160 (b): intraday publisher on its own clock still warns after 3 bars");
+		}
+
+		// #160 (c): never-Armed fires at StopCalc for a publisher (pm.ver) that never arms; a strategy that never publishes pm.ver
+		// (_TestPortArm) gets its own never-published Warning; an arming publisher gets none
+		{
+			var idle = new PublisherFixture(0, "_Idle@ES"); var armer = new PublisherFixture(1, "_Armer@NQ"); var tpa = new PublisherFixture(2, null, publishVer: false);
+			var m = MP(EPortProfile.Starter);
+			Check(m.StopCalcLines().Count == 0, "#160 (c): no evaluation -> StopCalc journals nothing");
+			DateTime t0 = new DateTime(2024, 9, 3, 9, 30, 0);
+			for (int k = 0; k < 5; k++)
+			{
+				DateTime t = t0.AddMinutes(k);
+				idle.Bar(t); armer.Bar(t, k >= 3 ? 1 : 0); tpa.Bar(t);
+				if (k == 2) armer.Arm(1, 500, 1, 28601, 50);
+				var vs = Views(idle, armer, tpa);
+				Check(vs[0].publishes && !vs[2].publishes && (k != 2 || vs[1].state == EPortState.Armed), $"#160 (c): fixture keys parse through _PortView.Read (step {k})");
+				m.Decide(t.Date, 100000, true, vs);
+			}
+			var lines = m.StopCalcLines();
+			Check(lines.Count == 2 && lines[0].StartsWith("PORT Warning: _Idle@ES#0 was never Armed in this run (5 MM evaluations)")
+				&& lines[1].StartsWith("PORT Warning: _TestPortArm#2 never published pm.ver 1 in this run (5 MM evaluations): the MM denied all its entries"),
+				$"#160 (c): StopCalc -> never-Armed for the idle publisher, never-published for _TestPortArm, nothing for the armer ({string.Join(" | ", lines)})");
+			var late = new PublisherFixture(2, "_Late@CL"); late.Bar(t0.AddMinutes(9));
+			m.Decide(t0.Date, 100000, true, Views(idle, armer, late));
+			Check(m.StopCalcLines().Count(x => x.Contains("never published")) == 0 && m.StopCalcLines().Any(x => x.StartsWith("PORT Warning: _Late@CL#2 was never Armed")), "#160 (c): a strategy that starts publishing later is no longer 'never published'");
+			Check(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "../../../../../_PortfolioRiskManager.Strategy.CS")).Contains("foreach (string w in m_mm.StopCalcLines()) Output.WriteLine(w);")
+				&& System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "../../../../../_PortfolioRiskManager.Strategy.CS")).Contains("_PortView.Read(v, k => get(pd, k), ref day)"),
+				"#160 (c): _PortfolioRiskManager.StopCalc journals StopCalcLines and view() parses keys with _PortView.Read");
+		}
+	}
+
 	static void MinOfProposedTests()
 	{
 		const double B0 = 100000;
@@ -975,8 +1094,7 @@ static class Program
 			// unreadable, or ConfigPath throws => config=fallback + Warning, code Config used
 			var cust = PortMmConfig.ForProfile(EPortProfile.Starter); cust.maxPositions = 1; w.Clear();
 			rc = PortMmConfigLoader.Resolve(cust, EPortProfile.Starter, "/nonexistent/m-port.json", w, inf, out fb);
-			Check(fb && rc.maxPositions == 1 && w.Count == 2 && w[0] == "PortMmConfig: file not found '/nonexistent/m-port.json'"
-				&& w[1] == "PortMmConfig: '/nonexistent/m-port.json' not loaded, using code Config (config=fallback)", "T-P26: missing file -> code Config, config=fallback, Warning");
+			Check(fb && rc.maxPositions == 1 && w.Count == 1 && w[0] == "PortMmConfig: ConfigPath file not found '/nonexistent/m-port.json', using code Config (config=fallback)", $"T-P26 (#160): missing file -> code Config, config=fallback, ONE Warning naming the path ({string.Join(" | ", w)})");
 			string tdir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "portmm-dir-" + Guid.NewGuid().ToString("N")); System.IO.Directory.CreateDirectory(tdir); w.Clear();
 			rc = PortMmConfigLoader.Resolve(cust, EPortProfile.Starter, tdir, w, inf, out fb);
 			bool rjd, unr; var w2 = new List<string>(); PortMmConfigLoader.LoadFile(tdir, cust, w2, inf, out rjd, out unr); System.IO.Directory.Delete(tdir);
@@ -1073,6 +1191,7 @@ static class Program
 		}
 		M6fCluster();
 		MinOfProposedTests();
+		NativeCheckTests();
 		Console.WriteLine($"PortMMTests: {s_pass} passed, {s_fail} failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}
