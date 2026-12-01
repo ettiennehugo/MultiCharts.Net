@@ -65,6 +65,20 @@ namespace PowerLanguage.Function
 		public void Clear() { m_head = 0; m_count = 0; m_added = 0; }
 
 		/// <summary>ago = 0 is the newest bar.</summary>
+		/// <summary>T-SR1 SR-6: the record AgoOrNaN returns for a bar the ring does not hold: bar -1, times MinValue, prices NaN.</summary>
+		public static RingBar NaNBar
+		{
+			get { return new RingBar { bar = -1, time = DateTime.MinValue, tradingDay = DateTime.MinValue, o = double.NaN, h = double.NaN, l = double.NaN, c = double.NaN, v = double.NaN, up = double.NaN, down = double.NaN }; }
+		}
+
+		/// <summary>T-SR1 SR-6 (promoted from the sandbox RingAgo, Analyst MC17 A2-15): the closed bar `ago` (0 = the latest), or NaNBar
+		/// while the ring is still shorter than ago (or ago is negative). Never throws, unlike this[ago].</summary>
+		public RingBar AgoOrNaN(int ago)
+		{
+			if (ago < 0 || ago >= m_count) return NaNBar;
+			return this[ago];
+		}
+
 		public RingBar this[int ago]
 		{
 			get

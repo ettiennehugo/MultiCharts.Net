@@ -11,11 +11,14 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <NoWarn>CS0618;CS0649;CS0169;CS0414</NoWarn>
+    <DefineConstants>GX_OFFMC</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="..\..\_EntryGates.Function.CS" Link="Linked\_EntryGates.cs" />
     <Compile Include="..\..\_BarRing.Function.CS" Link="Linked\_BarRing.cs" />
+    <Compile Include="..\..\_GenericExit.Strategy.CS" Link="Linked\_GenericExit.cs" />
+    <Compile Include="..\..\_Rng.Function.CS" Link="Linked\_Rng.cs" />
     <Compile Include="..\..\_Holidays.Function.CS" Link="Linked\_Holidays.cs" />
     <Compile Include="..\..\_CmeHolidays.Function.CS" Link="Linked\_CmeHolidays.cs" />
     <Compile Include="..\..\_NyseHolidays.Function.CS" Link="Linked\_NyseHolidays.cs" />

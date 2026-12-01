@@ -22,6 +22,13 @@ namespace PowerLanguage.Function
 	public enum EExitControl { None, FixedBars, RandomBars }
 	public enum EAddStopMode { RaiseToAddLow, KeepCurrent }
 	public enum EGxBarKind { Minute, Day, Week, Month, Second, Tick, Range }
+	/// <summary>T-SR1 SR-4 (specs/toolkit-orderflow-sandboxrules-spec.md): named exit presets, promoted from the sandbox ESandboxExit.
+	/// Decision E6: same member order and values as ESandboxExit, so saved workspace Inputs keep their meaning. Append only.</summary>
+	public enum EGxPreset { Off = 0, HvnTarget = 1, NakedPoc = 2, BalanceWidth = 3, Partial1R = 4, FixedR = 5, Partial15R = 6, BreakEven3R = 7, FreeRoll = 8 }
+	/// <summary>T-SR1 SR-10 (decision E7): how T1 is planned. Trigger = T1Unit / T1Value (the default, unchanged). MidToTarget = the
+	/// tick-rounded midpoint of the planned entry and the final target level, at least 1 tick past the entry and 1 tick short of the
+	/// target; a target under 2 ticks away turns T1 off for that trade. T1Value is not read in MidToTarget.</summary>
+	public enum ET1Mode { Trigger = 0, MidToTarget = 1 }
 
 	public sealed class ExitConfig
 	{
@@ -45,6 +52,7 @@ namespace PowerLanguage.Function
 		public ETriggerUnit FinalTargetUnit = ETriggerUnit.RMultiple;
 		public double FinalTargetValue;
 		public ESingleLotMode SingleLotMode = ESingleLotMode.ExitAtT1;
+		public ET1Mode T1Mode = ET1Mode.Trigger;
 
 		public EBreakEven BreakEven = EBreakEven.AfterT1;
 		public ETriggerUnit BreakEvenUnit = ETriggerUnit.RMultiple;
@@ -84,6 +92,37 @@ namespace PowerLanguage.Function
 		public int TrailModeIdx = -1;
 		public int TrailStartIdx = -1;
 		public int TrailStartUnitIdx = -1;
+
+		/// <summary>SR-4: the R-multiple preset values (the sandbox ScaleExit table, unchanged). False for Off and the level-based
+		/// presets (HvnTarget, NakedPoc, BalanceWidth): the host supplies that level as the target itself.</summary>
+		public static bool PresetParams(EGxPreset preset, out double t1R, out int scalePct, out bool breakEven)
+		{
+			t1R = 0; scalePct = 0; breakEven = false;
+			if (preset == EGxPreset.Partial1R) { t1R = 1; scalePct = 50; breakEven = true; return true; }
+			if (preset == EGxPreset.Partial15R) { t1R = 1.5; scalePct = 50; breakEven = true; return true; }
+			if (preset == EGxPreset.FreeRoll) { t1R = 2.5; scalePct = 50; breakEven = true; return true; }
+			if (preset == EGxPreset.BreakEven3R) { t1R = 3; scalePct = 0; breakEven = true; return true; }
+			if (preset == EGxPreset.FixedR) { t1R = 1; scalePct = 0; breakEven = false; return true; }
+			return false;
+		}
+
+		/// <summary>SR-4: set the targets from an R-multiple preset exactly as the sandbox hosts' honorExit does after ScaleExit
+		/// (target mode, T1 in R, scale %, final target in R, break-even after T1 when the preset has it, single lot exits at T1).
+		/// Returns false and changes nothing for Off and the level-based presets. Fields the preset does not set keep their values.</summary>
+		public bool ApplyPreset(EGxPreset preset)
+		{
+			double t1; int pct; bool be;
+			if (!PresetParams(preset, out t1, out pct, out be)) return false;
+			TargetMode = pct > 0 ? ETargetMode.ScaleOutThenRunner : ETargetMode.SingleTarget;
+			T1Unit = ETriggerUnit.RMultiple;
+			T1Value = t1;
+			T1ScalePct = pct;
+			FinalTargetUnit = ETriggerUnit.RMultiple;
+			FinalTargetValue = t1;
+			if (be) BreakEven = EBreakEven.AfterT1;
+			SingleLotMode = ESingleLotMode.ExitAtT1;
+			return true;
+		}
 	}
 
 	public struct ExitMarket
@@ -531,7 +570,7 @@ namespace PowerLanguage.Function
 		void ApplyFeatureGates()
 		{
 			T1On = Effective.TargetMode == ETargetMode.ScaleOutThenRunner && Config.T1ScalePct > 0;
-			if (T1On && !(Config.T1Value > 0))
+			if (T1On && Config.T1Mode != ET1Mode.MidToTarget && !(Config.T1Value > 0))
 			{
 				Log.Add(Config.Id + " Error: GX T1 value(" + Num(Config.T1Value) + ") <= 0: feature off");
 				T1On = false;
@@ -548,6 +587,11 @@ namespace PowerLanguage.Function
 				FinalOn = false;
 			}
 			else if (!(Config.FinalTargetValue > 0)) FinalOn = false;
+			if (T1On && Config.T1Mode == ET1Mode.MidToTarget && !FinalOn)
+			{
+				Log.Add(Config.Id + " Error: GX T1 MidToTarget needs a final target (FINAL value " + Num(Config.FinalTargetValue) + "): feature off");
+				T1On = false;
+			}
 
 			bool beTrigger = Effective.BreakEven == EBreakEven.AtTrigger
 				|| (Effective.BreakEven == EBreakEven.AfterT1 && !ScaleOutHasT1());
@@ -574,7 +618,8 @@ namespace PowerLanguage.Function
 
 		bool ScaleOutHasT1()
 		{
-			return Effective.TargetMode == ETargetMode.ScaleOutThenRunner && Config.T1ScalePct > 0 && Config.T1Value > 0;
+			return Effective.TargetMode == ETargetMode.ScaleOutThenRunner && Config.T1ScalePct > 0
+				&& (Config.T1Mode == ET1Mode.MidToTarget ? Config.FinalTargetValue > 0 : Config.T1Value > 0);
 		}
 
 		void NoteFallbacks()
@@ -595,7 +640,8 @@ namespace PowerLanguage.Function
 				+ Pair("BreakEvenUnit", c.BreakEvenUnit, c.BreakEvenUnitIdx, e.BreakEvenUnit)
 				+ Pair("TrailMode", c.TrailMode, c.TrailModeIdx, e.TrailMode)
 				+ Pair("TrailStart", c.TrailStart, c.TrailStartIdx, e.TrailStart)
-				+ Pair("TrailStartUnit", c.TrailStartUnit, c.TrailStartUnitIdx, e.TrailStartUnit);
+				+ Pair("TrailStartUnit", c.TrailStartUnit, c.TrailStartUnitIdx, e.TrailStartUnit)
+				+ (c.T1Mode == ET1Mode.Trigger ? "" : " T1Mode(" + c.T1Mode + ")");
 		}
 
 		static string Pair(string name, object input, int idx, object eff)
@@ -739,6 +785,14 @@ namespace PowerLanguage.Function
 			return longSide ? fill >= t1Level : fill <= t1Level;
 		}
 
+		/// <summary>SR-10 MidToTarget: the T1 price from the planned entry and the final target level, or NaN (T1 off for the trade).</summary>
+		public double MidT1Level(bool longSide, double plannedEntry, double finalLevel, double tick)
+		{
+			double d = _ExitEngine.MidT1Points(longSide, plannedEntry, finalLevel, tick);
+			if (double.IsNaN(d)) return double.NaN;
+			return TriggerLevel(longSide, plannedEntry, d, tick);
+		}
+
 		public double PlanTrigger(bool longSide, ETriggerUnit unit, double value, double anchor, double initialRPrice, double tick, double bpv, out string error)
 		{
 			double d = TriggerDistance(unit, value, anchor, initialRPrice, tick, bpv, out error);
@@ -775,13 +829,17 @@ namespace PowerLanguage.Function
 			p.T1Level = double.NaN; p.T1Qty = 0;
 			if (T1On)
 			{
-				p.T1Level = PlanTrigger(longSide, Effective.T1Unit, Config.T1Value, plannedEntry, p.PlannedRPrice, tick, bpv, out err);
+				p.T1Level = Config.T1Mode == ET1Mode.MidToTarget
+					? MidT1Level(longSide, plannedEntry, PlanTrigger(longSide, Effective.FinalTargetUnit, Config.FinalTargetValue, plannedEntry, p.PlannedRPrice, tick, bpv, out err), tick)
+					: PlanTrigger(longSide, Effective.T1Unit, Config.T1Value, plannedEntry, p.PlannedRPrice, tick, bpv, out err);
+				if (Config.T1Mode == ET1Mode.MidToTarget && double.IsNaN(p.T1Level))
+					Log.Add(Config.Id + " Info: GX T1 MidToTarget off: final target under 2 ticks from the planned entry");
 				if (!double.IsNaN(p.T1Level) && SkipT1(longSide, fill, p.T1Level))
 				{
 					p.T1Skipped = true; p.TrailOn = true; p.T1Qty = 0;
 					Log.Add(T1SkippedLine(longSide, fill, p.T1Level, tick, qty));
 				}
-				else p.T1Qty = T1Qty(qty, Config.T1ScalePct, Effective.SingleLotMode, Effective.TargetMode);
+				else if (!double.IsNaN(p.T1Level) || Config.T1Mode != ET1Mode.MidToTarget) p.T1Qty = T1Qty(qty, Config.T1ScalePct, Effective.SingleLotMode, Effective.TargetMode);
 			}
 			p.FinalLevel = double.NaN;
 			if (FinalOn)
@@ -1591,6 +1649,7 @@ namespace PowerLanguage.Function
 			sb.Append(e.SessionExit).Append('|').Append(c.FlatByHHMM).Append('|').Append(c.MaxHoldDays).Append('|').Append(e.RollExit).Append('|').Append(e.ExitControl).Append('|');
 			sb.Append(c.ControlExitBarsM1).Append('|').Append(c.ControlExitBarsM5).Append('|').Append(c.ControlExitBarsM15).Append('|').Append(c.ControlExitBarsH1).Append('|').Append(c.ControlExitBarsD1).Append('|');
 			sb.Append(c.TimeStopBars).Append('|').Append(c.TimeStopMinutes).Append('|').Append(c.NewsExitMinutes).Append('|').Append(e.AddStopMode).Append('|').Append(c.FillBarDisasterStop ? 1 : 0);
+			if (c.T1Mode != ET1Mode.Trigger) sb.Append("|T1Mode=").Append(c.T1Mode);   // T-SR1: appended only when set, so every existing pkg hash is unchanged
 			ulong h = 14695981039346656037UL;
 			unchecked { foreach (byte b in Encoding.UTF8.GetBytes(sb.ToString())) { h ^= b; h *= 1099511628211UL; } }
 			return h.ToString("x16", CultureInfo.InvariantCulture);
@@ -1601,6 +1660,20 @@ namespace PowerLanguage.Function
 	public static class _ExitEngine
 	{
 		public const string PlanFillInfo = "EXIT Info: GX T1-PLAN source(fill) - entry did not publish pm.gxPlanEntry/pm.gxPlanStop";
+
+		/// <summary>T-SR1 SR-10 (moved unchanged from the sandbox MidT1Points, owner 2026-11-22 16:39 CT for A2-28): T1 distance in points
+		/// from the entry, the midpoint of entry and target rounded to the tick, kept at least one tick beyond the entry and one tick
+		/// short of the target (the correct side). NaN when the target is less than two ticks away.</summary>
+		public static double MidT1Points(bool longSide, double entry, double target, double tick)
+		{
+			if (!(tick > 0) || double.IsNaN(entry) || double.IsNaN(target)) return double.NaN;
+			long ticks = (long)Math.Round((longSide ? target - entry : entry - target) / tick);
+			if (ticks < 2) return double.NaN;
+			long half = (long)Math.Round(ticks / 2.0, MidpointRounding.AwayFromZero);
+			if (half < 1) half = 1;
+			if (half > ticks - 1) half = ticks - 1;
+			return half * tick;
+		}
 
 		public static bool PlanKeysValid(bool longSide, bool hasEntry, bool hasStop, double entry, double stop, int writtenBar, int fillBar)
 		{

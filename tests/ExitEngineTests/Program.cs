@@ -63,6 +63,7 @@ static class Program
 		Gx3Source();
 		GxFillBarUnarmed();
 		ReconfigurePerTrade();
+		T1MidToTarget();
 		Console.WriteLine("ExitEngineTests: " + s_pass.ToString(CultureInfo.InvariantCulture) + " passed, " + s_fail.ToString(CultureInfo.InvariantCulture) + " failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}
@@ -1650,4 +1651,51 @@ static class Program
 		// Other resting GX strategies already go through Rest(TradesToday), which sees a same-bar fill-and-stop.
 		Check(rules.IndexOf("entriesToday is the strategy's entry count", StringComparison.Ordinal) >= 0 && rules.IndexOf("public static ERest Rest(int position, int entriesToday, ref int seenEntries", StringComparison.Ordinal) >= 0, "Rest(TradesToday) already treats a fill-bar stop as a fill");
 	}
+	// T-SR1 SR-10 (toolkit spec, decision E7): ExitConfig.T1Mode = MidToTarget plans T1 at the tick-rounded midpoint of the planned
+	// entry and the final target level, the A2-28 rule (sandbox MidT1Points). The default (Trigger) leaves every package unchanged.
+	static void T1MidToTarget()
+	{
+		var when = new DateTime(2024, 6, 3, 10, 0, 0);
+		var def = Eng(); var trig = Eng(c => c.T1Mode = ET1Mode.Trigger); var mid0 = Eng(c => { c.T1Mode = ET1Mode.MidToTarget; c.FinalTargetUnit = ETriggerUnit.Points; c.FinalTargetValue = 10; });
+		Check(new ExitConfig().T1Mode == ET1Mode.Trigger, "T1Mode defaults to Trigger");
+		Check(def.Package == trig.Package && def.Package != mid0.Package, "the pkg hash only changes when T1Mode is MidToTarget");
+		Check(!def.Log.Any(l => l.Contains("T1Mode")) && mid0.Log.Any(l => l.Contains("GX START") && l.Contains("T1Mode(MidToTarget)")), "GX START names T1Mode only when it is set");
+		foreach (bool lng in new[] { true, false })
+		{
+			string side = lng ? "L" : "S";
+			foreach (double fin in new[] { 10.0, 10.25, 0.5, 37.75 })
+			{
+				var mid = Eng(c => { c.TargetMode = ETargetMode.ScaleOutThenRunner; c.T1Mode = ET1Mode.MidToTarget; c.T1Value = 0; c.FinalTargetUnit = ETriggerUnit.Points; c.FinalTargetValue = fin; c.TrailMode = ETrailMode.None; });
+				var pm = new ExitPosition();
+				mid.Open(pm, lng, 5000, lng ? 4996 : 5004, 5000, lng ? 4996 : 5004, 2, 0.25, 50, 100000, "LE", when, 0);
+				// the A2-28 host today: T1 in points from MidT1Points, the final target in points
+				double d = _ExitEngine.MidT1Points(lng, 5000, lng ? 5000 + fin : 5000 - fin, 0.25);
+				var host = Eng(c => { c.TargetMode = ETargetMode.ScaleOutThenRunner; c.T1Unit = ETriggerUnit.Points; c.T1Value = d; c.FinalTargetUnit = ETriggerUnit.Points; c.FinalTargetValue = fin; c.TrailMode = ETrailMode.None; });
+				var ph = new ExitPosition();
+				host.Open(ph, lng, 5000, lng ? 4996 : 5004, 5000, lng ? 4996 : 5004, 2, 0.25, 50, 100000, "LE", when, 0);
+				Check(mid.T1On && Near(pm.T1Level, ph.T1Level) && pm.T1Qty == ph.T1Qty && pm.T1Qty == 1 && Near(pm.FinalLevel, ph.FinalLevel),
+					side + " final " + fin + ": MidToTarget T1 " + pm.T1Level + " = the A2-28 points T1 " + ph.T1Level + ", same T1 qty and final");
+				Check(!mid.Log.Any(l => l.Contains("T1 value(")) && !mid.Log.Any(l => l.Contains("BE AfterT1 fallback")), side + " final " + fin + ": T1Value is not read and BE AfterT1 keeps T1");
+			}
+			double expect = lng ? 5005.25 : 4994.75;
+			var odd = Eng(c => { c.T1Mode = ET1Mode.MidToTarget; c.FinalTargetUnit = ETriggerUnit.Points; c.FinalTargetValue = 10.25; });
+			var po = new ExitPosition();
+			odd.Open(po, lng, 5000, lng ? 4996 : 5004, 5000, lng ? 4996 : 5004, 2, 0.25, 50, 100000, "LE", when, 0);
+			Check(Near(po.T1Level, expect), side + " 41 ticks: T1 rounds the midpoint to the tick (" + po.T1Level + ")");
+			var near = Eng(c => { c.T1Mode = ET1Mode.MidToTarget; c.FinalTargetUnit = ETriggerUnit.Points; c.FinalTargetValue = 0.25; });
+			var pn = new ExitPosition();
+			near.Open(pn, lng, 5000, lng ? 4996 : 5004, 5000, lng ? 4996 : 5004, 2, 0.25, 50, 100000, "LE", when, 0);
+			Check(double.IsNaN(pn.T1Level) && pn.T1Qty == 0 && !pn.T1Skipped && Near(pn.FinalLevel, lng ? 5000.25 : 4999.75), side + " target 1 tick away: T1 off for the trade, the final target stays");
+			Check(Has(near.Log, "GX T1 MidToTarget off"), side + " T1 off is journaled");
+			var noFin = Eng(c => { c.T1Mode = ET1Mode.MidToTarget; c.FinalTargetValue = 0; });
+			var pz = new ExitPosition();
+			noFin.Open(pz, lng, 5000, lng ? 4996 : 5004, 5000, lng ? 4996 : 5004, 2, 0.25, 50, 100000, "LE", when, 0);
+			Check(!noFin.T1On && double.IsNaN(pz.T1Level) && Has(noFin.Log, "GX T1 MidToTarget needs a final target"), side + " MidToTarget without a final target: T1 off with an Error");
+		}
+		var single = Eng(c => { c.TargetMode = ETargetMode.SingleTarget; c.T1Mode = ET1Mode.MidToTarget; c.FinalTargetUnit = ETriggerUnit.Points; c.FinalTargetValue = 10; });
+		var p1 = new ExitPosition();
+		single.Open(p1, true, 5000, 4996, 5000, 4996, 2, 0.25, 50, 100000, "LE", when, 0);
+		Check(!single.T1On && double.IsNaN(p1.T1Level) && Near(p1.FinalLevel, 5010), "SingleTarget ignores T1Mode");
+	}
+
 }
