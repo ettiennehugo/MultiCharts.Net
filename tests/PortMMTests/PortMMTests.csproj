@@ -16,5 +16,6 @@
   <ItemGroup>
     <Compile Remove="Generated\**" />
     <Compile Include="..\..\_PortMM.Function.CS" Link="Linked\_PortMM.cs" />
+    <Compile Include="..\..\_Rng.Function.CS" Link="Linked\_Rng.cs" />
   </ItemGroup>
 </Project>

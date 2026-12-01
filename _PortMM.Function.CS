@@ -41,6 +41,14 @@ namespace PowerLanguage.Function
 		/// <summary>GX-3 wrapper. Active stop and the owner tag, written only while a position is open.</summary>
 		public const string GxStop = "pm.gxStop";
 		public const string GxOwner = "pm.gxOwner";
+		/// <summary>M-PORT rev 2.9 §5.3b: capital one contract or share commits to the book (futures: initial margin per contract; stocks / ETFs:
+		/// entry price per share). Written by portfolioArm with pm.qtyCode on every arm (NaN when the host gave none, so no stale value survives).
+		/// The MM freezes it at the fill. Read only under EPortSizing.MinOfProposed.</summary>
+		public const string UnitCost = "pm.unitCost";
+		/// <summary>Rev 2.9 (M-PORT §5.3b item 1, overview §7.8.1 item 11; Ettienne 2026-11-30 on #160 Q2): the strategy's AllocationPct, a
+		/// percent in (0, 100] (50 = 50%), written at the arm with pm.qtyCode. Under MinOfProposed the MM caps the entry at
+		/// floor(allocPct/100 × current book / pm.unitCost) as well as by the book's remaining capital. NaN = not published (book remainder only).</summary>
+		public const string AllocPct = "pm.allocPct";
 		// book-level values written by the MM into CommonPortfolioData
 		public const string Mult = "pm.mult", Heat = "pm.heat", Dd = "pm.dd", Rho = "pm.rho";
 		public const string Profile = "pm.profile", Uncorr = "pm.uncorr", Uncorr03 = "pm.uncorr03";
@@ -65,7 +73,9 @@ namespace PowerLanguage.Function
 	}
 
 	public enum EPortState { Flat = 0, Armed = 1, Long = 2, Short = 3, Exiting = 4, Halted = 5 }
-	public enum EPortSizing { CodeSize = 0, RiskParity = 1, VolTarget = 2 }
+	/// <summary>MM sizing mode (spec §5.3). MinOfProposed (rev 2.9 §5.3a/§5.3b) = min(pm.qtyCode, RiskParity book size, book allocation);
+	/// value 3, existing values not renumbered. RiskParity stays the default until the migration is complete (§5.3c).</summary>
+	public enum EPortSizing { CodeSize = 0, RiskParity = 1, VolTarget = 2, MinOfProposed = 3 }
 	/// <summary>Risk profile (spec §5.1/§5.1a): Starter is the default until uncorr ≥ 3 and uncorr03 ≥ 3; switched manually only.</summary>
 	public enum EPortProfile { Starter = 0, ScaledBook = 1 }
 
@@ -103,7 +113,9 @@ namespace PowerLanguage.Function
 		public EPortProfile profile = EPortProfile.Starter;
 		public EPortSizing sizing = EPortSizing.RiskParity;
 		public double bookVolTarget = 0.12;
-		public double riskPerTrade = 0.005;
+		/// <summary>Book fraction per new entry at m = 1 on the structural stop. Starter 0.01 (rev 2.9, Decided by Ettienne 2026-11-29 20:51 CT;
+		/// was 0.005); ForProfile(ScaledBook) pins 0.005 explicitly (§5.3c item 5).</summary>
+		public double riskPerTrade = 0.01;
 		/// <summary>Hard per-trade cap (spec §5.1 P1): n × widened R$ (pm.R$w, else pm.R$) &gt; this × book ⇒ skip, never resize. ≤ 0.01.</summary>
 		public double maxTradeRisk = 0.01;
 		public double heatCap = 0.015;
@@ -130,13 +142,16 @@ namespace PowerLanguage.Function
 		public int minContracts = 1;
 		/// <summary>MM evaluations after an approved entry with no position before the one-per-strategy "PT Max % Capital at Risk
 		/// per Position" warning (MC does not expose that PT setting to studies; spec §8 step 5). 0 = off.</summary>
-		public int fillCheckEvals = 3;
+		public int fillCheckEvals = 3;   // #160: counted in the publisher's own bars (new pm.stamp), MM evaluations only when pm.stamp is absent
 		public double idmCap = 2.5;
 		/// <summary>Outer hard ceiling on the combined WIDENED open + new risk of all strategies, fraction of book (0.10 = 10%).
 		/// Set by the _PortfolioRiskManager TotalRiskCapPct [Input] (spec §5.4 item 0); both it and heatCap apply, the tighter binds.</summary>
 		public double totalRiskCap = 0.10;
 		/// <summary>Live strategy ids (pm.id) for the uncorr advisory; null = every publishing strategy (JSON "liveIds").</summary>
 		public string[] liveIds;
+		/// <summary>M-PORT rev 2.9 §5.3b item 6: seed of the same-step tie-break under MinOfProposed. Set by the _PortfolioRiskManager
+		/// TieBreakSeed [Input] (default 1); not a JSON field. Any integer.</summary>
+		public int tieBreakSeed = 1;
 
 		/// <summary>Spec §5.1 defaults of a profile (a fresh instance).</summary>
 		public static PortMmConfig ForProfile(EPortProfile p)
@@ -145,6 +160,7 @@ namespace PowerLanguage.Function
 			if (p == EPortProfile.ScaledBook)
 			{
 				c.profile = EPortProfile.ScaledBook; c.bookVolTarget = 0.10; c.heatCap = 0.04; c.clusterCap = 0.02; c.maxPositions = 6;
+				c.riskPerTrade = 0.005;   // rev 2.9 §5.3c item 5: the Starter raise to 0.01 does not move ScaledBook
 				c.ddSteps = new[] { new PortDdStep(0.05, 0.5), new PortDdStep(0.10, 0.25), new PortDdStep(0.15, 0.0) };
 			}
 			return c;
@@ -193,7 +209,7 @@ namespace PowerLanguage.Function
 		{
 			var dd = new List<string>(); if (ddSteps != null) foreach (var s in ddSteps) dd.Add($"{s.dd:0.###}->{s.mult:0.###}");
 			return $"profile({profile}) sizing({sizing}) riskPerTrade({riskPerTrade}) maxTradeRisk({maxTradeRisk}) volTarget({bookVolTarget}) heatCap({heatCap}) clusterCap({clusterCap}) rhoMerge({rhoMerge}) rhoWin({rhoWin}) " +
-				$"maxPositions({maxPositions}) dd({string.Join(" ", dd)}) dailyStop({dailyLossStop}) dailyFlatten({dailyLossFlatten}) kill({stratKillR}R/{stratKillTrades}) session({stratDailyLosses} losses, scratch {scratchR}R) weekly(halve {weeklyHalveR}R x{weeklyHalveMult}, observe {weeklyObserveR}R) stale({staleBars}) minContracts({minContracts}) fillCheck({fillCheckEvals}) totalRiskCap({totalRiskCap})";
+				$"maxPositions({maxPositions}) dd({string.Join(" ", dd)}) dailyStop({dailyLossStop}) dailyFlatten({dailyLossFlatten}) kill({stratKillR}R/{stratKillTrades}) session({stratDailyLosses} losses, scratch {scratchR}R) weekly(halve {weeklyHalveR}R x{weeklyHalveMult}, observe {weeklyObserveR}R) stale({staleBars}) minContracts({minContracts}) fillCheck({fillCheckEvals}) totalRiskCap({totalRiskCap}) tieBreakSeed({tieBreakSeed})";
 		}
 	}
 
@@ -267,7 +283,7 @@ namespace PowerLanguage.Function
 						{
 							EPortSizing sz;
 							if (v.Type == JTokenType.String && Enum.TryParse((string)v, true, out sz) && Enum.IsDefined(typeof(EPortSizing), sz)) c.sizing = sz;
-							else bad(warnings, p, "CodeSize | RiskParity | VolTarget");
+							else bad(warnings, p, "CodeSize | RiskParity | VolTarget | MinOfProposed");
 							break;
 						}
 					case "bookvoltarget": num(warnings, p, 0, 5, false, ref c.bookVolTarget); break;
@@ -338,12 +354,27 @@ namespace PowerLanguage.Function
 			if (err != null) { warnings.Add($"PortMmConfig: code Config invalid ({err}), using ForProfile({profile})"); code = PortMmConfig.ForProfile(profile); fallback = true; }
 			string used = fallback ? $"ForProfile({profile})" : "code Config";
 			if (pathError != null) { warnings.Add($"PortMmConfig: ConfigPath failed ({pathError}), using {used} (config=fallback)"); fallback = true; return code; }
-			if (string.IsNullOrWhiteSpace(path)) return code;
+			if (string.IsNullOrWhiteSpace(path)) return code;   // ConfigPath intentionally empty: the code Config, config=ok, silent
 			bool rejected, unreadable;
-			PortMmConfig c = LoadFile(path, code, warnings, info, out rejected, out unreadable);
-			if (rejected) { warnings.Add($"PortMmConfig: '{path}' rejected, using ForProfile({profile}) (config=fallback)"); c = PortMmConfig.ForProfile(profile); fallback = true; }
-			else if (unreadable) { warnings.Add($"PortMmConfig: '{path}' not loaded, using {used} (config=fallback)"); fallback = true; }
+			string full = FullPath(path);   // #160 native check: name the path as resolved (MyDocuments may be OneDrive\Documents)
+			var lw = new List<string>();
+			PortMmConfig c = LoadFile(full, code, lw, info, out rejected, out unreadable);
+			if (unreadable)
+			{   // missing or unreadable: ONE Warning naming the resolved path and the limits used
+				string why = lw.Count > 0 ? lw[0].Replace("PortMmConfig: ", "") : "not loaded";
+				warnings.Add($"PortMmConfig: ConfigPath {why}{(full != path ? $" (ConfigPath '{path}')" : "")}, using {used} (config=fallback)");
+				fallback = true;
+				return c;
+			}
+			warnings.AddRange(lw);
+			if (rejected) { warnings.Add($"PortMmConfig: '{full}' rejected, using ForProfile({profile}) (config=fallback)"); c = PortMmConfig.ForProfile(profile); fallback = true; }
 			return c;
+		}
+
+		/// <summary>The absolute path a ConfigPath resolves to (Path.GetFullPath); the text as given when it cannot be resolved.</summary>
+		public static string FullPath(string path)
+		{
+			try { return Path.GetFullPath(path); } catch (Exception) { return path; }
 		}
 
 		public static PortMmConfig Clone(PortMmConfig d)
@@ -402,6 +433,50 @@ namespace PowerLanguage.Function
 		}
 	}
 
+	/// <summary>The MC-free part of _PortfolioRiskManager.view: fills a PortStratView from a strategy's published keys (get = the
+	/// IPortfolioData lookup, null when the key is absent). Shared with tests/PortMMTests so a host-free publisher fixture exercises the
+	/// same key parsing as Portfolio Trader. Returns v.publishes (pm.ver == _PortKeys.Version); the caller sets index, paused, position
+	/// (sign from IStrategy, replaced by pm.pos), currencyOk, the id of a non-publisher and the stale check (needs the strategy's bars).</summary>
+	public static class _PortView
+	{
+		public static bool Read(PortStratView v, Func<string, object> get, ref DateTime day)
+		{
+			object ver = get(_PortKeys.Ver);
+			v.publishes = ver is int && (int)ver == _PortKeys.Version;
+			if (!v.publishes) return false;
+			v.id = get(_PortKeys.Id) as string ?? "";
+			v.cluster = get(_PortKeys.Cluster) as string ?? "";
+			object o;
+			o = get(_PortKeys.State); v.state = o is int ? (EPortState)(int)o : EPortState.Flat;
+			o = get(_PortKeys.Side); v.side = o is int ? (int)o : 0;
+			o = get(_PortKeys.Pos); if (o is int) v.position = (int)o;
+			v.rDollar = Num(get, _PortKeys.RDollar);
+			v.rDollarW = Num(get, _PortKeys.RDollarW);
+			o = get(_PortKeys.QtyCode); v.qtyCode = o is int ? (int)o : 0;
+			v.unitCost = Num(get, _PortKeys.UnitCost);   // rev 2.9 §5.3b: margin (future) or price (stock) per unit; NaN = not published
+			v.allocPct = Num(get, _PortKeys.AllocPct);   // rev 2.9 §5.3b item 1: AllocationPct (percent); NaN = not published
+			v.riskOpen = Num(get, _PortKeys.RiskOpen); if (double.IsNaN(v.riskOpen)) v.riskOpen = 0;
+			v.vol = Num(get, _PortKeys.Vol);
+			v.pnl = Num(get, _PortKeys.Pnl); if (double.IsNaN(v.pnl)) v.pnl = 0;
+			v.score = Num(get, _PortKeys.Score);
+			v.ret = get(_PortKeys.Ret) as _PortReturns;
+			v.uRet = get(_PortKeys.URet) as _PortReturns;
+			o = get(_PortKeys.Day); if (o is DateTime) { v.day = (DateTime)o; if (day == DateTime.MinValue) day = v.day; }
+			o = get(_PortKeys.Stamp);
+			if (o is DateTime) v.stamp = (DateTime)o;   // the publisher's own bar time: tie bar label, stale check, fill check (own bars)
+			else v.stale = true;
+			return true;
+		}
+
+		public static double Num(Func<string, object> get, string key)
+		{
+			object o = get(key);
+			if (o is double) return (double)o;
+			if (o is int) return (int)o;
+			return double.NaN;
+		}
+	}
+
 	/// <summary>One strategy as the MM sees it this calculation (built by _PortfolioRiskManager from the published keys + IStrategy).</summary>
 	public sealed class PortStratView
 	{
@@ -416,6 +491,12 @@ namespace PowerLanguage.Function
 		public double rDollar = double.NaN;   // $ per contract of 1R
 		public double rDollarW = double.NaN;  // pm.R$w: $ per contract at the widened stop (NaN = rDollar)
 		public int qtyCode;
+		/// <summary>pm.unitCost (rev 2.9 §5.3b): $ committed per contract or share; NaN = not published.</summary>
+		public double unitCost = double.NaN;
+		/// <summary>pm.allocPct (rev 2.9 §5.3b item 1): AllocationPct in percent (0, 100]; NaN = not published.</summary>
+		public double allocPct = double.NaN;
+		/// <summary>pm.stamp (bar time of the last publish); MinValue = unknown. Journal only (tie line).</summary>
+		public DateTime stamp = DateTime.MinValue;
 		public double riskOpen;
 		public double vol = double.NaN; // $ daily vol per contract
 		public string cluster = "";
@@ -502,17 +583,41 @@ namespace PowerLanguage.Function
 			return OverTradeBudget(qty, RDollarW(entry, stop, widenedStop, bpv), budget);
 		}
 
-		/// <summary>The keys portfolioArm writes; pm.R$w is always written (NaN when not widened) so no stale value survives.</summary>
-		public static void Write(Action<string, object> set, double rDollar, double rDollarW, int qtyCode)
+		/// <summary>The keys portfolioArm writes; pm.R$w and pm.unitCost are always written (NaN when not given) so no stale value survives.</summary>
+		public static void Write(Action<string, object> set, double rDollar, double rDollarW, int qtyCode, double unitCost = double.NaN, double allocPct = double.NaN)
 		{
 			set(_PortKeys.RDollar, rDollar);
 			set(_PortKeys.RDollarW, rDollarW);
 			set(_PortKeys.QtyCode, qtyCode);
 			set(_PortKeys.RiskNew, RiskNew(rDollar, rDollarW, qtyCode));
+			set(_PortKeys.UnitCost, UnitCostOrNaN(unitCost));
+			set(_PortKeys.AllocPct, AllocPctOrNaN(allocPct));
 		}
 
-		/// <summary>startPortfolio initialisation of pm.R$w.</summary>
-		public static void Init(Action<string, object> set) { set(_PortKeys.RDollarW, double.NaN); }
+		/// <summary>Overview §7.8.1 AllocationPct defaults (Decided by Ettienne 2026-11-29 20:51 CT): futures 50%, stocks and ETFs 30%.</summary>
+		public const double AllocPctFuture = 50, AllocPctStock = 30;
+
+		/// <summary>pm.allocPct as published: the percent when in (0, 100], else NaN (the MM then caps by the book remainder only).</summary>
+		public static double AllocPctOrNaN(double allocPct)
+		{
+			return allocPct > 0 && allocPct <= 100 ? allocPct : double.NaN;
+		}
+
+		/// <summary>The default AllocationPct portfolioArm publishes when the host passes none: 50 for a future, 30 for a stock or ETF, NaN for
+		/// any other class (no own ceiling; the book remainder still applies).</summary>
+		public static double DefaultAllocPct(bool isFuture, bool isStock)
+		{
+			return isFuture ? AllocPctFuture : isStock ? AllocPctStock : double.NaN;
+		}
+
+		/// <summary>pm.unitCost as published: the value when finite and &gt; 0, else NaN (the MM then denies "no unitCost" under MinOfProposed).</summary>
+		public static double UnitCostOrNaN(double unitCost)
+		{
+			return unitCost > 0 && !double.IsInfinity(unitCost) ? unitCost : double.NaN;
+		}
+
+		/// <summary>startPortfolio initialisation of pm.R$w and pm.unitCost.</summary>
+		public static void Init(Action<string, object> set) { set(_PortKeys.RDollarW, double.NaN); set(_PortKeys.UnitCost, double.NaN); set(_PortKeys.AllocPct, double.NaN); }
 	}
 
 	/// <summary>CS-4 round lots under the hard caps (M-PORT rev 2.7, PR-E; Ettienne 2026-11-01: "roundLots should not override the maxQty
@@ -651,6 +756,8 @@ namespace PowerLanguage.Function
 			switch (c.sizing)
 			{
 				case EPortSizing.CodeSize: return mult > 0 ? -1 : 0;
+				case EPortSizing.MinOfProposed:   // rev 2.9 §5.3a without the book allocation (Decide applies nAlloc on top)
+					return Math.Min(Math.Max(0, qtyCode), BookSize(c, mult, book, rDollar));
 				case EPortSizing.VolTarget:
 					if (!(vol > 0) || k < 1) return 0;
 					return (int)Math.Floor(mult * (c.bookVolTarget / Math.Sqrt(252)) * book * idm / (k * vol) + 1e-9);
@@ -658,6 +765,40 @@ namespace PowerLanguage.Function
 					if (!(rDollar > 0)) return 0;
 					return (int)Math.Floor(mult * c.riskPerTrade * book / rDollar + 1e-9);
 			}
+		}
+
+		/// <summary>The RiskParity book size nBook = floor(mult × riskPerTrade × book / pm.R$) on the structural R$ (0 when R$ is unknown).</summary>
+		public static int BookSize(PortMmConfig c, double mult, double book, double rDollar)
+		{
+			if (!(rDollar > 0) || !(mult > 0) || !(book > 0)) return 0;
+			return (int)Math.Floor(mult * c.riskPerTrade * book / rDollar + 1e-9);
+		}
+
+		/// <summary>Per-strategy allocation ceiling in units: floor(allocPct/100 × book / unitCost); int.MaxValue when allocPct is not published.</summary>
+		public static int CeilingSize(double allocPct, double book, double unitCost)
+		{
+			double a = _PortArm.AllocPctOrNaN(allocPct);
+			if (double.IsNaN(a)) return int.MaxValue;
+			if (!(unitCost > 0) || double.IsInfinity(unitCost) || !(book > 0)) return 0;
+			double q = Math.Floor(a / 100.0 * book / unitCost + 1e-9);
+			return q >= int.MaxValue ? int.MaxValue : (int)q;
+		}
+
+		/// <summary>rev 2.9 §5.3b item 3: nAlloc = floor(max(0, book − committed) / unitCost); 0 for an unknown unit cost.</summary>
+		public static int AllocSize(double book, double committed, double unitCost)
+		{
+			if (!(unitCost > 0) || double.IsInfinity(unitCost)) return 0;
+			double rem = Math.Max(0, book - committed);
+			double q = Math.Floor(rem / unitCost + 1e-9);
+			return q >= int.MaxValue ? int.MaxValue : (int)q;
+		}
+
+		/// <summary>rev 2.9 §5.3b item 6: the counter-based same-step tie key. SplitMix64 over (TieBreakSeed, arm step, PT index), so a
+		/// rerun with the same seed gives the same order, a different seed can change it, and no draw depends on how many ties came before.
+		/// Never System.Random (its algorithm is not fixed across .NET versions; _Rng header).</summary>
+		public static ulong TieKey(int seed, long armStep, int index)
+		{
+			return _Rng.Seed(seed, armStep, index);
 		}
 	}
 
@@ -711,15 +852,169 @@ namespace PowerLanguage.Function
 		private readonly HashSet<int> m_rwWarned = new HashSet<int>();
 		// approved-but-unfilled entries (lazy: allocated on the first approval); PT drops orders silently when its
 		// "Max % Capital at Risk per Position" is below the approved risk, and studies cannot read that setting
-		private sealed class PendingFill { public int qty; public double risk; public int evals; public bool approved; }
+		/// <summary>evals = the publisher's OWN new bars seen since the approval (#160 native check: a Daily MSFT armed in a 5-minute book
+		/// must not be counted on the portfolio clock). lastStamp = the pm.stamp last counted; DateTime.MinValue = no pm.stamp, so every
+		/// MM evaluation counts (the pre-#160 behaviour).</summary>
+		private sealed class PendingFill { public int qty; public double risk; public int evals; public bool approved; public DateTime lastStamp = DateTime.MinValue; }
 		private Dictionary<int, PendingFill> m_pendingFill;
 		private HashSet<int> m_fillWarned;
+
+		// ---- rev 2.9 §5.3b / §5.3c (MinOfProposed book allocation, arm order, never-Armed detection) ----
+		/// <summary>MM evaluations so far (1 on the first Decide). "The same bar at the same time" (§5.3b item 6) = the same step.</summary>
+		private long m_step;
+		/// <summary>Step on which each strategy's current pending entry first appeared (Armed, or a reversal); removed when it is not pending.</summary>
+		private readonly Dictionary<int, long> m_armSince = new Dictionary<int, long>();
+		/// <summary>Open position per strategy with its pm.unitCost frozen at the fill (§5.3b items 2, 3, 5). Kept only under MinOfProposed.</summary>
+		private sealed class Commitment { public int pos; public double unitCost = double.NaN; }
+		private readonly Dictionary<int, Commitment> m_commit = new Dictionary<int, Commitment>();
+		private HashSet<int> m_unitWarned;
+		private readonly HashSet<int> m_allocWarned = new HashSet<int>();
+		private bool m_belowCommitted;
+		private readonly Dictionary<int, string> m_allowLogged = new Dictionary<int, string>();
+		private readonly SortedDictionary<int, string> m_publisherIds = new SortedDictionary<int, string>();
+		private readonly SortedDictionary<int, string> m_nonPublisherIds = new SortedDictionary<int, string>();   // never published pm.ver
+		private readonly HashSet<int> m_everArmed = new HashSet<int>();
+
+		/// <summary>Capital committed by open positions (|pos| × frozen pm.unitCost) at the start of the last Decide; 0 unless MinOfProposed.</summary>
+		public double Committed { get; private set; }
+		/// <summary>True while book equity is below the committed capital (§5.3b item 5): open positions kept, new MinOfProposed entries denied.</summary>
+		public bool BelowCommitted { get { return m_belowCommitted; } }
+		/// <summary>MM evaluations so far.</summary>
+		public long Step { get { return m_step; } }
+
+		/// <summary>§5.3c item 6: one PORT Warning per publisher that was never Armed (nor a reversal) in any evaluation of the run.
+		/// _PortfolioRiskManager journals these at StopCalc. Table order.</summary>
+		public List<string> NeverArmedWarnings()
+		{
+			var l = new List<string>();
+			foreach (var kv in m_publisherIds)
+				if (!m_everArmed.Contains(kv.Key))
+					l.Add($"PORT Warning: {kv.Value}#{kv.Key} was never Armed in this run ({m_step} MM evaluations): with the MM it trades nothing in Portfolio Trader - an entry must arm through portfolioArm, sizeForRisk or exitPlan (M-PORT §5.3c item 6)");
+			return l;
+		}
+
+		/// <summary>#160 native check (Analyst 2026-11-30): a strategy that never published a valid pm.ver in any evaluation (e.g.
+		/// _TestPortArm, a signal with PortfolioPublish off, or a pm.ver mismatch) is denied every entry by the MM ("no pm.ver") and so
+		/// trades nothing; one PORT Warning per such strategy at the end of the run. Warning only: nothing about its handling changes.</summary>
+		public List<string> NeverPublishedWarnings()
+		{
+			var l = new List<string>();
+			foreach (var kv in m_nonPublisherIds)
+				l.Add($"PORT Warning: {kv.Value}#{kv.Key} never published pm.ver {_PortKeys.Version} in this run ({m_step} MM evaluations): the MM denied all its entries (no pm.ver) - turn PortfolioPublish on, or run it without the MM");
+			return l;
+		}
+
+		/// <summary>What _PortfolioRiskManager.StopCalc journals: nothing before the first evaluation, else the never-Armed warnings
+		/// (§5.3c item 6) then the never-published warnings, each once per strategy, table order.</summary>
+		public List<string> StopCalcLines()
+		{
+			var l = new List<string>();
+			if (m_step <= 0) return l;
+			l.AddRange(NeverArmedWarnings());
+			l.AddRange(NeverPublishedWarnings());
+			return l;
+		}
+
+		/// <summary>All modes: remember publishers, the strategies that ever armed, and the step each current pending entry first appeared.</summary>
+		private void trackArming(IList<PortStratView> v)
+		{
+			foreach (var s in v)
+			{
+				if (!s.publishes) { m_armSince.Remove(s.index); if (!m_publisherIds.ContainsKey(s.index)) m_nonPublisherIds[s.index] = s.id; continue; }
+				m_publisherIds[s.index] = s.id; m_nonPublisherIds.Remove(s.index);
+				bool pending = s.state == EPortState.Armed || isReversal(s);
+				if (!pending) { m_armSince.Remove(s.index); continue; }
+				m_everArmed.Add(s.index);
+				if (!m_armSince.ContainsKey(s.index)) m_armSince[s.index] = m_step;
+			}
+		}
+
+		private long armSince(int index) { long a; return m_armSince.TryGetValue(index, out a) ? a : m_step; }
+
+		/// <summary>MinOfProposed only (§5.3b): freeze pm.unitCost when a position first appears (or flips), keep it while the position shrinks
+		/// (a partial exit releases |Δpos| × unitCost), drop it when flat (a full exit releases all). Returns Σ |pos| × unitCost and journals
+		/// the equity-below-committed Warning when that state starts and one Info line when it ends (item 5; nothing is done to positions).</summary>
+		private double updateCommitments(IList<PortStratView> v, double book)
+		{
+			double total = 0;
+			foreach (var s in v)
+			{
+				Commitment c; bool had = m_commit.TryGetValue(s.index, out c);
+				if (!s.publishes || s.position == 0) { if (had) m_commit.Remove(s.index); continue; }
+				if (!had || Math.Sign(c.pos) != Math.Sign(s.position))
+				{
+					c = new Commitment { unitCost = _PortArm.UnitCostOrNaN(s.unitCost) };
+					m_commit[s.index] = c;
+					if (double.IsNaN(c.unitCost))
+					{
+						if (m_unitWarned == null) m_unitWarned = new HashSet<int>();
+						if (m_unitWarned.Add(s.index)) journal?.Invoke($"PORT Warning: {s.id}#{s.index} position {s.position} opened without pm.unitCost - not counted in the book allocation (warned once)");
+					}
+				}
+				c.pos = s.position;
+				if (c.unitCost > 0) total += Math.Abs((double)s.position) * c.unitCost;
+			}
+			Committed = total;
+			bool below = total > book + 1e-9;
+			if (below && !m_belowCommitted)
+				journal?.Invoke($"PORT Warning: book equity below committed allocation: committed ${total:0.00} > book ${book:0.00} - open positions kept (no trim, no forced close), new entries denied until exits free capital or equity recovers");
+			else if (!below && m_belowCommitted)
+				journal?.Invoke($"PORT Info: book equity back above committed allocation: committed ${total:0.00} <= book ${book:0.00} - new entries allowed up to the remainder");
+			m_belowCommitted = below;
+			return total;
+		}
+
+		private double commitmentOf(int index) { Commitment c; return m_commit.TryGetValue(index, out c) && c.unitCost > 0 ? Math.Abs((double)c.pos) * c.unitCost : 0; }
+
+		/// <summary>The §5.3b item 4 / item 5 deny line.</summary>
+		public static string AllocationSkipLine(string id, int index, double book, double committed, double unitCost)
+		{
+			double rem = Math.Max(0, book - committed);
+			return committed > book + 1e-9
+				? $"PORT Info: {id}#{index} skipped: book allocation remaining $0 (committed ${committed:0.00} > book ${book:0.00})"
+				: $"PORT Info: {id}#{index} skipped: book allocation remaining ${rem:0.00} < unit ${unitCost:0.00} (committed ${committed:0.00} of book ${book:0.00})";
+		}
+
+		/// <summary>The per-strategy ceiling deny line (§5.3b item 1): AllocationPct x current book is below one unit.</summary>
+		public static string CeilingSkipLine(string id, int index, double allocPct, double book, double unitCost)
+		{
+			return $"PORT Info: {id}#{index} skipped: allocation ceiling {allocPct:0.##}% of book ${book:0.00} = ${allocPct / 100.0 * book:0.00} < unit ${unitCost:0.00}";
+		}
+
+		/// <summary>Deny with a full journal line (deduped like skip: once per strategy and reason).</summary>
+		private void skipLine(PortDecision di, PortStratView s, string reason, string line)
+		{
+			di.reason = reason; m_skippedNow.Add(s.index);
+			string last;
+			if (m_skipLogged.TryGetValue(s.index, out last) && last == reason) return;
+			m_skipLogged[s.index] = reason;
+			journal?.Invoke(line);
+		}
+
+		/// <summary>§5.3b item 6: journal each same-step tie once, on the step the tied entries first armed.</summary>
+		private void logTies(DateTime day, IList<PortStratView> v, List<int> cand)
+		{
+			int k = 0;
+			while (k < cand.Count)
+			{
+				long a = armSince(v[cand[k]].index);
+				int e = k + 1; while (e < cand.Count && armSince(v[cand[e]].index) == a) e++;
+				if (e - k >= 2 && a == m_step)
+				{
+					var ids = new List<string>(); DateTime bar = DateTime.MinValue;
+					for (int x = k; x < e; x++) { var s = v[cand[x]]; ids.Add(s.id + "#" + s.index); if (s.stamp > bar) bar = s.stamp; }
+					string when = bar != DateTime.MinValue ? bar.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) : day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " step " + m_step.ToString(CultureInfo.InvariantCulture);
+					journal?.Invoke($"PORT Info: tie on {when} seed({config.tieBreakSeed}): {string.Join(" > ", ids)}");
+				}
+				k = e;
+			}
+		}
 
 		private void notePending(PortStratView s, int qty, double risk)
 		{
 			if (m_pendingFill == null) { m_pendingFill = new Dictionary<int, PendingFill>(); m_fillWarned = new HashSet<int>(); }
 			PendingFill p;
-			if (!m_pendingFill.TryGetValue(s.index, out p)) { p = new PendingFill(); m_pendingFill[s.index] = p; }
+			if (!m_pendingFill.TryGetValue(s.index, out p)) { p = new PendingFill { lastStamp = s.stamp }; m_pendingFill[s.index] = p; }   // the arm bar itself is not counted
 			p.qty = qty; p.risk = risk; p.approved = true;   // latest approval; evals keeps counting while it stays unfilled
 		}
 
@@ -734,8 +1029,14 @@ namespace PowerLanguage.Function
 				if (!m_pendingFill.TryGetValue(s.index, out p)) continue;
 				if (s.state != EPortState.Armed || !p.approved) { m_pendingFill.Remove(s.index); continue; }   // withdrew or no longer approved: not a drop
 				p.approved = false;
+				bool ownBars = s.stamp != DateTime.MinValue;
+				if (ownBars)
+				{   // count only when the publisher has a new bar of its own; MM steps on other instruments' bars are not fill chances
+					if (s.stamp <= p.lastStamp) continue;
+					p.lastStamp = s.stamp;
+				}
 				if (++p.evals >= config.fillCheckEvals && m_fillWarned.Add(s.index))
-					journal?.Invoke($"PORT Warning: {s.id}#{s.index} entry approved (qty {(p.qty)}, risk ${p.risk:0.00}) but no position after {p.evals} MM evaluations - " +
+					journal?.Invoke($"PORT Warning: {s.id}#{s.index} entry approved (qty {(p.qty)}, risk ${p.risk:0.00}) but no position after {p.evals} {(ownBars ? "of its own bars" : "MM evaluations")} - " +
 						"likely Portfolio Trader 'Max % Capital at Risk per Position' set below the approved risk; it must be >= 1% (maxTradeRisk)");
 			}
 		}
@@ -779,7 +1080,12 @@ namespace PowerLanguage.Function
 			if (m_dayStopped) mult = 0;
 			Mult = mult;
 
+			m_step++;
 			updateKills(v, day);
+			trackArming(v);
+			bool mop = config.sizing == EPortSizing.MinOfProposed;
+			double committed = mop ? updateCommitments(v, book) : 0;
+			if (!mop) { Committed = 0; m_commit.Clear(); m_belowCommitted = false; }
 			checkFills(v);
 			updateClusters(day.Date, v);
 			advisory(day.Date, v);
@@ -835,7 +1141,20 @@ namespace PowerLanguage.Function
 				cand.Add(i);
 			}
 			double total = heat;
-			cand.Sort((a, b) =>
+			if (mop)
+			{   // §5.3b item 6: first come, first served by arm step; a same-step tie in seeded random order; pm.score and pm.id not used
+				int seed = config.tieBreakSeed;
+				cand.Sort((a, b) =>
+				{
+					long sa = armSince(v[a].index), sb = armSince(v[b].index);
+					if (sa != sb) return sa.CompareTo(sb);
+					ulong ka = _PortMath.TieKey(seed, sa, v[a].index), kb = _PortMath.TieKey(seed, sb, v[b].index);
+					if (ka != kb) return ka.CompareTo(kb);
+					return v[a].index.CompareTo(v[b].index);
+				});
+				logTies(day, v, cand);
+			}
+			else cand.Sort((a, b) =>
 			{
 				double sa = v[a].score, sb = v[b].score;
 				bool na = double.IsNaN(sa), nb = double.IsNaN(sb);
@@ -871,17 +1190,46 @@ namespace PowerLanguage.Function
 					skip(d[i], s, "throttle under CodeSize", $"mult {m:0.###} (dd {mult:0.###} x {(tw ?? "none")} {sm:0.###}) qtyCode {s.qtyCode} risk ${rw1 * Math.Max(0, s.qtyCode):0.00} budget ${tradeCap:0.00}");
 					continue;
 				}
-				int q = _PortMath.Size(config, m, book, s.rDollar, s.qtyCode, s.vol, Math.Max(1, active.Length), idm);
+				int q;
 				int nq;   // contracts whose risk is checked; never changed by any cap below (skip only)
-				if (q == -1)
-				{   // CodeSize: the strategy's own qty
+				double unit = double.NaN, ownCommit = 0; string allowNote = null;
+				if (mop)
+				{   // rev 2.9 §5.3a / §5.3b: n = min(qtyCode, nBook, nAlloc); reduce or deny, never raise, never forced to 1
 					if (s.qtyCode <= 0) { skip(d[i], s, "no qtyCode", $"qtyCode({s.qtyCode}) risk unknown cap ${tradeCap:0.00}"); continue; }
-					nq = s.qtyCode;
+					unit = _PortArm.UnitCostOrNaN(s.unitCost);
+					if (double.IsNaN(unit)) { skip(d[i], s, "no unitCost", $"pm.unitCost({s.unitCost}) qtyCode({s.qtyCode}) committed ${committed:0.00} book ${book:0.00}"); continue; }
+					ownCommit = rv ? commitmentOf(s.index) : 0;   // reversal: its closing leg's commitment is released, like its open risk (rev 2.5)
+					// Every equity-dependent cap is computed here from THIS step's book (#160 Q1, Ettienne 2026-11-30): the MM runs after all
+					// strategies (Check 7 L1) and reads their same-step pm.pnl by reference (L6 sameRef), so book is current, not last step's.
+					int nBook = _PortMath.BookSize(config, m, book, s.rDollar);
+					double pct = _PortArm.AllocPctOrNaN(s.allocPct);
+					if (double.IsNaN(pct) && m_allocWarned.Add(s.index))
+						journal?.Invoke($"PORT Info: {s.id}#{s.index} no pm.allocPct - its allocation is capped by the book remainder only (noted once)");
+					int nCeil = _PortMath.CeilingSize(pct, book, unit);   // own ceiling: AllocationPct x current book (§5.3b item 1)
+					int nRem = _PortMath.AllocSize(book, committed - ownCommit, unit);   // first come, first served remainder
+					int nAlloc = Math.Min(nCeil, nRem);
+					if (nRem < config.minContracts) { skipLine(d[i], s, "book allocation", AllocationSkipLine(s.id, s.index, book, committed - ownCommit, unit)); continue; }
+					if (nCeil < config.minContracts) { skipLine(d[i], s, "allocation ceiling", CeilingSkipLine(s.id, s.index, pct, book, unit)); continue; }
+					q = Math.Min(s.qtyCode, Math.Min(nBook, nAlloc));
+					if (q < config.minContracts) { skip(d[i], s, "size < minContracts", $"proposed({s.qtyCode}) book({nBook}) alloc({nAlloc}) n({q}) mult {m:0.###} R$ {s.rDollar}"); continue; }
+					string bind = q == s.qtyCode ? "Proposal" : q == nBook ? "Book" : q == nCeil && nCeil < nRem ? "Allocation" : "BookAllocation";
+					string ceilTxt = double.IsNaN(pct) ? "none" : $"{pct:0.##}% = {nCeil}";
+					allowNote = $"proposed({s.qtyCode}) book({nBook}) alloc({nAlloc}) n({q}) bind({bind}) ceiling({ceilTxt}) remaining({nRem}) unit ${unit:0.00} committed ${committed - ownCommit:0.00} of book ${book:0.00}";
+					nq = q;
 				}
 				else
 				{
-					if (q < config.minContracts) { skip(d[i], s, "size < minContracts", $"q({q}) risk ${q * rw1:0.00} total ${total:0.00} cap ${capDollar:0.00}"); continue; }
-					nq = q;
+					q = _PortMath.Size(config, m, book, s.rDollar, s.qtyCode, s.vol, Math.Max(1, active.Length), idm);
+					if (q == -1)
+					{   // CodeSize: the strategy's own qty
+						if (s.qtyCode <= 0) { skip(d[i], s, "no qtyCode", $"qtyCode({s.qtyCode}) risk unknown cap ${tradeCap:0.00}"); continue; }
+						nq = s.qtyCode;
+					}
+					else
+					{
+						if (q < config.minContracts) { skip(d[i], s, "size < minContracts", $"q({q}) risk ${q * rw1:0.00} total ${total:0.00} cap ${capDollar:0.00}"); continue; }
+						nq = q;
+					}
 				}
 				int c = m_clusterId[i];
 				double r = nq * rw1;   // WIDENED risk for every check (spec §5.2)
@@ -897,11 +1245,18 @@ namespace PowerLanguage.Function
 				heat = hb + r; clHeat[c] = cb + r; total = tb + r; if (!rv) clCount[c] = clN + 1;
 				if (rv) journal?.Invoke($"PORT Info: reversal {s.id}#{s.index} {(s.position > 0 ? "long->short" : "short->long")} allowed: pos {s.position} n {nq} risk ${r:0.00} released ${rel:0.00} heat ${heat:0.00} cap ${heatCapD:0.00} total ${total:0.00} cap ${capDollar:0.00}");
 				if (config.fillCheckEvals > 0) notePending(s, nq, r);
+				if (mop)
+				{
+					committed += nq * unit - ownCommit;   // §5.3b item 3: entries allowed earlier in the same step count
+					string line = $"PORT Info: allow {s.id}#{s.index} {allowNote}", last;
+					if (!m_allowLogged.TryGetValue(s.index, out last) || last != line) { m_allowLogged[s.index] = line; journal?.Invoke(line); }
+				}
 				d[i].allowEntries = true; d[i].allowLong = s.side > 0; d[i].allowShort = s.side < 0; d[i].entryContracts = q; d[i].reason = "allowed";
 				if (!rv) open++;   // a reversal replaces its position, it does not add one
 			}
 			Heat = book > 0 ? heat / book : double.NaN;
 			foreach (int k in new List<int>(m_skipLogged.Keys)) if (!m_skippedNow.Contains(k)) m_skipLogged.Remove(k);   // cleared -> re-log next time
+			foreach (int k in new List<int>(m_allowLogged.Keys)) if (!indexAllowed(d, k)) m_allowLogged.Remove(k);   // re-log on the next allow
 			TotalRisk = total;
 
 			for (int i = 0; i < n; i++)
@@ -912,6 +1267,8 @@ namespace PowerLanguage.Function
 			m_lastBook = book;
 			return d;
 		}
+
+		private static bool indexAllowed(PortDecision[] d, int index) { foreach (var x in d) if (x.index == index) return x.allowEntries; return false; }
 
 		private int[] activeIdx(IList<PortStratView> v)
 		{
