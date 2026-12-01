@@ -2,19 +2,23 @@ using System;
 
 namespace PowerLanguage.Strategy
 {
-	/// <summary>Sandbox-only decisions. GX reads FlatByHHMM in the exchange zone. The flat is five minutes before that market's regular close.</summary>
+	/// <summary>Sandbox-only decisions. GX reads FlatByHHMM in the exchange zone. The flat is five minutes before that market's regular close.
+	/// Kept for saved sandbox Inputs until T-SR2. Same member order and values as PowerLanguage.Function.ETradeSide (E6).</summary>
 	public enum ESandboxSide { Long, Short, Both }
 
+	/// <summary>Kept for saved sandbox Inputs until T-SR2. Same member order and values as PowerLanguage.Function.EEntryGate (E6).</summary>
 	public enum ESandboxGate
 	{
 		Off, ValueMigration, Balance, DayType, Noise, Trend, Compression, ThreeFamily, FitRegime
 	}
 
+	/// <summary>Kept for saved sandbox Inputs until T-SR2. Same member order and values as PowerLanguage.Function.EGxPreset (E6).</summary>
 	public enum ESandboxExit
 	{
 		Off, HvnTarget, NakedPoc, BalanceWidth, Partial1R, FixedR, Partial15R, BreakEven3R, FreeRoll
 	}
 
+	/// <summary>Kept until T-SR2. Same member order and values as PowerLanguage.Function.ERestStep (E6).</summary>
 	public enum ERest { Look, InPosition, Done, Resend }
 
 	public static class _SandboxRules
@@ -22,12 +26,8 @@ namespace PowerLanguage.Strategy
 		/// <summary>Analyst MC17 run (A2-15): MaxBarsBack-safe lookback. Sandbox studies run at MaxBarsBack 49, so Bars.X[ago] past 49
 		/// aborts the study. Studies read deeper Data1 history from an engine ring (requireRing in StartCalc) through this:
 		/// the closed bar `ago` (0 = this bar), or a NaN bar with time MinValue while the ring is still shorter than ago.</summary>
-		public static PowerLanguage.Function.RingBar RingAgo(PowerLanguage.Function._BarRing r, int ago)
-		{
-			if (r == null || ago < 0 || ago >= r.Count)
-				return new PowerLanguage.Function.RingBar { bar = -1, time = DateTime.MinValue, tradingDay = DateTime.MinValue, o = double.NaN, h = double.NaN, l = double.NaN, c = double.NaN, v = double.NaN, up = double.NaN, down = double.NaN };
-			return r[ago];
-		}
+		[Obsolete("use PowerLanguage.Function._BarRing.AgoOrNaN")]
+		public static PowerLanguage.Function.RingBar RingAgo(PowerLanguage.Function._BarRing r, int ago) { return r == null ? PowerLanguage.Function._BarRing.NaNBar : r.AgoOrNaN(ago); }
 
 		/// <summary>Regular close in US Eastern. The named pits and index futures come from the sandbox table. Anything else uses a daytime session-template end, then 16:00 ET (a stock close).</summary>
 		public static TimeSpan RegularCloseEt(string symbol, TimeSpan listedSessionEnd)
@@ -164,67 +164,22 @@ namespace PowerLanguage.Strategy
 			ApplyPit(name, ref start, ref end, ref valueEnd, valueEnd);
 		}
 
-		public static bool GateAllows(ESandboxGate gate, bool buy, double close, double priorPoc, double sessionHigh, double sessionLow, double atr, double sma, double priorClose, int families)
-		{
-			if (gate == ESandboxGate.Off) return true;
-			if (gate == ESandboxGate.ValueMigration) return !double.IsNaN(priorPoc) && (buy ? close >= priorPoc : close <= priorPoc);
-			if (gate == ESandboxGate.Balance) return atr > 0 && sessionHigh - sessionLow < atr;
-			if (gate == ESandboxGate.DayType) return atr > 0 && sessionHigh - sessionLow >= atr;
-			if (gate == ESandboxGate.Noise) return atr > 0 && sessionHigh - sessionLow < 0.5 * atr;
-			if (gate == ESandboxGate.Trend) return !double.IsNaN(sma) && (buy ? priorClose > sma : priorClose < sma);
-			if (gate == ESandboxGate.Compression) return atr > 0 && sessionHigh - sessionLow < 0.6 * atr;
-			if (gate == ESandboxGate.ThreeFamily) return families >= 3;
-			if (gate == ESandboxGate.FitRegime) return !double.IsNaN(sma) && (buy ? close >= sma : close <= sma);
-			return true;
-		}
+		// T-SR1: the gate rules live in _EntryGates (production, EEntryGate). These forwarders keep the sandbox hosts compiling
+		// until their migration PR (T-SR2); ESandboxGate and EEntryGate share member order and values (E6), so the cast is exact.
+		[Obsolete("use PowerLanguage.Function._EntryGates.GateAllows")]
+		public static bool GateAllows(ESandboxGate gate, bool buy, double close, double priorPoc, double sessionHigh, double sessionLow, double atr, double sma, double priorClose, int families) { return PowerLanguage.Function._EntryGates.GateAllows((PowerLanguage.Function.EEntryGate)(int)gate, buy, close, priorPoc, sessionHigh, sessionLow, atr, sma, priorClose, families); }
 
-		/// <summary>
-		/// What a host gate reads, so StartCalc can turn exactly that on when the Gate input is not Off (Off needs nothing).
-		/// ValueMigration reads the prior RTH profile (Own RTH profiles). Trend and FitRegime read the daily SMA200
-		/// (NeedsDaily); compressionUsesDaily is for hosts whose Compression arm reads the daily ATR20 (PS-01). ThreeFamily
-		/// reads the DVP confluence (DvpConfig). Balance, DayType and Noise read ATR(14) and the session only.
-		/// </summary>
-		public static void GateNeeds(ESandboxGate gate, bool compressionUsesDaily, out bool ownRth, out bool daily, out bool dvp)
-		{
-			ownRth = gate == ESandboxGate.ValueMigration;
-			daily = gate == ESandboxGate.Trend || gate == ESandboxGate.FitRegime || (compressionUsesDaily && gate == ESandboxGate.Compression);
-			dvp = gate == ESandboxGate.ThreeFamily;
-		}
+		[Obsolete("use PowerLanguage.Function._EntryGates.GateNeeds")]
+		public static void GateNeeds(ESandboxGate gate, bool compressionUsesDaily, out bool ownRth, out bool daily, out bool dvp) { PowerLanguage.Function._EntryGates.GateNeeds((PowerLanguage.Function.EEntryGate)(int)gate, compressionUsesDaily, out ownRth, out daily, out dvp); }
 
-		/// <summary>True when the GateAllows arm for this gate reads the daily SMA200.</summary>
-		public static bool GateReadsDaily(ESandboxGate gate) { return gate == ESandboxGate.Trend || gate == ESandboxGate.FitRegime; }
+		[Obsolete("use PowerLanguage.Function._EntryGates.GateReadsDaily")]
+		public static bool GateReadsDaily(ESandboxGate gate) { return PowerLanguage.Function._EntryGates.GateReadsDaily((PowerLanguage.Function.EEntryGate)(int)gate); }
 
-		/// <summary>
-		/// Why the GateAllows inputs for this gate are not ready, or null when they are. A not-ready gate blocks (GateAllows
-		/// would return false on the same inputs); the host logs the reason as a Warning once per day.
-		/// </summary>
-		public static string GateNotReady(ESandboxGate gate, double priorPoc, double sma, double priorClose, double atr, bool dvpOn)
-		{
-			switch (gate)
-			{
-				case ESandboxGate.Off: return null;
-				case ESandboxGate.ValueMigration: return priorPoc > 0 ? null : "prior RTH profile not built yet";
-				case ESandboxGate.Trend: return double.IsNaN(sma) ? "daily SMA200 not ready" : (priorClose > 0 ? null : "prior RTH close unknown");
-				case ESandboxGate.FitRegime: return double.IsNaN(sma) ? "daily SMA200 not ready" : null;
-				case ESandboxGate.ThreeFamily: return dvpOn ? null : "DVP engine off";
-				case ESandboxGate.Balance:
-				case ESandboxGate.DayType:
-				case ESandboxGate.Noise:
-				case ESandboxGate.Compression: return atr > 0 ? null : "ATR(14) not ready";
-				default: return null;
-			}
-		}
+		[Obsolete("use PowerLanguage.Function._EntryGates.GateNotReady")]
+		public static string GateNotReady(ESandboxGate gate, double priorPoc, double sma, double priorClose, double atr, bool dvpOn) { return PowerLanguage.Function._EntryGates.GateNotReady((PowerLanguage.Function.EEntryGate)(int)gate, priorPoc, sma, priorClose, atr, dvpOn); }
 
-		public static bool ScaleExit(ESandboxExit mode, out double t1R, out int scalePct, out bool breakEven)
-		{
-			t1R = 0; scalePct = 0; breakEven = false;
-			if (mode == ESandboxExit.Partial1R) { t1R = 1; scalePct = 50; breakEven = true; return true; }
-			if (mode == ESandboxExit.Partial15R) { t1R = 1.5; scalePct = 50; breakEven = true; return true; }
-			if (mode == ESandboxExit.FreeRoll) { t1R = 2.5; scalePct = 50; breakEven = true; return true; }
-			if (mode == ESandboxExit.BreakEven3R) { t1R = 3; scalePct = 0; breakEven = true; return true; }
-			if (mode == ESandboxExit.FixedR) { t1R = 1; scalePct = 0; breakEven = false; return true; }
-			return false;
-		}
+		[Obsolete("use PowerLanguage.Function.ExitConfig.ApplyPreset / PresetParams")]
+		public static bool ScaleExit(ESandboxExit mode, out double t1R, out int scalePct, out bool breakEven) { return PowerLanguage.Function.ExitConfig.PresetParams((PowerLanguage.Function.EGxPreset)(int)mode, out t1R, out scalePct, out breakEven); }
 
 		public static int ScaleQty(ESandboxExit mode, bool headingScales)
 		{
@@ -233,47 +188,37 @@ namespace PowerLanguage.Strategy
 			return 1;
 		}
 
+		// T-SR1 SR-2: the rules live in PowerLanguage.Function.RestingEntryState; these forwarders copy the host's ref fields in and out.
+		[Obsolete("use PowerLanguage.Function.RestingEntryState.Step")]
 		public static ERest Rest(int position, ref int prev, ref bool filled, ref int fillAnchor, int anchor, ref bool restOn, bool windowOpen)
 		{
-			if (prev == 0 && position != 0) { filled = true; fillAnchor = anchor; }
-			prev = position;
-			if (position != 0) { restOn = false; return ERest.InPosition; }
-			if (filled && fillAnchor == anchor) { restOn = false; return ERest.Done; }
-			if (!restOn) return ERest.Look;
-			if (!windowOpen) { restOn = false; return ERest.Done; }
-			return ERest.Resend;
+			var st = new PowerLanguage.Function.RestingEntryState { PrevPosition = prev, Filled = filled, FillAnchor = fillAnchor, On = restOn };
+			ERest r = (ERest)(int)st.Step(position, anchor, windowOpen);
+			prev = st.PrevPosition; filled = st.Filled; fillAnchor = st.FillAnchor; restOn = st.On;
+			return r;
 		}
 
 		/// <summary>Coder 2026-11-22 (Analyst native retest of #152: A2-28 / A2-35 stopped on the fill bar, then re-entered): a position
 		/// that opens and closes inside one bar never shows MarketPosition != 0 on a bar close, so the position test alone misses
 		/// the fill. entriesToday is the strategy's entry count for this trading day from the position history (TradesToday); a
 		/// rise since the last call is a fill on the resting anchor, whether or not the position is still open.</summary>
+		[Obsolete("use PowerLanguage.Function.RestingEntryState.Step")]
 		public static ERest Rest(int position, int entriesToday, ref int seenEntries, ref int prev, ref bool filled, ref int fillAnchor, int anchor, ref bool restOn, bool windowOpen)
 		{
-			if (entriesToday > seenEntries) { filled = true; fillAnchor = anchor; }
-			seenEntries = entriesToday;
-			return Rest(position, ref prev, ref filled, ref fillAnchor, anchor, ref restOn, windowOpen);
+			var st = new PowerLanguage.Function.RestingEntryState { PrevPosition = prev, SeenEntries = seenEntries, Filled = filled, FillAnchor = fillAnchor, On = restOn };
+			ERest r = (ERest)(int)st.Step(position, entriesToday, anchor, windowOpen);
+			seenEntries = st.SeenEntries; prev = st.PrevPosition; filled = st.Filled; fillAnchor = st.FillAnchor; restOn = st.On;
+			return r;
 		}
 
 		/// <summary>Owner 2026-11-22 16:39 CT (A2-28): "use T1 halfway between entry and mu_major when the void is behind entry".
 		/// T1 distance in points from the entry: the midpoint of entry and target rounded to the tick, kept at least one tick beyond the
 		/// entry and one tick short of the target (the correct side). NaN when the target is less than two ticks away.</summary>
-		public static double MidT1Points(bool longSide, double entry, double target, double tick)
-		{
-			if (!(tick > 0) || double.IsNaN(entry) || double.IsNaN(target)) return double.NaN;
-			long ticks = (long)Math.Round((longSide ? target - entry : entry - target) / tick);
-			if (ticks < 2) return double.NaN;
-			long half = (long)Math.Round(ticks / 2.0, MidpointRounding.AwayFromZero);
-			if (half < 1) half = 1;
-			if (half > ticks - 1) half = ticks - 1;
-			return half * tick;
-		}
+		[Obsolete("use ExitConfig.T1Mode = ET1Mode.MidToTarget (or PowerLanguage.Function._ExitEngine.MidT1Points)")]
+		public static double MidT1Points(bool longSide, double entry, double target, double tick) { return PowerLanguage.Function._ExitEngine.MidT1Points(longSide, entry, target, tick); }
 
-		public static bool Allows(ESandboxSide side, bool buy)
-		{
-			if (side == ESandboxSide.Both) return true;
-			return buy ? side == ESandboxSide.Long : side == ESandboxSide.Short;
-		}
+		[Obsolete("use PowerLanguage.Function._EntryGates.SideAllows")]
+		public static bool Allows(ESandboxSide side, bool buy) { return PowerLanguage.Function._EntryGates.SideAllows((PowerLanguage.Function.ETradeSide)(int)side, buy); }
 
 		static int LagMinutes(string exchange)
 		{

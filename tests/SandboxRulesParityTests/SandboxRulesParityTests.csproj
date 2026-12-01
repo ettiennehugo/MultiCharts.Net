@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Off-MultiCharts parity tests for T-SR1 (specs/toolkit-orderflow-sandboxrules-spec.md §B.5.1). Not part of PLStudies.csproj.
+       _EntryGates is MC-free and linked as is. The old sandbox/_SandboxRules.Function.CS is copied into Generated/ by gen.sh
+       (no Compile Include may point at sandbox/); it needs the calendar and ring sources, which build on the GxMcCompile stubs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>CS0618;CS0649;CS0169;CS0414</NoWarn>
+    <DefineConstants>GX_OFFMC</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\_EntryGates.Function.CS" Link="Linked\_EntryGates.cs" />
+    <Compile Include="..\..\_BarRing.Function.CS" Link="Linked\_BarRing.cs" />
+    <Compile Include="..\..\_GenericExit.Strategy.CS" Link="Linked\_GenericExit.cs" />
+    <Compile Include="..\..\_Rng.Function.CS" Link="Linked\_Rng.cs" />
+    <Compile Include="..\..\_Holidays.Function.CS" Link="Linked\_Holidays.cs" />
+    <Compile Include="..\..\_CmeHolidays.Function.CS" Link="Linked\_CmeHolidays.cs" />
+    <Compile Include="..\..\_NyseHolidays.Function.CS" Link="Linked\_NyseHolidays.cs" />
+    <Compile Include="..\..\_CmeSessionClock.Function.CS" Link="Linked\_CmeSessionClock.cs" />
+    <Compile Include="..\GxMcCompile\McStubs.cs" Link="Linked\McStubs.cs" />
+  </ItemGroup>
+  <Target Name="GenerateExtracted" BeforeTargets="BeforeBuild">
+    <Exec Command="bash gen.sh" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <ItemGroup>
+      <Compile Include="Generated\*.cs" />
+    </ItemGroup>
+  </Target>
+</Project>

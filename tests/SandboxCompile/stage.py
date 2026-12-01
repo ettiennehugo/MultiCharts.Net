@@ -24,7 +24,7 @@ functions = [
     "_DvpEngine.Function.CS", "_DailyContext.Function.CS", "_RegimeEngine.Function.CS", "_EventCalendar.Function.CS",
     "_AvwapManager.Function.CS", "_TodNormaliser.Function.CS", "_FvgDetector.Function.CS", "_TickStream.Function.CS",
     "_XmktLeg.Function.CS", "_BarLadder.Function.CS", "_VpHistogram.Function.CS", "_VpVwapEngine.Function.CS", "_RangeProfile.Function.CS",
-    "_WeeklyProfiles.Function.CS", "_VpConfluenceEngine.Function.CS",
+    "_WeeklyProfiles.Function.CS", "_VpConfluenceEngine.Function.CS", "_EntryGates.Function.CS",
 ]
 bases = ["_VolumeProfileBase.Strategy.CS", "_VolumeProfileFuturesBase.Strategy.CS", "_GenericExit.Strategy.CS"]
 names = []

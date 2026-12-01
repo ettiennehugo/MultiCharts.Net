@@ -588,6 +588,7 @@
     <Compile Include="_DvpEngineTest.Strategy.CS" />
     <Compile Include="_RootDump.Strategy.CS" />
     <Compile Include="_InstrumentProfile.Function.CS" />
+    <Compile Include="_EntryGates.Function.CS" />
   </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" />
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
