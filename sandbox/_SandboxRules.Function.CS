@@ -5,6 +5,7 @@ namespace PowerLanguage.Strategy
 	/// <summary>Sandbox-only decisions. GX reads FlatByHHMM in the exchange zone. The flat is five minutes before that market's regular close.</summary>
 	public enum ESandboxSide { Long, Short, Both }
 
+	/// <summary>Kept for saved sandbox Inputs until T-SR2. Same member order and values as PowerLanguage.Function.EEntryGate (E6).</summary>
 	public enum ESandboxGate
 	{
 		Off, ValueMigration, Balance, DayType, Noise, Trend, Compression, ThreeFamily, FitRegime
@@ -164,56 +165,19 @@ namespace PowerLanguage.Strategy
 			ApplyPit(name, ref start, ref end, ref valueEnd, valueEnd);
 		}
 
-		public static bool GateAllows(ESandboxGate gate, bool buy, double close, double priorPoc, double sessionHigh, double sessionLow, double atr, double sma, double priorClose, int families)
-		{
-			if (gate == ESandboxGate.Off) return true;
-			if (gate == ESandboxGate.ValueMigration) return !double.IsNaN(priorPoc) && (buy ? close >= priorPoc : close <= priorPoc);
-			if (gate == ESandboxGate.Balance) return atr > 0 && sessionHigh - sessionLow < atr;
-			if (gate == ESandboxGate.DayType) return atr > 0 && sessionHigh - sessionLow >= atr;
-			if (gate == ESandboxGate.Noise) return atr > 0 && sessionHigh - sessionLow < 0.5 * atr;
-			if (gate == ESandboxGate.Trend) return !double.IsNaN(sma) && (buy ? priorClose > sma : priorClose < sma);
-			if (gate == ESandboxGate.Compression) return atr > 0 && sessionHigh - sessionLow < 0.6 * atr;
-			if (gate == ESandboxGate.ThreeFamily) return families >= 3;
-			if (gate == ESandboxGate.FitRegime) return !double.IsNaN(sma) && (buy ? close >= sma : close <= sma);
-			return true;
-		}
+		// T-SR1: the gate rules live in _EntryGates (production, EEntryGate). These forwarders keep the sandbox hosts compiling
+		// until their migration PR (T-SR2); ESandboxGate and EEntryGate share member order and values (E6), so the cast is exact.
+		[Obsolete("use PowerLanguage.Function._EntryGates.GateAllows")]
+		public static bool GateAllows(ESandboxGate gate, bool buy, double close, double priorPoc, double sessionHigh, double sessionLow, double atr, double sma, double priorClose, int families) { return PowerLanguage.Function._EntryGates.GateAllows((PowerLanguage.Function.EEntryGate)(int)gate, buy, close, priorPoc, sessionHigh, sessionLow, atr, sma, priorClose, families); }
 
-		/// <summary>
-		/// What a host gate reads, so StartCalc can turn exactly that on when the Gate input is not Off (Off needs nothing).
-		/// ValueMigration reads the prior RTH profile (Own RTH profiles). Trend and FitRegime read the daily SMA200
-		/// (NeedsDaily); compressionUsesDaily is for hosts whose Compression arm reads the daily ATR20 (PS-01). ThreeFamily
-		/// reads the DVP confluence (DvpConfig). Balance, DayType and Noise read ATR(14) and the session only.
-		/// </summary>
-		public static void GateNeeds(ESandboxGate gate, bool compressionUsesDaily, out bool ownRth, out bool daily, out bool dvp)
-		{
-			ownRth = gate == ESandboxGate.ValueMigration;
-			daily = gate == ESandboxGate.Trend || gate == ESandboxGate.FitRegime || (compressionUsesDaily && gate == ESandboxGate.Compression);
-			dvp = gate == ESandboxGate.ThreeFamily;
-		}
+		[Obsolete("use PowerLanguage.Function._EntryGates.GateNeeds")]
+		public static void GateNeeds(ESandboxGate gate, bool compressionUsesDaily, out bool ownRth, out bool daily, out bool dvp) { PowerLanguage.Function._EntryGates.GateNeeds((PowerLanguage.Function.EEntryGate)(int)gate, compressionUsesDaily, out ownRth, out daily, out dvp); }
 
-		/// <summary>True when the GateAllows arm for this gate reads the daily SMA200.</summary>
-		public static bool GateReadsDaily(ESandboxGate gate) { return gate == ESandboxGate.Trend || gate == ESandboxGate.FitRegime; }
+		[Obsolete("use PowerLanguage.Function._EntryGates.GateReadsDaily")]
+		public static bool GateReadsDaily(ESandboxGate gate) { return PowerLanguage.Function._EntryGates.GateReadsDaily((PowerLanguage.Function.EEntryGate)(int)gate); }
 
-		/// <summary>
-		/// Why the GateAllows inputs for this gate are not ready, or null when they are. A not-ready gate blocks (GateAllows
-		/// would return false on the same inputs); the host logs the reason as a Warning once per day.
-		/// </summary>
-		public static string GateNotReady(ESandboxGate gate, double priorPoc, double sma, double priorClose, double atr, bool dvpOn)
-		{
-			switch (gate)
-			{
-				case ESandboxGate.Off: return null;
-				case ESandboxGate.ValueMigration: return priorPoc > 0 ? null : "prior RTH profile not built yet";
-				case ESandboxGate.Trend: return double.IsNaN(sma) ? "daily SMA200 not ready" : (priorClose > 0 ? null : "prior RTH close unknown");
-				case ESandboxGate.FitRegime: return double.IsNaN(sma) ? "daily SMA200 not ready" : null;
-				case ESandboxGate.ThreeFamily: return dvpOn ? null : "DVP engine off";
-				case ESandboxGate.Balance:
-				case ESandboxGate.DayType:
-				case ESandboxGate.Noise:
-				case ESandboxGate.Compression: return atr > 0 ? null : "ATR(14) not ready";
-				default: return null;
-			}
-		}
+		[Obsolete("use PowerLanguage.Function._EntryGates.GateNotReady")]
+		public static string GateNotReady(ESandboxGate gate, double priorPoc, double sma, double priorClose, double atr, bool dvpOn) { return PowerLanguage.Function._EntryGates.GateNotReady((PowerLanguage.Function.EEntryGate)(int)gate, priorPoc, sma, priorClose, atr, dvpOn); }
 
 		public static bool ScaleExit(ESandboxExit mode, out double t1R, out int scalePct, out bool breakEven)
 		{
