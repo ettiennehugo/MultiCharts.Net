@@ -1,6 +1,7 @@
 # Base-class refactor / refinement spec: `_CustomSignal`, `_VolumeProfileBase`, `_VolumeProfileFuturesBase`
 
 ## Changelog
+- **Rev 2.8 (2026-11-30, ET, draft)** — VPF-5 relocation: the order-flow host moves from `_VolumeProfileFuturesBase` to an opt-in, lazily created component of `_CustomSignal` with the same names; the futures base keeps only the Globex / CME keys. Asked by Ettienne 2026-11-30 (t784u, t786u). Spec: `specs/toolkit-orderflow-sandboxrules-spec.md` Part A (T-OF). See "Rev 2.8" at the end of this file.
 - **rev 2 (2026-10-19 21:45 ET)** — user + implementer feedback.
   - Removed **CS-2** (cost/slippage model), **VPF-1** (contract specs / IBKR costs) and the cost floor (`passesCostFloor`, `maxCostR`, `costInR`) — MC .NET does these natively (Strategy Properties commission rules / slippage; `Bars.Info.BigPointValue/MinMove/PriceScale`) [PG p17, p21, p45, p53; UM p282–286, p325, p389].
   - **CS-1 narrowed**: journal only what MC lacks (initial stop → R, MFE/MAE in R/ticks, context, planned-vs-fill). Exit reason, bars held, $ run-up/drawdown, commission and P&L are read from `Positions[]`/`ITrade`/`ITradeOrder` [PG p43–46], not re-tracked.
@@ -552,3 +553,16 @@ Rev 2.5 §A Q1 "For IBKR historical bid/ask tick depth: unverified"; Rev 2.5 §E
 8. Symbol Mapping: `@ES` → IB front contract. Does MC need a manual re-map each roll? Place a sim/paper order to confirm.
 9. Does the MC tick-ID/timestamp ordering of Trade vs Bid/Ask ticks allow aligned Lee-Ready (T9 agreement rate)?
 10. T7 (UpTicks/DownTicks zero-tick behaviour, `Bars.Volume` total vs up-volume) on dxFeed ES.
+
+## Rev 2.8: VPF-5 relocation to `_CustomSignal` (2026-11-30, ET, draft)
+
+**Owner.** Ettienne (t784u, his words): *"Why is order flow helpers (F-OF ) on _VolumeFuturesBase? This should be on _CustomSignal to allow ALL signals to perform order flow analysis."* After Analyst's answer (t786u): *"Please queue the 1 and 2 points above to spec and implement."*
+
+**Change.**
+- VPF-5 stays a capability, but its **host** (DataLoader Trade/Bid/Ask requests, McBidAsk tier, tick chunks, recalc gating, the `Footprint` / `BarDelta` / `CumDelta` / `DiagonalImbalances` / `StackedImbalances` / `Absorption` helpers) moves from `_VolumeProfileFuturesBase` (e9aff23 L581–1630) to `_CustomSignal`. It stays off by default (`OrderFlowEnabled = false`) and is created lazily, so non-order-flow signals pay nothing.
+- Public and protected names are unchanged, so no subclass changes.
+- `_CustomSignal` supplies generic hooks (session key = `tradingDayKey`, RTH = `isRthBar`, session-gap chunk plan as M-TICK). `_VolumeProfileFuturesBase` overrides them with the Globex date, the CME RTH value window and the CME closed-day chunk plan, and keeps today's CalcBar step order. `ChartVolumeBasis` moves to `_CustomSignal`, and `todDelta` is implemented there.
+- The design, risks (CalcBar order and recalc unwinding) and acceptance gates (OF-01 and `_McBidAskProbe` identical before and after on the MiniPC; a new SPY bid/ask probe) are in `specs/toolkit-orderflow-sandboxrules-spec.md` Part A.
+
+**Supersedes:** the "Where" of VPF-5 in Rev 2.5 (*"order-flow helpers in `_VolumeProfileFuturesBase`"*) once T-OF1 merges. The VPF-5 chain (Rev 2.7) and every FlowQuality rule are unchanged.
+
