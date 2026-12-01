@@ -1,4 +1,6 @@
-# Toolkit spec: order flow on `_CustomSignal` (T-OF) and retiring `_SandboxRules` (T-SR) — rev 1.0 (draft)
+# Toolkit spec: order flow on `_CustomSignal` (T-OF) and retiring `_SandboxRules` (T-SR) — rev 1.1
+
+**Rev 1.1, Tuesday 2026-12-01 (ET).** All nine decisions (E1–E9) are **Decided** (card t790s3701: *"Mark both ready and go with your recommendations on the nine #162 decisions."*), each as Analyst recommended in Rev 1.0; owner accepted recommendation. The coding plan (§C) is no longer waiting on any decision. Docs only: no code changes in this PR.
 
 **Rev 1.0 (draft), Monday 2026-11-30 (ET).** Prepared by Analyst (Grok Bot) for Coder. Docs only: no code changes in this PR.
 
@@ -15,10 +17,11 @@ So point 1 = Part A (T-OF), point 2 = Part B (T-SR), and point 3 = GEX, deferred
 ## Changelog
 | Rev | Date | Change |
 |---|---|---|
+| 1.1 | 2026-12-01 | E1–E9 decided: owner accepted recommendation (card t790s3701). Each outcome is the Rev 1.0 recommendation. |
 | 1.0 (draft) | 2026-11-30 | First draft. T-OF (order flow as an opt-in `_CustomSignal` component), T-SR (promote / converge / delete `_SandboxRules`), coding plan, GEX deferral note, open decisions §E. |
 
 ## 0. Ground rules (both parts)
-1. **No behaviour change is intended**, except where §E says so and Ettienne decides it. Every move is proven by an identical journal and trade list (T-OF) or identical clock outputs (T-SR) before the old code is deleted.
+1. **No behaviour change is intended**, except the changes decided in §E (E5: pit hours in M-INSTR for every signal on CL, GC, ZN and 6E). Every move is proven by an identical journal and trade list (T-OF) or identical clock outputs (T-SR) before the old code is deleted.
 2. **Same public and protected names.** No subclass of `_VolumeProfileFuturesBase` (15 root, 201 sandbox) and no sandbox host (207 files using `_SandboxRules`) has to change in the same PR as the move. Sandbox hosts move off the forwarders later, in the #159 migration PRs (§C).
 3. **Lazy and opt-in.** A signal that does not enable a component pays nothing for it: no object, no DataLoader request and no per-bar work.
 4. **No new `[Input]` on a base class** (base-class-spec rev 2; Ettienne 2026-11-29 for the sizer: Inputs are declared per strategy). New settings are protected config objects, like `FlowCfg`, `TickConfig` and `GxConfig`.
@@ -178,13 +181,16 @@ T-OF1 and T-SR1 are independent and can be built in parallel. The #159 sizer PRs
 ## D. Deferred
 - **M-GEX (gamma exposure): deferred by Ettienne 2026-11-30** (t786u, his words: *"We can hold off on 3 for now."*). The research is kept in Analyst's write-up (box `/workspace/toolkit-review/q1-q3-2026-11-30.md`, Q3): data sources, the instrument mapping (MES/MNQ/MCL share the parent's GEX) and the offline daily-file design. There is no code and no spec work until Ettienne reopens it. A2-36 stays a non-trading stub.
 
-## E. Open decisions (Ettienne)
-1. **E1 — csproj lines for new production files.** T-SR1 adds `_EntryGates.Function.CS`, which needs one `Compile Include` line in `PLStudies.csproj` (precedent: GX-1 `c3adc4c`). **Recommendation:** allow Coder to add exactly that one line in T-SR1, and nothing else in the csproj.
-2. **E2 — where the order-flow host code lives.** Options: (a) an MC-free state class in `_OrderFlow.Function.CS` plus a host region in `_CustomSignal` (no new file), or (b) a new `_OrderFlowHost.Function.CS` component. **Recommendation:** (a), the M-TICK pattern, with no csproj change.
-3. **E3 — shared Trade-tick request with M-TICK.** **Recommendation:** yes, but as a separate follow-up PR (T-OF2) after T-OF1 is proven identical, on by default when both are enabled, with an opt-out.
-4. **E4 — stock / ETF order-flow defaults.** **Recommendation:** session key = calendar trading day, and `ResetMode` default stays `Session` (resets at the first bar of the day). Equities are allowed tier ≥ 3 only after the SPY probe (§A.4.3) shows Bid / Ask history.
-5. **E5 — pit hours into M-INSTR for all signals.** This changes RTH for **every** signal on CL, GC, ZN and 6E, not just sandbox hosts, and may move those roots' `profileHash` pins. **Recommendation:** yes. One source of truth, logged as a BACKTEST CHANGE for those four roots, with ES / NQ pins required unchanged.
-6. **E6 — enum identity for saved workspaces.** **Recommendation:** keep the member order and numeric values of `ESandboxGate` / `ESandboxExit` / `ESandboxSide` in `EEntryGate` / `EGxPreset` / `ETradeSide`, so `.pws` / `.wsp` Inputs keep their meaning.
-7. **E7 — `MidT1Points`.** **Recommendation:** make it a GX option (`ET1Mode.MidToTarget`) rather than keeping it local to A2-28, so other hosts can use it.
-8. **E8 — delete vs keep `_SandboxRules`.** **Recommendation:** delete it after the migration (T-SR3) and block reintroduction with lint §B.4. Keep nothing sandbox-only that a production signal could also use.
-9. **E9 — order of work.** **Recommendation:** T-OF1 and T-SR1 first (in parallel), then the #159 sizer PRs, then the migration PRs with T-SR2 folded in, then T-SR3. T-OF2 is optional, at any point after T-OF1.
+## E. Decisions (all decided 2026-12-01)
+
+Decided by Ettienne 2026-12-01, card t790s3701: *"Mark both ready and go with your recommendations on the nine #162 decisions."* Each outcome below is the Rev 1.0 recommendation; **owner accepted recommendation**.
+
+1. **E1 — csproj lines for new production files.** T-SR1 adds `_EntryGates.Function.CS`, which needs one `Compile Include` line in `PLStudies.csproj` (precedent: GX-1 `c3adc4c`). **Decided (2026-12-01, owner accepted recommendation):** allow Coder to add exactly that one line in T-SR1, and nothing else in the csproj.
+2. **E2 — where the order-flow host code lives.** Options: (a) an MC-free state class in `_OrderFlow.Function.CS` plus a host region in `_CustomSignal` (no new file), or (b) a new `_OrderFlowHost.Function.CS` component. **Decided (2026-12-01, owner accepted recommendation):** (a), the M-TICK pattern, with no csproj change.
+3. **E3 — shared Trade-tick request with M-TICK.** **Decided (2026-12-01, owner accepted recommendation):** yes, but as a separate follow-up PR (T-OF2) after T-OF1 is proven identical, on by default when both are enabled, with an opt-out.
+4. **E4 — stock / ETF order-flow defaults.** **Decided (2026-12-01, owner accepted recommendation):** session key = calendar trading day, and `ResetMode` default stays `Session` (resets at the first bar of the day). Equities are allowed tier ≥ 3 only after the SPY probe (§A.4.3) shows Bid / Ask history.
+5. **E5 — pit hours into M-INSTR for all signals.** This changes RTH for **every** signal on CL, GC, ZN and 6E, not just sandbox hosts, and may move those roots' `profileHash` pins. **Decided (2026-12-01, owner accepted recommendation):** yes. One source of truth, logged as a BACKTEST CHANGE for those four roots, with ES / NQ pins required unchanged.
+6. **E6 — enum identity for saved workspaces.** **Decided (2026-12-01, owner accepted recommendation):** keep the member order and numeric values of `ESandboxGate` / `ESandboxExit` / `ESandboxSide` in `EEntryGate` / `EGxPreset` / `ETradeSide`, so `.pws` / `.wsp` Inputs keep their meaning.
+7. **E7 — `MidT1Points`.** **Decided (2026-12-01, owner accepted recommendation):** make it a GX option (`ET1Mode.MidToTarget`) rather than keeping it local to A2-28, so other hosts can use it.
+8. **E8 — delete vs keep `_SandboxRules`.** **Decided (2026-12-01, owner accepted recommendation):** delete it after the migration (T-SR3) and block reintroduction with lint §B.4. Keep nothing sandbox-only that a production signal could also use.
+9. **E9 — order of work.** **Decided (2026-12-01, owner accepted recommendation):** T-OF1 and T-SR1 first (in parallel), then the #159 sizer PRs, then the migration PRs with T-SR2 folded in, then T-SR3. T-OF2 is optional, at any point after T-OF1.
