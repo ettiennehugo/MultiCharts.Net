@@ -963,9 +963,21 @@ namespace PowerLanguage.Strategy
 		protected virtual int todMinuteOfSession(DateTime barTime) { return (int)sessionClock(barTime).TotalMinutes; }
 		/// <summary>M-TOD: session excluded from the norms (half-day / holiday session). Default false; the futures base uses the CME table.</summary>
 		protected virtual bool todHalfDay(DateTime sessionDate) { return false; }
-		/// <summary>M-TOD: delta of the current closed Data1 bar and its FlowQuality tier (lower = better); NaN when unavailable.
-		/// Default: no order flow. The futures base reads the VPF-5 engine (OrderFlowEnabled) and never uses BarUpDown.</summary>
-		protected virtual double todDelta(out int tier) { tier = -1; return double.NaN; }
+		/// <summary>M-TOD delta (Q1): the VPF-5 footprint of this closed Data1 bar and its FlowQuality tier (lower = better); NaN when
+		/// unavailable (order flow off: OrderFlowEnabled = false). Brings the flow engine up to date first (it is idempotent per tick and per
+		/// closed bar). BarUpDown / Unavailable are never used for signals: NaN. T-OF1: moved from the futures base (F-OF host region).</summary>
+		protected virtual double todDelta(out int tier)
+		{
+			tier = -1;
+			if (m_flow == null) return double.NaN;
+			updateOrderFlow();
+			_OrderFlow.FootprintBar fb;
+			lock (m_of.Lock) fb = m_flow.Closed(0);
+			if (fb == null || fb.BarNumber != Bars.FullSymbolData.Current) return double.NaN;
+			if (fb.Source == _OrderFlow.FlowSource.BarUpDown || fb.Source == _OrderFlow.FlowSource.Unavailable) return double.NaN;
+			tier = (int)fb.Quality;
+			return fb.Delta;
+		}
 
 		private void startTod()
 		{
@@ -1758,6 +1770,1051 @@ namespace PowerLanguage.Strategy
 			m_tickSummaryLogged = true;
 			m_tickFeed = null; m_tickStream = null;
 		}
+
+		// ---- F-OF host ----
+		// T-OF1 (specs/toolkit-orderflow-sandboxrules-spec.md rev 1.1 §A.2, decision E2): VPF-5 order flow on every _CustomSignal, moved
+		// unchanged from _VolumeProfileFuturesBase. The MC calls (DataLoader requests, ExecControl, Bars.*) live in this region; the MC-free
+		// state is _OrderFlow.OrderFlowHostState (m_of) and the engine _OrderFlow.FlowEngine (m_flow). Lazy: while OrderFlowEnabled is false
+		// nothing is allocated or requested and every helper returns Unavailable / empty / null. The session hooks below default to the
+		// generic clock (calendar trading day, isRthBar, session-gap chunks, bar-zone plan clock); _VolumeProfileFuturesBase overrides them
+		// with its CME clock (Globex date, RTH value window, one chunk per Globex day, US Eastern), so futures behaviour is unchanged.
+
+		/// <summary>T-OF1 §A.2 item 5: true (default) = _CustomSignal runs the order-flow steps itself: startOrderFlow at the end of its
+		/// StartCalc, flowPreBar first and flowPostBar as the last statement of its CalcBar, flowStopCalc first in its StopCalc.
+		/// _VolumeProfileFuturesBase returns false and calls the same steps at its own (pre-T-OF1) positions, so its order is unchanged.</summary>
+		protected virtual bool flowStepsInCustomSignal { get { return true; } }
+
+		/// <summary>T-OF1: bar time -> the clock of the tick-chunk plan and the session hooks ("plan clock"). Default: the bar time itself
+		/// (chart zone). The futures base: US Eastern (ToEastern).</summary>
+		protected virtual DateTime flowPlanTime(DateTime barTime) { return barTime; }
+		/// <summary>T-OF1: plan clock -> bar / request zone (inverse of flowPlanTime). Default: unchanged. The futures base: FromEastern.</summary>
+		protected virtual DateTime flowBarTime(DateTime planTime) { return planTime; }
+		/// <summary>T-OF1 (decision E4): session key of a closed bar (CumDelta Session reset, T9 / source tallies, chunk wait), from its
+		/// plan-clock time. Default: tradingDayKey (the calendar trading day). The futures base: the Globex date.</summary>
+		protected virtual DateTime flowSessionKey(DateTime planTime) { return tradingDayKey(flowBarTime(planTime)); }
+		/// <summary>T-OF1: RTH test of a closed bar for FlowCfg.ResetMode = Rth. Default: isRthBar. The futures base: the CME RTH value window.</summary>
+		protected virtual bool flowIsRthBar(DateTime planTime) { return isRthBar(flowBarTime(planTime)); }
+		/// <summary>T-OF1: tick-chunk plan (plan clock) for the Data1 bars firstBar..lastBar (bar times). firstKey / lastKey are journaled
+		/// with an empty plan; closedOut receives the closed days skipped. Default: TickChunkFeed.PlanSessions, one window per trading
+		/// session (bar-close gaps longer than TickConfig.sessionGapMinutes, as M-TICK). The futures base: one chunk per Globex day.</summary>
+		protected virtual List<_OrderFlow.DayChunk> flowPlanChunks(DateTime firstBar, DateTime lastBar, List<DateTime> closedOut, out DateTime firstKey, out DateTime lastKey)
+		{
+			firstKey = flowSessionKey(flowPlanTime(firstBar)); lastKey = flowSessionKey(flowPlanTime(lastBar));
+			int cur = Bars.FullSymbolData.Current, count = Bars.FullSymbolData.Count;
+			return TickChunkFeed.PlanSessions(barCloses(cur, count), firstBar.AddDays(-1), TimeSpan.FromMinutes(TickConfig.sessionGapMinutes));
+		}
+
+		/// <summary>T-OF1 §A.2 item 5: CalcBar start step (DataLoader-thread messages -> journal on the calc thread).</summary>
+		protected void flowPreBar() { drainFlowQueue(); }
+
+		/// <summary>T-OF1 §A.2 item 5: CalcBar end step: update the engine, the McBidAsk recalc check, then the idle arm. Must be the LAST
+		/// statement of the CalcBar that hosts it (ExecControl.Recalculate() unwinds: Recalc spec §4.3, P-RC4).</summary>
+		protected void flowPostBar()
+		{
+			updateOrderFlow();      // VPF-5 (no-op when OrderFlowEnabled = false)
+			if (m_flow == null) return;
+			if (mcRecalcCheck("bar")) return;   // Recalc spec §4.3: ExecControl.Recalculate() was the last statement (it unwinds: P-RC4)
+			flowIdleArm();                       // Recalc spec §4.3 step 5
+		}
+
+		/// <summary>The chart's Build Volume On, read from the typed Bars.Info.BVO (readChartVolumeBasis: _VolumeProfileBase.StartCalc and
+		/// startOrderFlow). Moved from _VolumeProfileBase (T-OF1).</summary>
+		protected _OrderFlow.VolumeBasis ChartVolumeBasis { get; private set; } = _OrderFlow.VolumeBasis.Unknown;
+
+		/// <summary>T-OF1: ChartVolumeBasis = volumeBasisOf(Bars.Info.BVO).</summary>
+		protected void readChartVolumeBasis() { ChartVolumeBasis = volumeBasisOf(Bars.Info.BVO); }
+
+		/// <summary>Typed map of MC's BuildVolumeOn (Format Instrument > Settings > Build Volume On; _McApiDump4 on @ES 2026-11-01:
+		/// Trade Volume = BuildVolumeOn.Volume (249), Tick Count = BuildVolumeOn.TickCount (324)). Any other value is Unknown.</summary>
+		protected static _OrderFlow.VolumeBasis volumeBasisOf(BuildVolumeOn bvo)
+		{
+			switch (bvo)
+			{
+				case BuildVolumeOn.Volume: return _OrderFlow.VolumeBasis.TradeVolume;
+				case BuildVolumeOn.TickCount: return _OrderFlow.VolumeBasis.TickCount;
+				default: return _OrderFlow.VolumeBasis.Unknown;
+			}
+		}
+
+		/// <summary>Phase 3 VP-3: footprint of Data1 bar `barNumber` (1-based) from the flow engine, or null (_VolumeProfileBase.footprintForLadder).</summary>
+		protected _OrderFlow.FootprintBar flowByNumber(int barNumber)
+		{
+			if (m_flow == null) return null;
+			lock (m_of.Lock) return m_flow.ByNumber(barNumber);
+		}
+
+		// ---- VPF-5 (spec Rev 2.5): order-flow helpers, ranked per-bar fallback chain, quality-tagged (off by default) ----
+
+		/// <summary>VPF-5: where trade ticks come from. DataLoader (default): 1-tick Trade (+ Bid/Ask) streams, same path in history
+		/// and real time. Iog: Data1 IOG tick calls (trades only, real time; history only with IogMagnifierOneTick). None: BarUpDown only.</summary>
+		public enum EFlowTickSource { DataLoader = 0, Iog = 1, None = 2 }
+
+		/// <summary>
+		/// VPF-5 (Rev 2.5). Off by default; set true in a derived strategy's Create/StartCalc. Not an [Input].
+		/// MultiCharts .NET exposes no trade aggressor side, so the buy/sell split is an APPROXIMATION: Quote (Lee-Ready on 1-tick
+		/// Trade/Bid/Ask DataLoader streams, quote age &lt;= FlowCfg.MaxQuoteAgeMs) → TickRule → BarUpDown (Bars.UpTicks/DownTicks,
+		/// FlowCfg.BuildVolumeOn = TradeVolume and Up + Down == Bars.Ticks, the bar total) → Unavailable. Every value carries a FlowQuality tag;
+		/// cumulative values take the worst tag of their bars. Closed bars only. Bars.StatusLine bid/ask is never used.
+		/// IOG history without a 1-tick Bar Magnifier is Unavailable. See _OrderFlow.Function.CS.
+		/// </summary>
+		protected bool OrderFlowEnabled { get; set; } = false;
+		/// <summary>VPF-5: MaxQuoteAgeMs (1000), ResetMode (Session|Rth), AllowMixed (false), BuildVolumeOn (set every StartCalc from
+		/// the typed Bars.Info.BVO: Volume = TradeVolume, TickCount = TickCount, else Unknown; futures + Tick Count throws in
+		/// _VolumeProfileBase.StartCalc; non-futures TickCount makes McBidAsk Unavailable reason(volumeBasis) with a one-time Info
+		/// line), QuotesExpected (true), ExcludeExtremesTickRule (true).</summary>
+		protected _OrderFlow.FlowConfig FlowCfg { get; } = new _OrderFlow.FlowConfig();
+		protected EFlowTickSource FlowTickSource { get; set; } = EFlowTickSource.DataLoader;
+		/// <summary>VPF-5: the chart runs IOG with Bar Magnifier = 1 tick (cannot be read from code; stated by the strategy). Default false.</summary>
+		protected bool IogMagnifierOneTick { get; set; } = false;
+
+		private _OrderFlow.FlowEngine m_flow;
+		// T-OF1: the MC-free state (formerly the m_flow* / m_mc* / m_chunk* / m_idle* fields here) is _OrderFlow.OrderFlowHostState, created
+		// by the first StartCalc with OrderFlowEnabled = true and kept for the object's life (null: order flow never enabled).
+		private _OrderFlow.OrderFlowHostState m_of;
+		private int m_flowPasses;   // StartCalc passes counted while m_of was null (keeps McRecalcGate.Pass numbering: every StartCalc is a pass)
+		private List<IDataLoaderResult> m_flowLoads;   // under m_of.Lock; created with m_of
+		/// <summary>Spec S1: the MultiCharts chart type (Bars.Request.Resolution.ChartType) of the McBidAsk level request.
+		/// Live Check 9a: the enum has no VolumeDelta member; FootPrint is the per-level Ask/Bid-traded chart type.</summary>
+		protected ChartType McBidAskChartType { get; set; } = ChartType.FootPrint;
+		// Review B1: process-wide loop guard keyed by the request signature (a new strategy object starts with a fresh m_of.McGate).
+		// Lock order: m_of.Lock, then s_mcRecalcGuardLock (which takes no other lock).
+		private static readonly object s_mcRecalcGuardLock = new object();
+		private static readonly _OrderFlow.McRecalcLoopGuard s_mcRecalcGuard = new _OrderFlow.McRecalcLoopGuard();
+		// Tick-chunk spec §5: one DataLoader request per session and stream (m_of.Chunks; null: legacy single request).
+		private Dictionary<int, IDataLoaderResult> m_chunkLoads;        // under m_of.Lock (lazy): chunk id -> its request, ended when finished
+		private List<Bar>[] m_chunkRtBuf;                                // under m_of.Lock (lazy): RT ticks before the RT chunk's history is released
+		private RequestQuoteField[] m_chunkFields;                       // stream -> quote field
+
+		/// <summary>VPF-5: the engine (null when OrderFlowEnabled is false). Lock-free reads are safe from CalcBar.</summary>
+		protected _OrderFlow.FlowEngine Flow { get { return m_flow; } }
+
+		/// <summary>Review nit: true while this pass may still be thrown away by ExecControl.Recalculate() (McBidAsk history not yet
+		/// decided and a recalc still allowed, or a recalc already triggered). Derived strategies can skip order logic meanwhile.
+		/// Calc thread.</summary>
+		protected bool RecalcPending
+		{
+			get { return m_of != null && m_of.RecalcPending(FlowCfg, s_mcRecalcGuardLock, s_mcRecalcGuard); }
+		}
+
+		// McRecalcGuardWindowSec <= 0 does not disable the guard: the window is at least 1 second (OrderFlowHostState.GuardWindow).
+
+		/// <summary>VPF-5 pass start (StartCalc; T-OF1: protected so _VolumeProfileFuturesBase calls it at its own position).</summary>
+		protected void startOrderFlow()
+		{
+			if (m_of == null)
+			{
+				m_flowPasses++;
+				if (!OrderFlowEnabled) return;   // T-OF1 lazy: never enabled = nothing allocated, nothing requested
+				m_of = new _OrderFlow.OrderFlowHostState();
+				m_of.McGate.Pass = m_flowPasses - 1;   // BeginPass below makes it this pass's number, as before the move
+				m_flowLoads = new List<IDataLoaderResult>();
+			}
+			stopOrderFlowLoads();
+			// Recalc spec §4.2: new pass. m_of.McCache and the gate's recalc count are deliberately NOT reset here or in StopCalc.
+			lock (m_of.Lock) m_of.McGate.BeginPass();
+			m_of.McSig = m_of.McGuardKey = null; m_of.McCacheHit = m_of.McCacheStoredLogged = m_of.McRecalcDecided = m_of.McRecalcTriggered = false;
+			m_of.IdleArmed = m_of.IdleTimeoutLogged = m_of.IdleDoneLogged = false;
+			lock (m_of.Lock)
+			{
+				if (m_of.Chunks != null) m_of.ChunkIdSeed = m_of.Chunks.NextId + 1000;
+				m_of.Chunks = null; m_chunkLoads = null; m_chunkRtBuf = null; m_of.LastClosedEt = DateTime.MinValue;
+				m_of.McReqId = 0; m_mcResult = null; m_of.StateBase = 0;
+				m_of.SrcTally = null;
+			}
+			m_of.WaitKey = DateTime.MinValue; m_of.ChunkSummaryLogged = false;
+			m_flow = null; m_of.LoaderStarted = false; m_of.Logged = false;
+			m_of.McLoaded = 0; m_of.McFirst = DateTime.MaxValue; m_of.McLast = DateTime.MinValue; m_of.McHistoryDone = m_of.McLoadedLogged = false; m_of.McDiagLogged = null; m_of.McCallbacks = 0; m_mcResult = null; m_of.McStarted = false; m_of.McHistBatches = m_of.McHistNullBatches = m_of.McHistBars = 0; m_of.McHistLevels = 0;
+			m_of.McSession = DateTime.MinValue; m_of.McSessBars = m_of.McSessAgree = m_of.McSessCover = m_of.McSessCmp = 0; m_of.McSessFellLogged = false;
+			m_of.VolDiag = null;   // diag counters per pass
+			m_of.ClosedBar = -1; m_of.IogBar = -1; m_of.IogLastVol = 0;
+			for (int i = 0; i < m_of.HistoryDone.Length; i++) m_of.HistoryDone[i] = false;
+			if (!OrderFlowEnabled) return;
+			if (FlowTickSource != EFlowTickSource.DataLoader) FlowCfg.QuotesExpected = false;
+			readChartVolumeBasis();   // T-OF1: same typed Bars.Info.BVO read as _VolumeProfileBase.StartCalc (needed on every host)
+			FlowCfg.BuildVolumeOn = ChartVolumeBasis;   // typed Bars.Info.BVO, read by _VolumeProfileBase.StartCalc (futures + Tick Count threw there)
+			m_flow = new _OrderFlow.FlowEngine(tickSize(), FlowCfg) { journal = queueSink(ETraceLevel.Journal), warnOnce = queueSink(ETraceLevel.Warning), infoOnce = queueSink(ETraceLevel.Info) };
+		}
+
+		// Probe: StopCalc runs on the UI thread, not the calc thread. Nothing here reads Bars/Output; the drained lines go through
+		// trace(), which off the calc thread stamps the cached last bar time (_CustomSignal.noteCalcThread).
+		/// <summary>VPF-5 pass stop (T-OF1: first step of _CustomSignal.StopCalc, or of _VolumeProfileFuturesBase.StopCalc as before).</summary>
+		protected void flowStopCalc()
+		{
+			if (m_of == null) return;   // never enabled: nothing to flush or end
+			if (m_of.McStarted)
+			{
+				IDataLoaderResult mr = m_mcResult;
+				// PG §4.7.4: IsCompleted is the only documented status member of IDataLoaderResult.
+				drainFlowQueue();
+				engineSink(ETraceLevel.Journal)?.Invoke(mcStopLine(mr, "stopCalc"));
+			}
+			drainFlowQueue();
+			tickChunkSummary();
+			string srcLine; lock (m_of.Lock) srcLine = m_of.SrcTally != null ? m_of.SrcTally.Flush() : null;
+			if (srcLine != null) engineSink(ETraceLevel.Info)?.Invoke(srcLine);   // the open (last) session of the pass
+			stopOrderFlowLoads();
+			drainFlowQueue();
+		}
+
+		// Review S4: copy the list under the lock, end the requests outside it (a callback may be waiting on m_of.Lock) and queue
+		// any failure (StartCalc calls this: no trace there; the queue is drained on the calc thread).
+		private void stopOrderFlowLoads()
+		{
+			List<IDataLoaderResult> loads;
+			lock (m_of.Lock)
+			{
+				if (m_flowLoads.Count == 0) { m_chunkLoads = null; return; }   // review 2 item 4
+				loads = new List<IDataLoaderResult>(m_flowLoads);
+				m_flowLoads.Clear();
+				m_chunkLoads = null;
+			}
+			endLoads(loads, "stop");
+		}
+
+		// Calc thread, outside m_of.Lock.
+		private void endLoads(List<IDataLoaderResult> loads, string when)
+		{
+			if (loads == null) return;
+			foreach (IDataLoaderResult r in loads)
+			{
+				if (r == null) continue;
+				try { DataLoader.EndLoadData(r); }
+				catch (Exception ex) { enqueueFlowMsg(ETraceLevel.Journal, $"OF loader endLoadData exception({ex.GetType().FullName}) message({ex.Message}) when({when})"); }
+			}
+		}
+
+		// Calc thread only.
+		private string mcStopLine(IDataLoaderResult mr, string when)
+		{
+			// PG §4.7.4: IsCompleted is the only documented status member of IDataLoaderResult.
+			return $"OF McBidAsk diag stop callbacks({System.Threading.Interlocked.CompareExchange(ref m_of.McCallbacks, 0, 0)}) result({(mr == null ? "null" : "set")}) pending({(mr != null && !mr.IsCompleted ? 1 : 0)}) historyDone({m_of.McHistoryDone}) when({when})";
+		}
+
+		private void startFlowLoader()
+		{
+			m_of.LoaderStarted = true;
+			int first = Bars.FullSymbolData.Current - 1;
+			DateTime firstBar = Bars.FullSymbolData.Time[first];
+			// The last bar of the chart (PG: FullSymbolData.Count = bars on the chart; Time[k] is k bars back from Current; P-RC6 confirmed).
+			DateTime lastBar = Bars.FullSymbolData.Time[Bars.FullSymbolData.Current - Bars.FullSymbolData.Count];
+			DateTime from = firstBar.AddDays(-1);   // covers the first bar's opening ticks
+			DateTime to = lastBar.AddDays(1);       // Recalc spec §4.5: clamp to the chart (was DateTime.Now + 1 day)
+			var fields = FlowCfg.QuotesExpected
+				? new[] { RequestQuoteField.Trade, RequestQuoteField.Bid, RequestQuoteField.Ask } : new[] { RequestQuoteField.Trade };
+			if (FlowCfg.TickChunkByDay && planTickChunks(firstBar, lastBar, to, fields)) pumpTickChunks();
+			else
+			{
+				// Review B2: pass-unique states (taken from the chunk id space, so no chunk or earlier-pass callback matches),
+				// set before BeginLoadData so even a first batch delivered before it returns is accepted.
+				int stateBase;
+				lock (m_of.Lock) { stateBase = m_of.StateBase = m_of.ChunkIdSeed; m_of.ChunkIdSeed += 1000; }
+				for (int i = 0; i < fields.Length; i++)
+				{
+					InstrumentDataRequest req = Bars.Request;
+					req.Resolution = new Resolution(EResolution.Tick, 1);
+					req.QuoteField = fields[i];
+					setRequestWindow(ref req, from, to);
+					req.Subscribe2RT = true;
+					IDataLoaderResult r = DataLoader.BeginLoadData(req, onFlowData, stateBase + i);
+					lock (m_of.Lock) m_flowLoads.Add(r);
+				}
+			}
+			if (FlowCfg.McBidAsk != _OrderFlow.EMcBidAsk.Off)
+			{
+				try { mcStartOrReplay(firstBar, lastBar, from, to); }
+				catch (Exception ex) { engineSink(ETraceLevel.Journal)?.Invoke($"OF McBidAsk diag start exception({ex.GetType().FullName}) message({ex.Message})"); }
+			}
+		}
+
+		// Recalc spec §4.5: the request window (setRequestWindow) and its journal text (requestWindowText) live in _CustomSignal,
+		// shared with M-TICK.
+
+		// Recalc spec §4.2: replay the cache when it holds this request's completed history (no new request; a tail request on a
+		// live chart), otherwise clear it and request the full window. Calc thread only.
+		private void mcStartOrReplay(DateTime firstBar, DateTime lastBar, DateTime from, DateTime to)
+		{
+			Resolution cr = Bars.Request.Resolution;
+			string sig = $"{Bars.Info.Name}|{Bars.Info.DataFeed}|{cr.Type}|{cr.Size}|{McBidAskChartType}|{FlowCfg.McBidAsk}|{firstBar:yyyy-MM-dd HH:mm:ss}";
+			m_of.McSig = sig;
+			m_of.McGuardKey = _OrderFlow.GuardKey(GetType().FullName, sig);
+			bool live = chartIsLive(lastBar);
+			_OrderFlow.McCacheMiss miss; int sets; long levels; DateTime cFirst, cLast; int pass, recalcs; bool forgot = false;
+			lock (m_of.Lock)
+			{
+				miss = m_of.McCache.Miss(sig, firstBar, lastBar);
+				if (miss == _OrderFlow.McCacheMiss.None)
+				{
+					m_of.McCache.ReplayInto(m_flow);
+					m_of.McLoaded = m_of.McCache.Sets; m_of.McFirst = m_of.McCache.First; m_of.McLast = m_of.McCache.Last;
+					m_of.McHistoryDone = true;
+					m_mcResult = null; m_of.McReqId = 0;   // review B2b: no request of this pass yet; earlier callbacks are stale
+				}
+				else
+				{
+					// Gate-ABA (Live Check 9a rerun): a different request (A -> B -> A) is fresh data, so the per-object recalc history
+					// is dropped; a real loop returns with the same signature and never gets here (process guard = backstop).
+					if (miss == _OrderFlow.McCacheMiss.Signature && m_of.McGate.RecalcSignature != null) { m_of.McGate.Forget(); forgot = true; }
+					m_of.McCache.Clear();
+					m_of.McCache.Signature = sig; m_of.McCache.RequestFrom = from; m_of.McCache.RequestTo = to;
+				}
+				sets = m_of.McCache.Sets; levels = m_of.McCache.Levels; cFirst = m_of.McCache.First; cLast = m_of.McCache.Last;
+				pass = m_of.McGate.Pass; recalcs = m_of.McGate.CountFor(sig);
+			}
+			if (miss != _OrderFlow.McCacheMiss.None)
+			{
+				engineSink(ETraceLevel.Journal)?.Invoke($"OF McBidAsk cache miss reason({_OrderFlow.McLevelCache.MissName(miss)}) sig({sig})" + (forgot ? " recalcGate(reset)" : ""));
+				startMcLevelLoader(from, to, "full");
+				return;
+			}
+			m_of.McCacheHit = true;
+			m_of.McRecalcDecided = true;   // levels are present from the first bar: nothing to recalculate in this pass
+			DateTime tailFrom = sets > 0 ? cLast : from;
+			engineSink(ETraceLevel.Journal)?.Invoke($"OF McBidAsk cache hit sets({sets}) levels({levels}) first({cFirst:yyyy-MM-dd HH:mm}) last({cLast:yyyy-MM-dd HH:mm}) pass({pass}) " +
+				(live ? $"request(tail from({tailFrom:yyyy-MM-dd HH:mm}))" : "request(none)"));
+			if (recalcs > 0) engineSink(ETraceLevel.Journal)?.Invoke($"OF McBidAsk recalc pass using cache pass({pass}) recalcCount({recalcs})");
+			if (live) startMcLevelLoader(tailFrom, DateTime.Now.AddDays(1), "tail");
+		}
+
+		// chartIsLive(lastBar): _CustomSignal (shared with M-TICK).
+
+		// Spec S1 ingestion: one more request, a copy of Bars.Request with ChartType McBidAskChartType (FootPrint). PROBES P-BA2..P-BA4 open;
+		// Data2 / RTData2 / BarPriceLevels / PriceLevel are read through the typed API.
+		private void startMcLevelLoader(DateTime from, DateTime to, string kind)
+		{
+			InstrumentDataRequest req = Bars.Request;
+			Resolution res = req.Resolution;
+			// MC forum t=52737 (MC support): Data2 stays null unless the FootPrint resolution is built with CreateFootPrint
+			// (delta + footprint modes). Other chart types: set the enum directly.
+			CumulativeDeltaChartType deltaType = CumulativeDeltaChartType.ASK_TRADE_BID_TRADE;
+			FootPrintChartType fpType = FootPrintChartType.BID_ASK_VOL;
+			bool fpPct = false;
+			bool footPrint = McBidAskChartType == ChartType.FootPrint;
+			if (footPrint)
+				res = Resolution.CreateFootPrint(res.Type, res.Size, deltaType, fpType, fpPct);
+			else
+				res.ChartType = McBidAskChartType;
+			req.Resolution = res;
+			setRequestWindow(ref req, from, to);   // Recalc spec §4.5: last chart bar + 1 day (tail requests on a live chart: now + 1 day)
+			req.Subscribe2RT = true;
+			m_of.McStarted = true;
+			int id;
+			// Review B2b: the request id is set before BeginLoadData (a callback may arrive before it returns); onMcLevels drops
+			// any callback whose state is not this id (a different result object is only logged: review 2 deviation 1).
+			lock (m_of.Lock) { id = m_of.McReqId = ++m_of.McReqSeq; m_mcResult = null; }
+			IDataLoaderResult r = DataLoader.BeginLoadData(req, onMcLevels, id);
+			lock (m_of.Lock)
+			{
+				if (m_of.McReqId == id) m_mcResult = r;   // kept alive here and in m_flowLoads until EndLoadData
+				m_flowLoads.Add(r);
+			}
+			// Recalc spec §7.1: log what was built (the CreateFootPrint arguments are typed locals). API dump (P-RC9): after
+			// CreateFootPrint the resolution reads ChartType=Regular, DeltaType=None, HaveDelta=True, so Regular is expected.
+			string builder = footPrint
+				? $"builder(CreateFootPrint delta({deltaType}) footprint({fpType}) pct({fpPct})) resChartType({res.ChartType}) haveDelta({res.HaveDelta})"
+				: $"builder(ChartType) resChartType({res.ChartType}) haveDelta({res.HaveDelta})";
+			// IsCompleted is the only documented status member (PG §4.7.4); no error/status field is documented, so none is logged.
+			engineSink(ETraceLevel.Journal)?.Invoke($"OF McBidAsk diag request kind({kind}) resType({res.Type}) resSize({res.Size}) {builder} {requestWindowText(req)} " +
+				$"subscribe2RT({req.Subscribe2RT}) quoteField({req.QuoteField}) beginLoadData({(r == null ? "null" : "result")}) isCompleted({(r == null ? "n/a" : r.IsCompleted.ToString())})");
+		}
+
+		// Recalc spec §4.3: the gate decision. Caller holds m_of.Lock. Reads no MC member (the callback fallback calls it).
+		private _OrderFlow.RecalcDecision mcRecalcDecision()
+		{
+			// Review B1: the process-wide guard is recorded inside (both callers act on Recalc immediately)
+			return m_of.DecideRecalc(FlowCfg, s_mcRecalcGuardLock, s_mcRecalcGuard);
+		}
+
+		// Caller holds m_of.Lock. Reads no MC member.
+		private string mcTriggeredLine(string from)
+		{
+			return m_of.TriggeredLine(from, FlowCfg);
+		}
+
+		// Recalc spec §4.3 steps 3-4. Calc thread only (end of CalcBar, OnRecalcLastBarAfterEvent). Returns true when
+		// ExecControl.Recalculate() was called and returned. Probe P-RC4: it does not return; MC unwinds with _ELAPI_exception_Wrap_
+		// (StopCalc, then StartCalc of the next pass), which must propagate: no try/catch on this path.
+		private bool mcRecalcCheck(string from)
+		{
+			if (m_of.McSig == null) return false;
+			bool done; _OrderFlow.RecalcDecision d = _OrderFlow.RecalcDecision.Wait;
+			int sets = 0; long levels = 0; DateTime cFirst = DateTime.MinValue, cLast = DateTime.MinValue; string line = null, skipLine = null;
+			lock (m_of.Lock)
+			{
+				done = m_of.McHistoryDone;
+				if (done && !m_of.McCacheStoredLogged) { sets = m_of.McCache.Sets; levels = m_of.McCache.Levels; cFirst = m_of.McCache.First; cLast = m_of.McCache.Last; }
+				if (done && !m_of.McRecalcDecided)
+				{
+					d = mcRecalcDecision();
+					m_of.McRecalcDecided = true;
+					if (d == _OrderFlow.RecalcDecision.Recalc) { line = mcTriggeredLine(from); m_of.McGate.NoteRecalc(m_of.McSig); }
+					else if (d != _OrderFlow.RecalcDecision.Wait && d != _OrderFlow.RecalcDecision.SkipProcessGuard) skipLine = m_of.McGate.SkipLine(d, m_of.McSig, FlowCfg.McRecalcMax);
+				}
+			}
+			if (!done) return false;
+			if (!m_of.McCacheStoredLogged)
+			{
+				m_of.McCacheStoredLogged = true;
+				if (!m_of.McCacheHit)
+					engineSink(ETraceLevel.Journal)?.Invoke($"OF McBidAsk cache stored sets({sets}) levels({levels}) first({cFirst:yyyy-MM-dd HH:mm}) last({cLast:yyyy-MM-dd HH:mm}) sig({m_of.McSig})");
+			}
+			if (line == null)
+			{
+				if (d == _OrderFlow.RecalcDecision.SkipProcessGuard)
+					engineSink(ETraceLevel.Journal)?.Invoke($"OF McBidAsk recalc skipped reason({_OrderFlow.McRecalcGate.SkipReason(d)}) maxPerKey({FlowCfg.McRecalcGuardMaxPerKey}) windowSec({FlowCfg.McRecalcGuardWindowSec}) key({m_of.McGuardKey})");
+				else if (skipLine != null)
+					engineSink(ETraceLevel.Journal)?.Invoke(skipLine);   // reason + recalcCount(n/McRecalcMax) recalcSig(..)
+				return false;
+			}
+			engineSink(ETraceLevel.Journal)?.Invoke(line);
+			drainFlowQueue();
+			ExecControl.Recalculate();   // Recalc spec §2: restarts from StartCalc; last statement, never inside a try/catch
+			return true;
+		}
+
+		// Recalc spec §4.3 step 5: on the last chart bar, while loader work is pending, ask MC for OnRecalcLastBarAfterEvent.
+		private void flowIdleArm()
+		{
+			if (m_of.IdleArmed || !Bars.LastBarOnChart || Bars.Status != EBarState.Close || !idleWorkPending()) return;
+			m_of.IdleArmed = true;
+			m_of.IdleSince = DateTime.Now;
+			engineSink(ETraceLevel.Journal)?.Invoke($"OF McBidAsk idle poll armed ms({FlowCfg.McIdlePollMs})");
+			ExecControl.RecalcLastBarAfter(TimeSpan.FromMilliseconds(Math.Max(100, FlowCfg.McIdlePollMs)));
+		}
+
+		// Calc thread only.
+		private bool idleWorkPending()
+		{
+			bool queued = m_of.QueueCount > 0;
+			bool mc = m_of.McWorkPending();
+			return queued || mc || tickChunksPending() > 0;
+		}
+
+		// Tick-chunk spec §5.1: plan one chunk per session (flowPlanChunks; futures: per Globex day) (calc thread). false: nothing to chunk (legacy single request).
+		private bool planTickChunks(DateTime firstBar, DateTime lastBar, DateTime rtTo, RequestQuoteField[] fields)
+		{
+			var closed = new List<DateTime>();
+			DateTime gx0, gx1;
+			List<_OrderFlow.DayChunk> days = flowPlanChunks(firstBar, lastBar, closed, out gx0, out gx1);   // T-OF1 hook (futures: Globex days, as before)
+			if (days.Count == 0)
+			{
+				engineSink(ETraceLevel.Journal)?.Invoke($"OF tick chunk plan days(0) first({gx0:yyyy-MM-dd}) last({gx1:yyyy-MM-dd}) -> single request");
+				return false;
+			}
+			var streams = new int[fields.Length];
+			for (int i = 0; i < streams.Length; i++) streams[i] = i;
+			m_chunkFields = fields;
+			m_of.ChunkRtTo = rtTo;
+			m_of.ChunkLive = chartIsLive(lastBar);   // review S2: only a live chart's RT chunk subscribes
+			lock (m_of.Lock)
+				m_of.Chunks = new _OrderFlow.TickChunkScheduler(days, streams, FlowCfg.TickChunkMaxInFlightDays, FlowCfg.TickChunkSplitOnFail, m_of.ChunkIdSeed);
+			bool skipLate = FlowCfg.TickChunkLate == _OrderFlow.ETickChunkLate.Skip && FlowCfg.TickChunkWaitMs <= 0;
+			engineSink(ETraceLevel.Journal)?.Invoke($"OF tick chunk plan days({days.Count}) first({days[0].GlobexDate:yyyy-MM-dd}) last({days[days.Count - 1].GlobexDate:yyyy-MM-dd}) " +
+				$"streams({streams.Length}) maxInFlightDays({m_of.Chunks.MaxInFlightDays}) splitOnFail({m_of.Chunks.SplitOnFail}) late({(skipLate ? "Skip" : "Load")}) " +
+				$"waitMs({FlowCfg.TickChunkWaitMs}) timeoutSec({FlowCfg.TickChunkTimeoutSec}) boundaryEt({FlowCfg.TickChunkBoundaryEt:hh\\:mm}) closedDays({closed.Count}) live({m_of.ChunkLive})");
+			if (traceOn(ETraceLevel.Info))
+				foreach (DateTime d in closed) trace(ETraceLevel.Info, $"OF tick chunk skipped day({d:yyyy-MM-dd}) reason(closedDay)");
+			return true;
+		}
+
+		// Tick-chunk spec §5.2: issue the next chunks, end finished requests (calc thread: CalcBar, idle event, wait loop).
+		private void pumpTickChunks()
+		{
+			if (m_of.Chunks == null || m_flow == null) return;
+			var skipped = new List<_OrderFlow.TickChunk>();
+			List<_OrderFlow.TickChunk> issue;
+			bool skipLate = FlowCfg.TickChunkLate == _OrderFlow.ETickChunkLate.Skip && FlowCfg.TickChunkWaitMs <= 0;   // a wait loads late days
+			List<IDataLoaderResult> toEnd = null;
+			List<string> timeoutLines = null;
+			lock (m_of.Lock)
+			{
+				// Review S3: a chunk silent for TickChunkTimeoutSec is failed (a first failure splits; sub-chunks then log attempt(2)).
+				if (FlowCfg.TickChunkTimeoutSec > 0)
+				{
+					DateTime now = DateTime.UtcNow;   // review 2 item 2: IssuedAt/LastActivity are UTC (no DST jump)
+					foreach (_OrderFlow.TickChunk c in m_of.Chunks.TimedOut(now, TimeSpan.FromSeconds(FlowCfg.TickChunkTimeoutSec)))
+					{
+						string outcome = m_of.Chunks.Complete(c, false, 0, null);
+						(timeoutLines ?? (timeoutLines = new List<string>())).Add($"OF tick chunk timeout day({c.Day:yyyy-MM-dd}) stream({c.Stream}) sub({c.Sub}) attempt({c.Attempt}) id({c.Id}) " +
+							$"sec({(now - c.IssuedAt).TotalSeconds:0}) timeoutSec({FlowCfg.TickChunkTimeoutSec}) next({outcome})");
+					}
+					if (timeoutLines != null) releaseChunks();
+				}
+				// Review S4: finished requests are removed under the lock and ended outside it. The RT chunk's request stays open
+				// only while it is Done on a live chart (its subscription feeds RT ticks); a failed or replaced RT chunk is ended.
+				if (m_chunkLoads != null)
+				{
+					List<int> ended = null;
+					foreach (KeyValuePair<int, IDataLoaderResult> kv in m_chunkLoads)
+					{
+						_OrderFlow.TickChunk c = m_of.Chunks.Find(kv.Key);
+						if (c == null || !c.Finished) continue;
+						if (c.Rt && !c.Replaced && c.State == _OrderFlow.ChunkState.Done && m_of.ChunkLive) continue;
+						(toEnd ?? (toEnd = new List<IDataLoaderResult>())).Add(kv.Value);
+						m_flowLoads.Remove(kv.Value);
+						(ended ?? (ended = new List<int>())).Add(kv.Key);
+					}
+					if (ended != null) foreach (int id in ended) m_chunkLoads.Remove(id);
+				}
+				issue = m_of.Chunks.Next(m_of.LastClosedEt, skipLate, skipped);
+				foreach (_OrderFlow.TickChunk c in issue)
+				{
+					c.ReqFrom = flowBarTime(c.FromEt);
+					c.ReqTo = c.Rt ? (m_of.ChunkRtTo > flowBarTime(c.ToEt) ? m_of.ChunkRtTo : flowBarTime(c.ToEt)) : flowBarTime(c.ToEt);
+					c.IssuedAt = DateTime.UtcNow;
+				}
+			}
+			endLoads(toEnd, "chunk");
+			if (timeoutLines != null) foreach (string l in timeoutLines) enqueueFlowMsg(ETraceLevel.Journal, l);
+			bool info = traceOn(ETraceLevel.Info);
+			if (info)
+				foreach (_OrderFlow.TickChunk c in skipped)
+					trace(ETraceLevel.Info, $"OF tick chunk skipped day({c.Day:yyyy-MM-dd}) stream({c.Stream}) sub({c.Sub}) reason({c.SkipReason}) calcEt({m_of.LastClosedEt:yyyy-MM-dd HH:mm})");
+			foreach (_OrderFlow.TickChunk c in issue)
+			{
+				InstrumentDataRequest req = Bars.Request;   // TimeZone (RequestTimeZone) kept as copied: the chart's zone, same as the clock's bar zone
+				req.Resolution = new Resolution(EResolution.Tick, 1);
+				req.QuoteField = m_chunkFields[c.Stream];
+				setRequestWindow(ref req, c.ReqFrom, c.ReqTo);
+				req.Subscribe2RT = c.Rt && m_of.ChunkLive;   // review S2: a historical chart never subscribes
+				if (info) trace(ETraceLevel.Info, $"OF tick chunk start day({c.Day:yyyy-MM-dd}) stream({c.Stream}) sub({c.Sub}) attempt({c.Attempt}) id({c.Id}) rt({c.Rt}) " +
+					$"subscribe2RT({req.Subscribe2RT}) et({c.FromEt:yyyy-MM-dd HH:mm}..{c.ToEt:yyyy-MM-dd HH:mm}) {requestWindowText(req)}");
+				IDataLoaderResult r = DataLoader.BeginLoadData(req, onFlowData, c.Id);   // state: the chunk id (boxed int)
+				lock (m_of.Lock)
+				{
+					m_flowLoads.Add(r);
+					(m_chunkLoads ?? (m_chunkLoads = new Dictionary<int, IDataLoaderResult>()))[c.Id] = r;
+				}
+			}
+		}
+
+		private int tickChunksPending() { return m_of.ChunksPending(); }
+
+		// Calc thread; once per pass (idle done or StopCalc).
+		private void tickChunkSummary()
+		{
+			if (m_of.ChunkSummaryLogged) return;
+			int days, done, failed, skipped, pending; long ticks, late, backlog;
+			lock (m_of.Lock)
+			{
+				if (m_of.Chunks == null) return;
+				days = m_of.Chunks.Days;
+				m_of.Chunks.Summary(out done, out failed, out skipped, out ticks, out late);
+				pending = m_of.Chunks.Pending();
+				backlog = m_flow != null ? m_flow.BacklogDropped : 0;
+			}
+			m_of.ChunkSummaryLogged = true;
+			engineSink(ETraceLevel.Journal)?.Invoke($"OF tick chunk summary days({days}) done({done}) failed({failed}) skipped({skipped}) pending({pending}) ticks({ticks}) lateDropped({late}) backlogDropped({backlog})");
+		}
+
+		// Recalc spec §4.3: MC calls this after ExecControl.RecalcLastBarAfter (forum t=43339: it does not recalculate by itself).
+		// Probe (historical chart, no RT, no auto-trading): it fires ~1 s after RecalcLastBarAfter(1 s) (P-RC2), on the calc thread
+		// with Bars.Time[0] readable (P-RC3); Recalculate() here unwinds with _ELAPI_exception_Wrap_ (P-RC4).
+		protected override void OnRecalcLastBarAfterEvent()
+		{
+			base.OnRecalcLastBarAfterEvent();
+			if (m_of == null && flowStepsInCustomSignal) return;   // T-OF1: order flow never enabled on a generic host: as before the move, nothing here
+			noteCalcThread();
+			if (m_flow == null || !m_of.IdleArmed) return;
+			m_of.AutoTradingSnap = Environment.IsAutoTradingMode;
+			drainFlowQueue();
+			pumpTickChunks();
+			if (mcRecalcCheck("idle")) return;
+			if (idleWorkPending())
+			{
+				if ((DateTime.Now - m_of.IdleSince).TotalSeconds < FlowCfg.McIdleTimeoutSec)
+					ExecControl.RecalcLastBarAfter(TimeSpan.FromMilliseconds(Math.Max(100, FlowCfg.McIdlePollMs)));
+				else if (!m_of.IdleTimeoutLogged)
+				{
+					m_of.IdleTimeoutLogged = true;
+					bool hd; lock (m_of.Lock) hd = m_of.McHistoryDone;
+					engineSink(ETraceLevel.Journal)?.Invoke($"OF McBidAsk idle poll timeout sec({FlowCfg.McIdleTimeoutSec}) historyDone({hd}) chunksPending({tickChunksPending()})");
+				}
+				return;
+			}
+			if (m_of.IdleDoneLogged) return;
+			m_of.IdleDoneLogged = true;
+			if (m_of.McStarted) engineSink(ETraceLevel.Journal)?.Invoke(mcStopLine(m_mcResult, "idle"));
+			tickChunkSummary();
+		}
+
+		private volatile IDataLoaderResult m_mcResult;   // loader diagnostics (the counters are in m_of)
+
+		// Queue one diagnostic line once per key (any thread, under m_of.Lock). Drained to the journal on the calc thread.
+		private void mcDiag(string key, string line)
+		{
+			m_of.McDiagOnce(key, line, (int)ETraceLevel.Journal);
+		}
+
+		// DataLoader callbacks run on another thread (PG §4.7.4) and must not touch Bars, Output, trace() or engineSink
+		// (MC: "Unaccessible property(method): Bars. Calculation thread only."). They queue plain strings; the calc thread drains.
+		// T-OF1: the queue (and its own lock) is OrderFlowHostState.Enqueue / TakeQueue; levels cross as the typed enum's int value.
+
+		private void enqueueFlowMsg(ETraceLevel level, string msg)
+		{
+			m_of.Enqueue((int)level, msg);
+		}
+
+		// Thread-safe sink for engine delegates: the level filter is evaluated here (calc thread); the returned delegate only queues.
+		private Action<string> queueSink(ETraceLevel level)
+		{
+			if (!traceOn(level)) return null;
+			return s => enqueueFlowMsg(level, s);
+		}
+
+		// Calc thread only (CalcBar start, StopCalc).
+		private void drainFlowQueue()
+		{
+			if (m_of == null) return;   // never enabled: nothing queued
+			List<KeyValuePair<int, string>> q = m_of.TakeQueue();
+			if (q == null) return;
+			foreach (KeyValuePair<int, string> m in q) engineSink((ETraceLevel)m.Key)?.Invoke(m.Value);
+		}
+
+		// Typed PG §4.7.4 API: IDataLoaderResult.Data2 (BarPriceLevels[]) / RTData2 (BarPriceLevels?); BarPriceLevels.Levels
+		// (PriceLevel[]) and .Time; PriceLevel.Price / UpVolume / DownVolume (MC forum t=52737). No string lookups.
+		private void onMcLevels(IDataLoaderResult result)
+		{
+			bool recalcNow = false;
+			try
+			{
+				System.Threading.Interlocked.Increment(ref m_of.McCallbacks);
+				lock (m_of.Lock)
+				{
+					// Entry diagnostic before any null/m_flow check: typed members only (Event, IsCompleted, Data2, RTData2; PG §4.7.4 + API dump).
+					// No error/status field is documented on IDataLoaderResult, so none is logged.
+					try
+					{
+						if (result == null) mcDiag("entry:null", "OF McBidAsk diag entry result(null)");
+						else
+						{
+							BarPriceLevels[] d2 = result.Data2; BarPriceLevels? rt2 = result.RTData2;
+							mcDiag("entry:" + result.Event + ":" + result.IsCompleted + ":" + (d2 == null) + ":" + rt2.HasValue,
+								$"OF McBidAsk diag entry event({result.Event}) isCompleted({result.IsCompleted}) data2({(d2 == null ? "null" : d2.Length.ToString())}) rtData2HasValue({rt2.HasValue}) flow({(m_flow == null ? "null" : "set")})");
+						}
+					}
+					catch (Exception ex) { mcDiag("entryex:" + ex.GetType().Name, $"OF McBidAsk diag entry exception({ex.GetType().FullName}) message({ex.Message})"); }
+					if (m_flow == null || result == null) return;
+					// Review B2b: a callback of an earlier request (previous pass, or before a cache hit) waiting on m_of.Lock is dropped.
+					if (!_OrderFlow.IsCurrentRequest(result.State, m_of.McReqId))
+					{
+						mcDiag("stale", $"OF McBidAsk diag stale callback dropped event({result.Event}) state({result.State}) current({m_of.McReqId})");
+						return;
+					}
+					// Review 2 deviation 1: accepted on the state id alone; a different result object is logged once, not rejected
+					// (not verified that MC passes the BeginLoadData object to every callback; revisit after the probe).
+					if (!_OrderFlow.SameResult(result, m_mcResult))
+						mcDiag("resultMismatch", $"OF McBidAsk diag result object differs from BeginLoadData result, accepted event({result.Event}) state({result.State})");
+					bool completed = false;
+					try
+					{
+						completed = result.IsCompleted;
+						mcDiag("event:" + result.Event + ":" + completed, $"OF McBidAsk diag event({result.Event}) isCompleted({completed})");
+						if (result.Event == DataLoadedEvent.History)
+						{
+							BarPriceLevels[] data = result.Data2;
+							if (data == null) m_of.McHistNullBatches++;
+							else foreach (BarPriceLevels bpl in data) { m_of.McHistBars++; m_of.McHistLevels += bpl.Levels == null ? 0 : bpl.Levels.Length; mcSet(bpl); }
+							m_of.McHistBatches++;
+							// Cumulative over all history batches, logged once at completion.
+							if (completed) mcDiag("hist:done", $"OF McBidAsk diag history done batches({m_of.McHistBatches}) nullData2Batches({m_of.McHistNullBatches}) data2Bars({m_of.McHistBars}) levels({m_of.McHistLevels})");
+						}
+						else if (result.Event == DataLoadedEvent.RTNewBar)
+						{
+							BarPriceLevels? rt = result.RTData2;
+							mcDiag("rt:" + rt.HasValue, $"OF McBidAsk diag rt rtData2({(rt.HasValue ? "bar levels(" + (rt.Value.Levels == null ? 0 : rt.Value.Levels.Length) + ")" : "none")})");
+							if (rt.HasValue) mcSet(rt.Value);
+						}
+					}
+					catch (Exception ex)
+					{
+						mcDiag("ex:" + ex.GetType().Name, $"OF McBidAsk diag exception({ex.GetType().FullName}) message({ex.Message})");
+					}
+					// History completion stands even when parsing failed: the loaded line then reports bars(0).
+					if (completed && result.Event == DataLoadedEvent.History)
+					{
+						m_of.McHistoryDone = true;
+						m_of.McCache.HistoryDone = true;   // Recalc spec §4.2: the cache now holds the request's complete history
+						// Recalc spec §4.3 step 6 fallback (McRecalcFromCallback, off; not needed per P-RC2/P-RC3). Lines are queued; the
+						// stored/triggered lines are written by the next calc-thread drain.
+						if (FlowCfg.McRecalcFromCallback && m_of.McSig != null && !m_of.McRecalcDecided)
+						{
+							_OrderFlow.RecalcDecision d = mcRecalcDecision();
+							if (d == _OrderFlow.RecalcDecision.Recalc)
+							{
+								m_of.McRecalcDecided = true;
+								enqueueFlowMsg(ETraceLevel.Journal, mcTriggeredLine("callback"));
+								m_of.McGate.NoteRecalc(m_of.McSig);
+								recalcNow = true;
+							}
+							else if (d == _OrderFlow.RecalcDecision.SkipProcessGuard)
+							{
+								m_of.McRecalcDecided = true;
+								enqueueFlowMsg(ETraceLevel.Journal, $"OF McBidAsk recalc skipped reason({_OrderFlow.McRecalcGate.SkipReason(d)}) from(callback) maxPerKey({FlowCfg.McRecalcGuardMaxPerKey}) key({m_of.McGuardKey})");
+							}
+						}
+					}
+				}
+			}
+			catch (Exception ex) { enqueueFlowMsg(ETraceLevel.Journal, $"OF McBidAsk callback exception({ex.GetType().FullName}) message({ex.Message})"); }
+			if (recalcNow) ExecControl.Recalculate();   // fallback only (off by default); last statement, outside the try (spec §6)
+		}
+
+		private void mcSet(BarPriceLevels bpl)
+		{
+			PriceLevel[] levels = bpl.Levels;
+			if (levels == null || levels.Length == 0) return;
+			DateTime t = bpl.Time;   // PROBE P-BA3: equals the Data1 bar stamp (unverified)
+			var px = new double[levels.Length]; var ask = new double[levels.Length]; var bid = new double[levels.Length];
+			for (int k = 0; k < levels.Length; k++)
+			{
+				// CumulativeDeltaChartType.ASK_TRADE_BID_TRADE: Up = Ask traded, Down = Bid traded (P-BA2, unverified mapping)
+				px[k] = levels[k].Price;
+				ask[k] = levels[k].UpVolume;
+				bid[k] = levels[k].DownVolume;
+			}
+			m_flow.AddMcLevels(t, px, ask, bid);
+			m_of.McCache.Add(t, px, ask, bid);   // Recalc spec §4.2 (caller holds m_of.Lock)
+			m_of.McLoaded++;
+			if (t < m_of.McFirst) m_of.McFirst = t;
+			if (t > m_of.McLast) m_of.McLast = t;
+		}
+
+		// S1 journal: loaded line once, T9 per session, tier fall-through once per session
+		private void mcJournal(_OrderFlow.FootprintBar fp)
+		{
+			if (FlowCfg.McBidAsk == _OrderFlow.EMcBidAsk.Off || fp == null) return;
+			// Recalc spec §4.3: a bar that closed with no level set before the history completed (caller holds m_of.Lock)
+			if (fp.McMiss == "missing" && !m_of.McHistoryDone) m_of.McGate.NoteMissed(fp.CloseTime);
+			if (!m_of.McLoadedLogged && m_of.McHistoryDone)
+			{
+				m_of.McLoadedLogged = true;
+				engineSink(ETraceLevel.Journal)?.Invoke($"OF McBidAsk loaded bars({m_of.McLoaded}) first({m_of.McFirst:yyyy-MM-dd HH:mm}) last({m_of.McLast:yyyy-MM-dd HH:mm}) source({(m_of.McCacheHit ? "cache" : "request")}) configChartType({McBidAskChartType}) method({_OrderFlow.McBidAskMethod}) mapping(UpVolume=AskTraded DownVolume=BidTraded UNVERIFIED)");
+			}
+			if (fp.SessionKey != m_of.McSession)
+			{
+				if (m_of.McSessBars > 0)
+					engineSink(ETraceLevel.Journal)?.Invoke($"OF T9 session({m_of.McSession:yyyy-MM-dd}) signAgree({(m_of.McSessCmp > 0 ? 100.0 * m_of.McSessAgree / m_of.McSessCmp : double.NaN):F1}) bars({m_of.McSessBars}) mcCover({100.0 * m_of.McSessCover / m_of.McSessBars:F1})");
+				m_of.McSession = fp.SessionKey; m_of.McSessBars = m_of.McSessAgree = m_of.McSessCover = m_of.McSessCmp = 0; m_of.McSessFellLogged = false;
+			}
+			m_of.McSessBars++;
+			if (!double.IsNaN(fp.McDelta))
+			{
+				m_of.McSessCover++;
+				if (!double.IsNaN(fp.ChainDelta)) { m_of.McSessCmp++; if (Math.Sign(fp.McDelta) == Math.Sign(fp.ChainDelta)) m_of.McSessAgree++; }
+			}
+			else if (fp.McMiss != null && !m_of.McSessFellLogged && FlowCfg.McBidAsk == _OrderFlow.EMcBidAsk.Prefer)
+			{
+				m_of.McSessFellLogged = true;
+				engineSink(ETraceLevel.Journal)?.Invoke($"OF tier McBidAsk->{fp.Source} reason({fp.McMiss})");
+			}
+		}
+
+		// DataLoader callback: another thread (PG §4.7.4).
+		private void onFlowData(IDataLoaderResult result)
+		{
+			try
+			{
+				lock (m_of.Lock)
+				{
+					if (m_flow == null) return;
+					if (m_of.Chunks != null) { if (result.State is int) onChunkData((int)result.State, result); return; }
+					// Review B2a: only this pass's legacy requests (a chunk or earlier-pass callback finds no stream)
+					int stream = _OrderFlow.LegacyStream(result.State, m_of.StateBase, m_of.HistoryDone.Length);
+					if (stream < 0) return;
+					if (result.Event == DataLoadedEvent.History)
+					{
+						if (result.Data != null) foreach (Bar b in result.Data) flowTick(stream, b);
+						if (result.IsCompleted) m_of.HistoryDone[stream] = true;
+					}
+					else if (result.Event == DataLoadedEvent.RTNewBar && result.RTData.HasValue)
+					{
+						m_of.HistoryDone[stream] = true;
+						flowTick(stream, result.RTData.Value);
+					}
+				}
+			}
+			catch (Exception ex) { enqueueFlowMsg(ETraceLevel.Journal, $"OF tick loader callback exception({ex.GetType().FullName}) message({ex.Message})"); }
+		}
+
+		// DataLoader callback (another thread), under m_of.Lock: one chunk's ticks. Touches only m_of.Chunks, m_flow (via flowTick),
+		// the chunk buffers and m_of.HistoryDone; lines are queued.
+		private void onChunkData(int id, IDataLoaderResult result)
+		{
+			_OrderFlow.TickChunk c = m_of.Chunks.Find(id);
+			if (c == null || c.Replaced) return;   // an earlier pass, or a chunk replaced by its sub-windows
+			c.LastActivity = DateTime.UtcNow;       // review S3: the timeout counts silence (UTC, review 2 item 2)
+			if (result.Event == DataLoadedEvent.History)
+			{
+				if (c.State != _OrderFlow.ChunkState.InFlight) return;
+				var buf = c.Payload as List<Bar>;
+				if (buf == null) c.Payload = buf = new List<Bar>();
+				// memory guard (spec §5.2): a Skip-mode day that ended before the last closed bar can no longer be used
+				bool late = !c.Rt && c.ToEt <= m_of.LastClosedEt && FlowCfg.TickChunkLate == _OrderFlow.ETickChunkLate.Skip && FlowCfg.TickChunkWaitMs <= 0;
+				try
+				{
+					if (result.Data != null)
+						foreach (Bar b in result.Data)
+						{
+							DateTime t = b.Time;
+							if (t <= c.ReqFrom || (!c.Rt && t > c.ReqTo)) continue;   // (ReqFrom, ReqTo]: bars are close-stamped
+							if (late) { c.LateDropped++; continue; }
+							buf.Add(b);
+						}
+				}
+				catch (Exception ex)
+				{
+					string outcome = m_of.Chunks.Complete(c, false, 0, null);
+					enqueueFlowMsg(ETraceLevel.Info, $"OF tick chunk failed day({c.Day:yyyy-MM-dd}) stream({c.Stream}) sub({c.Sub}) attempt({c.Attempt}) next({outcome}) exception({ex.GetType().FullName}) message({ex.Message})");
+					releaseChunks();
+					return;
+				}
+				if (!result.IsCompleted) return;
+				m_of.Chunks.Complete(c, true, buf.Count, buf);
+				// Review S3: a weekday chunk with no tick at all is journaled (Info otherwise)
+				bool empty = buf.Count == 0 && c.LateDropped == 0 && c.Day.DayOfWeek != DayOfWeek.Saturday && c.Day.DayOfWeek != DayOfWeek.Sunday;
+				enqueueFlowMsg(empty ? ETraceLevel.Journal : ETraceLevel.Info, $"OF tick chunk done day({c.Day:yyyy-MM-dd}) stream({c.Stream}) sub({c.Sub}) ticks({buf.Count}) lateDropped({c.LateDropped}) " +
+					$"sec({(DateTime.UtcNow - c.IssuedAt).TotalSeconds:0.0})");
+				releaseChunks();
+			}
+			else if (result.Event == DataLoadedEvent.RTNewBar && result.RTData.HasValue && c.Rt && c.State != _OrderFlow.ChunkState.Failed)
+			{
+				m_of.HistoryDone[c.Stream] = true;
+				if (c.Released) { flowTick(c.Stream, result.RTData.Value); return; }
+				if (m_chunkRtBuf == null) m_chunkRtBuf = new List<Bar>[3];
+				(m_chunkRtBuf[c.Stream] ?? (m_chunkRtBuf[c.Stream] = new List<Bar>())).Add(result.RTData.Value);
+			}
+		}
+
+		// Under m_of.Lock (callback or calc thread): hand finished chunks to the engine in time order per stream (its queues are
+		// time-ordered as delivered), then any RT ticks that waited for the RT chunk's history.
+		private void releaseChunks()
+		{
+			foreach (_OrderFlow.TickChunk c in m_of.Chunks.ReleasableInOrder())
+			{
+				var buf = c.Payload as List<Bar>;
+				c.Payload = null;
+				if (buf != null) foreach (Bar b in buf) flowTick(c.Stream, b);
+				if (c.Rt)
+				{
+					m_of.HistoryDone[c.Stream] = true;
+					List<Bar> rt = m_chunkRtBuf != null ? m_chunkRtBuf[c.Stream] : null;
+					if (rt != null) { foreach (Bar b in rt) flowTick(c.Stream, b); m_chunkRtBuf[c.Stream] = null; }
+				}
+			}
+		}
+
+		// Typed PowerLanguage Bar members (no reflection), confirmed by the API dump of the MC install:
+		// struct Bar { DateTime Time; double Open/High/Low/Close; float UpVolume/DownVolume/UnchangedVolume/TotalVolume; ... }.
+		private void flowTick(int stream, Bar b)
+		{
+			DateTime t = b.Time;
+			double close = b.Close;
+			if (stream == 0) m_flow.AddTrade(t, close, (double)b.TotalVolume);   // Bar.TotalVolume is float: explicit widening to double
+			else m_flow.AddQuote(t, stream == 1, close);
+		}
+
+		private void updateOrderFlow()
+		{
+			if (m_flow == null) return;
+			if (!m_of.Logged)
+			{
+				m_of.Logged = true;
+				if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, $"VPF-5 order flow (APPROXIMATED aggressor side, Rev 2.5 chain) tickSource({FlowTickSource}) quotes({FlowCfg.QuotesExpected}) " +
+					$"iog({Environment.IOGEnabled}) magnifier1Tick({IogMagnifierOneTick}) buildVolumeOn({FlowCfg.BuildVolumeOn}) maxQuoteAgeMs({FlowCfg.MaxQuoteAgeMs})");
+			}
+			if (!m_of.LoaderStarted && FlowCfg.McBidAsk != _OrderFlow.EMcBidAsk.Off)
+				lock (m_of.Lock) mcDiag("gate", $"OF McBidAsk diag gate tickSource({FlowTickSource}) mcBidAsk({FlowCfg.McBidAsk}) startsLoader({FlowTickSource == EFlowTickSource.DataLoader})");
+			if (FlowTickSource == EFlowTickSource.DataLoader && !m_of.LoaderStarted) startFlowLoader();
+
+			m_of.AutoTradingSnap = Environment.IsAutoTradingMode;   // Recalc spec §4.3: read here for the callback fallback
+			bool realTime = Environment.IsRealTimeCalc;
+			_OrderFlow.Regime regime;
+			if (FlowTickSource == EFlowTickSource.DataLoader) regime = _OrderFlow.Regime.TickStream;
+			else if (FlowTickSource == EFlowTickSource.Iog && Environment.IOGEnabled)
+				regime = realTime ? _OrderFlow.Regime.IogRealTime : (IogMagnifierOneTick ? _OrderFlow.Regime.IogMagnifierOneTick : _OrderFlow.Regime.IogHistoryNoMagnifier);
+			else regime = _OrderFlow.Regime.BarsOnly;
+
+			int bar = Bars.FullSymbolData.Current;
+			if (m_of.Chunks != null)
+			{
+				pumpTickChunks();
+				if (FlowCfg.TickChunkWaitMs > 0 && regime == _OrderFlow.Regime.TickStream && Bars.Status == EBarState.Close) tickChunkWait();
+			}
+			string srcLine = null, volDiagLine = null;   // built under m_of.Lock, logged after it (as the StopCalc flush)
+			lock (m_of.Lock)
+			{
+				if (regime == _OrderFlow.Regime.IogRealTime || regime == _OrderFlow.Regime.IogMagnifierOneTick)
+				{
+					if (bar != m_of.IogBar) { m_of.IogBar = bar; m_of.IogLastVol = 0; }
+					double vol = Bars.VolumeValue;
+					if (bar != m_of.ClosedBar && vol > m_of.IogLastVol) m_flow.AddTrade(Bars.Time[0], Bars.CloseValue, vol - m_of.IogLastVol);
+					m_of.IogLastVol = vol;
+				}
+				if (Bars.Status != EBarState.Close || bar == m_of.ClosedBar) return;
+				m_of.ClosedBar = bar;
+				DateTime et = flowPlanTime(Bars.Time[0]);
+				// DataLoader history not delivered yet: the bar cannot be built from ticks (gap → BarUpDown or Unavailable).
+				// Tick-chunk spec §5.3: chunked, the bar's day (every stream) must be loaded and released.
+				if (regime == _OrderFlow.Regime.TickStream && (m_of.Chunks != null ? !m_of.Chunks.ReadyAt(et) : !m_of.HistoryDone[0])) regime = _OrderFlow.Regime.BarsOnly;
+				m_of.LastClosedEt = et;
+				DateTime gx = flowSessionKey(et);
+				DateTime reset = FlowCfg.ResetMode == _OrderFlow.ResetMode.Rth ? (flowIsRthBar(et) ? gx : gx.AddTicks(1)) : gx;
+				// Bar total = Bars.Ticks[0]: on intraday charts Bars.Volume is the UP volume only (MC wiki / PG Volume vs Ticks), so applyMc's
+				// ask+bid vs total check failed on nearly every bar (volMismatch). Under Build Volume On = Tick Count all three are tick counts.
+				double barTicks = Bars.Ticks[0], barUp = Bars.UpTicks[0], barDown = Bars.DownTicks[0];
+				_OrderFlow.FootprintBar closedFp = m_flow.CloseBar(new _OrderFlow.BarInput
+				{
+					BarNumber = bar, CloseTime = Bars.Time[0], OpenTime = barOpenTime(), TimeBased = timeBasedResolution(), SessionKey = gx, ResetKey = reset, Regime = regime,
+					High = Bars.High[0], Low = Bars.Low[0], Close = Bars.Close[0], Volume = barTicks, UpTicks = barUp, DownTicks = barDown
+				});
+				mcJournal(closedFp);
+				// volMismatch diag (calc thread): the first 10 closed bars and the first 10 volMismatch bars of this pass
+				if (closedFp != null && FlowCfg.McBidAsk != _OrderFlow.EMcBidAsk.Off)
+				{
+					if (m_of.VolDiag == null) m_of.VolDiag = new _OrderFlow.McVolDiag();
+					if (m_of.VolDiag.Take(closedFp.McMiss))
+						volDiagLine = _OrderFlow.McVolDiag.Line(bar, Bars.Time[0], Bars.Volume[0], barTicks, barUp, barDown,
+							Bars.CurrentBar > 1 ? Bars.Ticks[1] : double.NaN, closedFp.McAsk, closedFp.McBid, closedFp.McMiss);
+				}
+				if (closedFp != null && m_of.Chunks != null && FlowCfg.TickChunkWaitMs > 0)
+				{
+					if (m_of.SrcTally == null) m_of.SrcTally = new _OrderFlow.SessionSourceTally();
+					srcLine = m_of.SrcTally.Add(closedFp.SessionKey, closedFp.Source);   // the finished session's line, once
+				}
+			}
+			if (volDiagLine != null) trace(ETraceLevel.Info, volDiagLine);   // calc thread, per-line append
+			if (srcLine != null) engineSink(ETraceLevel.Info)?.Invoke(srcLine);
+		}
+
+		// Spec §7.3: the bar's open = the previous bar's close stamp; the first bar: close − Size x unit, else no bound.
+		// Only exact time-based charts (timeBasedResolution) get the OpenTime cut; others get no bound.
+		private DateTime barOpenTime()
+		{
+			if (!timeBasedResolution()) return DateTime.MinValue;
+			if (Bars.CurrentBar > 1) return Bars.Time[1];
+			Resolution r = Bars.Request.Resolution;
+			TimeSpan unit;
+			if (resolutionKind(r, out unit) != _OrderFlow.ResolutionKind.Exact) return DateTime.MinValue;
+			TimeSpan len = _OrderFlow.ExactBarLength(unit, r.Size);
+			DateTime close = Bars.Time[0];
+			return len > TimeSpan.Zero && close - DateTime.MinValue > len ? close - len : DateTime.MinValue;
+		}
+
+		// P-RC-EResolution (Ettienne's EResolution dump, 2026-11-01). Typed switch, no Duration(): Duration() is non-zero only for
+		// Second/Minute/Hour/Day/Week/Month/Quarter/Year, and Week..Year are calendar-aligned (7d/30d/91d/365d are nominal).
+		private _OrderFlow.ResolutionKind resolutionKind(Resolution r, out TimeSpan unit)
+		{
+			unit = TimeSpan.Zero;
+			if (r == null || r.ChartType != ChartType.Regular) return _OrderFlow.ResolutionKind.NonTime;
+			switch (r.Type)
+			{
+				case EResolution.Second: unit = TimeSpan.FromSeconds(1); return _OrderFlow.ResolutionKind.Exact;
+				case EResolution.Minute: unit = TimeSpan.FromMinutes(1); return _OrderFlow.ResolutionKind.Exact;
+				case EResolution.Hour: unit = TimeSpan.FromHours(1); return _OrderFlow.ResolutionKind.Exact;
+				case EResolution.Day: unit = TimeSpan.FromDays(1); return _OrderFlow.ResolutionKind.Exact;
+				case EResolution.Week:
+				case EResolution.Month:
+				case EResolution.Quarter:
+				case EResolution.Year: return _OrderFlow.ResolutionKind.Calendar;
+				default: return _OrderFlow.ResolutionKind.NonTime;   // Tick, Volume, Points, Change, Renko, Kagi, PnF, ..., Custom*
+			}
+		}
+
+		// Exact time-based (Regular Second/Minute/Hour/Day). Calendar resolutions (Week/Month/Quarter/Year) take the non-time
+		// path (previous-close cut only), logged once per object at Info.
+		private bool timeBasedResolution()
+		{
+			Resolution r = Bars.Request.Resolution;
+			TimeSpan unit;
+			_OrderFlow.ResolutionKind k = resolutionKind(r, out unit);
+			if (k == _OrderFlow.ResolutionKind.Calendar && !m_of.CalendarResLogged)
+			{
+				m_of.CalendarResLogged = true;
+				engineSink(ETraceLevel.Info)?.Invoke($"OF tick backlog calendar resolution type({r.Type}) size({r.Size}) -> no OpenTime cut (previous-close cut only)");
+			}
+			return k == _OrderFlow.ResolutionKind.Exact;
+		}
+
+		// Tick-chunk spec §5.4 (TickChunkWaitMs > 0): at the first bar of each planned Globex day, wait (bounded) for that day's
+		// chunks. Calc thread, outside m_of.Lock. Probe P-RC7: callbacks are delivered (DataLoader thread) while the calc thread sleeps.
+		private void tickChunkWait()
+		{
+			DateTime et = flowPlanTime(Bars.Time[0]);
+			DateTime gx = flowSessionKey(et);
+			if (gx == m_of.WaitKey) return;
+			m_of.WaitKey = gx;
+			bool ready;
+			lock (m_of.Lock) ready = m_of.Chunks.ReadyAt(et);
+			if (ready || gx < m_of.Chunks.FirstDay || gx > m_of.Chunks.LastDay) return;
+			var sw = System.Diagnostics.Stopwatch.StartNew();
+			while (!ready && sw.ElapsedMilliseconds < FlowCfg.TickChunkWaitMs)
+			{
+				System.Threading.Thread.Sleep(50);
+				pumpTickChunks();
+				lock (m_of.Lock) ready = m_of.Chunks.ReadyAt(et);
+			}
+			if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, $"OF tick chunk wait day({gx:yyyy-MM-dd}) ms({sw.ElapsedMilliseconds}) ready({ready})");
+		}
+
+		/// <summary>VPF-5: closed bars only. barsAgo 0 = the current bar once it has closed; an open bar returns Unavailable (Developing).</summary>
+		private int flowAgo(int barsAgo)
+		{
+			if (m_flow == null || barsAgo < 0) return -1;
+			int cur = Bars.FullSymbolData.Current;
+			if (barsAgo == 0 && m_of.ClosedBar != cur) return -1;
+			return m_of.ClosedBar == cur ? barsAgo : barsAgo - 1;
+		}
+
+
+		/// <summary>VPF-5: footprint of a closed bar (null when unavailable). Check Source / Quality / HasLadder.</summary>
+		public _OrderFlow.FootprintBar Footprint(int barsAgo)
+		{
+			int a = flowAgo(barsAgo);
+			if (a < 0) return null;
+			lock (m_of.Lock) { _OrderFlow.FootprintBar fp = m_flow.Closed(a); return fp != null && fp.BarNumber == Bars.FullSymbolData.Current - barsAgo ? fp : null; }
+		}
+
+		/// <summary>VPF-5: approximated bar delta (Ask - Bid volume) with its source and quality.</summary>
+		public _OrderFlow.FlowValue BarDelta(int barsAgo)
+		{
+			int a = flowAgo(barsAgo);
+			if (a < 0) return _OrderFlow.FlowValue.Unavailable(barsAgo == 0);
+			lock (m_of.Lock) return m_flow.BarDelta(a);
+		}
+
+		/// <summary>VPF-5: cumulative delta since the session open (or RTH open, FlowCfg.ResetMode); worst quality of its bars.</summary>
+		public _OrderFlow.FlowValue CumDelta(int barsAgo)
+		{
+			int a = flowAgo(barsAgo);
+			if (a < 0) return _OrderFlow.FlowValue.Unavailable(barsAgo == 0);
+			lock (m_of.Lock) return m_flow.CumDelta(a);
+		}
+
+		/// <summary>VPF-5: diagonal imbalances (ratio floored at 3.0, minVol, TickRule: quality Low and extremes excluded).</summary>
+		public IList<_OrderFlow.Imbalance> DiagonalImbalances(int barsAgo, double ratio = 3.0, double minVol = 10)
+		{
+			int a = flowAgo(barsAgo);
+			if (a < 0) return new List<_OrderFlow.Imbalance>();
+			lock (m_of.Lock) return m_flow.DiagonalImbalances(a, ratio, minVol);
+		}
+
+		/// <summary>VPF-5: stacked imbalances (>= 3 consecutive same-side prices).</summary>
+		public _OrderFlow.StackedResult StackedImbalances(int barsAgo, double ratio = 3.0, double minVol = 10, int minStack = 3)
+		{
+			int a = flowAgo(barsAgo);
+			if (a < 0) return new _OrderFlow.StackedResult();
+			lock (m_of.Lock) return m_flow.StackedImbalances(a, ratio, minVol, minStack);
+		}
+
+		/// <summary>VPF-5: absorption (Quote quality or better only; Developing until the next bar closes). Value 1 / 0.</summary>
+		public _OrderFlow.FlowValue Absorption(int barsAgo, _OrderFlow.Side side, int edgeTicks = 2, double volMult = 2.0, int holdTicks = 1)
+		{
+			int a = flowAgo(barsAgo);
+			if (a < 0) return _OrderFlow.FlowValue.Unavailable(barsAgo == 0);
+			lock (m_of.Lock) return m_flow.Absorption(a, side, edgeTicks, volMult, holdTicks);
+		}
+
+		// ---- end F-OF host ----
 
 		// ---- A2-33 (catalogue §3.0, Gate 0 G0-d): level persistence vs matched controls ----
 
@@ -2854,6 +3911,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StopCalc()
 		{
+			if (flowStepsInCustomSignal) flowStopCalc();   // T-OF1: F-OF flush / end loads first (the futures base calls it in its own StopCalc)
 			stopEngines();   // §0.1 rule 6: re-calc starts clean
 			m_levelStudy = null;
 			m_portOn = false;
@@ -2938,6 +3996,7 @@ namespace PowerLanguage.Strategy
 			startLevelStudy();   // A2-33 harness (off by default)
 			startPortfolio();   // M-PORT publisher (Portfolio Trader only)
 			gxResetRun();
+			if (flowStepsInCustomSignal) startOrderFlow();   // T-OF1: F-OF (OrderFlowEnabled = false by default: nothing allocated or requested)
 		}
 
 		/// <summary>Drop GX-2/GX-3 run state. MC reuses this instance on recalculation. Orders and GxConfig stay; they are created once.</summary>
@@ -2995,6 +4054,7 @@ namespace PowerLanguage.Strategy
 		protected override void CalcBar()
 		{
 			noteCalcThread();   // cached for trace() off the calc thread (StopCalc runs on the UI thread)
+			if (flowStepsInCustomSignal) flowPreBar();   // T-OF1: DataLoader-thread messages -> journal on the calc thread
 			if (m_instrPending) profilesFirstBar();   // M-INSTR PR-M3/M4: S1 re-check (enforced) + INSTR lines, before the RUN line (profileHash)
 			if (m_gx != null) gxApplyFlatBy();   // sessions exist on this bar; StartCalc must not resolve flat-by
 			// CS-3: one RUN line per run on the first calculated bar (Info level and above)
@@ -3093,6 +4153,7 @@ namespace PowerLanguage.Strategy
 				dvpFinish();   // DV-11.3 DVP RUN lines (PR-D9: virtual, a host may write its summary first)
 				if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, $"RUN-END id({RunId}) lastBar({Bars.Time[0]:yyyy-MM-dd HH:mm:ss}) barNumber({Bars.FullSymbolData.Current}) realTime({Environment.IsRealTimeCalc})");
 			}
+			if (flowStepsInCustomSignal) flowPostBar();   // T-OF1 §A.2 item 5: LAST statement (the McBidAsk recalc unwinds: P-RC4)
 		}
 
 		/// <summary>

@@ -22,6 +22,17 @@ static class Program
 	static bool Near(double a, double b) { return Math.Abs(a - b) < 1e-9; }
 	const double TICK = 0.25;
 	static readonly DateTime T0 = new DateTime(2024, 3, 13, 10, 0, 0);
+	// T-OF1: the VPF-5 host moved from _VolumeProfileFuturesBase into the "---- F-OF host ----" region of _CustomSignal. The source
+	// guards below read the futures base (its CME session hooks and step positions) followed by that region.
+	static string fcs0() { return System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_OrderFlow.Function.CS")); }
+	static string FlowHostSrc()
+	{
+		string dir = System.IO.Directory.GetCurrentDirectory();
+		string cs = System.IO.File.ReadAllText(System.IO.Path.Combine(dir, "../../_CustomSignal.Strategy.CS"));
+		int a = cs.IndexOf("// ---- F-OF host ----"), b = cs.IndexOf("// ---- end F-OF host ----");
+		string region = a >= 0 && b > a ? cs.Substring(a, b - a) : "";
+		return System.IO.File.ReadAllText(System.IO.Path.Combine(dir, "../../_VolumeProfileFuturesBase.Strategy.CS")) + "\n" + region;
+	}
 	static string MethodBody(string src, string sig)
 	{
 		int i = src.IndexOf(sig); if (i < 0) return null;
@@ -442,7 +453,7 @@ static class Program
 			Check(calcEx == null && ef.DroppedBars > 0, "T1 sinks fire only from CloseBar on the calc thread (MaxBars warning reached)");
 
 			// source guard: the strategy's DataLoader callbacks and their helpers must not reference calc-thread-only members
-			string src = System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_VolumeProfileFuturesBase.Strategy.CS"));
+			string src = FlowHostSrc();
 			string[] offThread = { "onFlowData", "onMcLevels", "flowTick", "mcSet", "mcDiag", "enqueueFlowMsg", "onChunkData", "releaseChunks" };   // + tick-chunk spec §5.2 callback helpers
 			string[] banned = { "Bars.", "Bars[", "Output", "trace(", "engineSink", "Environment.", "ToEastern", "clock()", "tickSize()", "BarsOfData", "StatusLine" };
 			foreach (string m in offThread)
@@ -599,13 +610,13 @@ static class Program
 			Check(OF.McLevelCache.MissName(OF.McCacheMiss.None) == null && OF.McLevelCache.MissName(OF.McCacheMiss.Signature) == "signature" && OF.McLevelCache.MissName(OF.McCacheMiss.Empty) == "empty"
 				&& OF.McLevelCache.MissName(OF.McCacheMiss.Incomplete) == "incomplete" && OF.McLevelCache.MissName(OF.McCacheMiss.Coverage) == "coverage", "AB10 miss journal names");
 			// strategy wiring (source)
-			string vpa = System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_VolumeProfileFuturesBase.Strategy.CS"));
+			string vpa = FlowHostSrc();
 			string sr = MethodBody(vpa, "private void mcStartOrReplay(") ?? "";
-			Check(sr.Contains("miss = m_mcCache.Miss(sig, firstBar, lastBar);") && sr.Contains("if (miss == _OrderFlow.McCacheMiss.Signature && m_mcGate.RecalcSignature != null) { m_mcGate.Forget(); forgot = true; }")
-				&& sr.IndexOf("m_mcGate.Forget()") < sr.IndexOf("m_mcCache.Clear();") && !sr.Contains("MissReason") && !sr.Contains("\"signature\""), "AB11 mcStartOrReplay: typed signature miss resets the gate (under m_flowLock, before Clear)");
+			Check(sr.Contains("miss = m_of.McCache.Miss(sig, firstBar, lastBar);") && sr.Contains("if (miss == _OrderFlow.McCacheMiss.Signature && m_of.McGate.RecalcSignature != null) { m_of.McGate.Forget(); forgot = true; }")
+				&& sr.IndexOf("m_of.McGate.Forget()") < sr.IndexOf("m_of.McCache.Clear();") && !sr.Contains("MissReason") && !sr.Contains("\"signature\""), "AB11 mcStartOrReplay: typed signature miss resets the gate (under m_of.Lock, before Clear)");
 			string rc = MethodBody(vpa, "private bool mcRecalcCheck(") ?? "";
-			Check(rc.Contains("skipLine = m_mcGate.SkipLine(d, m_mcSig, FlowCfg.McRecalcMax);") && rc.Contains("engineSink(ETraceLevel.Journal)?.Invoke(skipLine);")
-				&& rc.IndexOf("skipLine = m_mcGate.SkipLine") < rc.IndexOf("if (!done) return false;"), "AB12 mcRecalcCheck: the skip line is built under m_flowLock with recalcCount/recalcSig");
+			Check(rc.Contains("skipLine = m_of.McGate.SkipLine(d, m_of.McSig, FlowCfg.McRecalcMax);") && rc.Contains("engineSink(ETraceLevel.Journal)?.Invoke(skipLine);")
+				&& rc.IndexOf("skipLine = m_of.McGate.SkipLine") < rc.IndexOf("if (!done) return false;"), "AB12 mcRecalcCheck: the skip line is built under m_of.Lock with recalcCount/recalcSig");
 		}
 
 		// ---- Wait mode per-session source summary (gate-ABA PR item 3) ----
@@ -623,10 +634,10 @@ static class Program
 			var t2 = new OF.SessionSourceTally();
 			t2.Add(sa, OF.FlowSource.McBidAsk); t2.Add(sa, OF.FlowSource.BarUpDown); t2.Add(sa, OF.FlowSource.Unavailable); t2.Add(sa, OF.FlowSource.Aggressor);
 			Check(t2.Flush() == "OF tick source session(2026-10-27) bars(4) quote(0) tickRule(0) mcBidAsk(1) aggressor(1) barUpDown(1) unavailable(1)", "SS6 every source counted");
-			string vps = System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_VolumeProfileFuturesBase.Strategy.CS"));
-			Check(vps.Contains("if (closedFp != null && m_chunks != null && FlowCfg.TickChunkWaitMs > 0)") && vps.Contains("srcLine = m_srcTally.Add(closedFp.SessionKey, closedFp.Source);")
-				&& vps.Contains("if (srcLine != null) engineSink(ETraceLevel.Info)?.Invoke(srcLine);") && vps.Contains("lock (m_flowLock) srcLine = m_srcTally != null ? m_srcTally.Flush() : null;")
-				&& vps.Contains("m_srcTally = null;"), "SS7 strategy: wait mode only, Info, per pass (reset in StartCalc), open session flushed in StopCalc");
+			string vps = FlowHostSrc();
+			Check(vps.Contains("if (closedFp != null && m_of.Chunks != null && FlowCfg.TickChunkWaitMs > 0)") && vps.Contains("srcLine = m_of.SrcTally.Add(closedFp.SessionKey, closedFp.Source);")
+				&& vps.Contains("if (srcLine != null) engineSink(ETraceLevel.Info)?.Invoke(srcLine);") && vps.Contains("lock (m_of.Lock) srcLine = m_of.SrcTally != null ? m_of.SrcTally.Flush() : null;")
+				&& vps.Contains("m_of.SrcTally = null;"), "SS7 strategy: wait mode only, Info, per pass (reset in StartCalc), open session flushed in StopCalc");
 		}
 
 		// ---- volMismatch fix (Live Check 9a, Ettienne 2026-11-01): bar total = Bars.Ticks, Build Volume On, diag line ----
@@ -690,7 +701,7 @@ static class Program
 			Check(dl == "OF McBidAsk diag vol bar(42) t(2026-10-27 09:31:00) volume(5) ticks(12) up(5) down(4) prevTicks(10) mcAsk(7) mcBid(5) mcSum(12) miss(volMismatch)", "DG3 line format [" + dl + "]");
 			string dn = OF.McVolDiag.Line(1, new DateTime(2026, 10, 27, 9, 31, 0), 5, 12.5, 5, 4, double.NaN, double.NaN, double.NaN, null);
 			Check(dn == "OF McBidAsk diag vol bar(1) t(2026-10-27 09:31:00) volume(5) ticks(12.5) up(5) down(4) prevTicks(NaN) mcAsk(NaN) mcBid(NaN) mcSum(NaN) miss(none)", "DG4 NaN / no miss [" + dn + "]");
-			string vf = System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_VolumeProfileFuturesBase.Strategy.CS"));
+			string vf = FlowHostSrc();
 			string vb = System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_VolumeProfileBase.Strategy.CS"));
 			string cs16 = System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_CustomSignal.Strategy.CS"));
 			Check(vf.Contains("double barTicks = Bars.Ticks[0], barUp = Bars.UpTicks[0], barDown = Bars.DownTicks[0];") && vf.Contains("Volume = barTicks, UpTicks = barUp, DownTicks = barDown")
@@ -701,7 +712,7 @@ static class Program
 			Check(vbErr == "Futures data stream Data1 @ES: Build Volume On must be Trade Volume (Format Instrument > Settings), but it is set to Tick Count. "
 				+ "Tick Count counts trades, not contracts, so volume profiles, VWAP and order flow would be wrong.", "VB10 futures + Tick Count: the StartCalc error names the stream [" + vbErr + "]");
 			string vsc = MethodBody(vb, "protected override void StartCalc()") ?? "";
-			int iMap = vsc.IndexOf("ChartVolumeBasis = volumeBasisOf(Bars.Info.BVO);", StringComparison.Ordinal), iRef = vsc.IndexOf("refuseTickCountFutures();", StringComparison.Ordinal),
+			int iMap = (MethodBody(cs16, "protected void readChartVolumeBasis()") ?? "").Contains("ChartVolumeBasis = volumeBasisOf(Bars.Info.BVO);") ? vsc.IndexOf("readChartVolumeBasis();", StringComparison.Ordinal) : -1, iRef = vsc.IndexOf("refuseTickCountFutures();", StringComparison.Ordinal),
 				iBase = vsc.IndexOf("base.StartCalc();", StringComparison.Ordinal), iVal = vsc.IndexOf("validateInputs();", StringComparison.Ordinal);
 			string rtf = MethodBody(vb, "private void refuseTickCountFutures()") ?? "";
 			int iErr = rtf.IndexOf("string error = _OrderFlow.FlowEngine.VolumeBasisError(isFuturesCategory(Bars.Info.Category), ChartVolumeBasis, \"Data1 \" + Bars.Info.Name);", StringComparison.Ordinal),
@@ -714,7 +725,7 @@ static class Program
 				"VB12 futures + Trade Volume passes; futures + Unknown keeps the old behaviour (no throw)");
 			Check(OF.FlowEngine.VolumeBasisError(false, OF.VolumeBasis.TickCount, "AAPL") == null && OF.FlowEngine.VolumeBasisError(false, OF.VolumeBasis.TradeVolume, "AAPL") == null,
 				"VB13 stock + Tick Count: no exception (the Info-once note is VB5)");
-			string vbo = MethodBody(vb, "protected static _OrderFlow.VolumeBasis volumeBasisOf(BuildVolumeOn bvo)") ?? "";
+			string vbo = MethodBody(cs16, "protected static _OrderFlow.VolumeBasis volumeBasisOf(BuildVolumeOn bvo)") ?? "";   // T-OF1: moved to _CustomSignal
 			Check(vbo.Contains("switch (bvo)") && vbo.Contains("case BuildVolumeOn.Volume: return _OrderFlow.VolumeBasis.TradeVolume;") && vbo.Contains("case BuildVolumeOn.TickCount: return _OrderFlow.VolumeBasis.TickCount;")
 				&& vbo.Contains("default: return _OrderFlow.VolumeBasis.Unknown;") && !vbo.Contains("ToString") && !vbo.Contains("Enum.") && !vbo.Contains("\"") && !vbo.Contains("249") && !vbo.Contains("324") && !vbo.Contains("(int)"),
 				"VB14 typed BuildVolumeOn map: Volume -> TradeVolume, TickCount -> TickCount, else Unknown (typed members only: no strings, int literals or Enum.*)");
@@ -765,9 +776,9 @@ static class Program
 			Check(!vf.Contains("BarsOfData(") && !vf.Contains("barsOf("), "VB21 order flow (VPFB) reads Data1 only, so Data2..N are checked only for profiles / VWAP");
 			int lk = vf.IndexOf("string srcLine = null, volDiagLine = null;"), tr = vf.IndexOf("if (volDiagLine != null) trace(ETraceLevel.Info, volDiagLine);"), sl = tr < 0 ? -1 : vf.IndexOf("if (srcLine != null) engineSink(ETraceLevel.Info)?.Invoke(srcLine);", tr, StringComparison.Ordinal);
 			string mid = lk >= 0 && tr > lk ? vf.Substring(lk, tr - lk) : "";
-			Check(lk >= 0 && tr > lk && sl > tr && mid.Contains("lock (m_flowLock)") && mid.Contains("volDiagLine = _OrderFlow.McVolDiag.Line(") && mid.Contains("srcLine = m_srcTally.Add(")
-				&& !mid.Contains("trace(") && !mid.Contains("Invoke(srcLine)"), "DG5 diag + tally lines built under m_flowLock, logged after it on the calc thread");
-			Check(vf.Contains("m_volDiag = null;") && (MethodBody(vf, "private void onFlowData(") ?? "x").IndexOf("m_volDiag") < 0 && (MethodBody(vf, "private void onFlowData(") ?? "trace(").IndexOf("trace(") < 0,
+			Check(lk >= 0 && tr > lk && sl > tr && mid.Contains("lock (m_of.Lock)") && mid.Contains("volDiagLine = _OrderFlow.McVolDiag.Line(") && mid.Contains("srcLine = m_of.SrcTally.Add(")
+				&& !mid.Contains("trace(") && !mid.Contains("Invoke(srcLine)"), "DG5 diag + tally lines built under m_of.Lock, logged after it on the calc thread");
+			Check(vf.Contains("m_of.VolDiag = null;") && (MethodBody(vf, "private void onFlowData(") ?? "x").IndexOf("m_of.VolDiag") < 0 && (MethodBody(vf, "private void onFlowData(") ?? "trace(").IndexOf("trace(") < 0,
 				"DG6 diag counters reset per pass; the DataLoader callback never touches the diag or trace");
 		}
 
@@ -900,10 +911,13 @@ static class Program
 			g2.TryAcquire("late", T0.AddHours(1), 1, w);
 			Check(g2.Signatures <= 66, "LG5 expired signatures are pruned");
 			Check(OF.McRecalcGate.SkipReason(OF.RecalcDecision.SkipProcessGuard) == "processGuard", "LG6 skip reason processGuard");
-			string vp = System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_VolumeProfileFuturesBase.Strategy.CS"));
+			string vp = FlowHostSrc();
 			string dec = MethodBody(vp, "private _OrderFlow.RecalcDecision mcRecalcDecision(") ?? "";
+			string fcsLg = System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_OrderFlow.Function.CS"));
+			string hsDec = MethodBody(fcsLg, "public RecalcDecision DecideRecalc(FlowConfig cfg, object guardLock, McRecalcLoopGuard guard)") ?? "";
 			Check(vp.Contains("private static readonly _OrderFlow.McRecalcLoopGuard s_mcRecalcGuard") && vp.Contains("private static readonly object s_mcRecalcGuardLock")
-				&& dec.Contains("lock (s_mcRecalcGuardLock)") && dec.Contains("s_mcRecalcGuard.TryAcquire(m_mcGuardKey, DateTime.UtcNow, FlowCfg.McRecalcGuardMaxPerKey, mcGuardWindow())") && dec.Contains("m_mcGate.Decide("), "LG7 strategy: static guard under a static lock, checked with the instance gate in mcRecalcDecision (bar/idle and callback)");
+				&& dec.Contains("return m_of.DecideRecalc(FlowCfg, s_mcRecalcGuardLock, s_mcRecalcGuard);")
+				&& hsDec.Contains("lock (guardLock)") && hsDec.Contains("guard.TryAcquire(McGuardKey, UtcNow(), cfg.McRecalcGuardMaxPerKey, GuardWindow(cfg))") && hsDec.Contains("McGate.Decide("), "LG7 strategy: static guard under a static lock, checked with the instance gate in mcRecalcDecision (bar/idle and callback)");
 
 			// B2: stale callbacks
 			Check(OF.LegacyStream(1001, 1000, 3) == 1 && OF.LegacyStream(1000, 1000, 3) == 0 && OF.LegacyStream(1002, 1000, 3) == 2, "SC1 this pass's legacy states map to streams 0..2");
@@ -921,7 +935,7 @@ static class Program
 			int sr = mcl.IndexOf("if (!_OrderFlow.SameResult(result, m_mcResult))");
 			string afterSr = sr < 0 ? "" : string.Join("\n", mcl.Substring(sr).Split('\n').Skip(1).Take(2));
 			Check(sr > ic && ms > sr && afterSr.Contains("mcDiag(\"resultMismatch\"") && !afterSr.Contains("return"), "SC8 a different result object with the current id is logged once (resultMismatch) and accepted");
-			Check(rep.Contains("m_mcResult = null; m_mcReqId = 0;") && rep.IndexOf("m_mcReqId = 0;") < rep.IndexOf("startMcLevelLoader(tailFrom"), "SC7 cache hit clears the current request before the tail request");
+			Check(rep.Contains("m_mcResult = null; m_of.McReqId = 0;") && rep.IndexOf("m_of.McReqId = 0;") < rep.IndexOf("startMcLevelLoader(tailFrom"), "SC7 cache hit clears the current request before the tail request");
 
 			// S1: empty completed cache is a miss
 			var ce = new OF.McLevelCache { Signature = "s", RequestFrom = Ms(0), RequestTo = Ms(100000), HistoryDone = true };
@@ -947,10 +961,10 @@ static class Program
 			var subOut = sch.TimedOut(T0.AddSeconds(700), to).Where(c => c.Sub > 0).ToList();
 			Check(subOut.Count == 4 && sch.Complete(subOut[0], false, 0, null) == "giveUp", "TO5 a timed-out sub-chunk gives up");
 			string pump = MethodBody(vp, "private void pumpTickChunks(") ?? "";
-			Check(pump.Contains("m_chunks.TimedOut(") && pump.Contains("req.Subscribe2RT = c.Rt && m_chunkLive;") && !pump.Contains("catch { }"), "TO6 pump: timeouts applied, RT only on a live chart, no empty catch");
-			int el = pump.IndexOf("endLoads(toEnd"), lk = pump.IndexOf("lock (m_flowLock)");
+			Check(pump.Contains("m_of.Chunks.TimedOut(") && pump.Contains("req.Subscribe2RT = c.Rt && m_of.ChunkLive;") && !pump.Contains("catch { }"), "TO6 pump: timeouts applied, RT only on a live chart, no empty catch");
+			int el = pump.IndexOf("endLoads(toEnd"), lk = pump.IndexOf("lock (m_of.Lock)");
 			string stop = MethodBody(vp, "private void stopOrderFlowLoads(") ?? "";
-			Check(el > lk && !pump.Substring(lk, el - lk).Contains("DataLoader.EndLoadData") && stop.Contains("endLoads(") && !stop.Contains("DataLoader.EndLoadData"), "TO7 EndLoadData called outside m_flowLock (pump, stop)");
+			Check(el > lk && !pump.Substring(lk, el - lk).Contains("DataLoader.EndLoadData") && stop.Contains("endLoads(") && !stop.Contains("DataLoader.EndLoadData"), "TO7 EndLoadData called outside m_of.Lock (pump, stop)");
 
 			// nit: OpenTime cut only on time-based resolutions
 			var en = Engine(false);
@@ -976,10 +990,11 @@ static class Program
 			Check(g3.TryAcquire(key, T0, cfg2.McRecalcGuardMaxPerKey, w) && g3.TryAcquire(key, T0.AddSeconds(5), cfg2.McRecalcGuardMaxPerKey, w), "GK3 two identical charts (same key) each get their recalc within the window");
 			Check(g3.TryAcquire(key, T0.AddSeconds(10), 3, w) && !g3.TryAcquire(key, T0.AddSeconds(15), 3, w) && g3.TryAcquire(OF.GuardKey("Ns.B", "ES|feed|Minute|5|sig"), T0.AddSeconds(15), 3, w),
 				"GK4 a loop on one key stops after 3 recalcs per window; another strategy type is separate");
-			Check(rep.Contains("m_mcGuardKey = _OrderFlow.GuardKey(GetType().FullName, sig);") && !vp.Contains("s_mcRecalcGuard.TryAcquire(m_mcSig") && !vp.Contains("s_mcRecalcGuard.CountFor(m_mcSig"), "GK5 strategy keys the static guard by GuardKey (also RecalcPending)");
+			Check(rep.Contains("m_of.McGuardKey = _OrderFlow.GuardKey(GetType().FullName, sig);") && !vp.Contains("s_mcRecalcGuard.TryAcquire(m_of.McSig") && !vp.Contains("s_mcRecalcGuard.CountFor(m_of.McSig")
+				&& fcs0().Contains("guard.TryAcquire(McGuardKey,") && fcs0().Contains("guard.CountFor(McGuardKey,") && vp.Contains("m_of.RecalcPending(FlowCfg, s_mcRecalcGuardLock, s_mcRecalcGuard)"), "GK5 strategy keys the static guard by GuardKey (also RecalcPending)");
 			// item 3: window 0 does not disable the guard
-			string gw = MethodBody(vp, "private TimeSpan mcGuardWindow(") ?? vp.Substring(Math.Max(0, vp.IndexOf("private TimeSpan mcGuardWindow(")));
 			string fcs = System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_OrderFlow.Function.CS"));
+			string gw = (MethodBody(fcs, "public static TimeSpan GuardWindow(FlowConfig cfg)") ?? "").Replace("cfg.", "FlowCfg.");   // T-OF1: OrderFlowHostState.GuardWindow(FlowCfg)
 			int fw = fcs.IndexOf("public int McRecalcGuardWindowSec");
 			Check(gw.Contains("Math.Max(1, FlowCfg.McRecalcGuardWindowSec)") && fw > 0 && fcs.Substring(Math.Max(0, fw - 500), 500).Contains("does NOT disable the guard"), "WG1 McRecalcGuardWindowSec <= 0 clamps to 1 s, documented on the field");
 			var g4 = new OF.McRecalcLoopGuard();
@@ -1020,7 +1035,7 @@ static class Program
 				&& ctor.Contains("if (m_output != null) m_output.WriteLine($\"Fallback log file"), "SC3 log singleton: null Output (off the calc thread) is never written, not even the singleton's");
 			string vpBar = MethodBody(vp, "protected override void CalcBar()") ?? "";
 			string ev = MethodBody(vp, "protected override void OnRecalcLastBarAfterEvent()") ?? "";
-			Check(vpBar.IndexOf("noteCalcThread();") >= 0 && vpBar.IndexOf("noteCalcThread();") < vpBar.IndexOf("drainFlowQueue();")
+			Check(vpBar.IndexOf("noteCalcThread();") >= 0 && vpBar.IndexOf("noteCalcThread();") < vpBar.IndexOf("flowPreBar();") && vp.Contains("protected void flowPreBar() { drainFlowQueue(); }")
 				&& ev.IndexOf("noteCalcThread();") >= 0 && ev.IndexOf("noteCalcThread();") < ev.IndexOf("drainFlowQueue();"), "SC4 VP caches the calc thread before draining (CalcBar, OnRecalcLastBarAfterEvent)");
 			// #79 nits (typed-enums follow-up): the deferred per-instance path line, a volatile thread id, the bar time as long ticks
 			// through Volatile.Write/Read, and the id/ticks reset per pass.
@@ -1040,7 +1055,7 @@ static class Program
 			// Bars under another name, or a call into an unlisted method, is NOT caught), and a banned word in a string literal fails it.
 			string[] stopBanned = { "Bars.", "Bars[", "Output", "trace(", "BarsOfData", "Environment.", "ToEastern", "clock()", "tickSize()", "StatusLine", "noteCalcThread" };
 			string[][] stopPath = {
-				new[] { "vp", "protected override void StopCalc()" }, new[] { "vp", "private void drainFlowQueue()" }, new[] { "vp", "private string mcStopLine(" },
+				new[] { "vp", "protected override void StopCalc()" }, new[] { "vp", "protected void flowStopCalc()" }, new[] { "vp", "private void drainFlowQueue()" }, new[] { "vp", "private string mcStopLine(" },
 				new[] { "vp", "private void tickChunkSummary()" }, new[] { "vp", "private void stopOrderFlowLoads(" }, new[] { "vp", "private void endLoads(" },
 				new[] { "cs", "protected override void StopCalc()" }, new[] { "cs", "private void stopEngines()" }, new[] { "cs", "private void stopTick()" }, new[] { "cs", "private void stopTickLoads()" } };
 			foreach (string[] m in stopPath)
@@ -1067,8 +1082,8 @@ static class Program
 				&& rk.Contains("default: return _OrderFlow.ResolutionKind.NonTime;"), "ER4 Week/Month/Quarter/Year -> Calendar; every other member -> NonTime");
 			string tb = MethodBody(vp, "private bool timeBasedResolution()") ?? "";
 			string bo = MethodBody(vp, "private DateTime barOpenTime()") ?? "";
-			Check(tb.Contains("return k == _OrderFlow.ResolutionKind.Exact;") && tb.Contains("k == _OrderFlow.ResolutionKind.Calendar && !m_calendarResLogged") && tb.Contains("engineSink(ETraceLevel.Info)")
-				&& tb.IndexOf("m_calendarResLogged = true;") < tb.IndexOf("engineSink("), "ER5 calendar resolutions fall back to non-time (no OpenTime cut), logged once at Info");
+			Check(tb.Contains("return k == _OrderFlow.ResolutionKind.Exact;") && tb.Contains("k == _OrderFlow.ResolutionKind.Calendar && !m_of.CalendarResLogged") && tb.Contains("engineSink(ETraceLevel.Info)")
+				&& tb.IndexOf("m_of.CalendarResLogged = true;") < tb.IndexOf("engineSink("), "ER5 calendar resolutions fall back to non-time (no OpenTime cut), logged once at Info");
 			Check(!rk.Contains("Duration()") && !tb.Contains("Duration()") && !bo.Contains("Duration()") && bo.Contains("OF.ExactBarLength".Replace("OF.", "_OrderFlow.") + "(unit, r.Size)")
 				&& !vp.Contains("Enum.Parse") && !rk.Contains("(int)"), "ER6 typed switch: no Duration(), Enum.Parse or numeric casts; first-bar open = close - Size x unit");
 			var ec = Engine(false);   // a Week/Month bar: TimeBased false -> OpenTime ignored, previous-close cut only
@@ -1592,6 +1607,108 @@ static class Program
 			Check(fxMultiOk && fxMultiCases == 28 && fxAddOnHalf == 4 && fxFill(new[] { 5, 1, 2 }, fxAddOnHalf, true) == 4 && fxFill(new[] { 5, 1, 2 }, fxAddOnHalf, false) == 7
 				&& System.Text.RegularExpressions.Regex.Matches(lxc, @"OrderExit\.Total\)\);").Count == 4,
 				"MI-C24b multi-entry add-on: with OrderExit.Total every exit fills exactly the intended lots (<= open), strictly toward flat; e.g. entries 5+1+2, half = 4 exits 4 (FromAll would exit 4+1+2 = 7) [" + fxMultiCases + " cases]");
+		}
+
+		// ---- T-OF1: OrderFlowHostState, the MC-free state of the F-OF host in _CustomSignal (toolkit spec §A.2 item 1, §A.4.1) ----
+		{
+			var hs = new OF.OrderFlowHostState();
+			Check(hs.ClosedBar == -1 && hs.IogBar == -1 && hs.IogLastVol == 0 && hs.ChunkIdSeed == 1000 && hs.McFirst == DateTime.MaxValue && hs.McLast == DateTime.MinValue
+				&& hs.McSession == DateTime.MinValue && hs.LastClosedEt == DateTime.MinValue && hs.WaitKey == DateTime.MinValue && hs.HistoryDone.Length == 3 && !hs.HistoryDone.Any(x => x)
+				&& hs.McSig == null && hs.McGuardKey == null && hs.Chunks == null && hs.SrcTally == null && hs.VolDiag == null && hs.McDiagLogged == null && hs.McGate.Pass == 0
+				&& hs.McCache.Sets == 0 && !hs.McCache.HistoryDone && hs.McReqId == 0 && hs.McReqSeq == 0 && hs.StateBase == 0 && !hs.McRecalcTriggered && !hs.McRecalcDecided
+				&& !hs.LoaderStarted && !hs.Logged && !hs.IdleArmed && !hs.McStarted && hs.McCallbacks == 0 && hs.QueueCount == 0 && hs.TakeQueue() == null && hs.ChunksPending() == 0 && !hs.McWorkPending(),
+				"HS1 initial state = the pre-T-OF1 futures-base field initialisers (no plan, no request, empty queue)");
+			hs.Enqueue(4, "a"); hs.Enqueue(2, "b"); hs.Enqueue(4, "c");
+			var q1 = hs.TakeQueue();
+			Check(q1 != null && q1.Count == 3 && q1[0].Key == 4 && q1[0].Value == "a" && q1[1].Key == 2 && q1[1].Value == "b" && q1[2].Value == "c" && hs.QueueCount == 0 && hs.TakeQueue() == null,
+				"HS2 queue drains in arrival order with each level, then restarts empty (null = nothing to drain)");
+			var hq = new OF.OrderFlowHostState();
+			var producers = new System.Threading.Tasks.Task[4];
+			for (int pi = 0; pi < producers.Length; pi++) { int id = pi; producers[pi] = System.Threading.Tasks.Task.Run(() => { for (int k = 0; k < 2000; k++) hq.Enqueue(id, id + ":" + k); }); }
+			var drained = new List<KeyValuePair<int, string>>();
+			while (!producers.All(t => t.IsCompleted)) { var part = hq.TakeQueue(); if (part != null) drained.AddRange(part); }
+			var rest = hq.TakeQueue(); if (rest != null) drained.AddRange(rest);
+			bool perProducer = true;
+			for (int pi = 0; pi < producers.Length; pi++)
+			{
+				var mine = drained.Where(m => m.Key == pi).Select(m => int.Parse(m.Value.Substring(m.Value.IndexOf(':') + 1))).ToList();
+				perProducer &= mine.Count == 2000 && mine.SequenceEqual(Enumerable.Range(0, 2000));
+			}
+			Check(drained.Count == 8000 && perProducer, "HS3 DataLoader-thread producers + calc-thread drains: nothing lost or duplicated, each producer's order kept");
+			hs.McDiagOnce("k", "line1", 4); hs.McDiagOnce("k", "line2", 4); hs.McDiagOnce("k2", "line3", 3);
+			var q2 = hs.TakeQueue();
+			Check(q2.Count == 2 && q2[0].Value == "line1" && q2[1].Value == "line3" && q2[1].Key == 3 && hs.McDiagLogged.Count == 2, "HS4 McDiagOnce: one queued line per key (as mcDiag)");
+			var cfgW = new OF.FlowConfig { McRecalcGuardWindowSec = 0 };
+			Check(OF.OrderFlowHostState.GuardWindow(cfgW) == TimeSpan.FromSeconds(1) && OF.OrderFlowHostState.GuardWindow(new OF.FlowConfig()) == TimeSpan.FromSeconds(600), "HS5 guard window clamps to >= 1 s (600 s default)");
+
+			// HS6: DecideRecalc / TriggeredLine / RecalcPending against the pre-T-OF1 inline code (oracle, copied from
+			// _VolumeProfileFuturesBase at bcc80b0: mcRecalcDecision, mcTriggeredLine, RecalcPending) over a grid of states.
+			DateTime now = new DateTime(2024, 6, 3, 15, 0, 0, DateTimeKind.Utc);
+			int cases = 0, same = 0;
+			foreach (bool histDone in new[] { false, true })
+			foreach (bool cacheDone in new[] { false, true })
+			foreach (int missed in new[] { 0, 1 })
+			foreach (int cacheAt in new[] { -1, 10, 50 })
+			foreach (bool auto in new[] { false, true })
+			foreach (bool enabled in new[] { false, true })
+			foreach (int max in new[] { 0, 1, 2 })
+			foreach (int prior in new[] { 0, 1 })
+			foreach (int prefill in new[] { 0, 3 })
+			foreach (bool decided in new[] { false, true })
+			{
+				var cfgG = new OF.FlowConfig { McRecalcOnLoad = enabled, McRecalcMax = max };
+				Func<OF.OrderFlowHostState> mk = () =>
+				{
+					var h = new OF.OrderFlowHostState { UtcNow = () => now, McHistoryDone = histDone, AutoTradingSnap = auto, McSig = "SIG", McGuardKey = OF.GuardKey("T", "SIG"), McRecalcDecided = decided };
+					if (cacheAt >= 0) h.McCache.Add(Ms(cacheAt * 1000), new[] { 100.0 }, new[] { 1.0 }, new[] { 1.0 });
+					h.McCache.HistoryDone = cacheDone;
+					if (missed > 0) h.McGate.NoteMissed(Ms(10 * 1000));
+					for (int r = 0; r < prior; r++) h.McGate.NoteRecalc("SIG");
+					return h;
+				};
+				Func<OF.McRecalcLoopGuard> mkGuard = () => { var g = new OF.McRecalcLoopGuard(); for (int r = 0; r < prefill; r++) g.TryAcquire(OF.GuardKey("T", "SIG"), now.AddSeconds(-1), 99, TimeSpan.FromSeconds(600)); return g; };
+				// new
+				var hn = mk(); var gn = mkGuard(); object gl = new object();
+				bool pendN = hn.RecalcPending(cfgG, gl, gn);
+				OF.RecalcDecision dn;
+				lock (hn.Lock) dn = hn.DecideRecalc(cfgG, gl, gn);
+				string ln = hn.TriggeredLine("bar", cfgG);
+				// oracle (old inline code, verbatim apart from field names)
+				var ho = mk(); var go = mkGuard(); object glo = new object();
+				Func<TimeSpan> mcGuardWindow = () => TimeSpan.FromSeconds(Math.Max(1, cfgG.McRecalcGuardWindowSec));
+				bool pendO;
+				if (ho.McRecalcTriggered) pendO = true;
+				else lock (ho.Lock)
+				{
+					if (ho.McSig == null || ho.McRecalcDecided || !cfgG.McRecalcOnLoad || ho.AutoTradingSnap) pendO = false;
+					else if (ho.McGate.CountFor(ho.McSig) >= cfgG.McRecalcMax) pendO = false;
+					else lock (glo) pendO = go.CountFor(ho.McGuardKey, now, mcGuardWindow()) < cfgG.McRecalcGuardMaxPerKey;
+				}
+				bool covers = ho.McCache.HistoryDone && ho.McGate.MissedBeforeDone > 0 && ho.McCache.Sets > 0 && ho.McCache.First <= ho.McGate.MissedLast && ho.McCache.Last >= ho.McGate.MissedFirst;
+				OF.RecalcDecision dO = ho.McGate.Decide(ho.McHistoryDone, covers, ho.AutoTradingSnap, cfgG.McRecalcOnLoad, cfgG.McRecalcMax, ho.McSig);
+				if (dO == OF.RecalcDecision.Recalc)
+					lock (glo)
+						if (!go.TryAcquire(ho.McGuardKey, now, cfgG.McRecalcGuardMaxPerKey, mcGuardWindow())) dO = OF.RecalcDecision.SkipProcessGuard;
+				if (dO == OF.RecalcDecision.Recalc) ho.McRecalcTriggered = true;
+				string lo = $"OF McBidAsk recalc triggered from(bar) pass({ho.McGate.Pass}) missedBars({ho.McGate.MissedBeforeDone}) missedFirst({ho.McGate.MissedFirst:yyyy-MM-dd HH:mm}) " +
+					$"missedLast({ho.McGate.MissedLast:yyyy-MM-dd HH:mm}) recalcCount({ho.McGate.CountFor(ho.McSig) + 1}/{cfgG.McRecalcMax})";
+				cases++;
+				if (dn == dO && pendN == pendO && hn.McRecalcTriggered == ho.McRecalcTriggered && ln == lo
+					&& gn.CountFor(hn.McGuardKey, now, TimeSpan.FromSeconds(600)) == go.CountFor(ho.McGuardKey, now, TimeSpan.FromSeconds(600))) same++;
+			}
+			Check(cases == 2 * 2 * 2 * 3 * 2 * 2 * 3 * 2 * 2 * 2 && same == cases, "HS6 DecideRecalc / RecalcPending / TriggeredLine identical to the pre-T-OF1 host code on every state of the grid [" + same + "/" + cases + "]");
+			var hr = new OF.OrderFlowHostState { UtcNow = () => now, McHistoryDone = true, McSig = "S", McGuardKey = "T|S" };
+			hr.McCache.Add(Ms(10000), new[] { 1.0 }, new[] { 1.0 }, new[] { 1.0 }); hr.McCache.HistoryDone = true; hr.McGate.NoteMissed(Ms(10000));
+			var gshared = new OF.McRecalcLoopGuard(); object gsl = new object(); var cfgR = new OF.FlowConfig { McRecalcGuardMaxPerKey = 1 };
+			OF.RecalcDecision r1d; lock (hr.Lock) r1d = hr.DecideRecalc(cfgR, gsl, gshared);
+			var hr2 = new OF.OrderFlowHostState { UtcNow = () => now.AddSeconds(5), McHistoryDone = true, McSig = "S", McGuardKey = "T|S" };
+			hr2.McCache.Add(Ms(10000), new[] { 1.0 }, new[] { 1.0 }, new[] { 1.0 }); hr2.McCache.HistoryDone = true; hr2.McGate.NoteMissed(Ms(10000));
+			OF.RecalcDecision r2d; lock (hr2.Lock) r2d = hr2.DecideRecalc(cfgR, gsl, gshared);
+			Check(r1d == OF.RecalcDecision.Recalc && hr.McRecalcTriggered && r2d == OF.RecalcDecision.SkipProcessGuard && !hr2.McRecalcTriggered && hr.RecalcPending(cfgR, gsl, gshared)
+				&& !hr2.RecalcPending(cfgR, gsl, gshared), "HS7 the process-wide guard is shared across host states (a second strategy object with the same key is stopped)");
+			Check(!hr2.McWorkPending() || hr2.McWorkPending() == (hr2.McSig != null && (!hr2.McHistoryDone || !hr2.McRecalcDecided || !hr2.McCacheStoredLogged)), "HS8 McWorkPending = signature set and history / decision / stored line pending");
+			hr2.Chunks = new OF.TickChunkScheduler(OF.PlanGlobexDays(new DateTime(2024, 6, 3), new DateTime(2024, 6, 4), null, new TimeSpan(17, 0, 0)), new[] { 0 }, 1, 0, 1000);
+			Check(hr2.ChunksPending() == 2, "HS9 ChunksPending counts the plan's unfinished chunks (0 without a plan)");
 		}
 
 		Console.WriteLine("OrderFlowTests: " + s_pass + " passed, " + s_fail + " failed");

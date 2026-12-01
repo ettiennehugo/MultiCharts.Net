@@ -1186,6 +1186,127 @@ namespace PowerLanguage.Function
 				}
 			}
 		}
+		/// <summary>T-OF1 (specs/toolkit-orderflow-sandboxrules-spec.md §A.2 item 1, decision E2): the MultiCharts-free state of the F-OF host
+		/// in _CustomSignal (its "---- F-OF host ----" region). Loader bookkeeping, the tick-chunk scheduler, the McBidAsk cache and recalc gate,
+		/// and the DataLoader-thread message queue. Moved unchanged from _VolumeProfileFuturesBase (same fields, same initial values, same lock
+		/// discipline: Lock guards what m_flowLock guarded; the queue has its own lock, as m_flowQueueLock). Created on the first StartCalc with
+		/// OrderFlowEnabled = true and kept for the object's life (the McBidAsk cache and the recalc gate outlive passes: Recalc spec §4.2).
+		/// The host keeps the MC-typed members (IDataLoaderResult requests, Bar buffers, RequestQuoteField) and the engine.</summary>
+		public sealed class OrderFlowHostState
+		{
+			public readonly object Lock = new object();
+			public bool LoaderStarted, Logged;
+			public readonly bool[] HistoryDone = new bool[3];   // Trade, Bid, Ask
+			public int ClosedBar = -1, IogBar = -1;
+			public double IogLastVol;
+			public int McLoaded; public DateTime McFirst = DateTime.MaxValue, McLast = DateTime.MinValue;
+			public bool McHistoryDone, McLoadedLogged;
+			public DateTime McSession = DateTime.MinValue; public int McSessBars, McSessAgree, McSessCover, McSessCmp; public bool McSessFellLogged;
+			public McVolDiag VolDiag;                                   // volMismatch diag line picker (calc thread)
+			public readonly McLevelCache McCache = new McLevelCache();   // under Lock
+			public readonly McRecalcGate McGate = new McRecalcGate();    // under Lock
+			public string McSig;                                         // this pass's request signature (null: no McBidAsk request this pass)
+			public string McGuardKey;                                    // process-wide guard key (strategy type + McSig)
+			public volatile bool McRecalcTriggered;                      // a recalc was decided this pass (Recalculate() called or about to be)
+			public int McReqId, McReqSeq;                                // under Lock: the current McBidAsk request's state id (0 = none) and the id source
+			public int StateBase;                                        // under Lock: legacy tick requests use states StateBase + stream (0 = none)
+			public bool ChunkLive;                                       // the chunk plan subscribes RT (live chart)
+			public bool McCacheHit, McCacheStoredLogged, IdleArmed, IdleTimeoutLogged, IdleDoneLogged;
+			public volatile bool McRecalcDecided;                        // once per pass (the callback fallback may set it)
+			public volatile bool AutoTradingSnap;                        // Environment.IsAutoTradingMode, read on the calc thread for the callback fallback
+			public DateTime IdleSince;
+			public TickChunkScheduler Chunks;                            // under Lock; null: legacy single request
+			public DateTime ChunkRtTo;                                   // the RT chunk's request end (the legacy window end)
+			public int ChunkIdSeed = 1000;                               // ids >= 1000, increasing across passes: stale callbacks find no chunk
+			public DateTime LastClosedEt = DateTime.MinValue;            // under Lock: plan-clock close of the last closed bar
+			public DateTime WaitKey = DateTime.MinValue;                 // tickChunkWait: session key already waited for
+			public SessionSourceTally SrcTally;                          // under Lock (lazy, per pass): wait-mode per-session source counts
+			public bool ChunkSummaryLogged;
+			public int McHistBatches, McHistNullBatches, McHistBars; public long McHistLevels;   // cumulative history diagnostics
+			public int McCallbacks; public bool McStarted;               // loader diagnostics (McCallbacks: Interlocked)
+			public HashSet<string> McDiagLogged;                         // lazy: McBidAsk diagnostics already queued (each once per run)
+			public bool CalendarResLogged;
+			/// <summary>Clock of the process-wide recalc guard (tests replace it).</summary>
+			public Func<DateTime> UtcNow = () => DateTime.UtcNow;
+
+			// DataLoader callbacks must not touch Bars / Output / trace: they queue plain strings; the calc thread drains (TakeQueue).
+			private readonly object m_queueLock = new object();
+			private List<KeyValuePair<int, string>> m_queue = new List<KeyValuePair<int, string>>();
+
+			/// <summary>Any thread. level is the host's trace level (typed enum cast to int by the host).</summary>
+			public void Enqueue(int level, string msg)
+			{
+				lock (m_queueLock) m_queue.Add(new KeyValuePair<int, string>(level, msg));
+			}
+
+			/// <summary>Calc thread: the queued messages in arrival order, or null when none (the queue restarts empty).</summary>
+			public List<KeyValuePair<int, string>> TakeQueue()
+			{
+				lock (m_queueLock)
+				{
+					if (m_queue.Count == 0) return null;
+					List<KeyValuePair<int, string>> q = m_queue; m_queue = new List<KeyValuePair<int, string>>();
+					return q;
+				}
+			}
+
+			public int QueueCount { get { lock (m_queueLock) return m_queue.Count; } }
+
+			/// <summary>Queue one diagnostic line once per key (any thread, caller holds Lock).</summary>
+			public void McDiagOnce(string key, string line, int level)
+			{
+				if (McDiagLogged == null) McDiagLogged = new HashSet<string>();
+				if (!McDiagLogged.Add(key)) return;
+				Enqueue(level, line);
+			}
+
+			/// <summary>McRecalcGuardWindowSec &lt;= 0 does not disable the guard: the window is at least 1 second.</summary>
+			public static TimeSpan GuardWindow(FlowConfig cfg) { return TimeSpan.FromSeconds(Math.Max(1, cfg.McRecalcGuardWindowSec)); }
+
+			/// <summary>Recalc spec §4.3: the gate decision. Caller holds Lock; guardLock / guard are the host's process-wide statics
+			/// (lock order: Lock, then guardLock). Records the guard on Recalc and sets McRecalcTriggered.</summary>
+			public RecalcDecision DecideRecalc(FlowConfig cfg, object guardLock, McRecalcLoopGuard guard)
+			{
+				bool covers = McCache.HistoryDone && McGate.MissedBeforeDone > 0 && McCache.Sets > 0
+					&& McCache.First <= McGate.MissedLast && McCache.Last >= McGate.MissedFirst;
+				RecalcDecision d = McGate.Decide(McHistoryDone, covers, AutoTradingSnap, cfg.McRecalcOnLoad, cfg.McRecalcMax, McSig);
+				if (d == RecalcDecision.Recalc)
+					lock (guardLock)
+						if (!guard.TryAcquire(McGuardKey, UtcNow(), cfg.McRecalcGuardMaxPerKey, GuardWindow(cfg))) d = RecalcDecision.SkipProcessGuard;
+				if (d == RecalcDecision.Recalc) McRecalcTriggered = true;
+				return d;
+			}
+
+			/// <summary>Journal line of a triggered recalc. Caller holds Lock.</summary>
+			public string TriggeredLine(string from, FlowConfig cfg)
+			{
+				return $"OF McBidAsk recalc triggered from({from}) pass({McGate.Pass}) missedBars({McGate.MissedBeforeDone}) missedFirst({McGate.MissedFirst:yyyy-MM-dd HH:mm}) " +
+					$"missedLast({McGate.MissedLast:yyyy-MM-dd HH:mm}) recalcCount({McGate.CountFor(McSig) + 1}/{cfg.McRecalcMax})";
+			}
+
+			/// <summary>True while this pass may still be thrown away by a recalc (history not decided and a recalc still allowed, or one
+			/// already triggered). Takes Lock, then guardLock.</summary>
+			public bool RecalcPending(FlowConfig cfg, object guardLock, McRecalcLoopGuard guard)
+			{
+				if (McRecalcTriggered) return true;
+				lock (Lock)
+				{
+					if (McSig == null || McRecalcDecided || !cfg.McRecalcOnLoad || AutoTradingSnap) return false;
+					if (McGate.CountFor(McSig) >= cfg.McRecalcMax) return false;
+					lock (guardLock)
+						return guard.CountFor(McGuardKey, UtcNow(), GuardWindow(cfg)) < cfg.McRecalcGuardMaxPerKey;
+				}
+			}
+
+			/// <summary>Recalc spec §4.3 step 5: McBidAsk work still pending this pass (history, decision or stored line). Takes Lock.</summary>
+			public bool McWorkPending()
+			{
+				lock (Lock) return McSig != null && (!McHistoryDone || !McRecalcDecided || !McCacheStoredLogged);
+			}
+
+			/// <summary>Chunks not yet finished and released (0 without a chunk plan). Takes Lock.</summary>
+			public int ChunksPending() { lock (Lock) return Chunks == null ? 0 : Chunks.Pending(); }
+		}
 		// </order-flow>
 	}
 }
