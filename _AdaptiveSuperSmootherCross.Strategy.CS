@@ -40,6 +40,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void Create()
 		{
+			base.Create();   //RB-18: initialise _CustomSignal state (holidays, profiles, journal, intraday state)
 			FastMinPeriod = PowerLanguage.Function._AdaptiveSuperSmoother.DEFAULT_FAST_PERIOD;
 			FastMaxPeriod = PowerLanguage.Function._AdaptiveSuperSmoother.DEFAULT_SLOW_PERIOD;
 			SlowMinPeriod = FastMaxPeriod + 1;
@@ -60,6 +61,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			base.StartCalc();   //RB-18: initialise _CustomSignal state (holidays, profiles, journal, intraday state)
 			m_fastAdaptiveSuperSmoother.Instrument = Bars;
 			m_fastAdaptiveSuperSmoother.FastPeriod = FastMinPeriod;
 			m_fastAdaptiveSuperSmoother.SlowPeriod = FastMaxPeriod;
@@ -72,6 +74,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void CalcBar()
 		{
+			base.CalcBar();   //RB-18: initialise _CustomSignal state (holidays, profiles, journal, intraday state)
 			switch (Environment.CalcReason)
 			{
 				case CalculationReason.Default:

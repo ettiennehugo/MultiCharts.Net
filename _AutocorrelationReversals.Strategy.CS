@@ -40,12 +40,14 @@ namespace PowerLanguage.Strategy {
 		protected override void StartCalc()
 		{
 			// assign inputs 
+			// RB-17: SignalObject has no trace(); Output.WriteLine is the Info-level note
+			Output.WriteLine("_AutocorrelationReversals: template signal with no entry logic - it sends no orders");
 		}
 
 		protected override void CalcBar()
 		{
 			// strategy logic 
-			m_le.Send();
+			// Entry: none (template) - RB-17: the unconditional m_le.Send() bought on every bar
 		}
 
 		//methods

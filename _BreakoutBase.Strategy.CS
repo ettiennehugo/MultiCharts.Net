@@ -476,7 +476,14 @@ namespace PowerLanguage.Strategy
 
 			if (daysCount >= EntryDayExtremeCheck)
 			{
-				double entryDayExtreme = CurrentPosition.Side == EMarketPositionSide.Long ? m_dailyTimeframe.High[daysCount] : m_dailyTimeframe.Low[daysCount];
+				//RB-15: find the entry day's daily bar by date (Data2[daysCount] was usually the day before the entry)
+				int entryDayAgo;
+				if (!dailyBarForDate(m_dailyTimeframe, entryDate, out entryDayAgo))
+				{
+					trace(ETraceLevel.Warning, $"processEntryDayExtremeExit - no daily bar for entry date {entryDate:yyyy-MM-dd} in the lookback, skipping the check");
+					return;
+				}
+				double entryDayExtreme = CurrentPosition.Side == EMarketPositionSide.Long ? m_dailyTimeframe.High[entryDayAgo] : m_dailyTimeframe.Low[entryDayAgo];
 				bool exitPosition = CurrentPosition.Side == EMarketPositionSide.Long ? m_tradingTimeframe.CloseValue <= entryDayExtreme : m_tradingTimeframe.Close[0] >= entryDayExtreme;
 				trace(ETraceLevel.Debug, $"processEntryDayExtremeExit - EntryDayExtreme({entryDayExtreme}) Close({m_tradingTimeframe.CloseValue}) ExitPosition({exitPosition})");
 

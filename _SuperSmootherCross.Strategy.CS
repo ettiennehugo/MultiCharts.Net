@@ -75,6 +75,7 @@ namespace PowerLanguage.Strategy
 
     protected override void Create()
     {		
+      base.Create();   //RB-18: initialise _CustomSignal state (holidays, profiles, journal, intraday state)
       //create indicators used
       m_fastSuperSmoother = new PowerLanguage.Function._SuperSmoother(this);
       m_slowSuperSmoother = new PowerLanguage.Function._SuperSmoother(this);
@@ -90,6 +91,7 @@ namespace PowerLanguage.Strategy
 
     protected override void StartCalc()
     {
+      base.StartCalc();   //RB-18: initialise _CustomSignal state (holidays, profiles, journal, intraday state)
       //initialize indicators and objects used
       m_fastSuperSmoother.Length = FastPeriod;
       m_fastSuperSmoother.Instrument = Bars;
@@ -99,6 +101,7 @@ namespace PowerLanguage.Strategy
 
     protected override void CalcBar()
     {
+      base.CalcBar();   //RB-18: initialise _CustomSignal state (holidays, profiles, journal, intraday state)
       switch (Environment.CalcReason)
       {
         case CalculationReason.Default:

@@ -101,6 +101,7 @@ namespace PowerLanguage.Strategy {
 		private DateTime m_exitTime;
 		private DateTime m_entryDate;
 		private double m_stopLoss;
+		private double m_entryDayHigh;   //RB-10: running max of the Data1 highs on the entry date, frozen once that session ends
 		private IOrderMarket m_sxPartial;
 		private IOrderMarket m_sxAll;
 		private IOrderPriced m_sxStopLoss;
@@ -187,6 +188,7 @@ namespace PowerLanguage.Strategy {
 			m_volumePercentile.Instrument = m_primaryTimeFrame;
 			m_entryDate = DateTime.MinValue;
 			m_stopLoss = -1;
+			m_entryDayHigh = -1;
 			m_previousDayCount = -1;
 
 			m_lastDate = DateTime.MinValue;
@@ -249,6 +251,7 @@ namespace PowerLanguage.Strategy {
 				m_retracementExitFilled = false;
 				m_entryDate = DateTime.MinValue;
 				m_stopLoss = -1;
+				m_entryDayHigh = -1;
 				m_previousDayCount = -1;
 				if (EntryStrategy == EEntryStrategy.FirstBearishBar)
 					entryFirstBearishBar();
@@ -430,7 +433,9 @@ namespace PowerLanguage.Strategy {
 			//maintain stop-loss based on the entry day and the formation of new lower highs
 			//NOTE: These daily time frame computations could be off depending on the quality of data you receive. The minute timeframe data tends to be more exact,
 			//      hence on the entry day we use the IntradayHigh computed off the minute data.
-			double entryDayHigh = daysCount == 0 ? IntradayHigh : m_dailyTimeFrame.High[daysCount];
+			//RB-10: the day count is a calendar/trading-day count, not a Data3 bar offset, so High[daysCount] read the wrong bar
+			//        (calendar days over weekends, or any missing daily bar); keep the entry day's high explicitly instead.
+			double entryDayHigh = entryDayHighToDate();
 			if (m_stopLoss == -1) m_stopLoss = entryDayHigh;
 			if (m_priceActionChanged)
 				foreach (var bar in m_priceAction.ChangedBars.Reverse())  //we need to reverse iterate the changed bars to find the most recent higher low
@@ -452,6 +457,24 @@ namespace PowerLanguage.Strategy {
 				m_sxPartial.Send((int)Math.Ceiling(Math.Abs(StrategyInfo.MarketPosition) / (double)2));
 				return;
 			}
+		}
+
+		/// <summary>RB-10: entry-day high = running max of Data1 highs while the bar date is the entry date (seeded with IntradayHigh,
+		/// which includes the entry day's bars before the position existed); unchanged after that session ends.</summary>
+		private double entryDayHighToDate()
+		{
+			if (m_primaryTimeFrame.Time[0].Date == m_entryDate.Date)
+			{
+				double before = m_entryDayHigh;
+				m_entryDayHigh = Math.Max(m_entryDayHigh, Math.Max(IntradayHigh, m_primaryTimeFrame.High[0]));
+				if (m_entryDayHigh != before) trace(ETraceLevel.Debug, $"exit - entry day high {m_entryDayHigh} on {m_entryDate:yyyy-MM-dd}");
+			}
+			else if (m_entryDayHigh < 0)
+			{
+				m_entryDayHigh = IntradayHigh;   //entry date unknown or first managed bar after the entry day: best available high
+				trace(ETraceLevel.Debug, $"exit - entry day high unknown for entry date {m_entryDate:yyyy-MM-dd}, using intraday high {m_entryDayHigh}");
+			}
+			return m_entryDayHigh;
 		}
 
 		protected bool entriesLeft(string caller) {

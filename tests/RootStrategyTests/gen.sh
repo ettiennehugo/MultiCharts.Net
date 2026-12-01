@@ -1,0 +1,20 @@
+#!/bin/bash
+# Usage: tests/RootStrategyTests/gen.sh   (needs the .NET 8 SDK; on Windows run the same steps in Git Bash or WSL)
+# Root strategy bug-fix spec (specs/root-strategy-bugfix-spec.md) batch 1: extracts the MC-free "// <rb-pure>" regions of the
+# strategy files into Generated/, one static class per file. The regions hold public static helpers only (no MC types).
+set -e
+here="$(cd "$(dirname "$0")" && pwd)"; root="$here/../.."
+mkdir -p "$here/Generated"
+region() { awk '/\/\/ <rb-pure>/ {on=1; next} /\/\/ <\/rb-pure>/ {on=0} on' "$root/$1"; }
+emit() {   # emit <class> <file> [extra line inside the class]
+  { echo "using System; using System.Globalization;"; echo "namespace Extracted { public static class $1 {"
+    [ -n "$3" ] && echo "$3"
+    region "$2"
+    echo "} }"; } > "$here/Generated/$1.cs"
+}
+emit EpBase _EpisodicPivotBase.Strategy.CS
+emit EpLX _EpisodicPivotLX.Strategy.CS "$(grep -m1 'public const string DEFAULT_ENTRY_ORDER_NAMES' "$root/_EpisodicPivotLX.Strategy.CS")"
+emit BreakoutSESX _BreakoutSESX.Strategy.CS
+emit DdrLELX2 _DeltaDivRevFuturesLELX2.Strategy.CS
+emit TimeRange _TimeRangeSignal.Strategy.CS
+emit CustomSignal _CustomSignal.Strategy.CS

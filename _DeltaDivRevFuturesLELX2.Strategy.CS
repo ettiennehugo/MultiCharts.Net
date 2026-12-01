@@ -50,6 +50,7 @@ namespace PowerLanguage.Strategy
 		private IOrderMarket m_le;
 		private IOrderPriced m_lxStop;
 		private IOrderPriced m_lxTgt;
+		private IOrderMarket m_lxStopMarket;   //RB-06: market exit when a bar has closed through the stop
 		private double m_stopLoss;
 		private double m_targetPrice;
 		private IInstrument m_price;
@@ -73,9 +74,11 @@ namespace PowerLanguage.Strategy
 			AbsoluteSize = 0;
 			MaximumEquityPerPosPercent = DEFAULT_MAXIMUM_EQUITY_PER_POS_PERCENT;
 			RiskBasedEntryPercent = DEFAULT_RISK_BASED_ENTRY_PERCENT;
-			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "LEDDR", EOrderAction.Buy));
-			m_lxStop = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "LXStp", EOrderAction.Sell, OrderExit.FromAll));
-			m_lxTgt = OrderCreator.Limit(new SOrderParameters(Contracts.Default, "LXTgt", EOrderAction.Sell, OrderExit.FromAll));
+			//RB-14: UserSpecified so the computed Send(qty) size is the order size (Default may use the Strategy Properties size)
+			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "LEDDR", EOrderAction.Buy));
+			m_lxStop = OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, "LXStp", EOrderAction.Sell, OrderExit.FromAll));
+			m_lxTgt = OrderCreator.Limit(new SOrderParameters(Contracts.UserSpecified, "LXTgt", EOrderAction.Sell, OrderExit.FromAll));
+			m_lxStopMarket = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "DdrStpMkt", EOrderAction.Sell, OrderExit.FromAll));
 			m_priceMA = new Function._SuperSmoother(this);
 			m_cumulativeDeltaMA = new Function._SuperSmoother(this);
 		}
@@ -186,13 +189,32 @@ namespace PowerLanguage.Strategy
 			double riskDist = Math.Abs(entry - m_stopLoss);
 			m_targetPrice = entry + riskDist * RiskRewardFactor;   // 1:1 when RR = 1.0
 
+			// RB-14: the exits are UserSpecified now, so they carry the whole open position explicitly (FromAll)
+			int qty = Math.Abs(StrategyInfo.MarketPosition);
+
 			// optional safety: only send limit if it is above the market
 			if (m_targetPrice > m_price.Close[0])
-				m_lxTgt.Send(m_targetPrice);
+				m_lxTgt.Send(m_targetPrice, qty);
 
-			if (m_stopLoss < m_price.Close[0])
-				m_lxStop.Send(m_stopLoss);
+			// RB-06: a bar that closed at or through the stop leaves the position unprotected by a stop order; exit at market instead
+			if (stopAction(m_price.Close[0], m_stopLoss) == EStopAction.Market)
+			{
+				trace(ETraceLevel.Debug, $"calcBarExit - close {m_price.Close[0]:F4} <= stop {m_stopLoss:F4}: market exit {m_lxStopMarket.Info.Name} qty({qty})");
+				m_lxStopMarket.Send(qty);
+			}
+			else
+				m_lxStop.Send(m_stopLoss, qty);
 		}
+
+		// <rb-pure> RB-06
+		public enum EStopAction { Stop, Market }
+
+		/// <summary>RB-06: a long's stop order only protects while the close is above it; at or below it, exit at market.</summary>
+		public static EStopAction stopAction(double close, double stop)
+		{
+			return close <= stop ? EStopAction.Market : EStopAction.Stop;
+		}
+		// </rb-pure>
 
 	}
 }

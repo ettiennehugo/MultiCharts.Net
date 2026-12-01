@@ -11,7 +11,7 @@ namespace PowerLanguage.Strategy {
 	{
 		//constants
 		public const int DEFAULT_DATA_FEED = 1;
-		public const string DEFAULT_START_TIME = "9:30:00";
+		public const string DEFAULT_START_TIME = "09:30:00";   //RB-08: "9:30:00" threw FormatException under ParseExact("HH:mm:ss")
 		public const string DEFAULT_END_TIME = "16:00:00";
 		public const double DEFAULT_ENTRY_VOLUME_PERCENT = 0.15;
 		public const int DEFAULT_VOLUME_LENGTH = 20;
@@ -77,8 +77,8 @@ namespace PowerLanguage.Strategy {
 			if (_ClosePercentile <= 0 || _ClosePercentile > 1) throw new ArgumentException("_ClosePercentile must be between 0 and 1.");
 			if (_MaxRiskEquityPerPosPercent <= 0 || _MaxRiskEquityPerPosPercent > 1) throw new ArgumentException("_MaxRiskEquityPerPosPercent must be between 0 and 1.");
 
-			m_startTime = DateTime.ParseExact(_StartTime, "HH:mm:ss", CultureInfo.InvariantCulture);
-			m_endTime = DateTime.ParseExact(_EndTime, "HH:mm:ss", CultureInfo.InvariantCulture);
+			m_startTime = parseTimeInput(_StartTime, "_StartTime");   //RB-08: HH:mm:ss, H:mm:ss, HH:mm or H:mm
+			m_endTime = parseTimeInput(_EndTime, "_EndTime");
 
 			m_riskAmountPerContract = 0;
 
@@ -134,7 +134,7 @@ namespace PowerLanguage.Strategy {
 
 			// Check for bearish bar
 			if ((_EntryPositionSide == EMarketPositionSide.Flat || _EntryPositionSide == EMarketPositionSide.Short) &&
-					(Bars.Low[0] - Bars.Close[0]) / range > _ClosePercentile)
+					bearishClose(m_entryInstrument.High[0], m_entryInstrument.Low[0], m_entryInstrument.Close[0], _ClosePercentile))   //RB-09: (high - close) / range on the entry feed (was (low - close), always <= 0, on Bars)
 			{
 				if (m_entryInstrument.Volume[0] > _EntryVolumePercent * m_volumeInstrument.Volume.AverageCustom(_VolumeLength, 1))
 					return EMarketPositionSide.Short; // high volume bearish bar
@@ -143,8 +143,43 @@ namespace PowerLanguage.Strategy {
 			return EMarketPositionSide.Flat; // criteria not met
 		}
 
+		/// <summary>RB-08: parse a time input; a bad value traces an Error and throws a clear message.</summary>
+		private DateTime parseTimeInput(string value, string inputName)
+		{
+			DateTime t; string error;
+			if (tryParseTime(value, out t, out error)) { trace(ETraceLevel.Debug, $"StartCalc - {inputName} '{value}' -> {t:HH:mm:ss}"); return t; }
+			trace(ETraceLevel.Error, $"{inputName}: {error}");
+			return parseTimeOrThrow(value, inputName);   //throws the same message
+		}
+
 		//methods
 
+		// <rb-pure> RB-08/09
+		public static readonly string[] TimeFormats = { "HH:mm:ss", "H:mm:ss", "HH:mm", "H:mm" };
 
+		/// <summary>RB-08: TryParseExact over TimeFormats (invariant culture); error names the value and the accepted formats.</summary>
+		public static bool tryParseTime(string value, out DateTime time, out string error)
+		{
+			error = null;
+			if (DateTime.TryParseExact((value ?? "").Trim(), TimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out time)) return true;
+			error = $"cannot parse time '{value}', expected one of {string.Join(", ", TimeFormats)} (e.g. 09:30:00)";
+			return false;
+		}
+
+		/// <summary>RB-08: as tryParseTime, but a bad value throws ArgumentException("&lt;inputName&gt;: cannot parse time ...").</summary>
+		public static DateTime parseTimeOrThrow(string value, string inputName)
+		{
+			DateTime t; string error;
+			if (tryParseTime(value, out t, out error)) return t;
+			throw new ArgumentException($"{inputName}: {error}");
+		}
+
+		/// <summary>RB-09: a bearish opening bar closes in the bottom of its range: (high - close) / range above the percentile.</summary>
+		public static bool bearishClose(double high, double low, double close, double closePercentile)
+		{
+			double range = high - low;
+			return range > 0 && (high - close) / range > closePercentile;
+		}
+		// </rb-pure>
 	}
 }

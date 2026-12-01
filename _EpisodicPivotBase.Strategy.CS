@@ -77,6 +77,12 @@ namespace PowerLanguage.Strategy
 		protected IInstrument m_dailyTimeFrame;
 		private double m_epDayPercentLimit;
 		private double m_tightStopPrice;
+		private bool m_noEntryLogged;          //RB-02: the "no entry order found" Error is traced once per position
+		private DateTime m_entryDayDate;       //RB-12: the entry date the stored lows belong to
+		private double m_entryDayLow;          //RB-12: the low of the entry day (running IntradayLow while on the entry date)
+		private DateTime m_laterDayDate;       //RB-12: the later (post-entry) day being accumulated
+		private double m_laterDayLow;          //RB-12: running low of that later day
+		private double m_laterDaysLow;         //RB-12: min low of the COMPLETED later days
 
 		//interface methods
 		public _EpisodicPivotBase(object _ctx) : base(_ctx) { }
@@ -134,6 +140,8 @@ namespace PowerLanguage.Strategy
 				//reset stop-loss prices for next position computation
 				m_stopLoss = double.MinValue;
 				m_tightStopPrice = double.MinValue;
+				m_noEntryLogged = false;
+				m_entryDayDate = DateTime.MinValue;
 				return;
 			}
 
@@ -141,7 +149,14 @@ namespace PowerLanguage.Strategy
 			DateTime entryDate = orderEntryTime(m_stpEntryOrderName, m_lmtEntryOrderName);
 			int daysCount = 0;
 			if (entryDate == DateTime.MinValue)
-				trace(ETraceLevel.Warning, "CalcBar - no entry order found for position, can not determine daysCount since entry.");
+			{
+				//RB-02: an unmatched entry name makes every day the entry day; say so once per position
+				if (!m_noEntryLogged)
+				{
+					m_noEntryLogged = true;
+					trace(ETraceLevel.Error, $"CalcBar - no entry order found for position with entry names ({m_stpEntryOrderName}, {m_lmtEntryOrderName}), can not determine daysCount since entry.");
+				}
+			}
 			else
 			{
 				daysCount = ExitDaysCountStrategy == EExitDaysCountStrategy.CalendarDays ? calendarDayCount(entryDate, Bars.Time[0]) : tradingDayCount(entryDate, Bars.Time[0]);
@@ -158,17 +173,19 @@ namespace PowerLanguage.Strategy
 				entryRisk = StrategyInfo.AvgEntryPrice - (daysCount == 0 ? IntradayLow : m_dailyTimeFrame.Low.Lowest(daysCount, 0));
 			else
 			{
-				//Entry was taken pre-post-market hours
-				entryRisk = StrategyInfo.AvgEntryPriceAtBroker != 0.0 ? StrategyInfo.AvgEntryPriceAtBroker : StrategyInfo.AvgEntryPrice;
-				entryRisk -= StopLossBuffer;
+				//Entry was taken pre-post-market hours: the stop is entry - StopLossBuffer (below), so the risk distance is the buffer (RB-04)
+				entryRisk = preMarketEntryRisk(StopLossBuffer);
+				trace(ETraceLevel.Debug, $"CalcBar - pre-/post-market entry risk {entryRisk} = StopLossBuffer");
 			}
 
 			//exit half position on first exit days after the entry and we have not exited anything out of the current position
+			//RB-13: only "if it's up" (exit rule 1) and never a zero-size order (1 share has no half)
 			if (daysCount >= FirstExitDaysCount && CurrentPosition.ClosedTrades.Count == 0)
 			{
-				int size = (int)Math.Truncate((double)this.StrategyInfo.MarketPosition / 2);
-				trace(ETraceLevel.Debug, $"CalcBar - exiting half position {m_lxPartial.Info.Name} ExitSize({size}) FullPositionSize({CurrentPosition.OpenLots})");
-				m_lxPartial.Send(size);
+				int size = halfExitSize(StrategyInfo.MarketPosition);
+				bool up = CurrentPosition.OpenProfit > 0;
+				trace(ETraceLevel.Debug, $"CalcBar - half exit check {m_lxPartial.Info.Name} ExitSize({size}) FullPositionSize({CurrentPosition.OpenLots}) OpenProfit({CurrentPosition.OpenProfit}) Up({up})");
+				if (up && size >= 1) m_lxPartial.Send(size);
 			}
 
 			//generate entry day stop-loss
@@ -185,7 +202,8 @@ namespace PowerLanguage.Strategy
 			//		* Average entry price minus the stop-loss buffer price.
 			if (m_marketOpenTime.TimeOfDay <= entryDate.TimeOfDay && m_marketCloseTime.TimeOfDay >= entryDate.TimeOfDay)		//NOTE: This assumes entry times are based on the Exchange times since the market open/close times would be based on exchange times.
 			{
-				double dayLow = daysCount == 0 ? IntradayLow : m_dailyTimeFrame.Low.Lowest(daysCount, 0);
+				//RB-12: the entry-day low is stored by date (the Data2 Lowest(daysCount, 0) window dropped the entry day on the session's last bar)
+				double dayLow = entryWindowLow(entryDate);
 				double stopLoss = dayLow - StopLossBuffer;
 				m_stopLoss = m_stopLoss == double.MinValue || m_stopLoss < stopLoss ? stopLoss : m_stopLoss;  //stop-loss can only be initialized or move up (it can never move down)
 				trace(ETraceLevel.Debug, $"CalcBar - generating entry day ({entryDate.ToString("yyyy-MM-dd HH:mm::ss")}) stop-loss {m_lxStopLoss.Info.Name} at {m_stopLoss} based on market hours trading entry (computed stop-loss based on day low {stopLoss}).");
@@ -241,7 +259,10 @@ namespace PowerLanguage.Strategy
 				m_lxAll.Send(m_lxAll.Info.Name + "EPL"); // EPL = EP day percent limit
 			}
 
-			if (entryRisk != 0 && CurrentPosition.Profit / entryRisk > TightStopRiskReward && m_dailyTimeFrame.Status == EBarState.Close) //d.
+			//RB-03: open R in price units per share (was realised position dollars / per-share risk)
+			double r = openR(Bars.Close[0], StrategyInfo.AvgEntryPrice, entryRisk);
+			trace(ETraceLevel.Debug, $"CalcBar - tight stop check openR({r}) threshold({TightStopRiskReward}) entryRisk({entryRisk})");
+			if (tightStopFires(r, TightStopRiskReward) && m_dailyTimeFrame.Status == EBarState.Close) //d.
 			{
 				//start trailing under the low of the most recent bar with stop-loss just moving upward
 				if (m_tightStopPrice == double.MinValue)
@@ -249,7 +270,7 @@ namespace PowerLanguage.Strategy
 				else
 					m_tightStopPrice = m_tightStopPrice > m_minuteTimeFrame.Low[0] ? m_tightStopPrice : m_minuteTimeFrame.Low[0];
 
-				trace(ETraceLevel.Info, $"CalcBar - trailing tight stop-loss {m_lxTightStopAll.Info.Name} at {m_tightStopPrice} due to risk/reward ratio {CurrentPosition.Profit / entryRisk} > {TightStopRiskReward}.");
+				trace(ETraceLevel.Info, $"CalcBar - trailing tight stop-loss {m_lxTightStopAll.Info.Name} at {m_tightStopPrice} due to open R {r} > {TightStopRiskReward}.");
 				m_lxTightStopAll.Send(m_tightStopPrice);
 			}
 
@@ -263,6 +284,64 @@ namespace PowerLanguage.Strategy
 
 		//methods
 
+		/// <summary>RB-12: min(entry-day low, lows of the later COMPLETED days) on Data1, stored by date (no Data2 index). On the entry
+		/// date it is the running IntradayLow. The caller ratchets the stop (it never moves down), so the stop stays at the entry-day low
+		/// minus the buffer unless a later stop is higher.</summary>
+		private double entryWindowLow(DateTime entryDate)
+		{
+			if (entryDate == DateTime.MinValue) return IntradayLow;   //no entry found (RB-02 Error traced): daysCount is 0, today's low as before
+			DateTime today = m_minuteTimeFrame.Time[0].Date;
+			if (m_entryDayDate != entryDate.Date)
+			{
+				m_entryDayDate = entryDate.Date; m_entryDayLow = double.MaxValue;
+				m_laterDayDate = DateTime.MinValue; m_laterDayLow = double.MaxValue; m_laterDaysLow = double.MaxValue;
+			}
+			if (today == m_entryDayDate) m_entryDayLow = Math.Min(m_entryDayLow, IntradayLow);
+			else if (today > m_entryDayDate)
+			{
+				if (today != m_laterDayDate)
+				{
+					if (m_laterDayDate != DateTime.MinValue) m_laterDaysLow = Math.Min(m_laterDaysLow, m_laterDayLow);   //that later day is complete
+					m_laterDayDate = today; m_laterDayLow = double.MaxValue;
+				}
+				m_laterDayLow = Math.Min(m_laterDayLow, m_minuteTimeFrame.Low[0]);
+			}
+			if (m_entryDayLow == double.MaxValue) m_entryDayLow = IntradayLow;   //loaded after the entry day: best available
+			double low = Math.Min(m_entryDayLow, m_laterDaysLow);
+			trace(ETraceLevel.Debug, $"entryWindowLow - entryDay({m_entryDayDate:yyyy-MM-dd}) entryDayLow({m_entryDayLow}) laterCompletedLow({(m_laterDaysLow == double.MaxValue ? double.NaN : m_laterDaysLow)}) low({low})");
+			return low;
+		}
 
+		// <rb-pure> RB-03/04/05/11/13 pure helpers (tests/RootStrategyTests extracts this region)
+		/// <summary>RB-03: open R in price units: (close - avgEntry) / risk; NaN when the risk is not positive.</summary>
+		public static double openR(double close, double avgEntry, double risk)
+		{
+			return risk > 0 ? (close - avgEntry) / risk : double.NaN;
+		}
+
+		/// <summary>RB-03: the tight stop fires only when open R is known and above the threshold.</summary>
+		public static bool tightStopFires(double openR, double threshold)
+		{
+			return !double.IsNaN(openR) && openR > threshold;
+		}
+
+		/// <summary>RB-04 / RB-05: pre-/post-market stop = entry - buffer, so the risk distance is the buffer itself (absolute, D-4).</summary>
+		public static double preMarketEntryRisk(double stopLossBuffer)
+		{
+			return stopLossBuffer;
+		}
+
+		/// <summary>RB-11: regular-hours risk = close - (intraday low - buffer), the distance to the stop that is actually sent.</summary>
+		public static double rthRisk(double close, double intradayLow, double stopLossBuffer)
+		{
+			return close - (intradayLow - stopLossBuffer);
+		}
+
+		/// <summary>RB-13: half of the position, 0 when there is no whole half (1 share).</summary>
+		public static int halfExitSize(int marketPosition)
+		{
+			return Math.Abs(marketPosition) / 2;
+		}
+		// </rb-pure>
 	}
 }

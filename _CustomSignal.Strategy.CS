@@ -14,6 +14,10 @@ namespace PowerLanguage.Strategy
 	/// <summary>
 	/// Implements common utility functions used by signals and calculation of intraday high, low, open and close
 	/// if the signal uses minute bars in conjunction with daily/weekly/monthly bars.
+	/// RB-15 daily-bar rule: never index a daily data stream by a day count (Data2[0] may be yesterday's completed day or today's
+	/// forming day, depending on real-time history matching, and day counts skip weekends/holidays differently from bars). Find the
+	/// daily bar by its date with dailyBarForDate(daily, date, out ago) - it walks daily.Time[i].Date back from index 0 and only
+	/// considers bars whose Time is &lt;= Bars.Time[0] (no lookahead) - and the previous trading day with previousTradingDate().
 	/// </summary>
 	public abstract class _CustomSignal : PortfolioSignalObject
 	{
@@ -4412,6 +4416,59 @@ namespace PowerLanguage.Strategy
 			//      would return 1 as we expect irrespective of time.
 			return (currentDateTime.Date - entryDate.Date).Days;
 		}
+
+		/// <summary>
+		/// RB-15: finds the bar of <paramref name="daily"/> whose Time.Date equals <paramref name="date"/>.Date, among the bars whose Time is
+		/// &lt;= Bars.Time[0] (no lookahead), and returns its bars-ago index. False (ago = -1) when that date has no such bar in the lookback.
+		/// </summary>
+		protected bool dailyBarForDate(IInstrument daily, DateTime date, out int ago)
+		{
+			DateTime now = Bars.Time[0];
+			ago = findDailyBarAgo(i => daily.Time[i], dailyLookback(daily), now, date);
+			trace(ETraceLevel.Debug, $"dailyBarForDate - date({date:yyyy-MM-dd}) now({now:yyyy-MM-dd HH:mm}) daily[0]({daily.Time[0]:yyyy-MM-dd HH:mm}) ago({ago})");
+			return ago >= 0;
+		}
+
+		/// <summary>
+		/// RB-15/16: the date of the most recent <paramref name="daily"/> bar dated before <paramref name="date"/>.Date (no lookahead), i.e. the
+		/// previous trading date as the daily data stream sees it; DateTime.MinValue when there is none in the lookback.
+		/// </summary>
+		protected DateTime previousTradingDate(IInstrument daily, DateTime date)
+		{
+			int ago = findPreviousDailyBarAgo(i => daily.Time[i], dailyLookback(daily), Bars.Time[0], date);
+			return ago >= 0 ? daily.Time[ago].Date : DateTime.MinValue;
+		}
+
+		private int dailyLookback(IInstrument daily)
+		{
+			return Math.Max(0, Math.Min(daily.CurrentBar, ExecInfo.MaxBarsBack));   //never index past the first bar or MaxBarsBack
+		}
+
+		// <rb-pure> RB-15
+		/// <summary>RB-15: bars-ago of the first bar (index 0 = newest) with Time &lt;= now and Time.Date == date.Date; -1 if none.</summary>
+		public static int findDailyBarAgo(Func<int, DateTime> timeAt, int count, DateTime now, DateTime date)
+		{
+			for (int i = 0; i < count; ++i)
+			{
+				DateTime t = timeAt(i);
+				if (t > now) continue;                 //no lookahead: a bar stamped after the current bar is not visible yet
+				if (t.Date == date.Date) return i;
+				if (t.Date < date.Date) return -1;     //walked past the date: no bar for it (holiday, gap)
+			}
+			return -1;
+		}
+
+		/// <summary>RB-15/16: bars-ago of the newest bar with Time &lt;= now and Time.Date &lt; date.Date; -1 if none.</summary>
+		public static int findPreviousDailyBarAgo(Func<int, DateTime> timeAt, int count, DateTime now, DateTime date)
+		{
+			for (int i = 0; i < count; ++i)
+			{
+				DateTime t = timeAt(i);
+				if (t <= now && t.Date < date.Date) return i;
+			}
+			return -1;
+		}
+		// </rb-pure>
 
 		/// <summary>
 		/// Calculates the number of trading days between two dates using the US stock market calendar.

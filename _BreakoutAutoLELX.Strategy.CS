@@ -83,14 +83,25 @@ namespace PowerLanguage.Strategy
 			}
 
 			//pre - existing momentum check
-			double avgVolume = m_dailyTimeframe.Volume.Average(3, 1);
-			double low21 = m_dailyTimeframe.Close.Lowest(21, 1);
-			double low63 = m_dailyTimeframe.Close.Lowest(63, 1);
-			double low126 = m_dailyTimeframe.Close.Lowest(126, 1);
+			//RB-16: "yesterday" is the daily bar dailyBarForDate finds for the previous trading date (RB-15 rule), not a fixed [1]:
+			//        Data2[0] may already be yesterday (real-time history matching), in which case [1] skipped yesterday.
+			int y;
+			DateTime yesterday = previousTradingDate(m_dailyTimeframe, m_tradingTimeframe.Time[0]);
+			if (yesterday == DateTime.MinValue || !dailyBarForDate(m_dailyTimeframe, yesterday, out y))
+			{
+				trace(ETraceLevel.Debug, $"sendEntry - no previous trading day bar on the daily feed before {m_tradingTimeframe.Time[0]:yyyy-MM-dd}");
+				return;
+			}
+			double avgVolume = m_dailyTimeframe.Volume.Average(3, y);
+			double low21 = m_dailyTimeframe.Close.Lowest(21, y);
+			double low63 = m_dailyTimeframe.Close.Lowest(63, y);
+			double low126 = m_dailyTimeframe.Close.Lowest(126, y);
+			double closeY = m_dailyTimeframe.Close[y];
+			trace(ETraceLevel.Debug, $"sendEntry - momentum filter yesterday({yesterday:yyyy-MM-dd}) ago({y}) close({closeY}) avgVolume({avgVolume}) low21({low21}) low63({low63}) low126({low126})");
 			if (avgVolume > AvgVolumeFilter &&
-			    ((m_dailyTimeframe.CurrentBar > 21 && low21 != 0.0 && m_dailyTimeframe.Close[1] / low21 > 1.3) ||
-					 (m_dailyTimeframe.CurrentBar > 63 && low63 != 0.0 && m_dailyTimeframe.Close[1] / low63 > 1.3) ||
-					 (m_dailyTimeframe.CurrentBar > 126 && low126 != 0.0 && m_dailyTimeframe.Close[1] / low126 > 1.3)))
+			    ((m_dailyTimeframe.CurrentBar > 20 + y && low21 != 0.0 && closeY / low21 > 1.3) ||
+					 (m_dailyTimeframe.CurrentBar > 62 + y && low63 != 0.0 && closeY / low63 > 1.3) ||
+					 (m_dailyTimeframe.CurrentBar > 125 + y && low126 != 0.0 && closeY / low126 > 1.3)))
 			{
 				if (m_tradingTimeframe.Time[0].TimeOfDay >= m_startTime.TimeOfDay &&
 						m_tradingTimeframe.Time[0].TimeOfDay <= m_endTime.TimeOfDay)
