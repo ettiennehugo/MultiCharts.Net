@@ -8,6 +8,7 @@ using Sesx = Extracted.BreakoutSESX;
 using Ddr = Extracted.DdrLELX2;
 using Tr = Extracted.TimeRange;
 using Cs = Extracted.CustomSignal;
+using AssCross = Extracted.AssCross;
 
 // Batch 1 (RB-01..RB-18) of specs/root-strategy-bugfix-spec.md: the <rb-pure> helpers kept in the strategy files, plus source
 // assertions on the .Strategy.CS text where the fix is MC-bound (orders, base calls, indexing). Native behaviour is checked on the MiniPC.
@@ -262,6 +263,44 @@ static class Program
 			var names = Regex.Matches(asc, @"new SOrderParameters\([^,]+, ""(\w+)""").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
 			Check(names.Count == 4 && names.Distinct().Count() == 4, "RB-47 four distinct order names (" + string.Join(",", names) + ")");
 			Check(asc.Contains("\"AssSE\", EOrderAction.SellShort") && asc.Contains("\"AssSX\", EOrderAction.BuyToCover"), "RB-47 AssSE / AssSX");
+		}
+
+		// Stop-and-reverse for _AdaptiveSuperSmootherCross: the short entry used to require PositionSide==0, but AssLX
+		// exits the long on the same CrossesUnder bar, so the strategy was never flat when the short trigger came (Analyst:
+		// 393 trades, all long, PT @ES 5m). A reversal is the opposite entry only — one fill, no extra AssLX/AssSX.
+		{
+			const bool L = true, S = true, X = true;
+			int side = 0, fills = 0;
+			AssCross.ECrossAction a = AssCross.crossAction(side, true, false, L, S, X);
+			Check(a == AssCross.ECrossAction.EnterLong, "SAR flat + CrossesOver -> AssLE");
+			side = AssCross.applyFill(side, a); fills++;
+			Check(side == 1, "SAR now long");
+			Check(AssCross.crossAction(side, false, false, L, S, X) == AssCross.ECrossAction.None, "SAR no cross -> no order");
+			a = AssCross.crossAction(side, false, true, L, S, X);
+			Check(a == AssCross.ECrossAction.EnterShort, "SAR long + CrossesUnder -> AssSE (reverse, not AssLX)");
+			Check(a != AssCross.ECrossAction.ExitLong, "SAR reversal does not also flatten");
+			side = AssCross.applyFill(side, a); fills++;
+			Check(side == -1, "SAR one fill flips long to short, no flat gap");
+			a = AssCross.crossAction(side, true, false, L, S, X);
+			Check(a == AssCross.ECrossAction.EnterLong, "SAR short + CrossesOver -> AssLE (reverse, not AssSX)");
+			Check(a != AssCross.ECrossAction.ExitShort, "SAR reversal does not also flatten");
+			side = AssCross.applyFill(side, a); fills++;
+			Check(side == 1 && fills == 3, "SAR flat->long->reverse short->reverse long is exactly 3 fills");
+			// the old PositionSide==0 gate would have returned no short entry (or only a flatten) while long
+			Check(AssCross.crossAction(1, false, true, L, S, X) == AssCross.ECrossAction.EnterShort, "SAR while long, short side enabled: reverse, not wait for flat");
+			Check(AssCross.crossAction(1, false, true, L, false, X) == AssCross.ECrossAction.ExitLong, "SAR short disabled: AssLX flatten only");
+			Check(AssCross.crossAction(-1, true, false, false, S, X) == AssCross.ECrossAction.ExitShort, "SAR long disabled: AssSX flatten only");
+			Check(AssCross.crossAction(1, false, true, L, false, false) == AssCross.ECrossAction.None, "SAR exit and short both disabled: hold the long");
+			Check(AssCross.crossAction(1, false, true, L, S, false) == AssCross.ECrossAction.EnterShort, "SAR EnableExit false still reverses when the other side is on");
+			string calc = Body(Src("_AdaptiveSuperSmootherCross.Strategy.CS"), "protected override void CalcBar()");
+			Check(calc != null && calc.Contains("crossAction(PositionSide, crossOver, crossUnder, EnableLong, EnableShort, EnableExit)"), "SAR CalcBar uses crossAction for Default");
+			Check(calc != null && !calc.Contains("PositionSide == 0"), "SAR entries are no longer gated on PositionSide == 0");
+			Check(calc != null && calc.Contains("m_le.Send(size)") && calc.Contains("m_se.Send(size)") && calc.Contains("m_lx.Send()") && calc.Contains("m_sx.Send()"), "SAR still has AssLE/AssSE entries and AssLX/AssSX flatten exits");
+			// OrderFilled must not place an entry (that would be a second fill on the new side)
+			int of = calc.IndexOf("CalculationReason.OrderFilled");
+			string ofBody = of < 0 ? "" : calc.Substring(of);
+			Check(ofBody.Contains("crossAction(PositionSide, filledOver, filledUnder, false, false, EnableExit)") && !ofBody.Contains("m_le.Send") && !ofBody.Contains("m_se.Send"),
+				"SAR OrderFilled only considers standalone exits, never a second entry");
 		}
 
 		// RB-18: SuperSmoother family calls the base first

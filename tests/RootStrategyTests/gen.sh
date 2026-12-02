@@ -18,3 +18,4 @@ emit BreakoutSESX _BreakoutSESX.Strategy.CS
 emit DdrLELX2 _DeltaDivRevFuturesLELX2.Strategy.CS
 emit TimeRange _TimeRangeSignal.Strategy.CS
 emit CustomSignal _CustomSignal.Strategy.CS
+emit AssCross _AdaptiveSuperSmootherCross.Strategy.CS

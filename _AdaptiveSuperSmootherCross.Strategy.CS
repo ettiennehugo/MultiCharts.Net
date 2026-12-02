@@ -82,38 +82,44 @@ namespace PowerLanguage.Strategy
 					//higher efficiency ratio means the price moves more smoothly
 					if (Environment.ApplicationCode == EApplicationCode.Portfolio) MyPortfolioData["RotationalValue"] = m_fastAdaptiveSuperSmoother.EfficiencyRatio;
 
-					if (PositionSide == 0)
+					// Stop-and-reverse (IOG disabled): sending the opposite entry while in a position is the reversal — one
+					// flip, no extra AssLX/AssSX fill. Explicit exits stay only when that other side is not enabled.
+					bool crossOver = m_fastAdaptiveSuperSmoother.CrossesOver(m_slowAdaptiveSuperSmoother, 1);
+					bool crossUnder = m_fastAdaptiveSuperSmoother.CrossesUnder(m_slowAdaptiveSuperSmoother, 1);
+					switch (crossAction(PositionSide, crossOver, crossUnder, EnableLong, EnableShort, EnableExit))
 					{
-						if (EnableLong && m_fastAdaptiveSuperSmoother.CrossesOver(m_slowAdaptiveSuperSmoother, 1))
-						{
-							int size = RiskBasedPositionSizing ? stopLossBasedPositionSize(Bars, m_fastAdaptiveSuperSmoother[0], MaxRiskEquityPerPosPercent) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
-							m_le.Send(size);
-						}
-
-						if (EnableShort && m_fastAdaptiveSuperSmoother.CrossesUnder(m_slowAdaptiveSuperSmoother, 1))
-						{
-							int size = RiskBasedPositionSizing ? stopLossBasedPositionSize(Bars, m_fastAdaptiveSuperSmoother[0], MaxRiskEquityPerPosPercent) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
-							m_se.Send(size);
-						}
-					}  
-					else if (EnableExit)
-					{
-						if (PositionSide > 0 && m_fastAdaptiveSuperSmoother.CrossesUnder(m_slowAdaptiveSuperSmoother, 1))
+						case ECrossAction.EnterLong:
+							{
+								int size = RiskBasedPositionSizing ? stopLossBasedPositionSize(Bars, m_fastAdaptiveSuperSmoother[0], MaxRiskEquityPerPosPercent) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
+								trace(ETraceLevel.Debug, $"CalcBar - {(PositionSide < 0 ? "reverse short to long" : "enter long")} {m_le.Info.Name} size({size})");
+								m_le.Send(size);
+								break;
+							}
+						case ECrossAction.EnterShort:
+							{
+								int size = RiskBasedPositionSizing ? stopLossBasedPositionSize(Bars, m_fastAdaptiveSuperSmoother[0], MaxRiskEquityPerPosPercent) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
+								trace(ETraceLevel.Debug, $"CalcBar - {(PositionSide > 0 ? "reverse long to short" : "enter short")} {m_se.Info.Name} size({size})");
+								m_se.Send(size);
+								break;
+							}
+						case ECrossAction.ExitLong:
+							trace(ETraceLevel.Debug, $"CalcBar - flatten long {m_lx.Info.Name} (short side disabled)");
 							m_lx.Send();
-
-						if (PositionSide < 0 && m_fastAdaptiveSuperSmoother.CrossesOver(m_slowAdaptiveSuperSmoother, 1))
+							break;
+						case ECrossAction.ExitShort:
+							trace(ETraceLevel.Debug, $"CalcBar - flatten short {m_sx.Info.Name} (long side disabled)");
 							m_sx.Send();
+							break;
 					}
 					break;
 				case CalculationReason.OrderFilled:
-					if (EnableExit)
-					{
-						if (PositionSide > 0 && m_fastAdaptiveSuperSmoother.CrossesUnder(m_slowAdaptiveSuperSmoother, 1))
-							m_lx.Send();
-
-						if (PositionSide < 0 && m_fastAdaptiveSuperSmoother.CrossesOver(m_slowAdaptiveSuperSmoother, 1))
-							m_sx.Send();
-					}
+					// Entries are not re-sent here: Default already sent the reversal or flatten on the signal bar.
+					// enableLong/Short are false so a fill cannot place a second entry.
+					bool filledOver = m_fastAdaptiveSuperSmoother.CrossesOver(m_slowAdaptiveSuperSmoother, 1);
+					bool filledUnder = m_fastAdaptiveSuperSmoother.CrossesUnder(m_slowAdaptiveSuperSmoother, 1);
+					ECrossAction filled = crossAction(PositionSide, filledOver, filledUnder, false, false, EnableExit);
+					if (filled == ECrossAction.ExitLong) m_lx.Send();
+					else if (filled == ECrossAction.ExitShort) m_sx.Send();
 					break;
 			}
 
@@ -121,7 +127,35 @@ namespace PowerLanguage.Strategy
 
 		//methods
 
+		// <rb-pure> stop-and-reverse (tests/RootStrategyTests extracts this region)
+		public enum ECrossAction { None = 0, EnterLong, EnterShort, ExitLong, ExitShort }
 
+		/// <summary>On a cross, an opposite entry while in a position is the reversal (one fill). Explicit exits are used only
+		/// when the other side is not enabled, so a reversal never also sends AssLX/AssSX.</summary>
+		public static ECrossAction crossAction(int positionSide, bool crossOver, bool crossUnder, bool enableLong, bool enableShort, bool enableExit)
+		{
+			if (crossOver && enableLong && positionSide <= 0) return ECrossAction.EnterLong;
+			if (crossUnder && enableShort && positionSide >= 0) return ECrossAction.EnterShort;
+			if (enableExit)
+			{
+				if (positionSide > 0 && crossUnder) return ECrossAction.ExitLong;
+				if (positionSide < 0 && crossOver) return ECrossAction.ExitShort;
+			}
+			return ECrossAction.None;
+		}
 
+		/// <summary>Apply one MarketNextBar fill: an opposite entry reverses the side; a flatten exit goes flat.</summary>
+		public static int applyFill(int positionSide, ECrossAction action)
+		{
+			switch (action)
+			{
+				case ECrossAction.EnterLong: return 1;
+				case ECrossAction.EnterShort: return -1;
+				case ECrossAction.ExitLong:
+				case ECrossAction.ExitShort: return 0;
+				default: return positionSide;
+			}
+		}
+		// </rb-pure>
 	}
 }
