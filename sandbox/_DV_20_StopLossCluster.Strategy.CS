@@ -148,8 +148,8 @@ namespace PowerLanguage.Strategy
 		private DateTime m_day = DateTime.MinValue;
 		public _DV_20_StopLossCluster(object _ctx) : base(_ctx) { }
 		protected override void Create() { base.Create(); RollDetection = ERollDetection.Table; RollTableFromProfile = true; }
-		/// <summary>Analyst MC17 run: Data1 lookback past MaxBarsBack 49 comes from the engine ring (see _SandboxRules.RingAgo).</summary>
-		private RingBar lbBar(int ago) { return _SandboxRules.RingAgo(Ring(1), ago); }
+		/// <summary>Analyst MC17 run: Data1 lookback past MaxBarsBack 49 comes from the engine ring (see ringAgo).</summary>
+		private RingBar lbBar(int ago) { return ringAgo(1, ago); }
 
 		protected override void StartCalc()
 		{

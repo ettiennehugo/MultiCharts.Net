@@ -150,8 +150,8 @@ namespace PowerLanguage.Strategy
 		private DateTime m_day = DateTime.MinValue, m_entryDay = DateTime.MinValue;
 		private double m_runHi, m_runLo, m_runCl, m_stop, m_buyHigh;
 		private bool m_seen, m_done, m_buying;
-		private double m_restPx; private bool m_restBuy, m_restOn, m_filledSetup; private int m_bookEntries; private int m_prevPos, m_fillAnchor, m_restQty = 1;
-		public _A2_62_Taylor3Day(object _ctx) : base(_ctx) { }
+		private readonly RestingEntry m_resting; private double m_restPx; private bool m_restBuy; private int m_restQty = 1;
+		public _A2_62_Taylor3Day(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); }
 		protected override void Create()
 		{
 			base.Create(); RollDetection = ERollDetection.Table; RollTableFromProfile = true;
@@ -178,7 +178,7 @@ namespace PowerLanguage.Strategy
 			{
 				if (m_seen) { m_hi.Add(m_runHi); m_lo.Add(m_runLo); m_cl.Add(m_runCl); }
 				chkDay();
-				m_day = day; m_seen = false; m_done = false; m_filledSetup = false; m_restOn = false; m_runHi = double.MinValue; m_runLo = double.MaxValue; m_buying = classify();
+				m_day = day; m_seen = false; m_done = false; m_resting.Filled = false; m_resting.On = false; m_runHi = double.MinValue; m_runLo = double.MaxValue; m_buying = classify();
 			}
 			int pos = StrategyInfo.MarketPosition;
 			if (IsRth())
@@ -187,11 +187,11 @@ namespace PowerLanguage.Strategy
 				m_runHi = Math.Max(m_runHi, Bars.High[0]); m_runLo = Math.Min(m_runLo, Bars.Low[0]); m_runCl = Bars.Close[0];
 			}
 			else if (pos == 0) return;
-			if (pos == 0 && m_restOn && m_lo.Count > 0)
+			if (pos == 0 && m_resting.On && m_lo.Count > 0)
 			{   // stop resending the prior-low limit once the prior high trades first, or at 09:35 when the lower-open market buy takes over
 				TimeSpan ck = sessionClock(Bars.Time[0]);
 				bool lowerOpen = Session.rthOpen < m_cl[m_cl.Count - 1] && ck >= m_rthStart.Add(TimeSpan.FromMinutes(5)) && ck < m_rthStart.Add(TimeSpan.FromMinutes(6));
-				if (Session.rthHigh >= m_hi[m_hi.Count - 1] || lowerOpen) m_restOn = false;
+				if (Session.rthHigh >= m_hi[m_hi.Count - 1] || lowerOpen) m_resting.On = false;
 			}
 			if (sandboxBook()) return;   // before any position return, so Rest() sees the fill: one attempt per anchor per day
 			if (pos > 0)
@@ -219,19 +219,19 @@ namespace PowerLanguage.Strategy
 			{
 				double entry = Bars.Close[0];
 				m_stop = widen(entry, priorLo - 0.5 * atr);
-				if (!budget(entry, m_stop)) { m_why = "budget"; m_done = true; m_restOn = false; return; }
-				m_restOn = false; m_done = true; m_why = "sentLowerOpen";
+				if (!budget(entry, m_stop)) { m_why = "budget"; m_done = true; m_resting.On = false; return; }
+				m_resting.On = false; m_done = true; m_why = "sentLowerOpen";
 				(entryOpen() ? m_le : null)?.Send(); m_ls.Send(m_stop);
 				return;
 			}
 			// Coder 2026-11-22 (Analyst Set2 follow-up: 0 trades): the low must come before the high. The buy limit at the prior RTH low
 			// now rests from the RTH open until the session trades the prior high (then the day is over for the limit). Before, it was
 			// sent only after a bar had already traded the prior low, so it needed a second touch.
-			if (Session.rthHigh >= priorHi) { m_restOn = false; m_done = true; m_why = "highFirst"; return; }
-			if (m_restOn) return;   // resting; sandboxBook resends it
+			if (Session.rthHigh >= priorHi) { m_resting.On = false; m_done = true; m_why = "highFirst"; return; }
+			if (m_resting.On) return;   // resting; sandboxBook resends it
 			m_stop = widen(priorLo, priorLo - 0.5 * atr);
 			if (!budget(priorLo, m_stop)) { m_why = "budget"; m_done = true; return; }
-			m_restPx = priorLo; m_restBuy = true; m_restOn = true; m_restQty = 1; m_buyHigh = 0; m_why = "limitSent";
+			m_restPx = priorLo; m_restBuy = true; m_resting.On = true; m_restQty = 1; m_buyHigh = 0; m_why = "limitSent";
 			(entryOpen() ? m_ll : null)?.Send(priorLo);
 		}
 		// Coder 2026-11-22 (Analyst Set2 follow-up: 0 trades): the catalogue cycle. Re-anchor every 20 sessions: the buying day is the
@@ -283,12 +283,12 @@ namespace PowerLanguage.Strategy
 		private bool sandboxBook()
 		{
 			DateTime bookDay = tradingDayKey(Bars.Time[0]);   // Analyst MC17 (A2-32/A2-35): one trade per anchor per day, so a fill on an earlier
-			if (bookDay != m_bookDay) { m_bookDay = bookDay; m_filledSetup = false; m_bookEntries = 0; }   // trading day never blocks today (Rest returned Done forever)
+			if (bookDay != m_bookDay) { m_bookDay = bookDay; m_resting.Filled = false; m_resting.SeenEntries = 0; }   // trading day never blocks today (Rest returned Done forever)
 			int anchor = 0;
 			bool window = !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)));
-			ERest step = _SandboxRules.Rest(StrategyInfo.MarketPosition, TradesToday, ref m_bookEntries, ref m_prevPos, ref m_filledSetup, ref m_fillAnchor, anchor, ref m_restOn, window);
-			if (step == ERest.Done) { m_done = true; return true; }
-			if (step != ERest.Resend) return false;
+			ERestStep step = m_resting.Step(anchor, window);
+			if (step == ERestStep.Done) { m_done = true; return true; }
+			if (step != ERestStep.Resend) return false;
 			// Coder 2026-11-22: the buy limit at the prior low is resent every bar for the day (house rule 5); the branch was empty,
 			// so the limit was cancelled after its first bar. Long only: there is no short resting order.
 			if (m_restBuy)

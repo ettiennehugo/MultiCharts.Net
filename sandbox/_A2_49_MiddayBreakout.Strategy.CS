@@ -213,12 +213,12 @@ namespace PowerLanguage.Strategy
 		private double m_hi = double.NaN, m_lo = double.NaN, m_stop = double.NaN;
 		private bool m_skipDay, m_exitNextRth;
 		private double m_restPx;
-		private bool m_restBuy, m_restOn, m_filledSetup;
-		private int m_bookEntries; private int m_prevPos, m_fillAnchor, m_restAnchor, m_restQty = 1;
+		private readonly RestingEntry m_resting; private bool m_restBuy;
+		private int m_restAnchor, m_restQty = 1;
 
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _A2_49_MiddayBreakout(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; Arm = EArm.CloseBreak; Hold = ESessionHold.DayFlat; Zone = EZone.Pct25; Midday = EMidday.At1200; }
+		public _A2_49_MiddayBreakout(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; Arm = EArm.CloseBreak; Hold = ESessionHold.DayFlat; Zone = EZone.Pct25; Midday = EMidday.At1200; }
 
 		private double zoneFrac() { return Zone == EZone.Pct20 ? 0.20 : Zone == EZone.Pct33 ? 0.33 : 0.25; }
 		private TimeSpan middayAt() { return Midday == EMidday.At1130 ? new TimeSpan(11, 30, 0) : Midday == EMidday.At1230 ? new TimeSpan(12, 30, 0) : new TimeSpan(12, 0, 0); }
@@ -268,7 +268,7 @@ namespace PowerLanguage.Strategy
 			configureSessions();
 			DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc();
 			m_day = DateTime.MinValue; m_hi = m_lo = m_stop = double.NaN; m_skipDay = false; m_exitNextRth = false;
-			m_restOn = m_filledSetup = false; m_prevPos = m_fillAnchor = m_restAnchor = m_bookEntries = 0;
+			m_resting.On = m_resting.Filled = false; m_resting.PrevPosition = m_resting.FillAnchor = m_restAnchor = m_resting.SeenEntries = 0;
 		}
 
 		private int m_nativeSeen = -1;
@@ -295,7 +295,7 @@ namespace PowerLanguage.Strategy
 			{
 				bool held = StrategyInfo.MarketPosition != 0;
 				m_day = day; m_hi = m_lo = double.NaN; m_skipDay = false;
-				m_restOn = m_filledSetup = false; m_prevPos = m_fillAnchor = m_restAnchor = m_bookEntries = 0;
+				m_resting.On = m_resting.Filled = false; m_resting.PrevPosition = m_resting.FillAnchor = m_restAnchor = m_resting.SeenEntries = 0;
 				FlatBy = Hold == ESessionHold.Overnight ? (TimeSpan?)null : flatAt(day);
 				m_exitNextRth = Hold == ESessionHold.Overnight && held;
 			}
@@ -318,8 +318,8 @@ namespace PowerLanguage.Strategy
 			}
 			if (pos > 0) m_lxStp.Send(m_stop); else if (pos < 0) m_sxStp.Send(m_stop);
 			bool window = tod > middayAt() && tod <= Cfg.lastEntry && !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, Clock.RthValueEnd)));
-			ERest step = _SandboxRules.Rest(pos, TradesToday, ref m_bookEntries, ref m_prevPos, ref m_filledSetup, ref m_fillAnchor, m_restAnchor, ref m_restOn, window);
-			if (step == ERest.Resend)
+			ERestStep step = m_resting.Step(m_restAnchor, window);
+			if (step == ERestStep.Resend)
 			{
 				if (m_restBuy) { (entryOpen() ? m_leLvl : null)?.Send(m_restPx, m_restQty); m_lxStp.Send(m_stop); }
 				else { (entryOpen() ? m_seLvl : null)?.Send(m_restPx, m_restQty); m_sxStp.Send(m_stop); }
@@ -384,8 +384,8 @@ namespace PowerLanguage.Strategy
 			m_stop = entry - side * r;
 			if (stopEntry)
 			{
-				if (m_filledSetup && m_fillAnchor == side) return;   // one fill of this breakout anchor per day
-				m_restPx = entry; m_restBuy = side > 0; m_restOn = true; m_restQty = Cfg.contracts; m_restAnchor = side;
+				if (m_resting.Filled && m_resting.FillAnchor == side) return;   // one fill of this breakout anchor per day
+				m_restPx = entry; m_restBuy = side > 0; m_resting.On = true; m_restQty = Cfg.contracts; m_restAnchor = side;
 				if (side > 0) { (entryOpen() ? m_leLvl : null)?.Send(entry, Cfg.contracts); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_seLvl : null)?.Send(entry, Cfg.contracts); m_sxStp.Send(m_stop); }
 			}
 			else if (side > 0) { (entryOpen() ? m_le : null)?.Send(Cfg.contracts); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(Cfg.contracts); m_sxStp.Send(m_stop); }

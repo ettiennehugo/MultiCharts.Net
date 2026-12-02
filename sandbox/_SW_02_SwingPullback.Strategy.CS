@@ -179,8 +179,8 @@ namespace PowerLanguage.Strategy
 			m_lxStp = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "SW02LS", EOrderAction.Sell, OrderExit.FromAll));
 		}
 
-		/// <summary>Owner 2026-11-16: sma(200) reads 200 Data2 bars back, past MaxBarsBack 49, so Data2 closes come from an engine ring on stream 2 (see _SandboxRules.RingAgo).</summary>
-		private RingBar d2Bar(int ago) { return _SandboxRules.RingAgo(Ring(2), ago); }
+		/// <summary>Owner 2026-11-16: sma(200) reads 200 Data2 bars back, past MaxBarsBack 49, so Data2 closes come from an engine ring on stream 2 (see ringAgo).</summary>
+		private RingBar d2Bar(int ago) { return ringAgo(2, ago); }
 
 		protected override void StartCalc()
 		{

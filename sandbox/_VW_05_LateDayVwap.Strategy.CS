@@ -203,8 +203,8 @@ namespace PowerLanguage.Strategy
 			m_sxStp = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "VW05SS", EOrderAction.BuyToCover, OrderExit.FromAll));
 		}
 
-		/// <summary>Owner 2026-11-16: the 5-minute ATR reads AtrLength * 5 + 5 Data1 bars back (75 at 14), past MaxBarsBack 49, so it reads the engine ring (see _SandboxRules.RingAgo).</summary>
-		private RingBar lbBar(int ago) { return _SandboxRules.RingAgo(Ring(1), ago); }
+		/// <summary>Owner 2026-11-16: the 5-minute ATR reads AtrLength * 5 + 5 Data1 bars back (75 at 14), past MaxBarsBack 49, so it reads the engine ring (see ringAgo).</summary>
+		private RingBar lbBar(int ago) { return ringAgo(1, ago); }
 
 		protected override void StartCalc()
 		{

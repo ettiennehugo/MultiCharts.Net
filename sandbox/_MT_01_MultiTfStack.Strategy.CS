@@ -169,10 +169,10 @@ namespace PowerLanguage.Strategy
 		private bool m_done;
 		private double m_trigger = double.NaN, m_stop, m_target;
 
-		private double m_restPx; private bool m_restBuy, m_restOn, m_filledSetup; private int m_bookEntries; private int m_prevPos, m_fillAnchor, m_restQty = 1;
+		private readonly RestingEntry m_resting; private double m_restPx; private bool m_restBuy; private int m_restQty = 1;
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _MT_01_MultiTfStack(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; }
+		public _MT_01_MultiTfStack(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; }
 
 		protected override void Create()
 		{
@@ -216,7 +216,7 @@ namespace PowerLanguage.Strategy
 			if (Bars.Status != EBarState.Close) return;
 			if (!IsExist(2) || !IsExist(3) || !IsExist(4)) { if (journalOn()) trace(ETraceLevel.Error, "MT-01 Data2, Data3, or Data4 missing"); return; }
 			DateTime day = GlobexDate(Bars.Time[0]);
-			if (day != m_day) { m_day = day; m_done = false; m_filledSetup = false; m_restOn = false; m_trigger = double.NaN; m_comp = Composite(1, Cfg.n); }
+			if (day != m_day) { m_day = day; m_done = false; m_resting.Filled = false; m_resting.On = false; m_trigger = double.NaN; m_comp = Composite(1, Cfg.n); }
 			if (rollOn(1)) m_done = true;
 						// Exits. The only place this bar sends an exit order. A later GX exitPlan replaces this local function.
 			bool sendExits()
@@ -257,12 +257,12 @@ namespace PowerLanguage.Strategy
 		private bool sandboxBook()
 		{
 			DateTime bookDay = tradingDayKey(Bars.Time[0]);   // Analyst MC17 (A2-32/A2-35): one trade per anchor per day, so a fill on an earlier
-			if (bookDay != m_bookDay) { m_bookDay = bookDay; m_filledSetup = false; m_bookEntries = 0; }   // trading day never blocks today (Rest returned Done forever)
+			if (bookDay != m_bookDay) { m_bookDay = bookDay; m_resting.Filled = false; m_resting.SeenEntries = 0; }   // trading day never blocks today (Rest returned Done forever)
 			int anchor = 0;
 			bool window = !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)));
-			ERest step = _SandboxRules.Rest(StrategyInfo.MarketPosition, TradesToday, ref m_bookEntries, ref m_prevPos, ref m_filledSetup, ref m_fillAnchor, anchor, ref m_restOn, window);
-			if (step == ERest.Done) { m_done = true; return true; }
-			if (step != ERest.Resend) return false;
+			ERestStep step = m_resting.Step(anchor, window);
+			if (step == ERestStep.Done) { m_done = true; return true; }
+			if (step != ERestStep.Resend) return false;
 			if (m_restBuy)
 			{
 				(entryOpen() ? m_leStp : null)?.Send(m_restPx, m_restQty);

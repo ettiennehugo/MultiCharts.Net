@@ -1595,7 +1595,7 @@ static class Program
 		string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
 		string src = File.ReadAllText(Path.Combine(root, "_CustomSignal.Strategy.CS"));
 		string dv11 = File.ReadAllText(Path.Combine(root, "sandbox", "_DV_11_VWAPTrendFailure.Strategy.CS"));
-		string rules = File.ReadAllText(Path.Combine(root, "sandbox", "_SandboxRules.Function.CS"));
+		string rules = File.ReadAllText(Path.Combine(root, "_EntryGates.Function.CS"));
 
 		Check(src.IndexOf("protected bool GxArmed { get { return m_gxArmed; } }", StringComparison.Ordinal) >= 0, "GxArmed is a protected read-only property");
 		Check(src.IndexOf("protected bool GxFillBarStopped { get { return m_gxFillStopLogged; } }", StringComparison.Ordinal) >= 0, "GxFillBarStopped is a protected read-only property");
@@ -1649,8 +1649,8 @@ static class Program
 		string loop = sendLoop >= 0 ? calc.Substring(sendLoop) : "";
 		Check(loop.IndexOf("exitDisarm();", StringComparison.Ordinal) >= 0, "DV-11 disarms GX when the resting limit expires unfilled");
 
-		// Other resting GX strategies already go through Rest(TradesToday), which sees a same-bar fill-and-stop.
-		Check(rules.IndexOf("entriesToday is the strategy's entry count", StringComparison.Ordinal) >= 0 && rules.IndexOf("public static ERest Rest(int position, int entriesToday, ref int seenEntries", StringComparison.Ordinal) >= 0, "Rest(TradesToday) already treats a fill-bar stop as a fill");
+		// Other resting GX strategies already go through RestingEntry.Step, which reads TradesToday and sees a same-bar fill-and-stop.
+		Check(rules.IndexOf("a rise in today's entry count is a fill on this anchor", StringComparison.Ordinal) >= 0 && rules.IndexOf("public ERestStep Step(int position, int entriesToday, int anchor, bool windowOpen)", StringComparison.Ordinal) >= 0, "RestingEntryState.Step(TradesToday) already treats a fill-bar stop as a fill");
 	}
 	// T-SR1 SR-10 (toolkit spec, decision E7): ExitConfig.T1Mode = MidToTarget plans T1 at the tick-rounded midpoint of the planned
 	// entry and the final target level, the A2-28 rule (sandbox MidT1Points). The default (Trigger) leaves every package unchanged.

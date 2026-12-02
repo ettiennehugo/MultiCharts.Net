@@ -247,8 +247,8 @@ namespace PowerLanguage.Strategy
 			if (m_done || !m_ok || !IsRth()) return;
 			if (!takeNative()) return;
 			double c = BarsOfData(2).Close[0], tick = tickSize();
-			bool wantLong = _SandboxRules.Allows(Side, true);
-			bool wantShort = _SandboxRules.Allows(Side, false);
+			bool wantLong = sideAllows((ETradeSide)(int)Side, true);
+			bool wantShort = sideAllows((ETradeSide)(int)Side, false);
 			if (wantLong && c <= m_e1) { m_armed = true; m_up = 0; }
 			if (wantShort && c >= m_e2) { m_shortArmed = true; m_dn = 0; }
 			if (wantLong && m_armed && c > m_e1) m_up++;

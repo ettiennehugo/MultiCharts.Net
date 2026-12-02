@@ -152,10 +152,10 @@ namespace PowerLanguage.Strategy
 		private double m_orh = double.NaN, m_orl = double.NaN, m_stop, m_target;
 		private int m_hold, m_entryBar, m_side;
 		private bool m_done;
-		private double m_restPx; private bool m_restBuy, m_restOn, m_filledSetup; private int m_bookEntries; private int m_prevPos, m_fillAnchor, m_restQty = 1;
+		private readonly RestingEntry m_resting; private double m_restPx; private bool m_restBuy; private int m_restQty = 1;
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _A2_52_TimeConfirmedOpening(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; }
+		public _A2_52_TimeConfirmedOpening(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; }
 		protected override void Create()
 		{
 			base.Create(); RollDetection = ERollDetection.Table; RollTableFromProfile = true;
@@ -183,7 +183,7 @@ namespace PowerLanguage.Strategy
 			base.CalcBar();
 			if (Bars.Status != EBarState.Close) return;
 			DateTime day = GlobexDate(Bars.Time[0]);
-			if (day != m_day) { m_day = day; m_done = false; m_filledSetup = false; m_restOn = false; m_hold = 0; m_orh = m_orl = double.NaN; }
+			if (day != m_day) { m_day = day; m_done = false; m_resting.Filled = false; m_resting.On = false; m_hold = 0; m_orh = m_orl = double.NaN; }
 			int pos = StrategyInfo.MarketPosition;
 			if (pos != 0) { sendExits(pos); return; }
 			if (sandboxBook()) return;
@@ -245,10 +245,10 @@ namespace PowerLanguage.Strategy
 		private bool sandboxBook()
 		{
 			DateTime bookDay = tradingDayKey(Bars.Time[0]);   // Analyst MC17 (A2-32/A2-35): one trade per anchor per day, so a fill on an earlier
-			if (bookDay != m_bookDay) { m_bookDay = bookDay; m_filledSetup = false; m_bookEntries = 0; }   // trading day never blocks today (Rest returned Done forever)
+			if (bookDay != m_bookDay) { m_bookDay = bookDay; m_resting.Filled = false; m_resting.SeenEntries = 0; }   // trading day never blocks today (Rest returned Done forever)
 			bool window = !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)));
-			ERest step = _SandboxRules.Rest(StrategyInfo.MarketPosition, TradesToday, ref m_bookEntries, ref m_prevPos, ref m_filledSetup, ref m_fillAnchor, 0, ref m_restOn, window);
-			if (step == ERest.Done) { m_done = true; return true; }
+			ERestStep step = m_resting.Step(0, window);
+			if (step == ERestStep.Done) { m_done = true; return true; }
 			return false;
 		}
 		private bool budget(double entry, double stop)

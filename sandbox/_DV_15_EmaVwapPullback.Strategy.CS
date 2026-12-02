@@ -200,7 +200,7 @@ namespace PowerLanguage.Strategy
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
 		public _DV_15_EmaVwapPullback(object _ctx) : base(_ctx)
-		{ NoEntryMinutesBeforeFlat = 25;
+		{ m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25;
 			VwapSlot = EVwapSlot.Session;
 			SlopeMin = ESlopeMin.S005;
 			Bracket = EBracketFrac.F015;
@@ -241,8 +241,8 @@ namespace PowerLanguage.Strategy
 		}
 
 		private double m_restPx;
-		private bool m_restBuy, m_restOn, m_filledSetup;
-		private int m_bookEntries; private int m_prevPos, m_fillAnchor, m_restAnchor, m_restQty = 1;
+		private readonly RestingEntry m_resting; private bool m_restBuy;
+		private int m_restAnchor, m_restQty = 1;
 		private DateTime m_orderDay = DateTime.MinValue;
 		private int m_nativeSeen = -1;
 		private bool takeNative()
@@ -266,17 +266,17 @@ namespace PowerLanguage.Strategy
 			double tick = tickSize();
 			int pos = StrategyInfo.MarketPosition;
 			DateTime dayNow = GlobexDate(Bars.Time[0]);
-			if (dayNow != m_orderDay) { m_orderDay = dayNow; m_filledSetup = false; m_restOn = false; m_prevPos = m_fillAnchor = m_restAnchor = m_bookEntries = 0; }
+			if (dayNow != m_orderDay) { m_orderDay = dayNow; m_resting.Filled = false; m_resting.On = false; m_resting.PrevPosition = m_resting.FillAnchor = m_restAnchor = m_resting.SeenEntries = 0; }
 			TimeSpan todNow = ToEastern(Bars.Time[0]).TimeOfDay;
 			bool window = IsRth() && todNow >= Cfg.firstEntry && todNow <= Cfg.lastEntry && !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)));
-			ERest step = _SandboxRules.Rest(pos, TradesToday, ref m_bookEntries, ref m_prevPos, ref m_filledSetup, ref m_fillAnchor, m_restAnchor, ref m_restOn, window);
+			ERestStep step = m_resting.Step(m_restAnchor, window);
 			if (pos != 0)
 			{
 				if ((mustFlatten() || flatByEarlyCloseDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, TimeSpan.Zero))))) { if (pos > 0) m_lx.Send(); else m_sx.Send(); return; }
 				if (pos > 0) { m_lxStp.Send(m_stop); m_lxLmt.Send(m_target); } else { m_sxStp.Send(m_stop); m_sxLmt.Send(m_target); }
 				return;
 			}
-			if (step == ERest.Resend)
+			if (step == ERestStep.Resend)
 			{
 				if (m_restBuy) { (entryOpen() ? m_leLmt : null)?.Send(m_restPx, m_restQty); m_lxStp.Send(m_stop); }
 				else { (entryOpen() ? m_seLmt : null)?.Send(m_restPx, m_restQty); m_sxStp.Send(m_stop); }
@@ -306,9 +306,9 @@ namespace PowerLanguage.Strategy
 			if (!(d > 0) || overRiskBudget(d)) { if (journalOn()) trace(ETraceLevel.Journal, $"DV-15 {Bars.Time[0]:yyyy-MM-dd HH:mm} skip: bracket {d / tick:F0} ticks breaches risk budget"); return; }
 			double entry = Math.Round(m_ema / tick) * tick;
 			int anchor = (int)Math.Round(entry / tick);
-			if (m_filledSetup && m_fillAnchor == anchor) return;          // one fill of this limit per day
+			if (m_resting.Filled && m_resting.FillAnchor == anchor) return;          // one fill of this limit per day
 			m_stop = entry - side * d; m_target = entry + side * d;      // 1:1 bracket
-			m_restPx = entry; m_restBuy = side > 0; m_restOn = true; m_restQty = Cfg.contracts; m_restAnchor = anchor;
+			m_restPx = entry; m_restBuy = side > 0; m_resting.On = true; m_restQty = Cfg.contracts; m_restAnchor = anchor;
 			if (side > 0) { (entryOpen() ? m_leLmt : null)?.Send(entry, Cfg.contracts); m_lxStp.Send(m_stop); }
 			else { (entryOpen() ? m_seLmt : null)?.Send(entry, Cfg.contracts); m_sxStp.Send(m_stop); }
 			if (journalOn()) logSignal("DV-15", side, entry, m_stop, new Dictionary<string, string> { { "vwap", vw.ToString("F2") }, { "slope", slope.ToString("F2") } }, true);
