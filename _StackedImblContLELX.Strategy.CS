@@ -12,7 +12,7 @@ namespace PowerLanguage.Strategy
 	/// Data feeds:
 	///  * Primary - candlestick 1-minute up to 30-minute time frame or contract based counts if you want to stay at the pace of the market movement.
 	///  * [optional] Secondary - 30-minutes to 1/2/4 hours - this secondary timeframe will be used to determine confluence accross the primary data feed and the secondary data feed. 
-	/// Entry:
+	/// Entry: none (placeholder) (RB-46 / D-10). Planned:
 	///   1. Price sweep through at least a specific number of levels on the VP of imbalances between the bid/ask - creating a zone of support/resistance.
 	///   2. Price either moves away or keeps on testing the zone without breaking the zone extreme low.
 	///     2.1 If price moves away and returns to the zone testing it a stop entry is placed at the bar close if the bar fails to break the extreme low - the last close bar should also be bullish.
@@ -46,6 +46,7 @@ namespace PowerLanguage.Strategy
 		protected override void StartCalc()
 		{
 			base.StartCalc();
+			trace(ETraceLevel.Info, "StartCalc - Entry: none (placeholder) (RB-46)");
 
 		}
 

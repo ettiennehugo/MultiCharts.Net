@@ -1,13 +1,17 @@
 using System;
+using System.IO;
 using System.Collections.Generic;
 using PowerLanguage;
 using PowerLanguage.Function;
 using PowerLanguage.Strategy;
 
-// Compiles the GX MultiCharts half (no GX_OFFMC) against McStubs, and runs host-free tests of the T-SR1
-// follow-up wrappers on _CustomSignal (SR-1 sideAllows, SR-2 RestingEntry, SR-3 entryGateNeeds/Allows,
-// SR-6 ringAgo, SR-8 etToExchangeHhmm, SR-9 flatByDue) and of the removal of _SandboxRules.FlatBy / PastFlat / EarlyFlatDue /
-// FlatByReason (the flat-by migration against golden/flatby-old.csv). A missing using or a wrong MC name still fails the build.
+// Compiles the GX MultiCharts half (no GX_OFFMC) against McStubs, and also compiles every root
+// study file touched by PR #168 (see stage-root.py) against the documented MC-shaped stubs.
+// Real MultiCharts reference assemblies are not in this environment.
+// Also runs host-free tests of the T-SR1 follow-up wrappers on _CustomSignal (SR-1 sideAllows, SR-2 RestingEntry,
+// SR-3 entryGateNeeds/Allows, SR-6 ringAgo, SR-8 etToExchangeHhmm, SR-9 flatByDue) and of the removal of
+// _SandboxRules.FlatBy / PastFlat / EarlyFlatDue / FlatByReason (the flat-by migration against golden/flatby-old.csv).
+// A missing using or a wrong MC name still fails the build.
 static class Program
 {
 	static int pass, fail;
@@ -243,6 +247,16 @@ static class Program
 
 	static int Main()
 	{
+		string here = AppContext.BaseDirectory;
+		DirectoryInfo dir = new DirectoryInfo(here);
+		while (dir != null && !File.Exists(Path.Combine(dir.FullName, "stage-root.py"))) dir = dir.Parent;
+		string listPath = dir == null ? null : Path.Combine(dir.FullName, "Generated", "root", "touched.txt");
+		int n = 0;
+		if (listPath != null && File.Exists(listPath))
+		{
+			string[] files = File.ReadAllLines(listPath);
+			foreach (string f in files) if (f.Trim().Length > 0) n++;
+		}
 		try
 		{
 			SideAndRest();
@@ -256,7 +270,7 @@ static class Program
 			fail++;
 			Console.WriteLine("FAIL: exception " + ex);
 		}
-		Console.WriteLine("GxMcCompile: MC half compiled; " + pass + " passed, " + fail + " failed");
+		Console.WriteLine("GxMcCompile: MC half compiled; " + n + " touched root studies compiled; " + pass + " passed, " + fail + " failed");
 		return fail == 0 ? 0 : 1;
 	}
 }

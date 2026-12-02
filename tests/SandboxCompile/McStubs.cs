@@ -39,7 +39,10 @@ namespace PowerLanguage
 			r.HaveDelta = true;
 			return r;
 		}
+		public DeltaType DeltaType;
 	}
+
+	public enum DeltaType { None, Cumulative, BidAsk }
 
 	// Bars.Request.Resolution.ChartType. Live Check 9a: no VolumeDelta member; FootPrint is the per-level chart type.
 	public enum ChartType { Regular, FootPrint }
@@ -64,20 +67,30 @@ namespace PowerLanguage
 
 	public class SOrderParameters
 	{
+		public SOrderParameters(Contracts contracts, EOrderAction action) { }
 		public SOrderParameters(Contracts contracts, string name, EOrderAction action) { }
 		public SOrderParameters(Contracts contracts, string name, EOrderAction action, OrderExit exit) { }
+	}
+
+	public interface IOrderInfo
+	{
+		string Name { get; }
 	}
 
 	public interface IOrderPriced
 	{
 		void Send(double price);
 		void Send(double price, int contracts);
+		IOrderInfo Info { get; }
+		int ID { get; }
 	}
 
 	public interface IOrderMarket
 	{
 		void Send();
 		void Send(int contracts);
+		void Send(string name);
+		IOrderInfo Info { get; }
 	}
 
 	public class OrderCreatorStub
@@ -85,6 +98,7 @@ namespace PowerLanguage
 		public IOrderPriced Stop(SOrderParameters p) { return null; }
 		public IOrderPriced Limit(SOrderParameters p) { return null; }
 		public IOrderMarket MarketNextBar(SOrderParameters p) { return null; }
+		public IOrderMarket MarketThisBar(SOrderParameters p) { return null; }
 	}
 
 	public class Series
@@ -92,6 +106,11 @@ namespace PowerLanguage
 		public double this[int barsAgo] { get { return 0; } }
 		public double Average(int length) { return 0; }
 		public double Average(int length, int offset) { return 0; }
+		public double AverageCustom(int length, int offset) { return 0; }
+		public double Lowest(int length) { return 0; }
+		public double Lowest(int length, int offset) { return 0; }
+		public double Highest(int length) { return 0; }
+		public double Highest(int length, int offset) { return 0; }
 	}
 
 	public class TimeSeries
@@ -149,19 +168,24 @@ namespace PowerLanguage
 			UpTicks = new Series(); DownTicks = new Series(); Ticks = new Series();
 			Time = new TimeSeries(); Info = new InstrumentSettings(); FullSymbolData = new FullSymbolData();
 			Request = new InstrumentDataRequest(); Sessions = new IROList<SessionObject>();
+			StatusLine = new StatusLine();
 		}
+		public StatusLine StatusLine { get; set; }
 	}
 
 	public class StrategyInfoStub
 	{
 		public int MarketPosition;
 		public double AvgEntryPrice;
+		public double AvgEntryPriceAtBroker;
 	}
 
 	public class PositionStub : IMarketPosition
 	{
 		public int OpenLots { get; set; }
+		public int Value { get { return OpenLots; } set { OpenLots = value; } }
 		public double OpenProfit { get; set; }
+		public double Profit { get; set; }
 		public bool IsLong { get; set; }
 		public int OpenTradesCount { get; set; }
 		public System.Collections.Generic.IList<ITrade> OpenTrades { get; set; }
@@ -185,7 +209,7 @@ namespace PowerLanguage
 		public CalculationReason CalcReason;
 	}
 
-	public enum CalculationReason { Default, MarketPositionChange }
+	public enum CalculationReason { Default, MarketPositionChange, OrderFilled }
 	public enum RequestTimeZone { Local, GMT, Exchange }
 	public enum ETM_OrderState { eTM_OS_Filled }
 	public enum ETM_OrderAction { eTM_OA_Buy, eTM_OA_Sell }
@@ -256,7 +280,7 @@ namespace PowerLanguage
 		public TradingData() { Orders = new TmOrders(); Accounts = new AccountBook(); }
 	}
 
-	public class OutputStub : IOutput { public void WriteLine(string s) { } }
+	public class OutputStub : IOutput { public void WriteLine(string s) { } public void WriteLine(string format, params object[] args) { } }
 	public class ExecInfoStub { public int MaxBarsBack { get; set; } }
 	public class ExecControlStub
 	{
@@ -282,6 +306,7 @@ namespace PowerLanguage
 	public interface IOutput
 	{
 		void WriteLine(string s);
+		void WriteLine(string format, params object[] args);
 	}
 
 	public interface ITradingData
@@ -326,6 +351,8 @@ namespace PowerLanguage
 		double MaxRunUp { get; }
 		double MaxDrawDown { get; }
 		EMarketPositionSide Side { get; }
+		double OpenProfit { get; }
+		double Profit { get; }
 	}
 
 	public interface ITrade
@@ -352,10 +379,13 @@ namespace PowerLanguage
 	{
 		public FunctionSimple(CStudyControl master) { Bars = new BarsStub(); }
 		public FunctionSimple(CStudyControl master, int dataStream) { Bars = new BarsStub(); }
+		protected virtual void Create() { }
 		protected virtual void StartCalc() { }
 		protected virtual T CalcBar() { return default(T); }
 		public T Value { get { return CalcBar(); } }
+		public T this[int barsAgo] { get { return default(T); } }
 		protected IInstrument Bars { get; set; }
+		protected AppEnv Environment { get { return new AppEnv(); } }
 	}
 
 	public interface IInstrumentSettings
@@ -409,6 +439,13 @@ namespace PowerLanguage
 		bool LastBarInSession { get; }
 		FullSymbolData FullSymbolData { get; }
 		IROList<SessionObject> Sessions { get; }
+		StatusLine StatusLine { get; }
+	}
+
+	public class StatusLine
+	{
+		public double Ask { get; set; }
+		public double Bid { get; set; }
 	}
 
 	public class FullSymbolData
@@ -489,6 +526,11 @@ namespace PowerLanguage.Strategy
 		protected bool traceOn(_CustomSignal.ETraceLevel level) { return false; }
 		protected double tickSize() { return 0.25; }
 		protected void GenerateStopLoss(double amount) { }
+		protected void GenerateBreakEven(double amount) { }
+		protected void GeneratePercentTrailing(double amount, double percent) { }
+		protected int PositionSide { get { return 0; } }
+		protected int NumWinTrades { get { return 0; } }
+		protected int NumLosTrades { get { return 0; } }
 	}
 }
 

@@ -35,13 +35,14 @@ namespace PowerLanguage.Strategy
 
 
 		//properties
-		[Input] public int PriceMomentumLength { get; set; }  // Momentum lookback for the price.
-		[Input] public int VolumeMomentumLength { get; set; } // Cumulative volume lookback.
+		[Input] public int PriceMomentumLength { get; set; }  // leftover public API (RB-42: the MAs are gone; momentum is Close[0]-Close[1])
+		[Input] public int VolumeMomentumLength { get; set; } // leftover public API (RB-42: the MAs are gone; momentum is Close[0]-Close[1])
 		[Input] public int LowLookbackLength { get; set; }   // Lookback length for most recent low.
 		[Input] public double RiskRewardFactor { get; set; } // Risk reward factor to use for entries exits	
 		[Input] public bool AllowOutsideRth { get; set; }       // Allow trading outside of New York session (main session)
 		[Input] public bool AllowAsia { get; set; }             // Allow trading the Asia session
-		[Input] public int EntriesPerSession { get; set; }      // Number of entries per session - 0 = unlimited
+		[Input] public int EntriesPerSession { get; set; }      // Number of entries per Globex session - 0 = unlimited (RB-39)
+		[Input] public int FlatMinutesBeforeClose { get; set; }  //RB-40: market-exit this many minutes before the 16:00 ET RTH value close when AllowOutsideRth is false; default 5
 		[Input] public int AbsoluteSize { get; set; } // [alternate A] Overrides the below position sizing parameters to take an absolute position size irrespective or risk/equity, this is the BIG HAMMER for position sizing use with caution, default 0 to disable, greater than 0 to enable.
 		[Input] public double MaximumEquityPerPosPercent { get; set; } // [alternate B] maximum equity per position as a fraction of equityAvailable - caps the contract count at equity * fraction / contract notional (price * BigPointValue)
 		[Input] public double RiskBasedEntryPercent { get; set; } // [alternate B] risk based entry percentage - this is used to base the position size as a percentage of the euity based on the risk taken, set to zero to disable risk based entries
@@ -55,8 +56,8 @@ namespace PowerLanguage.Strategy
 		private double m_targetPrice;
 		private IInstrument m_price;
 		private IInstrument m_cumulativeDelta;
-		private Function._SuperSmoother m_priceMA;
-		private Function._SuperSmoother m_cumulativeDeltaMA;
+		private IOrderMarket m_lxFlat;   //RB-40
+		private int m_entriesThisSession;  //RB-39
 
 		//interface methods
 		public _DeltaDivRevFuturesLELX2(object _ctx) : base(_ctx) { }
@@ -71,6 +72,7 @@ namespace PowerLanguage.Strategy
 			AllowOutsideRth = false;
 			AllowAsia = false;
 			EntriesPerSession = DEFAULT_ENTRIES_PER_SESSION;
+			FlatMinutesBeforeClose = 5;
 			AbsoluteSize = 0;
 			MaximumEquityPerPosPercent = DEFAULT_MAXIMUM_EQUITY_PER_POS_PERCENT;
 			RiskBasedEntryPercent = DEFAULT_RISK_BASED_ENTRY_PERCENT;
@@ -79,8 +81,7 @@ namespace PowerLanguage.Strategy
 			m_lxStop = OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, "LXStp", EOrderAction.Sell, OrderExit.FromAll));
 			m_lxTgt = OrderCreator.Limit(new SOrderParameters(Contracts.UserSpecified, "LXTgt", EOrderAction.Sell, OrderExit.FromAll));
 			m_lxStopMarket = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "DdrStpMkt", EOrderAction.Sell, OrderExit.FromAll));
-			m_priceMA = new Function._SuperSmoother(this);
-			m_cumulativeDeltaMA = new Function._SuperSmoother(this);
+			m_lxFlat = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "DdrFlat", EOrderAction.Sell, OrderExit.FromAll));
 		}
 
 		protected override void StartCalc()
@@ -90,14 +91,13 @@ namespace PowerLanguage.Strategy
 			if (VolumeMomentumLength <= 0) throw new Exception("Volume momentum length should be larger than 0.");
 			if (RiskBasedEntryPercent < 0 || RiskBasedEntryPercent > 1) throw new Exception("RiskBasedEntryPercent must be larger than or equal to zero and less than one.");
 			if (MaximumEquityPerPosPercent <= 0 || MaximumEquityPerPosPercent > 1) throw new Exception("MaximumEquityPerPosPercent must be larger than zero and less then one.");
+			if (EntriesPerSession < 0) throw new Exception("EntriesPerSession must be larger than or equal to zero.");
+			if (FlatMinutesBeforeClose < 0) throw new Exception("FlatMinutesBeforeClose must be larger than or equal to zero.");
+			m_entriesThisSession = 0;
 
 			m_price = Bars;
 			m_cumulativeDelta = BarsOfData(2);
 			if (m_cumulativeDelta.Info.Resolution.DeltaType != DeltaType.Cumulative) throw new Exception("Second data feed must be a cumulative delta feed.");
-			m_priceMA.Instrument = m_price;
-			m_priceMA.Length = PriceMomentumLength;
-			m_cumulativeDeltaMA.Instrument = m_cumulativeDelta;
-			m_cumulativeDeltaMA.Length = VolumeMomentumLength;
 		}
 
 		//static DateTime s_testDate = DateTime.Parse("04/29/2026");
@@ -109,10 +109,16 @@ namespace PowerLanguage.Strategy
 			//if (Bars.Time[0].Date == s_testDate.Date)
 			//	Output.WriteLine("TestPoint");
 
-			if (StrategyInfo.MarketPosition == 0)
-				calcBarEntry();
-			else
+			//RB-39: reset the per-Globex-session entry counter at the session open
+			if (Bars.CurrentBar >= 2)
+				m_entriesThisSession = LelxRules.resetSessionEntries(m_entriesThisSession, IsNewGlobexDay());
+
+			if (StrategyInfo.MarketPosition != 0)
+			{
 				calcBarExit();
+				return;
+			}
+			calcBarEntry();
 		}
 
 		//methods
@@ -121,13 +127,24 @@ namespace PowerLanguage.Strategy
 			// top level filters to allow/disallow entries
 			if (!AllowAsia && IsAsia()) return;
 			if (!AllowOutsideRth && !IsRth()) return;
+			if (inFlatWindow()) return;   //RB-40: no new entries in the flatten window
+			if (!LelxRules.sessionEntryAllowed(m_entriesThisSession, EntriesPerSession))
+			{
+				trace(ETraceLevel.Debug, $"entry blocked EntriesPerSession({EntriesPerSession}) already({m_entriesThisSession})");
+				return;
+			}
 
 			//TODO - need to identify strong zones of confluence (however you define that)
 
+			//RB-41: cumulative delta resets at the Globex open; do not difference across that boundary
+			if (Bars.CurrentBar < 2 || !LelxRules.sameGlobexSession(GlobexDate(m_price.Time[0]), GlobexDate(m_price.Time[1])))
+			{
+				trace(ETraceLevel.Debug, "entry skip: cumulative delta not comparable across a Globex reset (RB-41)");
+				return;
+			}
+
 			double priceMomentum = m_price.Close[0] - m_price.Close[1];
 			double volumeMomentum = m_cumulativeDelta.Close[0] - m_cumulativeDelta.Close[1];
-			//double priceMomentum = m_priceMA[0] - m_priceMA[5];
-			//double volumeMomentum = m_cumulativeDeltaMA[0] - m_cumulativeDeltaMA[5];
 			trace(ETraceLevel.Debug, $"priceMom({priceMomentum:F4}), volumeMom({volumeMomentum:F4})");
 			if (priceMomentum < 0 && volumeMomentum > 0)
 			{ 
@@ -170,6 +187,7 @@ namespace PowerLanguage.Strategy
 					return;
 				}
 				m_le.Send(size);
+				m_entriesThisSession++;   //RB-39: increment on Send
 
 				// TODO - clean this up
 				m_stopLoss = low;
@@ -192,6 +210,12 @@ namespace PowerLanguage.Strategy
 			// RB-14: the exits are UserSpecified now, so they carry the whole open position explicitly (FromAll)
 			int qty = Math.Abs(StrategyInfo.MarketPosition);
 
+			if (inFlatWindow())
+			{
+				trace(ETraceLevel.Debug, $"calcBarExit - RB-40 flatten {m_lxFlat.Info.Name} qty({qty})");
+				m_lxFlat.Send(qty);
+			}
+
 			// #164 fix: the target limit goes out on EVERY bar. It used to be skipped while the close was at/above the target, so a
 			// position that rallied through its target in one bar never got a target again and was held until price came back to
 			// the stop (Analyst: LEDDR 2024-09-11 09:55 held to the end of the data). A sell limit at/below the market fills on the
@@ -209,6 +233,16 @@ namespace PowerLanguage.Strategy
 			}
 			else
 				m_lxStop.Send(m_stopLoss, qty);
+		}
+
+		private bool inFlatWindow()
+		{
+			//RB-40: RTH flat-by is measured from the 16:00 ET value close (RthValueEnd), not 16:15 (RthEnd).
+			//When AllowOutsideRth is true, do not flatten — positions may be held overnight.
+			DateTime et = EasternNow();
+			int until = LelxRules.minutesUntilRthValueEndEt(et.TimeOfDay, m_rthStart, RthValueEndEt(GlobexDate(Bars.Time[0])));
+			bool inValue = until >= 0;
+			return LelxRules.shouldFlatBeforeClose(FlatMinutesBeforeClose, AllowOutsideRth, inValue, until);
 		}
 
 		// <rb-pure> RB-06

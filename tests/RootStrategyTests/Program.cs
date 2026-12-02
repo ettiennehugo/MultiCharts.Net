@@ -9,8 +9,12 @@ using Ddr = Extracted.DdrLELX2;
 using Tr = Extracted.TimeRange;
 using Cs = Extracted.CustomSignal;
 using AssCross = Extracted.AssCross;
+using Bb = Extracted.BreakoutBase;
+using AutoBb = Extracted.BreakoutAutoBase;
+using AutoLx = Extracted.AutoLELX;
+using LelxSess = Extracted.LelxSession;
 
-// Batch 1 (RB-01..RB-18) of specs/root-strategy-bugfix-spec.md: the <rb-pure> helpers kept in the strategy files, plus source
+// Batch 1 (RB-01..RB-18) and batch 2 (RB-19..RB-46) of specs/root-strategy-bugfix-spec.md: the <rb-pure> helpers kept in the strategy files, plus source
 // assertions on the .Strategy.CS text where the fix is MC-bound (orders, base calls, indexing). Native behaviour is checked on the MiniPC.
 static class Program
 {
@@ -210,7 +214,7 @@ static class Program
 		// RB-14: every DeltaDiv order is UserSpecified
 		string ddr1 = Src("_DeltaDivRevFuturesLELX.Strategy.CS");
 		Check(!ddr1.Contains("Contracts.Default") && !ddr2.Contains("Contracts.Default"), "RB-14 no Contracts.Default in either DeltaDiv file");
-		Check(Regex.Matches(ddr1, @"Contracts\.UserSpecified").Count == 3 && Regex.Matches(ddr2, @"Contracts\.UserSpecified").Count == 4, "RB-14 3 + 4 UserSpecified orders");
+		Check(Regex.Matches(ddr1, @"Contracts\.UserSpecified").Count == 4 && Regex.Matches(ddr2, @"Contracts\.UserSpecified").Count == 5, "RB-14 4 + 5 UserSpecified orders (RB-40 added DdrFlat to both)");
 		Check(!Regex.IsMatch(ddr1 + ddr2, @"m_lx(Stop|Tgt)\.Send\([^,()]+\);"), "RB-14 every DeltaDiv exit Send passes a qty");
 
 		// RB-15: daily bar by date, no lookahead (synthetic Data2, newest first: Mon 01-08 forming (16:00 stamp), Fri, Thu, Wed, Tue,
@@ -310,6 +314,400 @@ static class Program
 			foreach (string m in new[] { "Create", "StartCalc", "CalcBar" })
 				Check(FirstStatement(Body(s, "protected override void " + m + "()")) == "base." + m + "()", "RB-18 " + n + "." + m + " calls base." + m + "() first");
 		}
+
+
+		// -------- batch 2 (RB-19..RB-46, D-4..D-9; D-10 placeholders) --------
+
+		// RB-21: dollar risk per unit is price distance * BigPointValue
+		Check(Near(Bb.dollarRiskPerUnit(2, 50), 100), "RB-21 BPV 50 distance 2 -> 100");
+		Check(Near(Bb.dollarRiskPerUnit(2, 1), 2), "RB-21 BPV 1 (stock) distance 2 -> 2");
+		Check(Near(AutoBb.dollarRiskPerUnit(2, 50), 100), "RB-21 AutoBase same helper");
+
+		// RB-19/20: target qty is a percent of the original size, capped by the current open (not a sum of EntryOrder.Contracts)
+		Check(Bb.targetExitQty(100, 0.5, 100) == 50, "RB-20 first target 50% of 100");
+		Check(Bb.targetExitQty(100, 0.5, 50) == 50, "RB-20 second target still 50% of original, not 25");
+		Check(Bb.targetExitQty(100, 0.5, 40) == 40, "RB-20 never exits more than the open size");
+		Check(Bb.targetExitQty(0, 0.5, 10) == 0, "RB-20 original 0 -> no exit qty");
+		Check(AutoBb.targetExitQty(100, 0.5, 50) == 50, "RB-20 AutoBase same helper");
+
+		string bb2 = Src("_BreakoutBase.Strategy.CS");
+		string autoBase = Src("_BreakoutAutoBase.Strategy.CS");
+		foreach (var pair in new[] { ("_BreakoutBase", bb2), ("_BreakoutAutoBase", autoBase) })
+		{
+			string name = pair.Item1; string src = pair.Item2;
+			string proc = Body(src, "private void processExit(");
+			Check(proc != null && proc.Contains("targetExitQty(") && proc.Contains("order.Send(targetPrice, qtyToExit)") && !proc.Contains("Close[0] >=") && !proc.Contains("Close[0] <="),
+				"RB-19 " + name + " sends the target every bar while in the position");
+			Check(src.Contains("m_originalSize = Math.Abs(CurrentPosition.OpenLots)"), "RB-20 " + name + " stores original size when the position opens");
+			Check(src.Contains("dollarRiskPerUnit(risk,") && src.Contains("riskBasedPositionSize(dollarRisk"), "RB-21 " + name + " multiplies risk by BigPointValue before sizing");
+			string be = Body(src, "private void sendBreakEvenStop()");
+			Check(be != null && be.Contains("BreakEvenProfit * Bars.Info.BigPointValue") && be.Contains("GenerateBreakEven("),
+				"RB-22 " + name + " GenerateBreakEven amount is currency (price * BPV)");
+			string sl = Body(src, "private void sendStopLoss()");
+			Check(sl != null && sl.Contains("m_stopLossPrice > 0"), "RB-23 " + name + " arms the stop only when m_stopLossPrice > 0");
+		}
+
+		// AutoBase entry-day extreme (same dailyBarForDate fix as _BreakoutBase / RB-15)
+		string autoExtreme = Body(autoBase, "private void processEntryDayExtremeExit()");
+		Check(autoExtreme != null && autoExtreme.Contains("dailyBarForDate(m_dailyTimeframe, entryDate, out entryDayAgo)") && !autoExtreme.Contains("[daysCount]"),
+			"AutoBase entry-day extreme uses dailyBarForDate, not High/Low[daysCount]");
+
+		// RB-43: the market MA previous/current values are kept per Data3 bar by hand (see the 2026-12-02 follow-up: a VariableSeries bound to stream 3 makes MC require Data3)
+		string autoCreate = Body(autoBase, "override void Create()");
+		Check(autoCreate != null && !autoCreate.Contains(", 0, 2)") && !autoCreate.Contains(", 0, 3)"), "RB-43 AutoBase Create binds no market series to data stream 2 or 3");
+		Check(Body(autoBase, "void updateMarketIndicators()") != null && Body(autoBase, "void updateMarketIndicators()").Contains("m_marketDailyTimeframe.CurrentBar"), "RB-43 AutoBase tracks the market MA per Data3 bar");
+
+		// RB-24: Exchange time zone — trace(Error) and a flag; no throw; entries gated
+		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_BreakoutAutoBase.Strategy.CS", "_EpisodicPivotBase.Strategy.CS", "_ParabolicShortSESX.Strategy.CS" })
+		{
+			string s = Src(f);
+			string start = Body(s, "override void StartCalc()");
+			Check(start != null && start.Contains("m_exchangeTimeZone") && start.Contains("RequestTimeZone.Exchange") && start.Contains("ETraceLevel.Error"),
+				"RB-24 " + f + " StartCalc sets the Exchange flag and traces Error");
+			// EP used to throw; confirm the timezone check no longer throws
+			if (f.Contains("EpisodicPivotBase"))
+				Check(start != null && !start.Contains("Minute time zone is not in Exchange") && !start.Contains("Daily time zone is not in Exchange"),
+					"RB-24 EP no longer throws on a non-Exchange time zone");
+		}
+		foreach (string f in new[] { "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS" })
+			Check(Body(Src(f), "override void CalcBar()").Contains("if (!m_exchangeTimeZone) return;"), "RB-24 " + f + " CalcBar returns before entries when the flag is off");
+		// LE and HV-LE derive from _CustomSignal, not _EpisodicPivotBase, so they must own the RB-24 flag
+		foreach (string f in new[] { "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS" })
+		{
+			string s = Src(f);
+			Check(s.Contains(": _CustomSignal") && s.Contains("private bool m_exchangeTimeZone"),
+				"RB-24 " + f + " derives from _CustomSignal and declares its own m_exchangeTimeZone");
+			string start = Body(s, "override void StartCalc()");
+			Check(start != null && start.Contains("m_exchangeTimeZone") && start.Contains("RequestTimeZone.Exchange") && start.Contains("ETraceLevel.Error"),
+				"RB-24 " + f + " StartCalc sets the Exchange flag and traces Error");
+		}
+
+		// The #168 root-study compile list must include every file this PR touched, including both LE files
+		{
+			string stage = File.ReadAllText(Path.Combine(s_root, "tests", "GxMcCompile", "stage-root.py"));
+			string[] mustCompile = new[] {
+				"_AbsorptionRevFuturesLELX.Strategy.CS", "_AbsorptionRevFuturesSESX.Strategy.CS",
+				"_BreakoutAutoBase.Strategy.CS", "_BreakoutAutoLELX.Strategy.CS", "_BreakoutBase.Strategy.CS",
+				"_BreakoutLELX.Strategy.CS", "_BreakoutSESX.Strategy.CS",
+				"_DeltaDivRevFuturesLELX.Strategy.CS", "_DeltaDivRevFuturesLELX2.Strategy.CS", "_DeltaDivRevFuturesSESX.Strategy.CS",
+				"_EpisodicPivotBase.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS",
+				"_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS",
+				"_POCPullbackLELX.Strategy.CS", "_POCPullbackSESX.Strategy.CS",
+				"_ParabolicShortSESX.Strategy.CS", "_QullamaggieBase.Strategy.CS",
+				"_StackedImblContLELX.Strategy.CS", "_StackedImblContSESX.Strategy.CS",
+				"_TimeRangeSignal.Strategy.CS" };
+			foreach (string f in mustCompile)
+				Check(stage.Contains("\"" + f + "\""), "GxMcCompile stage-root.py compiles " + f);
+		}
+
+
+		// RB-25 (D-4): StopLossBuffer stays an absolute price — docs only, the value is still subtracted as a price
+		string epBase2 = File.ReadAllText(Path.Combine(s_root, "_EpisodicPivotBase.Strategy.CS"));
+		Check(epBase2.Contains("absolute price below the stop reference, e.g. 0.01 = $0.01") && epBase2.Contains("absolute price, D-4 / RB-25") && !epBase2.Contains("1% below the entry price"),
+			"RB-25 StopLossBuffer docs are absolute price, exception no longer says 1%");
+
+		// RB-26: RiskBasedEntryPercent 0 leaves risk size out of the min
+		Check(Ep.pickSize(100, 0, 80, false) == 80, "RB-26 risk percent 0, risk size 0: min(100, 80) = 80 (risk omitted)");
+		Check(Ep.pickSize(100, 0, 80, true) == 80, "RB-26 risk enabled but size 0 is omitted (would have forced 0)");
+		Check(Ep.pickSize(100, 20, 80, true) == 20, "RB-26 risk enabled: min(100, 20, 80) = 20");
+		Check(Ep.pickSize(100, 20, 80, false) == 80, "RB-26 risk disabled: min(100, 80) = 80");
+		foreach (string f in new[] { "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS" })
+			Check(Src(f).Contains("pickSize(") && Src(f).Contains("RiskBasedEntryPercent > 0"), "RB-26 " + f + " uses pickSize and skips risk when percent is 0");
+
+		// RB-27/28: HV-LELX move from the prior close, volume on the same EP day
+		Check(Near(Ep.moveFromPriorClose(110, 100), 0.10), "RB-27 Close[ep]/Close[prior] - 1 = 10%");
+		Check(double.IsNaN(Ep.moveFromPriorClose(110, 0)), "RB-27 prior close 0 -> NaN");
+		string hvLx = Src("_EpisodicPivotHighVolumeLELX.Strategy.CS");
+		Check(hvLx.Contains("moveFromPriorClose(") && hvLx.Contains("previousTradingDate(") && hvLx.Contains("dailyBarForDate("),
+			"RB-27 HV-LELX uses moveFromPriorClose on the date-keyed EP day");
+		Check(hvLx.Contains("m_dailyVolumePercentile[ep]") && hvLx.Contains("Volume.Average(VolumeLength, ep + 1)"),
+			"RB-28 HV-LELX percentile and volume both on the EP day; average excludes the bar under test");
+
+		// RB-29: last-bar exit uses Bars.LastBarOnChart and a MarketThisBar order (fills at this bar's close)
+		string epSrc = Src("_EpisodicPivotBase.Strategy.CS");
+		string epCalc = Body(epSrc, "override void CalcBar()");
+		string epCreate = Body(epSrc, "override void Create()");
+		Check(epCalc != null && epCalc.Contains("Bars.LastBarOnChart") && !epCalc.Contains("m_dailyTimeFrame.LastBarOnChart"),
+			"RB-29 last-bar exit is gated on Bars.LastBarOnChart");
+		Check(epCreate != null && epCreate.Contains("m_lxLastBar = OrderCreator.MarketThisBar(") && epCreate.Contains("\"EPLXLB\""),
+			"RB-29 last-bar exit is a MarketThisBar order (EPLXLB), not MarketNextBar");
+		Check(epCreate != null && epCreate.Contains("m_lxAll = OrderCreator.MarketNextBar("),
+			"RB-29 m_lxAll remains MarketNextBar for the other full exits");
+		int lboc = epCalc == null ? -1 : epCalc.IndexOf("Bars.LastBarOnChart");
+		string lbocBody = lboc < 0 ? "" : epCalc.Substring(lboc);
+		Check(lbocBody.Contains("m_lxLastBar.Send") && !lbocBody.Contains("m_lxAll.Send"),
+			"RB-29 last-bar send uses m_lxLastBar, not m_lxAll");
+
+		// RB-30: DEFAULT_… are const
+		foreach (string f in new[] { "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS" })
+			Check(Src(f).Contains("public const int DEFAULT_ENTRIES_PER_TIME_FILTER"), "RB-30 " + f + " DEFAULT_ENTRIES_PER_TIME_FILTER is const");
+		Check(Src("_ParabolicShortSESX.Strategy.CS").Contains("public const int DEFAULT_FRACTAL_LAYERS"), "RB-30 Parabolic DEFAULT_FRACTAL_LAYERS is const");
+
+		// RB-31: SxP filled flag is set when |position| drops after the send
+		string para = Src("_ParabolicShortSESX.Strategy.CS");
+		Check(para.Contains("m_retracementExitSent") && para.Contains("m_sizeAtRetracementSend") && para.Contains("openSize < m_sizeAtRetracementSend"),
+			"RB-31 Parabolic sets the filled flag once |MarketPosition| drops after SxP");
+
+		// RB-32: no Friday entries at or after the Friday exit time, in both entry paths
+		Check(para.Contains("ExitFriday && m_primaryTimeFrame.Time[0].DayOfWeek == DayOfWeek.Friday") &&
+			para.Contains("TimeOfDay >= m_exitTime.TimeOfDay"), "RB-32 Friday entry blocked at/after ExitTime");
+		int fridayGates = 0;
+		foreach (string m in new[] { "entryFirstBearishBar", "entryFirstLowerHigh" })
+		{
+			string b = Body(para, m + "()");
+			if (b != null && b.Contains("ExitFriday") && b.Contains("DayOfWeek.Friday")) fridayGates++;
+		}
+		Check(fridayGates == 2, "RB-32 both entryFirstBearishBar and entryFirstLowerHigh gate Friday");
+
+		// RB-33 / RB-34 (D-6)
+		string trSrc = Src("_TimeRangeSignal.Strategy.CS");
+		Check(FirstStatement(Body(trSrc, "override void CalcBar()")) == "base.CalcBar()", "RB-33 _TimeRangeSignal.CalcBar calls base.CalcBar() first");
+		Check(trSrc.Contains("public abstract class _TimeRangeSignal"), "RB-34 _TimeRangeSignal is abstract");
+		Check(!Regex.IsMatch(trSrc, @"\[Input\]"), "RB-34 no new [Input] on _TimeRangeSignal");
+		Check(Src("_QullamaggieBase.Strategy.CS").Contains("abstract class _QullamaggieBase : _TimeRangeSignal"), "RB-34 only _QullamaggieBase derives from TimeRange (still abstract)");
+
+		// RB-35..38 (D-7)
+		string q = Src("_QullamaggieBase.Strategy.CS");
+		string qExit = Body(q, "protected void calcExit()");
+		Check(qExit != null && qExit.Contains("m_entrySize = currentPositionSize") && qExit.Contains("m_entryDateTime == DateTime.MinValue"),
+			"RB-35 m_entrySize is |MarketPosition| on the first bar in the position");
+		Check(qExit != null && qExit.Contains("GenerateBreakEven(0)") && qExit.Contains("GenerateStopLoss(m_riskAmountPerContract)"),
+			"RB-36 risk stop before the first exit, GenerateBreakEven(0) after");
+		Check(qExit != null && qExit.Contains("inSessionWindow") && qExit.Contains("m_exitSecondTimeSpan"),
+			"RB-37 MA exits are gated on the session-window flag");
+		string qStart = Body(q, "override void StartCalc()");
+		Check(qStart != null && qStart.Contains("m_exitSecondTimeSpan = TimeSpan.FromMinutes(ExitSecondMinutesBeforeSessionEnd)"),
+			"RB-37 StartCalc assigns m_exitSecondTimeSpan from ExitSecondMinutesBeforeSessionEnd");
+		Check(q.Contains("public const double DEFAULT_EXIT_FIRST_EXIT_PERCENT") && q.Contains("ExitFirstExitPercent = DEFAULT_EXIT_FIRST_EXIT_PERCENT"),
+			"RB-38 ExitFirstExitPercent default is DEFAULT_EXIT_FIRST_EXIT_PERCENT, not the days constant");
+
+		// RB-39 / 40 / 41 helpers
+		Check(LelxSess.sessionEntryAllowed(0, 0), "RB-39 cap 0 is unlimited");
+		Check(LelxSess.sessionEntryAllowed(5, 0), "RB-39 cap 0 still allows after 5 entries");
+		Check(LelxSess.sessionEntryAllowed(0, 1), "RB-39 cap 1 allows the first");
+		Check(!LelxSess.sessionEntryAllowed(1, 1), "RB-39 cap 1 blocks the second");
+		Check(LelxSess.resetSessionEntries(3, true) == 0, "RB-39 new Globex day resets the counter");
+		Check(LelxSess.resetSessionEntries(3, false) == 3, "RB-39 mid-session keeps the counter");
+
+		Check(LelxSess.sameGlobexSession(new DateTime(2024, 9, 11), new DateTime(2024, 9, 11)), "RB-41 same Globex date");
+		Check(!LelxSess.sameGlobexSession(new DateTime(2024, 9, 11), new DateTime(2024, 9, 12)), "RB-41 different Globex date");
+
+		TimeSpan rthStart = new TimeSpan(9, 30, 0), rthValueEnd = new TimeSpan(16, 0, 0);
+		Check(LelxSess.minutesUntilRthValueEndEt(new TimeSpan(15, 55, 0), rthStart, rthValueEnd) == 5, "RB-40 15:55 ET -> 5 minutes to 16:00");
+		Check(LelxSess.minutesUntilRthValueEndEt(new TimeSpan(16, 0, 0), rthStart, rthValueEnd) == 0, "RB-40 16:00 ET -> 0 minutes to the value close");
+		Check(LelxSess.minutesUntilRthValueEndEt(new TimeSpan(16, 05, 0), rthStart, rthValueEnd) == -1, "RB-40 16:05 ET is past the 16:00 value close");
+		Check(LelxSess.minutesUntilRthValueEndEt(new TimeSpan(16, 15, 0), rthStart, rthValueEnd) == -1, "RB-40 16:15 ET (RthEnd) is past the value close");
+		Check(LelxSess.minutesUntilRthValueEndEt(new TimeSpan(9, 30, 0), rthStart, rthValueEnd) == -1, "RB-40 9:30 ET is not inside (RthStart, RthValueEnd]");
+		Check(LelxSess.minutesUntilRthValueEndEt(new TimeSpan(9, 31, 0), rthStart, rthValueEnd) == 6 * 60 + 29, "RB-40 9:31 ET is in the value window");
+
+		// !AllowOutsideRth: flatten FlatMinutesBeforeClose minutes before 16:00, or at once if already outside RTH
+		Check(LelxSess.shouldFlatBeforeClose(5, false, true, 5), "RB-40 RTH value window, 5 minutes to 16:00, flatMinutes 5");
+		Check(!LelxSess.shouldFlatBeforeClose(5, false, true, 6), "RB-40 RTH value window, 6 minutes to 16:00, still in session");
+		Check(LelxSess.shouldFlatBeforeClose(5, false, true, 0), "RB-40 RTH value window, at the 16:00 close");
+		Check(LelxSess.shouldFlatBeforeClose(5, false, false, -1), "RB-40 already outside RTH with a position -> flatten at once");
+		// AllowOutsideRth: never flatten here; positions may be held overnight (including through 17:00)
+		Check(!LelxSess.shouldFlatBeforeClose(5, true, true, 5), "RB-40 AllowOutsideRth, 5 minutes to 16:00, do not flatten");
+		Check(!LelxSess.shouldFlatBeforeClose(5, true, false, -1), "RB-40 AllowOutsideRth, already outside RTH, do not flatten");
+		Check(!LelxSess.shouldFlatBeforeClose(-1, false, false, -1), "RB-40 flatMinutes < 0 disables the flatten");
+
+		string lelx = Src("_DeltaDivRevFuturesLELX.Strategy.CS");
+		string lelx2 = Src("_DeltaDivRevFuturesLELX2.Strategy.CS");
+		Check(lelx.Contains("inFlatWindow()") && lelx.Contains("m_lxFlat") && lelx.Contains("\"DdrFlat\""), "RB-40 LELX has DdrFlat and uses the flat window");
+		Check(lelx2.Contains("inFlatWindow()") && lelx2.Contains("m_lxFlat") && lelx2.Contains("\"DdrFlat\""), "RB-40 LELX2 has DdrFlat and uses the flat window");
+		Check(lelx.Contains("minutesUntilRthValueEndEt(") && lelx.Contains("RthValueEndEt(") && !lelx.Contains("MinutesUntilClose(MarketSession.Rth)") && !lelx.Contains("minutesUntilGlobexCloseEt("),
+			"RB-40 LELX measures the flat window from RthValueEnd, not RthEnd or the Globex close");
+		Check(lelx2.Contains("minutesUntilRthValueEndEt(") && lelx2.Contains("RthValueEndEt(") && !lelx2.Contains("MinutesUntilClose(MarketSession.Rth)") && !lelx2.Contains("minutesUntilGlobexCloseEt("),
+			"RB-40 LELX2 measures the flat window from RthValueEnd, not RthEnd or the Globex close");
+		Check(lelx2.Contains("resetSessionEntries(") && lelx2.Contains("sessionEntryAllowed(") && lelx2.Contains("m_entriesThisSession++"),
+			"RB-39 LELX2 increments the per-session counter on Send and resets on a new Globex day");
+		Check(lelx.Contains("sameGlobexSession(GlobexDate(Bars.Time[swingAgo]), GlobexDate(Bars.Time[prevAgo]))"),
+			"RB-41 LELX rejects divergence when the previous swing is in an earlier Globex session");
+		Check(lelx2.Contains("sameGlobexSession(GlobexDate(m_price.Time[0]), GlobexDate(m_price.Time[1]))"),
+			"RB-41 LELX2 does not difference cumulative delta across a Globex reset");
+
+		// RB-42: unused MAs removed; public length inputs kept
+		Check(!lelx2.Contains("m_priceMA") && !lelx2.Contains("m_cumulativeDeltaMA") && !lelx2.Contains("new Function._SuperSmoother(this)"),
+			"RB-42 LELX2 SuperSmoother MAs are gone");
+		Check(lelx2.Contains("public int PriceMomentumLength") && lelx2.Contains("public int VolumeMomentumLength"),
+			"RB-42 LELX2 keeps the public length inputs");
+
+		// RB-45: short stubs use short stop wording
+		Check(File.ReadAllText(Path.Combine(s_root, "_AbsorptionRevFuturesSESX.Strategy.CS")).Contains("above the absorption high"),
+			"RB-45 Absorption SESX stop is above the absorption high");
+		Check(File.ReadAllText(Path.Combine(s_root, "_StackedImblContSESX.Strategy.CS")).Contains("above the zone high of the stacked imbalance high"),
+			"RB-45 Stacked SESX stop is above the zone high");
+
+		// RB-46 (D-10): seven stubs stay concrete, header + StartCalc placeholder, no entry Send
+		foreach (string f in new[] {
+			"_AbsorptionRevFuturesLELX.Strategy.CS", "_AbsorptionRevFuturesSESX.Strategy.CS",
+			"_StackedImblContLELX.Strategy.CS", "_StackedImblContSESX.Strategy.CS",
+			"_POCPullbackLELX.Strategy.CS", "_POCPullbackSESX.Strategy.CS",
+			"_DeltaDivRevFuturesSESX.Strategy.CS" })
+		{
+			string raw = File.ReadAllText(Path.Combine(s_root, f));
+			string s = Src(f);
+			Check(raw.Contains("Entry: none (placeholder)"), "RB-46 " + f + " header placeholder");
+			Check((Body(s, "override void StartCalc()") ?? "").Contains("Entry: none (placeholder)"), "RB-46 " + f + " StartCalc traces the placeholder");
+			Check(Regex.IsMatch(s, @"public class \w+ : _VolumeProfileFuturesBase"), "RB-46 " + f + " stays concrete");
+			string calc = Body(s, "override void CalcBar()");
+			Check(calc == null || !calc.Contains(".Send("), "RB-46 " + f + " CalcBar has no .Send(");
+		}
+
+		// RB-43/MBB: "Tried to reference back more bars (MaxBarsBack+1) than allowed by MaxBarsBack" (AMD 5m + AMD Daily + SPY Daily, MBB 49 -> 50,
+		// MBB 100 -> 101). Cause: _BreakoutAutoLELX evaluated Close.Lowest(63/126, y) on every bar and only tested CurrentBar on the result.
+		// A reader that behaves like MC (throws on an index > MaxBarsBack or >= CurrentBar) reproduces the old unguarded read.
+		Func<int, int, Func<int, double>> mcReader = (mbb, currentBar) => i =>
+		{
+			if (i > mbb) throw new InvalidOperationException($"Tried to reference back more bars ({i}) than allowed by MaxBarsBack");
+			if (i >= currentBar) throw new InvalidOperationException($"Tried to reference before the first bar ({i})");
+			return 100.0 + i;
+		};
+		Func<Func<int, double>, int, int, double> unguardedLowest = (rd, len, off) => { double lo = double.MaxValue; for (int i = off; i < off + len; ++i) lo = Math.Min(lo, rd(i)); return lo; };
+		foreach (int mbb in new[] { 49, 100 })
+		{
+			string msg = null;
+			try { unguardedLowest(mcReader(mbb, 400), 126, 1); } catch (InvalidOperationException e) { msg = e.Message; }
+			Check(msg != null && msg.Contains("(" + (mbb + 1) + ")"), $"RB-43/MBB the old unguarded Lowest(126, y) throws at index MBB+1 ({mbb} -> {mbb + 1}) - the reported blocker");
+			Check(Cs.lowestWithin(mcReader(mbb, 400), 400, mbb, 126, 1) == 0.0, $"RB-43/MBB guarded lowestWithin(126, 1) is 'not available' (0.0) and does not throw at MBB {mbb}");
+			Check(Cs.lowestWithin(mcReader(mbb, 400), 400, mbb, 21, 1) == 101.0, $"RB-43/MBB a 21-bar lookback still works at MBB {mbb}");
+		}
+		Check(Cs.lowestWithin(mcReader(200, 400), 400, 200, 126, 1) == 101.0, "RB-43/MBB 126 deep at offset 1 is readable once MBB >= 126 (deepest index 126)");
+		Check(Cs.canReadBack(400, 126, 126, 1) && !Cs.canReadBack(400, 125, 126, 1), "RB-43/MBB MBB boundary: deepest index offset+length-1 must be <= MBB");
+		Check(Cs.canReadBack(21, 100, 21, 0) && !Cs.canReadBack(20, 100, 21, 0) && Cs.canReadBack(22, 100, 21, 1) && !Cs.canReadBack(21, 100, 21, 1), "RB-43/MBB CurrentBar boundary: deepest index must be <= CurrentBar-1");
+		Check(Cs.maxReadLength(5, 49, 0) == 5 && Cs.maxReadLength(400, 49, 0) == 50 && Cs.maxReadLength(400, 49, 1) == 49 && Cs.maxReadLength(3, 49, 7) == 0 && Cs.maxReadLength(400, 3, 7) == 0,
+			"RB-43/MBB maxReadLength clamps to the first bar and to MaxBarsBack");
+		Check(!Cs.canReadBack(400, 49, 0, 0) && Cs.lowestWithin(mcReader(49, 400), 400, 49, 0, 0) == 0.0, "RB-43/MBB a zero-length read is never 'readable'");
+
+		// every deep multi-bar read in the Breakout / EP-HV / TimeRange family goes through hasBarsBack / clampedBarsBack
+		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_BreakoutAutoBase.Strategy.CS", "_BreakoutAutoLELX.Strategy.CS", "_BreakoutLELX.Strategy.CS", "_BreakoutSESX.Strategy.CS",
+			"_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS", "_TimeRangeSignal.Strategy.CS", "_ParabolicShortSESX.Strategy.CS" })
+		{
+			foreach (string line in Src(f).Split('\n'))
+			{
+				if (!Regex.IsMatch(line, @"\.(Lowest|Highest|Average|AverageCustom)\(")) continue;
+				Check(line.Contains("hasBarsBack(") || line.Contains("clampedBarsBack(") || line.Contains("if (n > 0)") || line.Contains("double avgVolume"), "RB-43/MBB " + f + " guards: " + line.Trim());
+			}
+		}
+		string autoLelxSend = Body(Src("_BreakoutAutoLELX.Strategy.CS"), "override void sendEntry()") ?? "";
+		Check(Regex.Matches(autoLelxSend, @"hasBarsBack\(m_dailyTimeframe, (21|63|126), y,").Count == 3 && autoLelxSend.Contains("hasBarsBack(m_dailyTimeframe, 3, y,"), "RB-43/MBB AutoLELX guards the 3/21/63/126 daily lookbacks");
+		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_BreakoutAutoBase.Strategy.CS" })
+		{
+			string raw = Src(f);
+			Check(raw.Contains("hasBarsBack(m_dailyTimeframe, LookBack, 0,") && Regex.Matches(raw, @"clampedBarsBack\(m_dailyTimeframe, LookBack, 0,").Count == 2, "RB-43/MBB " + f + " guards updatePercentChange and the XDay stops");
+		}
+		string parab = Src("_ParabolicShortSESX.Strategy.CS");
+		Check(Regex.Matches(parab, @"hasBarsBack\(m_dailyTimeFrame, 1, ParabolicGrowthLength,").Count == 2, "RB-43/MBB Parabolic guards Close[ParabolicGrowthLength] in both entries");
+
+		// ---- RB-43 follow-up (2026-12-02): AutoLELX 0-trade diagnosis, optional Data3, silent skips ----
+		// momentumClauses: yesterday's close must be > 1.3x the 21/63/126-day closing low; an unreadable lookback (low 0.0) is a false clause
+		int un;
+		Check(AutoLx.momentumClauses(130.1, 100, 100, 100, AutoLx.MOMENTUM_RATIO, out un) == 7 && un == 0, "RB-43 momentum: all three clauses pass above 1.3x");
+		Check(AutoLx.momentumClauses(130.0, 100, 100, 100, AutoLx.MOMENTUM_RATIO, out un) == 0 && un == 0, "RB-43 momentum: exactly 1.3x does not pass (strict >)");
+		Check(AutoLx.momentumClauses(150, 100, 0.0, 0.0, AutoLx.MOMENTUM_RATIO, out un) == 1 && un == 6, "RB-43 momentum: unreadable 63/126 lookbacks only drop their own clauses");
+		Check(AutoLx.momentumNames(6) == "63,126-day" && AutoLx.momentumNames(1) == "21-day", "RB-43 momentum names");
+
+		// synthetic AMD-like dailies, newest first (index = bars ago), read through the MC-like throwing reader with the strategy's own guards
+		Func<double, Func<int, double>> rally = slope => i => 100.0 + (299 - i) * slope;   // steady climb, 300 bars
+		Func<int, int, int, int, int> maskFor = (mbb, y, bars, dummy) =>
+		{
+			Func<int, double> close = rally(0.5);
+			Func<int, double> rd = k => { if (k > mbb) throw new InvalidOperationException("MBB " + k); if (k >= bars) throw new InvalidOperationException("history " + k); return close(k); };
+			int unavail;
+			return AutoLx.momentumClauses(rd(y), Cs.lowestWithin(rd, bars, mbb, 21, y), Cs.lowestWithin(rd, bars, mbb, 63, y), Cs.lowestWithin(rd, bars, mbb, 126, y), AutoLx.MOMENTUM_RATIO, out unavail);
+		};
+		// 0.5/bar: only the 126-day clause (249 / 186.5 = 1.335) clears 1.3x; 63-day is 1.14, 21-day is 1.04
+		Check(maskFor(200, 1, 300, 0) == 4, "RB-43 synthetic climb, MBB 200: only the 126-day clause passes (entries possible)");
+		Check(maskFor(100, 1, 300, 0) == 0 && maskFor(49, 1, 300, 0) == 0, "RB-43 same climb at MBB 100/49: the 126-day clause is not readable, so NO clause passes -> 0 entries is expected there");
+		// a sharp last-month rally: the 21-day clause passes at every MBB (guards must not change a clause that fits)
+		Func<int, double> spike = i => i < 15 ? 160.0 - i : 100.0;
+		foreach (int mbb in new[] { 49, 100, 200 })
+		{
+			Func<int, double> rd2 = k => { if (k > mbb) throw new InvalidOperationException("MBB " + k); return spike(k); };
+			int ua;
+			int m = AutoLx.momentumClauses(rd2(1), Cs.lowestWithin(rd2, 300, mbb, 21, 1), Cs.lowestWithin(rd2, 300, mbb, 63, 1), Cs.lowestWithin(rd2, 300, mbb, 126, 1), AutoLx.MOMENTUM_RATIO, out ua);
+			Check((m & 1) == 1, "RB-43 21-day clause passes at MBB " + mbb + " (guards do not touch a lookback that fits)");
+			Check(mbb >= 130 ? (m == 7 && ua == 0) : (mbb >= 64 ? ua == 4 : ua == 6), "RB-43 unavailable-lookback bits at MBB " + mbb);
+		}
+
+		// optional market data: marketTrend mirrors the old series test, now over hand-tracked current/previous Data3 values
+		Check(AutoBb.marketTrend(11, 10, 9, 8) == 1 && AutoBb.marketTrend(9, 10, 11, 12) == -1 && AutoBb.marketTrend(11, 10, 9, 9) == 0 && AutoBb.marketTrend(11, 11, 9, 8) == 0 && AutoBb.marketTrend(10, 9, 10, 9) == 0,
+			"RB-43 marketTrend bullish / bearish / consolidating");
+		string autoBaseSrc = Src("_BreakoutAutoBase.Strategy.CS");
+		Check(!Regex.IsMatch(autoBaseSrc, @"VariableSeries<double>\s*\([^)]*,\s*3\s*\)") && !autoBaseSrc.Contains("m_marketFastMASeries") && !autoBaseSrc.Contains("m_marketSlowMASeries"),
+			"RB-43 no VariableSeries bound to data stream 3 (MC then demands Data3: 'Study is missing Data 3')");
+		Check(Regex.Matches(autoBaseSrc, @"BarsOfData\(3\)").Count == 1 && Regex.Matches(autoBaseSrc, @"IsExist\(3\)").Count == 1 && (Body(autoBaseSrc, "override void StartCalc()") ?? "").Contains("IsExist(3)"),
+			"RB-43 Data3 is only touched in StartCalc, behind IsExist(3)");
+		Check((Body(autoBaseSrc, "override void StartCalc()") ?? "").Contains("market filter OFF"), "RB-43 StartCalc traces an Info line when Data3 is absent");
+		foreach (string f in new[] { "_BreakoutAutoLELX.Strategy.CS", "_BreakoutLELX.Strategy.CS", "_BreakoutSESX.Strategy.CS" })
+		{
+			string se = Body(Src(f), "override void sendEntry()") ?? "";
+			Check(se.Contains("filterTally(\"ENTRY\")") && se.Contains("filterTally(\"positionSize=0\")") && se.Contains("averageRangeUnavailable"), "RB-43 " + f + " tallies entries and the silent skips");
+		}
+		string autoSe = Body(Src("_BreakoutAutoLELX.Strategy.CS"), "override void sendEntry()") ?? "";
+		foreach (string key in new[] { "\"marketMode=\"", "noPreviousDailyBar", "avgVolume<=AvgVolumeFilter", "momentum: no 21/63/126-day low", "dayNotBullish", "noRangeExpansion" })
+			Check(autoSe.Contains(key), "RB-43 AutoLELX tallies " + key);
+		Check(autoSe.IndexOf("TimeOfDay < m_startTime") < autoSe.IndexOf("filterTally(\"marketMode="), "RB-43 AutoLELX: the entry window is tested before any filter is counted");
+
+		// RejectTally: one summary per day, run totals, nothing per bar
+		var tally = new Cs.RejectTally();
+		DateTime d1 = new DateTime(2024, 3, 4), d2x = new DateTime(2024, 3, 5);
+		Check(tally.Add(d1, "momentum") == null && tally.Add(d1, "momentum") == null && tally.Add(d1, "ENTRY") == null, "RB-43 tally: no line while the day is open");
+		string prevLine = tally.Add(d2x, "marketMode=Consolidating");
+		Check(prevLine == "filter summary 2024-03-04: ENTRY=1, momentum=2", "RB-43 tally: previous day's summary on day change: " + prevLine);
+		Check(tally.FlushDay() == "filter summary 2024-03-05: marketMode=Consolidating=1", "RB-43 tally: FlushDay writes the open day");
+		Check(tally.RunLine() == "filter summary (run): ENTRY=1, marketMode=Consolidating=1, momentum=2", "RB-43 tally: run totals");
+		Check(tally.FlushDay() == null, "RB-43 tally: an empty day writes nothing");
+		tally.Reset();
+		Check(tally.RunLine() == null, "RB-43 tally: Reset clears the run");
+		string csSrc = Src("_CustomSignal.Strategy.CS");
+		Check((Body(csSrc, "override void StopCalc()") ?? "").Contains("flushFilterTally();") && csSrc.Contains("m_filterTally.Reset();"), "RB-43 tally flushed at StopCalc and reset in StartCalc");
+
+		// ---- RB-43 follow-up 2 (2026-12-02): secondary-stream bar counts, RUN-END tally ----
+		// MC: CurrentBar is relative to the first calculated bar of each stream; FullSymbolData.Current = CurrentBar + MaxBarsBack. A 5m chart with a
+		// daily Data2 (from 1/2/2024, MBB 200) starts at Data2 bar ~201, where Data2.CurrentBar is 1, 2, 3 ... but 200 daily bars can be read.
+		Check(Cs.availableBars(1, 201, 200) == 201 && Cs.availableBars(3, 0, 200) == 203 && Cs.availableBars(150, 350, 200) == 350, "RB-43 availableBars = max(FullSymbolData.Current, CurrentBar + MaxBarsBack)");
+		Func<int, int, int, Func<int, double>> dailyReader = (mbb, absBars, cur) => i => { if (i > mbb) throw new InvalidOperationException("MBB " + i); if (i >= absBars) throw new InvalidOperationException("before first bar " + i); return 100.0 + i; };
+		int wrongReadable = 0, rightReadable = 0;
+		for (int cur = 1; cur <= 400; ++cur)   // Data2.CurrentBar after the study started; Data2 had 200 bars before the first calculated bar
+		{
+			int full = cur + 200;   // FullSymbolData.Current
+			bool old126 = Cs.canReadBack(cur, 200, 126, 1);                    // the ee75723..dd81e45 rule: CurrentBar as the bar count
+			bool now126 = Cs.canReadBack(Cs.availableBars(cur, full, 200), 200, 126, 1);
+			if (old126) wrongReadable++;
+			if (now126) rightReadable++;
+			Check(now126 && Cs.canReadBack(Cs.availableBars(cur, full, 200), 200, 21, 1) && Cs.canReadBack(Cs.availableBars(cur, full, 200), 200, 63, 1) && Cs.canReadBack(Cs.availableBars(cur, full, 200), 200, 3, 1),
+				"RB-43 secondary daily stream, MBB 200, Data2.CurrentBar " + cur + ": 3/21/63/126-day reads are readable");
+			if (cur == 1 || cur == 20) Check(!old126, "RB-43 (regression model) the CurrentBar-based rule wrongly said 'not readable' at Data2.CurrentBar " + cur);
+			Func<int, double> rd = dailyReader(200, full, cur);
+			Check(Cs.lowestWithin(rd, Cs.availableBars(cur, full, 200), 200, 126, 1) == 101.0, "RB-43 lowestWithin(126, 1) reads at Data2.CurrentBar " + cur + " without a toast");
+		}
+		Check(wrongReadable == 400 - 126 && rightReadable == 400, "RB-43 the old rule blocked the 126-day read for the first 126 daily bars (" + wrongReadable + " readable of 400); the new rule never");
+		// the toast stays prevented: never deeper than MaxBarsBack, whatever the bar count
+		Check(!Cs.canReadBack(Cs.availableBars(300, 500, 200), 200, 202, 0) && Cs.canReadBack(Cs.availableBars(300, 500, 200), 200, 201, 0) && !Cs.canReadBack(Cs.availableBars(300, 500, 200), 200, 126, 76) && Cs.canReadBack(Cs.availableBars(300, 500, 200), 200, 126, 75),
+			"RB-43 deepest index stays <= MaxBarsBack on a long stream (202 deep / 126 at offset 76 refused; 201 deep, 126 at offset 75 ok)");
+		Check(!Cs.canReadBack(Cs.availableBars(1, 40, 49), 49, 63, 1) && Cs.canReadBack(Cs.availableBars(1, 40, 49), 49, 21, 1) && !Cs.canReadBack(Cs.availableBars(1, 10, 0), 0, 21, 1),
+			"RB-43 MBB 49: 21-day readable, 63-day not; a stream with fewer bars than asked is still refused");
+		// the strategy files use barsAvailable, not CurrentBar, for 'do enough daily bars exist'
+		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_BreakoutAutoBase.Strategy.CS", "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS",
+			"_EpisodicPivotHighVolumeLELX.Strategy.CS", "_ParabolicShortSESX.Strategy.CS", "_QullamaggieBase.Strategy.CS", "_BreakoutAutoLELX.Strategy.CS" })
+		{
+			string src = Src(f);
+			Check(!Regex.IsMatch(src, @"m_dailyTime[fF]rame\.CurrentBar") && !src.Contains("bars.CurrentBar"), "RB-43 " + f + " has no stream-relative CurrentBar test on the daily stream");
+		}
+		string cs2 = Src("_CustomSignal.Strategy.CS");
+		Check(Body(cs2, "bool hasBarsBack(") != null && Body(cs2, "bool hasBarsBack(").Contains("barsAvailable(bars)") && Body(cs2, "int clampedBarsBack(").Contains("barsAvailable(bars)") && Body(cs2, "int dailyLookback(").Contains("barsAvailable(daily)"),
+			"RB-43 hasBarsBack / clampedBarsBack / dailyLookback use barsAvailable");
+		// RUN-END: the run total is written with RUN-END (StopCalc is not reached at the end of a backtest) and not twice
+		int runEnd = cs2.IndexOf("if (!m_runEndLogged && Bars.LastBarOnChart");
+		Check(runEnd > 0 && cs2.IndexOf("flushFilterTally();", runEnd) > runEnd && cs2.IndexOf("flushFilterTally();", runEnd) < cs2.IndexOf("RUN-END id(", runEnd), "RB-43 filter summary is flushed just before the RUN-END line");
+		var t2 = new Cs.RejectTally();
+		t2.Add(new DateTime(2024, 3, 4), "momentum");
+		Check(t2.FlushDay() == "filter summary 2024-03-04: momentum=1" && t2.RunLine() == "filter summary (run): momentum=1" && t2.RunLine() == null, "RB-43 tally: run total printed once (RUN-END then StopCalc)");
+		t2.Add(new DateTime(2024, 3, 5), "ENTRY");
+		Check(t2.RunLine() == "filter summary (run): ENTRY=1, momentum=1", "RB-43 tally: counts after RUN-END are reported again at StopCalc");
+		// header note (comment only)
+		string rawAuto = File.ReadAllText(Path.Combine(s_root, "_BreakoutAutoLELX.Strategy.CS"));
+		Check(rawAuto.Contains("Optional market daily series") && rawAuto.Contains("SPY cannot be added to an @ES Exchange-time chart"), "RB-43 AutoLELX header documents optional Data3 and the futures time-zone rule");
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;

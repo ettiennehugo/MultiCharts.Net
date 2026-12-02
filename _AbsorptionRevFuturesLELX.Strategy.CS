@@ -12,7 +12,7 @@ namespace PowerLanguage.Strategy
 	/// Data feeds:
 	///  * Primary - 1-minute up to 30-minute time frame or contract based counts if you want to stay at the pace of the market movement.
 	///  * [optional] Secondary - 30-minutes to 1/2/4 hours - this secondary timeframe will be used to determine confluence accross the shorter data feed and the secondary data feed. 
-	/// Entry:
+	/// Entry: none (placeholder) (RB-46 / D-10). Planned:
 	///   1. Price is entering a support/resistance zone as defined by the volume profile and VWAP (based on the primary and secondary data feeds).
 	///   2. High volume, as measured by volume percentile, comes into the market at the zone.
 	///   3. A limit entry is taken at the price level just above the absorption zone.
@@ -45,6 +45,7 @@ namespace PowerLanguage.Strategy
 		protected override void StartCalc()
 		{
 			base.StartCalc();
+			trace(ETraceLevel.Info, "StartCalc - Entry: none (placeholder) (RB-46)");
 
 		}
 

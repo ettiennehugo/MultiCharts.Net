@@ -3,6 +3,7 @@
 namespace PowerLanguage.Strategy
 {
 	/// <summary>
+	/// Requires an exchange-time RTH session on Data1 and Data2. A local-time or extended-hours chart disables entries (RB-24).
 	/// Enter a long position and manage it around a range expansion breakout (e.g. %change of today > %change of last X days).
 	/// Strategy exit is controlled to look for a specific 
 	/// 
@@ -81,11 +82,19 @@ namespace PowerLanguage.Strategy
 				if (m_averageRange.Value != double.MaxValue) // trace test if we have a valid average range
 					trace(ETraceLevel.Debug, $"sendEntry - testing for bullish range - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value}) DailyRange({IntradayClose - IntradayOpen}) IC({IntradayClose}) IO({IntradayOpen}) DC({m_dailyTimeframe.Close[0]}) DO({m_dailyTimeframe.Open[0]})");
 
-				if (range > 0.0 && m_averageRange.Value < rangePct)
+				if (m_averageRange.Value == double.MaxValue)
+					filterTally("averageRangeUnavailable (LookBack needs history/MaxBarsBack)");
+				else if (!(range > 0.0))
+					filterTally("dayNotBullish");
+				else if (!(m_averageRange.Value < rangePct))
+					filterTally("noRangeExpansion");
+				else
 				{
 					trace(ETraceLevel.Info, $"sendEntry - bullish range expansion detected - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value})");
-					m_entry.Send(positionSize());
-				}		
+					int size = positionSize();
+					if (size > 0) { m_entry.Send(size); filterTally("ENTRY"); }
+					else filterTally("positionSize=0");
+				}
 			}
 		}
 	}

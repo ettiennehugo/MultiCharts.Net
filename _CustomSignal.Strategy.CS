@@ -323,6 +323,8 @@ namespace PowerLanguage.Strategy
 		private bool m_widenedCloserWarned;   // M-PORT rev 2: closer widened stop warned once per instance
 		private bool m_lastEquityFromAccount;   // CS-4: last equityAvailable came from the broker account
 		private bool m_volumeMbbWarned;
+		private readonly RejectTally m_filterTally = new RejectTally();   // RB-43/diag: per-day filter-rejection counts, one Info line per day
+		private readonly HashSet<string> m_mbbWarnedTags = new HashSet<string>();   // RB-43/MBB: warn-once per read site, reset in StartCalc
 		private bool m_tradingDayWarned;
 		private int m_entryCacheBar;
 		private bool m_entryCacheClosed;
@@ -4046,6 +4048,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StopCalc()
 		{
+			flushFilterTally();   // RB-43/diag: last day + run totals
 			if (flowStepsInCustomSignal) flowStopCalc();   // T-OF1: F-OF flush / end loads first (the futures base calls it in its own StopCalc)
 			stopEngines();   // §0.1 rule 6: re-calc starts clean
 			m_levelStudy = null;
@@ -4096,6 +4099,8 @@ namespace PowerLanguage.Strategy
 			m_tmDay = DateTime.MinValue; m_tmEntrySeen.Clear(); m_tmExitSeen.Clear(); m_tmEntries = m_tmLosers = 0; m_tmNet = 0;   // CS-7
 			m_entryBlockedLog.Reset();
 			m_volumeMbbWarned = false;
+			m_mbbWarnedTags.Clear();
+			m_filterTally.Reset();
 			m_tradingDayWarned = false;
 			m_entryCacheBar = -1;
 			m_entryCacheSnapshot = 0;
@@ -4286,6 +4291,7 @@ namespace PowerLanguage.Strategy
 				m_runEndLogged = true;
 				finishLevelStudy();
 				dvpFinish();   // DV-11.3 DVP RUN lines (PR-D9: virtual, a host may write its summary first)
+				flushFilterTally();   // RB-43/diag: the filter summary of the last day and the run total, just before RUN-END (StopCalc is not reached at the end of a backtest)
 				if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, $"RUN-END id({RunId}) lastBar({Bars.Time[0]:yyyy-MM-dd HH:mm:ss}) barNumber({Bars.FullSymbolData.Current}) realTime({Environment.IsRealTimeCalc})");
 			}
 			if (flowStepsInCustomSignal) flowPostBar();   // T-OF1 §A.2 item 5: LAST statement (the McBidAsk recalc unwinds: P-RC4)
@@ -5692,8 +5698,146 @@ namespace PowerLanguage.Strategy
 
 		private int dailyLookback(IInstrument daily)
 		{
-			return Math.Max(0, Math.Min(daily.CurrentBar, ExecInfo.MaxBarsBack));   //never index past the first bar or MaxBarsBack
+			return Math.Max(0, Math.Min(barsAvailable(daily), ExecInfo.MaxBarsBack));   //never index past the first bar or MaxBarsBack
 		}
+
+		/// <summary>
+		/// RB-43/MBB: true when <paramref name="bars"/> can be read <paramref name="length"/> bars deep starting <paramref name="offset"/> bars back
+		/// (Lowest/Highest/Average(length, offset) touch indexes offset .. offset+length-1) without going past the first bar or MaxBarsBack.
+		/// Guard every deep multi-bar read with this (or clampedBarsBack): MC disables the study with "Tried to reference back more bars (N) than
+		/// allowed by MaxBarsBack" (N = MaxBarsBack + 1) otherwise, and a CurrentBar guard on the result does not stop the read itself.
+		/// Warns once per <paramref name="tag"/> when MaxBarsBack (not a short history) is what blocks the read.
+		/// </summary>
+		protected bool hasBarsBack(IInstrument bars, int length, int offset, string tag)
+		{
+			bool ok = canReadBack(barsAvailable(bars), ExecInfo.MaxBarsBack, length, offset);
+			if (!ok) warnMbbLimited(bars, length, offset, tag);
+			return ok;
+		}
+
+		/// <summary>
+		/// RB-43/MBB: how many bars of <paramref name="bars"/> exist up to the current one. NOT CurrentBar: CurrentBar is relative to the first calculated
+		/// bar of that stream (MultiCharts starts the study MaxBarsBack bars into every stream), so on a secondary daily stream it is 1, 2, 3 ... at the
+		/// first calculated 5m bar although MaxBarsBack daily bars already exist and can be read. MultiCharts staff: FullSymbolData.Current = CurrentBar +
+		/// ExecInfo.MaxBarsBack; take the larger of that and the reported FullSymbolData.Current. Use this, not CurrentBar, for "do enough bars exist".
+		/// </summary>
+		protected int barsAvailable(IInstrument bars)
+		{
+			return availableBars(bars.CurrentBar, bars.FullSymbolData.Current, ExecInfo.MaxBarsBack);
+		}
+
+		/// <summary>RB-43/MBB: the longest length (0 when none) that can be read from <paramref name="bars"/> at <paramref name="offset"/>; at most <paramref name="length"/>.</summary>
+		protected int clampedBarsBack(IInstrument bars, int length, int offset, string tag)
+		{
+			int available = maxReadLength(barsAvailable(bars), ExecInfo.MaxBarsBack, offset);
+			if (available < length) warnMbbLimited(bars, length, offset, tag);
+			return Math.Max(0, Math.Min(length, available));
+		}
+
+		private void warnMbbLimited(IInstrument bars, int length, int offset, string tag)
+		{
+			int needed = length + Math.Max(0, offset) - 1;
+			if (needed <= ExecInfo.MaxBarsBack || m_mbbWarnedTags.Contains(tag ?? "")) return;   //short history: normal during warm-up, no warning
+			m_mbbWarnedTags.Add(tag ?? "");
+			trace(ETraceLevel.Warning, $"{tag} - needs {needed} bars back (length {length}, offset {offset}) but MaxBarsBack is {ExecInfo.MaxBarsBack}; the read is skipped. Raise MaxBarsBack to at least {needed} to use it.");
+		}
+
+		/// <summary>
+		/// RB-43/diag: counts that an entry filter rejected (or that an entry was sent) on this bar, keyed by <paramref name="key"/> (e.g.
+		/// "marketMode=Consolidating", "momentum", "ENTRY"). Nothing is written per bar: one Info line "filter summary yyyy-MM-dd: key=n, ..." is
+		/// traced when the trading day changes, and one run total from StopCalc, so a 0-trade run says which filter stopped the entries.
+		/// </summary>
+		protected void filterTally(string key)
+		{
+			if (!traceOn(ETraceLevel.Info)) return;
+			string line = m_filterTally.Add(tradingDayKey(Bars.Time[0]), key);
+			if (line != null) trace(ETraceLevel.Info, line);
+		}
+
+		private void flushFilterTally()
+		{
+			if (!traceOn(ETraceLevel.Info)) return;
+			string line = m_filterTally.FlushDay();
+			if (line != null) trace(ETraceLevel.Info, line);
+			string run = m_filterTally.RunLine();
+			if (run != null) trace(ETraceLevel.Info, run);
+		}
+
+		// <rb-pure> RB-43/MBB
+		/// <summary>RB-43/MBB: bars that exist up to the current one = max(FullSymbolData.Current, CurrentBar + MaxBarsBack); CurrentBar alone is relative to the first calculated bar.</summary>
+		public static int availableBars(int currentBar, int fullSymbolCurrent, int maxBarsBack)
+		{
+			return Math.Max(fullSymbolCurrent, currentBar + maxBarsBack);
+		}
+
+		/// <summary>RB-43/diag: per-trading-day and per-run counters of entry-filter outcomes. Add returns the previous day's summary line when the day changes.</summary>
+		public sealed class RejectTally
+		{
+			private DateTime m_day = DateTime.MinValue;
+			private bool m_runDirty;
+			private readonly System.Collections.Generic.SortedDictionary<string, int> m_dayCounts = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
+			private readonly System.Collections.Generic.SortedDictionary<string, int> m_runCounts = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
+
+			public void Reset() { m_day = DateTime.MinValue; m_dayCounts.Clear(); m_runCounts.Clear(); m_runDirty = false; }
+
+			public string Add(DateTime day, string key)
+			{
+				string line = null;
+				if (day != m_day) { line = FlushDay(); m_day = day; }
+				Bump(m_dayCounts, key); Bump(m_runCounts, key); m_runDirty = true;
+				return line;
+			}
+
+			/// <summary>The current day's summary line (null when nothing was counted); clears the day.</summary>
+			public string FlushDay()
+			{
+				string line = m_dayCounts.Count == 0 ? null : "filter summary " + m_day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + ": " + Join(m_dayCounts);
+				m_dayCounts.Clear();
+				return line;
+			}
+
+			/// <summary>The run total line, once: null when nothing was counted since the last RunLine (RUN-END and StopCalc both ask).</summary>
+			public string RunLine()
+			{
+				if (m_runCounts.Count == 0 || !m_runDirty) return null;
+				m_runDirty = false;
+				return "filter summary (run): " + Join(m_runCounts);
+			}
+
+			private static void Bump(System.Collections.Generic.SortedDictionary<string, int> d, string key) { int n; d.TryGetValue(key, out n); d[key] = n + 1; }
+			private static string Join(System.Collections.Generic.SortedDictionary<string, int> d)
+			{
+				var sb = new System.Text.StringBuilder();
+				foreach (var kv in d) { if (sb.Length > 0) sb.Append(", "); sb.Append(kv.Key).Append('=').Append(kv.Value); }
+				return sb.ToString();
+			}
+		}
+
+		/// <summary>
+		/// RB-43/MBB: the longest read (number of bars) allowed starting <paramref name="offset"/> bars back. Indexes offset .. offset+len-1 must be
+		/// &lt;= availableBars-1 (availableBars: see availableBars(); not the stream-relative CurrentBar) and &lt;= maxBarsBack (MC allows index maxBarsBack, errors on maxBarsBack+1).
+		/// </summary>
+		public static int maxReadLength(int availableBars, int maxBarsBack, int offset)
+		{
+			if (offset < 0) offset = 0;
+			return Math.Max(0, Math.Min(availableBars - offset, maxBarsBack - offset + 1));
+		}
+
+		/// <summary>RB-43/MBB: whether a length-bar read starting <paramref name="offset"/> bars back stays inside the available bars and MaxBarsBack.</summary>
+		public static bool canReadBack(int availableBars, int maxBarsBack, int length, int offset)
+		{
+			return length >= 1 && length <= maxReadLength(availableBars, maxBarsBack, offset);
+		}
+
+		/// <summary>RB-43/MBB: lowest of at(offset .. offset+length-1), or 0.0 (the "not available" value the entry filters already test for) when not readable.</summary>
+		public static double lowestWithin(Func<int, double> at, int availableBars, int maxBarsBack, int length, int offset)
+		{
+			if (!canReadBack(availableBars, maxBarsBack, length, offset)) return 0.0;
+			double low = double.MaxValue;
+			for (int i = offset; i < offset + length; ++i) low = Math.Min(low, at(i));
+			return low;
+		}
+		// </rb-pure>
 
 		// <rb-pure> RB-15
 		/// <summary>RB-15: bars-ago of the first bar (index 0 = newest) with Time &lt;= now and Time.Date == date.Date; -1 if none.</summary>

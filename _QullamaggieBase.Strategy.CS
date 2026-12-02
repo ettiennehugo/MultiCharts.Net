@@ -20,9 +20,10 @@ namespace PowerLanguage.Strategy {
 		//constants
 		public const double DEFAULT_MINIMUM_ADR = 0.02;
 		public const double DEFAULT_MINIMUM_PRICE = 1.0;
-		public int DEFAULT_MINIMUM_VOLUME = 4000000;
-		public int DEFAULT_MINIMUM_DOLLAR_VOLUME = 15000000;
+		public const int DEFAULT_MINIMUM_VOLUME = 4000000;
+		public const int DEFAULT_MINIMUM_DOLLAR_VOLUME = 15000000;
 		public const int DEFAULT_EXIT_FIRST_EXIT_DAYS = 5;
+		public const double DEFAULT_EXIT_FIRST_EXIT_PERCENT = 0.5;   //RB-38: was assigned DEFAULT_EXIT_FIRST_EXIT_DAYS (5); 0.5 matches the existing half-size first exit
 		public const int DEFAULT_EXIT_MOVING_AVERAGE_LENGTH = 10;
 		public const int DEFAULT_EXIT_SECOND_MINUTES_BEFORE_SESSION_END = 10;
 
@@ -73,7 +74,7 @@ namespace PowerLanguage.Strategy {
 			EntryClosePercentile = DEFAULT_CLOSE_PERCENTILE;
 			EntryMaxVolumeBasedPosPercent = DEFAULT_MAX_VOLUME_BASED_POS_PERCENT;
 			EntryStopLossBufferPrice = DEFAULT_ENTRY_STOP_LOSS_BUFFER_PRICE;
-			ExitFirstExitPercent = DEFAULT_EXIT_FIRST_EXIT_DAYS;
+			ExitFirstExitPercent = DEFAULT_EXIT_FIRST_EXIT_PERCENT;   //RB-38
 			ExitFirstExitDays = DEFAULT_EXIT_FIRST_EXIT_DAYS;
 			ExitMovingAverageLength = DEFAULT_EXIT_MOVING_AVERAGE_LENGTH;
 			ExitSecondMinutesBeforeSessionEnd = DEFAULT_EXIT_SECOND_MINUTES_BEFORE_SESSION_END;
@@ -106,6 +107,8 @@ namespace PowerLanguage.Strategy {
 			if (EntryVolumeLength <= 0) throw new ArgumentException("VolumeLength must be positive");
 			if (EntryMinimumVolume <= 0) throw new ArgumentException("MinimumVolume must be positive");
 			if (EntryMinimumDollarVolume <= 0) throw new ArgumentException("MinimumDollarVolume must be positive");
+			if (ExitSecondMinutesBeforeSessionEnd < 0) throw new ArgumentException("ExitSecondMinutesBeforeSessionEnd must be larger than or equal to zero");
+			m_exitSecondTimeSpan = TimeSpan.FromMinutes(ExitSecondMinutesBeforeSessionEnd);   //RB-37: was never assigned, so the session-window flag never became true
 
 
 			m_adr.Length = EntryADRLength;
@@ -121,6 +124,7 @@ namespace PowerLanguage.Strategy {
 			if (PositionSide == 0)
 			{
 				m_entryDateTime = DateTime.MinValue;
+				m_entrySize = 0;
 				m_riskAmountPerContract = 0;
 				if (calcEntry())
 					base.CalcBar();
@@ -146,16 +150,20 @@ namespace PowerLanguage.Strategy {
 		/// </summary>
 		protected void calcExit()
 		{
-			//record first day of trade to determine n-day exit
-			if (m_entryDateTime == DateTime.MinValue) m_entryDateTime = m_volumeInstrument.Time[0];
+			//RB-35: record size and time on the first bar in the position
+			int currentPositionSize = (int)Math.Abs(StrategyInfo.MarketPosition);
+			if (m_entryDateTime == DateTime.MinValue)
+			{
+				m_entryDateTime = m_volumeInstrument.Time[0];
+				m_entrySize = currentPositionSize;
+			}
 
 			//STOP-LOSS - keep stop-loss in place based on entry bar
 			CurSpecOrdersMode = ESpecOrdersMode.PerContract;
 
 			//FIRST EXIT - if we're still holding the full entry position exit half position into the n-day exit
-			int currentPositionSize = (int)Math.Abs(StrategyInfo.MarketPosition);
-			bool scanForSecondExit = m_entrySize != currentPositionSize;    //second exit scan will only be done once the first exit was performed
-			if (!scanForSecondExit)
+			bool firstExitDone = m_entrySize != currentPositionSize;    //second exit scan will only be done once the first exit was performed
+			if (!firstExitDone)
 			{
 				TimeSpan entryToCurrentBar = m_volumeInstrument.Time[0] - m_entryDateTime;
 				if (entryToCurrentBar.Days >= ExitFirstExitDays)
@@ -172,45 +180,44 @@ namespace PowerLanguage.Strategy {
 						m_firstSx.Send(sizeToClose);
 					}
 				}
+				GenerateStopLoss(m_riskAmountPerContract);   //RB-36: risk stop until the first exit fills
 			}
-			else if (StrategyInfo.AvgEntryPrice != m_riskAmountPerContract)
-				m_riskAmountPerContract = StrategyInfo.AvgEntryPrice;   //move stop-loss to break even
+			else
+				GenerateBreakEven(0);   //RB-36: after the first exit, move the stop to break-even (currency 0)
 
-			GenerateStopLoss(m_riskAmountPerContract);
-
-			//SECOND EXIT - determine whether we're getting within the n-minute window of the session exit to start
-			//exit when the bar closes above/below the moving average based off associated entry and
-			//we're getting close (n-minutes) from the session close
-			if (scanForSecondExit)
+			//SECOND EXIT - only once the first exit has filled, and only inside the n-minute window before the session close (RB-37)
+			if (firstExitDone)
 			{
-				scanForSecondExit = false;  //only scan for exit once we get into the n-minute window from the close
+				bool inSessionWindow = false;
 				TimeSpan currentBarTime = Bars.Time[0].TimeOfDay;
-
 				foreach (var session in Bars.Sessions)
 				{
 					if (session.EndDay == Bars.Time[0].DayOfWeek &&
 							session.EndTime - currentBarTime <= m_exitSecondTimeSpan)
 					{
-						scanForSecondExit = true;
+						inSessionWindow = true;
 						break;
 					}
 				}
 
-				if (PositionSide > 0)
+				if (inSessionWindow)
 				{
-					if (Bars.Close[0] < m_exitMovingAverage[0])
+					if (PositionSide > 0)
 					{
-						if (Debug) Output.WriteLine("{0} - Second long exit on {1}, selling {2} at {3}, {4}", GetType().Name, m_volumeInstrument.Info.Name, currentPositionSize, m_volumeInstrument.Time[0], Bars.Close[0]);
-						m_secondLx.Send();
+						if (Bars.Close[0] < m_exitMovingAverage[0])
+						{
+							if (Debug) Output.WriteLine("{0} - Second long exit on {1}, selling {2} at {3}, {4}", GetType().Name, m_volumeInstrument.Info.Name, currentPositionSize, m_volumeInstrument.Time[0], Bars.Close[0]);
+							m_secondLx.Send();
+						}
 					}
-				}
 
-				if (PositionSide < 0)
-				{
-					if (Bars.Close[0] > m_exitMovingAverage[0])
+					if (PositionSide < 0)
 					{
-						if (Debug) Output.WriteLine("{0} - Second short exit on {1}, buying {2} at {3}, {4}", GetType().Name, m_volumeInstrument.Info.Name, currentPositionSize, m_volumeInstrument.Time[0], Bars.Close[0]);
-						m_secondSx.Send();
+						if (Bars.Close[0] > m_exitMovingAverage[0])
+						{
+							if (Debug) Output.WriteLine("{0} - Second short exit on {1}, buying {2} at {3}, {4}", GetType().Name, m_volumeInstrument.Info.Name, currentPositionSize, m_volumeInstrument.Time[0], Bars.Close[0]);
+							m_secondSx.Send();
+						}
 					}
 				}
 			}
@@ -246,7 +253,7 @@ namespace PowerLanguage.Strategy {
 		/// </summary>
 		protected double growthPercent(IInstrument bars, int lookback)
 		{
-			if (bars.CurrentBar <= lookback) return 0;  //not enough data yet
+			if (!hasBarsBack(bars, 1, lookback, "growthPercent Close[lookback]")) return 0;  //not enough data yet (RB-43/MBB: bars that exist and MaxBarsBack, not the stream-relative CurrentBar)
 			return bars.Close[0] / bars.Close[lookback];
 		}
 	}

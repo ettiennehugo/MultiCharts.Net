@@ -122,6 +122,49 @@ namespace PowerLanguage.Strategy
 		{
 			return profitFactor * RiskDollars(dollarRiskPerContract, qty);
 		}
+
+		// <rb-pure> RB-39/40/41
+		/// <summary>RB-41: two swings (or two adjacent bars) belong to the same Globex session when their Globex dates match.</summary>
+		public static bool sameGlobexSession(DateTime globexDateA, DateTime globexDateB)
+		{
+			return globexDateA.Date == globexDateB.Date;
+		}
+
+		/// <summary>RB-39: 0 (or less) means unlimited; otherwise block once count reaches the cap.</summary>
+		public static bool sessionEntryAllowed(int entriesThisSession, int entriesPerSession)
+		{
+			return entriesPerSession <= 0 || entriesThisSession < entriesPerSession;
+		}
+
+		/// <summary>RB-39: the counter resets at the open of a new Globex session.</summary>
+		public static int resetSessionEntries(int entriesThisSession, bool isNewGlobexDay)
+		{
+			return isNewGlobexDay ? 0 : entriesThisSession;
+		}
+
+		/// <summary>RB-40: minutes until the RTH value close (16:00 ET, or an earlier RTH close) from an ET time of day.
+		/// The value window is (rthStart, rthValueEnd]; returns -1 when the time is outside that window.</summary>
+		public static int minutesUntilRthValueEndEt(TimeSpan timeOfDay, TimeSpan rthStart, TimeSpan rthValueEnd)
+		{
+			if (timeOfDay <= rthStart || timeOfDay > rthValueEnd)
+				return -1;
+			return (int)(rthValueEnd - timeOfDay).TotalMinutes;
+		}
+
+		/// <summary>RB-40: flatten only when AllowOutsideRth is false. The close is the RTH value end (16:00 ET).
+		/// Flatten FlatMinutesBeforeClose minutes before that close, or at once if already outside the RTH value window.
+		/// When AllowOutsideRth is true, never flatten here (positions may be held overnight). flatMinutes &lt; 0 disables.</summary>
+		public static bool shouldFlatBeforeClose(int flatMinutes, bool allowOutsideRth, bool inRthValue, int minutesUntilRthValueEnd)
+		{
+			if (flatMinutes < 0)
+				return false;
+			if (allowOutsideRth)
+				return false;
+			if (!inRthValue)
+				return true;
+			return minutesUntilRthValueEnd >= 0 && minutesUntilRthValueEnd <= flatMinutes;
+		}
+		// </rb-pure>
 	}
 	// </lelx-rules>
 
@@ -155,10 +198,12 @@ namespace PowerLanguage.Strategy
 		[Input] public int ProfileLookback { get; set; }         // >= 1. completed profiles walked for POC/HVN
 		[Input] public double HvnStrengthFloor { get; set; }     // 0..1. Node.strength minimum
 		[Input] public bool TargetAtTouch { get; set; }          // order at touch; false = anchor/peak
+		[Input] public int FlatMinutesBeforeClose { get; set; }  //RB-40: market-exit this many minutes before the 16:00 ET RTH value close when AllowOutsideRth is false; default 5
 
 		private IOrderMarket m_le;
 		private IOrderPriced m_lxStop;
 		private IOrderPriced m_lxTgt;
+		private IOrderMarket m_lxFlat;   //RB-40
 
 		private bool m_data2Missing;
 		private bool m_hasPrevSwing;
@@ -201,11 +246,13 @@ namespace PowerLanguage.Strategy
 			ProfileLookback = 4;
 			HvnStrengthFloor = 0.35;
 			TargetAtTouch = true;
+			FlatMinutesBeforeClose = 5;
 
 			//RB-14: UserSpecified so the computed Send(qty) sizes are the order sizes (every Send in this file passes a qty)
 			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "LEDDR", EOrderAction.Buy));
 			m_lxStop = OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, "LXStp", EOrderAction.Sell, OrderExit.FromAll));
 			m_lxTgt = OrderCreator.Limit(new SOrderParameters(Contracts.UserSpecified, "LXTgt", EOrderAction.Sell, OrderExit.FromAll));
+			m_lxFlat = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "DdrFlat", EOrderAction.Sell, OrderExit.FromAll));
 		}
 
 		protected override void StartCalc()
@@ -273,6 +320,8 @@ namespace PowerLanguage.Strategy
 				throw new ArgumentException("ProfileLookback must be 1 or greater.");
 			if (HvnStrengthFloor < 0.0 || HvnStrengthFloor > 1.0)
 				throw new ArgumentException("HvnStrengthFloor must be between 0.0 and 1.0.");
+			if (FlatMinutesBeforeClose < 0)
+				throw new ArgumentException("FlatMinutesBeforeClose must be larger than or equal to zero.");
 		}
 
 		// Generated orders are bar-scoped. Resend the frozen stop and target on every
@@ -289,6 +338,12 @@ namespace PowerLanguage.Strategy
 				if (!m_seenLong)
 					trace(ETraceLevel.Debug, $"position opened bar({bar}) pos({pos}) armed({m_armed}) stop({m_stopPrice}) target({m_targetPrice}) qty({m_qty})");
 				m_seenLong = true;
+				if (inFlatWindow())
+				{
+					int qty = pos;
+					trace(ETraceLevel.Debug, $"RB-40 flatten {m_lxFlat.Info.Name} qty({qty}) bar({bar})");
+					m_lxFlat.Send(qty);
+				}
 				resendProtection();
 				return;
 			}
@@ -472,6 +527,13 @@ namespace PowerLanguage.Strategy
 				return false;
 			}
 
+			//RB-41: still remember the new swing (caller always does); do not diverge across a Globex reset
+			if (!LelxRules.sameGlobexSession(GlobexDate(Bars.Time[swingAgo]), GlobexDate(Bars.Time[prevAgo])))
+			{
+				trace(ETraceLevel.Debug, $"div reject previous swing in an earlier Globex session swingAgo({swingAgo}) prevAgo({prevAgo})");
+				return false;
+			}
+
 			double deltaAtSwing;
 			double deltaAtPrev;
 			double deltaNow;
@@ -526,6 +588,19 @@ namespace PowerLanguage.Strategy
 			return true;
 		}
 
+		private bool inFlatWindow()
+		{
+			//RB-40: RTH flat-by is measured from the 16:00 ET value close (RthValueEnd), not 16:15 (RthEnd).
+			//When AllowOutsideRth is true, do not flatten — positions may be held overnight.
+			DateTime et = EasternNow();
+			int until = LelxRules.minutesUntilRthValueEndEt(et.TimeOfDay, m_rthStart, RthValueEndEt(GlobexDate(Bars.Time[0])));
+			bool inValue = until >= 0;
+			bool flat = LelxRules.shouldFlatBeforeClose(FlatMinutesBeforeClose, AllowOutsideRth, inValue, until);
+			if (flat)
+				trace(ETraceLevel.Debug, $"flat window allowOutsideRth({AllowOutsideRth}) inRthValue({inValue}) untilValueEnd({until}) flatMin({FlatMinutesBeforeClose})");
+			return flat;
+		}
+
 		// Open Globex only. Default is RTH. AllowOutsideRth adds Europe or New York.
 		// Asia stays off unless AllowAsia. Halt and weekend are not Open.
 		private bool sessionAllowsEntry()
@@ -535,6 +610,11 @@ namespace PowerLanguage.Strategy
 			if (state != GlobexState.Open)
 			{
 				trace(ETraceLevel.Debug, $"session reject globex({state})");
+				return false;
+			}
+			if (inFlatWindow())
+			{
+				trace(ETraceLevel.Debug, "session reject flat window (RB-40)");
 				return false;
 			}
 			if (InSession(MarketSession.Rth))

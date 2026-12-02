@@ -13,7 +13,7 @@ namespace PowerLanguage.Strategy
 	///  * Primary - candlestick 1-minute up to 30-minute time frame or contract based counts if you want to stay at the pace of the market movement.
 	///  * Secondary - cumulative delta chart over the same timeframe as the primary chart.
 	///  * [optional] Tertiary - 30-minutes to 1/2/4 hours - this tertiary timeframe will be used to determine confluence accross the primary data feed and the secondary data feed. 
-	/// Entry:
+	/// Entry: none (placeholder) (RB-46 / D-10). Planned:
 	///   1. Primary price is stalling out at a local high.
 	///   2. Secondary cumulative delta is gaining bearish momentum.
 	/// Exit:
@@ -45,6 +45,7 @@ namespace PowerLanguage.Strategy
 		protected override void StartCalc()
 		{
 			base.StartCalc();
+			trace(ETraceLevel.Info, "StartCalc - Entry: none (placeholder) (RB-46)");
 
 		}
 

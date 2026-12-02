@@ -25,6 +25,7 @@ namespace PowerLanguage.Strategy
 	///		c.If the stock shoot up on the EP day tend to reverse course, e.g. 20%+ exit full position on EP day
 	///		d.Once the position is up 10x/20x of the risk tighten the trailing stop to the 10MA to avoid the market turn against you
 	///If the stock shoot up on the EP day tend to reverse course, e.g. 20%+ exit full position on EP day
+	///Requires an exchange-time RTH session on the minute and daily feeds (RequestTimeZone.Exchange). A local-time or extended-hours chart disables entries (RB-24).
 	///</summary>
 	public class _EpisodicPivotBase : _CustomSignal
 	{
@@ -34,7 +35,7 @@ namespace PowerLanguage.Strategy
 		public const string DEFAULT_START_TIME = "09:30";		//stock market regular open time
 		public const string DEFAULT_END_TIME = "16:00";			//stock market regular close time
 		public const int DEFAULT_FAST_MA = 10;
-		public const double DEFAULT_STOP_LOSS_BUFFER = 0.01; //stop-loss buffer - this is used to determine the stop-loss based on the entry date
+		public const double DEFAULT_STOP_LOSS_BUFFER = 0.01; //stop-loss buffer as an absolute price below the stop reference, e.g. 0.01 = $0.01 (D-4 / RB-25)
 		public const double DEFAULT_OVEREXTENSION_PERCENT = 0.1;  //exit position if the stock is overextended above the fast MA
 		public const double DEFAULT_TRAILING_PERCENT_ACTIVATION = 0.2; //activate trailing stop at this percentage
 		public const double DEFAULT_TRAILING_PERCENT = 0.05; //trailing stop at this percentage - this is used to determine the trailing stop based on the entry date
@@ -51,7 +52,7 @@ namespace PowerLanguage.Strategy
 		};
 
 		//properties
-		[Input] public double StopLossBuffer { get; set; } //stop-loss buffer - this is used to determine the stop-loss based on the entry date
+		[Input] public double StopLossBuffer { get; set; } //absolute price below the stop reference, e.g. 0.01 = $0.01 (D-4 / RB-25)
 		[Input] public double OverextensionPercent { get; set; }  //overextension percent above the fast MA that would trigger an exit
 		[Input] public double TrailingPercentActivation { get; set; } //activate trailing stop at this percentage - this is used to determine the trailing stop based on the entry date
 		[Input] public double TrailingPercent { get; set; } //trailing stop at this percentage - this is used to determine the trailing stop based on the entry date
@@ -64,6 +65,7 @@ namespace PowerLanguage.Strategy
 		//attribute
 		private IOrderMarket m_lxPartial;
 		private IOrderMarket m_lxAll;
+		private IOrderMarket m_lxLastBar;   //RB-29: MarketThisBar so the last-bar exit fills at this bar's close
 		private IOrderPriced m_lxStopLoss;
 		private IOrderPriced m_lxTightStopAll;
 		private PowerLanguage.Function._SuperSmoother m_fastMA;
@@ -83,6 +85,7 @@ namespace PowerLanguage.Strategy
 		private DateTime m_laterDayDate;       //RB-12: the later (post-entry) day being accumulated
 		private double m_laterDayLow;          //RB-12: running low of that later day
 		private double m_laterDaysLow;         //RB-12: min low of the COMPLETED later days
+		protected bool m_exchangeTimeZone;     //RB-24: Exchange time zone on Data1 and Data2
 
 		//interface methods
 		public _EpisodicPivotBase(object _ctx) : base(_ctx) { }
@@ -103,6 +106,7 @@ namespace PowerLanguage.Strategy
 			ProfitPercentBreakeven = DEFAULT_PROFIT_PERCENT_BREAKEVEN;
 			m_lxPartial = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "EPLXP", EOrderAction.Sell, OrderExit.Total));
 			m_lxAll = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "EPLXA", EOrderAction.Sell));
+			m_lxLastBar = OrderCreator.MarketThisBar(new SOrderParameters(Contracts.Default, "EPLXLB", EOrderAction.Sell));   //RB-29
 			m_lxStopLoss = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "EPLXSL", EOrderAction.Sell));
 			m_lxTightStopAll = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "EPLXTSL", EOrderAction.Sell));
 
@@ -113,7 +117,7 @@ namespace PowerLanguage.Strategy
 		protected override void StartCalc()
 		{
 			base.StartCalc();
-			if (StopLossBuffer < 0) throw new Exception("StopLossBuffer must be larger than or equal to zero, e.g. 0.01 would imply 1% below the entry price.");
+			if (StopLossBuffer < 0) throw new Exception("StopLossBuffer must be larger than or equal to zero, e.g. 0.01 = $0.01 below the stop reference (absolute price, D-4 / RB-25).");
 			if (OverextensionPercent < 0) throw new Exception("Overextension percent must be larger than zero, e.g. 0.08 would imply 8% above the fast MA");
 			if (TrailingPercentActivation < 0 || TrailingPercentActivation > 1) throw new Exception("TrailingPercentActivation must be larger than zero and less than or equal to one, e.g. 0.1 would imply 10% above the entry price.");
 			if (TrailingPercent < 0 || TrailingPercent > 1) throw new Exception("TrailingPercent must be larger than zero and less than or equal to one, e.g. 0.02 would imply 2% below the entry price.");
@@ -122,8 +126,10 @@ namespace PowerLanguage.Strategy
 			if (TightStopRiskReward <= 1) throw new Exception("FastMATightStopRiskReward must be larger than one.");
 			m_minuteTimeFrame = BarsOfData(1);
 			m_dailyTimeFrame = BarsOfData(2);
-			if (m_minuteTimeFrame.Info.TimeZone != RequestTimeZone.Exchange) throw new Exception("Minute time zone is not in Exchange timezone, this would misalign the trade timeframes");
-			if (m_dailyTimeFrame.Info.TimeZone != RequestTimeZone.Exchange) throw new Exception("Daily time zone is not in Exchange timezone, this would misalign the trade timeframes");
+			m_exchangeTimeZone = m_minuteTimeFrame.Info.TimeZone == RequestTimeZone.Exchange
+				&& m_dailyTimeFrame.Info.TimeZone == RequestTimeZone.Exchange;
+			if (!m_exchangeTimeZone)
+				trace(ETraceLevel.Error, "StartCalc - minute or daily TimeZone is not Exchange; entries are disabled. Use an exchange-time RTH session (RB-24).");
 			m_fastMA.Instrument = m_dailyTimeFrame;
 			m_fastMA.Length = DEFAULT_FAST_MA;
 			m_overextensionPercent = OverextensionPercent + 1.0;
@@ -289,10 +295,10 @@ namespace PowerLanguage.Strategy
 			}
 
 			//close position when we're back testing and this is the last bar
-			if (!Environment.IsRealTimeCalc && m_dailyTimeFrame.LastBarOnChart)
+			if (!Environment.IsRealTimeCalc && Bars.LastBarOnChart)   //RB-29: Data2 LastBarOnChart is true all day on the last daily bar
 			{
-				trace(ETraceLevel.Info, $"CalcBar - exiting position with {m_lxAll.Info.Name + "LBOC"} on last bar during back testing");
-				m_lxAll.Send(m_lxAll.Info.Name + "LBOC"); // LBOC = last bar on chart
+				trace(ETraceLevel.Info, $"CalcBar - exiting position with {m_lxLastBar.Info.Name + "LBOC"} on last bar during back testing (this bar's close)");
+				m_lxLastBar.Send(m_lxLastBar.Info.Name + "LBOC"); // LBOC = last bar on chart; MarketThisBar fills at this close
 			}
 		}
 
@@ -388,6 +394,22 @@ namespace PowerLanguage.Strategy
 				seen++;
 			}
 			return seen >= daysCount ? min : double.NaN;
+		}
+
+		/// <summary>RB-26: the final size is the min of the positive components; a disabled leg (percent 0 / size 0) is left out of the min so it does not force a zero entry.</summary>
+		public static int pickSize(int equitySize, int riskSize, int volumeSize, bool riskEnabled)
+		{
+			int size = 0;
+			if (equitySize > 0) size = equitySize;
+			if (riskEnabled && riskSize > 0) size = size == 0 ? riskSize : Math.Min(size, riskSize);
+			if (volumeSize > 0) size = size == 0 ? volumeSize : Math.Min(size, volumeSize);
+			return size;
+		}
+
+		/// <summary>RB-27: move from the prior close: Close[ep] / Close[ep+1] - 1. NaN if the prior close is 0.</summary>
+		public static double moveFromPriorClose(double epClose, double priorClose)
+		{
+			return priorClose != 0.0 ? epClose / priorClose - 1.0 : double.NaN;
 		}
 
 		/// <summary>RB-13: half of the position, 0 when there is no whole half (1 share).</summary>
