@@ -135,6 +135,7 @@ namespace PowerLanguage.Strategy
 		protected override void CalcBar()
 		{
 			base.CalcBar();
+			if (!m_exchangeTimeZone) logSkip("not exchange time", "chart TimeZone is not Exchange (RB-24): entries are disabled");
 			if (!m_exchangeTimeZone) return;   //RB-24: entries disabled unless the chart is in Exchange time
 
 			//if (Bars.Time[0].Date == s_testDate.Date)
@@ -148,6 +149,7 @@ namespace PowerLanguage.Strategy
 			if (m_minuteTimeFrame.Time[0].TimeOfDay < m_startTime.TimeOfDay || m_minuteTimeFrame.Time[0].TimeOfDay > m_endTime.TimeOfDay)
 			{
 				m_entriesPerTimeFilter = 0;
+				logSkip("entry window", "time " + m_minuteTimeFrame.Time[0].ToString("HH:mm") + " is outside " + m_startTime.ToString("HH:mm") + "-" + m_endTime.ToString("HH:mm"));
 				return;
 			}
 			if (m_previousDayFilter.Date != m_minuteTimeFrame.Time[0].Date)
@@ -156,8 +158,8 @@ namespace PowerLanguage.Strategy
 				m_previousDayFilter = m_minuteTimeFrame.Time[0].Date;
 			}
 			if (StrategyInfo.MarketPosition != 0) return;
-			if (barsAvailable(m_dailyTimeFrame) < Math.Max(2, VolumeLength)) return;   //RB-43/MBB: bars that exist, not the stream-relative CurrentBar
-			if (m_entriesPerTimeFilter >= EntriesPerTimeFilter) return; //do not enter if the number of entries per time filter is reached
+			if (barsAvailable(m_dailyTimeFrame) < Math.Max(2, VolumeLength)) { logSkip("not enough daily bars", "daily bars " + barsAvailable(m_dailyTimeFrame) + " < " + Math.Max(2, VolumeLength)); return; }   //RB-43/MBB
+			if (m_entriesPerTimeFilter >= EntriesPerTimeFilter) { logSkip("entries per time filter", "entriesPerTimeFilter(" + m_entriesPerTimeFilter + ") >= EntriesPerTimeFilter(" + EntriesPerTimeFilter + ")"); return; }
 
 			//RB-15/27/28: the EP day is the previous trading day's daily bar, found by date (Data2[0] may already be today)
 			int ep, priorAgo;
@@ -173,20 +175,20 @@ namespace PowerLanguage.Strategy
 				trace(ETraceLevel.Debug, $"CalcBar - no prior close before the EP day {epDate:yyyy-MM-dd}");
 				return;
 			}
-			if (m_minuteTimeFrame.Close[0] < m_dailyTimeFrame.High[ep]) return;  //only enter if the stock still has momentum from the EP day otherwise you get entries on sideways to down moving stocks
+			if (m_minuteTimeFrame.Close[0] < m_dailyTimeFrame.High[ep]) { logSkip("no momentum vs EP high", "close(" + m_minuteTimeFrame.Close[0].ToString("0.##") + ") < EP daily high(" + m_dailyTimeFrame.High[ep].ToString("0.##") + ")"); return; }
 
 			//RB-27 (D-5): the move is from the prior close, not the day's low-to-close range
-			if (m_dailyTimeFrame.Close[priorAgo] == 0) return; //avoid division by zero
+			if (m_dailyTimeFrame.Close[priorAgo] == 0) { logSkip("daily close 0", "prior daily close is 0: cannot compute the percentage change"); return; }
 			double percentageChange = moveFromPriorClose(m_dailyTimeFrame.Close[ep], m_dailyTimeFrame.Close[priorAgo]);
-			if (m_dailyTimeFrame.Open[ep] > m_dailyTimeFrame.Close[ep]) return; //we only take bullish entries to ensure there are preexisting momentum
-			if (percentageChange < MinimumPercentageChange || percentageChange > MaximumPercentageChange) return; //ignore stocks that do not meet the percentage change criteria
+			if (m_dailyTimeFrame.Open[ep] > m_dailyTimeFrame.Close[ep]) { logSkip("EP day not bullish", "EP daily open(" + m_dailyTimeFrame.Open[ep].ToString("0.##") + ") > close(" + m_dailyTimeFrame.Close[ep].ToString("0.##") + ")"); return; }
+			if (percentageChange < MinimumPercentageChange || percentageChange > MaximumPercentageChange) { logSkip("percentage change not in range", "percentageChange(" + percentageChange.ToString("0.####") + ") not in " + MinimumPercentageChange.ToString("0.####") + ".." + MaximumPercentageChange.ToString("0.####")); return; }
 
 			//RB-28: percentile and volume both on the EP day; Average(..., ep+1) excludes the bar under test
-			if (MinimumDailyVolumePercentile > 0 && m_dailyVolumePercentile[ep] < MinimumDailyVolumePercentile) return;
-			if (AbsoluteAboveAverageVolume > 0 && (!hasBarsBack(m_dailyTimeFrame, VolumeLength, ep + 1, "volume average") || m_dailyTimeFrame.Volume[ep] < (m_dailyTimeFrame.Volume.Average(VolumeLength, ep + 1) + AbsoluteAboveAverageVolume))) return;   //RB-43/MBB
+			if (MinimumDailyVolumePercentile > 0 && m_dailyVolumePercentile[ep] < MinimumDailyVolumePercentile) { logSkip("daily volume percentile", "dailyVolumePercentile(" + m_dailyVolumePercentile[ep].ToString("0.##") + ") < MinimumDailyVolumePercentile(" + MinimumDailyVolumePercentile.ToString("0.##") + ")"); return; }
+			if (AbsoluteAboveAverageVolume > 0 && (!hasBarsBack(m_dailyTimeFrame, VolumeLength, ep + 1, "volume average") || m_dailyTimeFrame.Volume[ep] < (m_dailyTimeFrame.Volume.Average(VolumeLength, ep + 1) + AbsoluteAboveAverageVolume))) { logSkip("above-average volume", "EP-day volume does not exceed average + AbsoluteAboveAverageVolume(" + AbsoluteAboveAverageVolume + "), or the lookback is not readable"); return; }   //RB-43/MBB
 
 			//required volume percentile on minute time frame
-			if (RequiredVolumePercentile > 0 && m_minuteVolumePercentile[0] < RequiredVolumePercentile) return; //ignore stocks that do not meet the volume percentile criteria
+			if (RequiredVolumePercentile > 0 && m_minuteVolumePercentile[0] < RequiredVolumePercentile) { logSkip("minute volume percentile", "minuteVolumePercentile(" + m_minuteVolumePercentile[0].ToString("0.##") + ") < RequiredVolumePercentile(" + RequiredVolumePercentile.ToString("0.##") + ")"); return; }
 
 			//required close percentile on minute time frame
 			double range = m_minuteTimeFrame.High[0] - m_minuteTimeFrame.Low[0];
@@ -201,6 +203,7 @@ namespace PowerLanguage.Strategy
 			if (closePercentile < RequiredClosePercentile)
 			{
 				trace(ETraceLevel.Debug, $"CalcBar - close percentile {closePercentile} < {RequiredClosePercentile} returning");
+				logSkip("close percentile", "see the trace line above");
 				return;
 			}
 
@@ -214,6 +217,7 @@ namespace PowerLanguage.Strategy
 				if (risk <= 0)
 				{
 					trace(ETraceLevel.Debug, $"CalcBar - entry skipped: risk {risk} <= 0 (entry {entryPrice}, intraday low {IntradayLow}, buffer {StopLossBuffer})");
+					logSkip("risk not positive", "entry risk is not positive");
 					return;
 				}
 			}
@@ -253,6 +257,7 @@ namespace PowerLanguage.Strategy
 			if (size == 0)
 			{
 				trace(ETraceLevel.Warning, $"CalcBar - entry size is zero so no entry would be taken - AbsoluteSize({AbsoluteSize}) EquityBasedSize({equityBasedSize}) RiskBasedSize({riskBasedSize}) VolumeBasedSize({volumeBasedSize})");
+				noteSkip("size 0");
 				return; //do not enter if the size is zero
 			}
 			else

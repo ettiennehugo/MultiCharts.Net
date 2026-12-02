@@ -138,10 +138,10 @@ namespace PowerLanguage.Strategy {
 		/// </summary>
 		protected virtual bool calcEntry()
 		{
-			if (m_adr[0] < EntryMinimumADR) return false;
-			if (Bars.Close[0] < EntryMinimumPrice) return false;
-			if (m_volumeWithSD[0] < EntryMinimumVolume) return false;
-			if (m_volumeWithSD.AverageDollarVolume[0] < EntryMinimumDollarVolume) return false;
+			if (m_adr[0] < EntryMinimumADR) { logSkip("minimum ADR", "adr(" + m_adr[0].ToString("0.####") + ") < EntryMinimumADR(" + EntryMinimumADR.ToString("0.####") + ")"); return false; }
+			if (Bars.Close[0] < EntryMinimumPrice) { logSkip("minimum price", "close(" + Bars.Close[0].ToString("0.##") + ") < EntryMinimumPrice(" + EntryMinimumPrice.ToString("0.##") + ")"); return false; }
+			if (m_volumeWithSD[0] < EntryMinimumVolume) { logSkip("minimum volume", "volume(" + m_volumeWithSD[0].ToString("0.##") + ") < EntryMinimumVolume(" + EntryMinimumVolume.ToString("0.##") + ")"); return false; }
+			if (m_volumeWithSD.AverageDollarVolume[0] < EntryMinimumDollarVolume) { logSkip("minimum dollar volume", "averageDollarVolume(" + m_volumeWithSD.AverageDollarVolume[0].ToString("0.##") + ") < EntryMinimumDollarVolume(" + EntryMinimumDollarVolume.ToString("0.##") + ")"); return false; }
 			return true;
 		}
 

@@ -99,6 +99,7 @@ namespace PowerLanguage.Strategy {
 					int slSize = stopLossBasedPositionSize(m_entryInstrument, m_entryInstrument.Low[0] - _EntryStopLossBufferPrice, _MaxRiskEquityPerPosPercent);
 					int volumeSize = volumeBasedPositionSize(m_volumeInstrument, _VolumeLength, 1, _MaxVolumeBasedPosPercent);
 					int size = slSize < volumeSize ? slSize : volumeSize;
+					if (size <= 0) noteSkip("size 0 (time-range long)");
 					m_le.Send(m_entryInstrument.Close[0], size);
 				}
 				else if (entrySide == EMarketPositionSide.Short)
@@ -106,7 +107,8 @@ namespace PowerLanguage.Strategy {
 					m_riskAmountPerContract = m_entryInstrument.High[0] - m_entryInstrument.Close[0] + _EntryStopLossBufferPrice;
 					int slSize = stopLossBasedPositionSize(m_entryInstrument, m_entryInstrument.High[0] + _EntryStopLossBufferPrice, _MaxRiskEquityPerPosPercent);
 					int volumeSize = volumeBasedPositionSize(m_volumeInstrument, _VolumeLength, 1, _MaxVolumeBasedPosPercent);
-					int size = slSize < volumeSize ? slSize : volumeSize;					
+					int size = slSize < volumeSize ? slSize : volumeSize;
+					if (size <= 0) noteSkip("size 0 (time-range short)");
 					m_se.Send(m_entryInstrument.Close[0], size);
 				}
 			}
@@ -121,7 +123,7 @@ namespace PowerLanguage.Strategy {
 			if (m_entryInstrument.Time[0].TimeOfDay < m_startTime.TimeOfDay || m_entryInstrument.Time[0].TimeOfDay > m_endTime.TimeOfDay) return EMarketPositionSide.Flat;
 
 			double range = m_entryInstrument.High[0] - m_entryInstrument.Low[0];
-			if (range == 0) return EMarketPositionSide.Flat; // avoid division by zero
+			if (range == 0) { logSkip("zero bar range", "high-low range is 0: cannot compute close percentile"); return EMarketPositionSide.Flat; }
 
 			// Check for bullish bar
 			if ((_EntryPositionSide == EMarketPositionSide.Flat || _EntryPositionSide == EMarketPositionSide.Long) &&
@@ -130,7 +132,10 @@ namespace PowerLanguage.Strategy {
 				if (hasBarsBack(m_volumeInstrument, _VolumeLength, 1, "volume average") && m_entryInstrument.Volume[0] > _EntryVolumePercent * m_volumeInstrument.Volume.AverageCustom(_VolumeLength, 1))   //RB-43/MBB
 					return EMarketPositionSide.Long; // high volume bullish bar
 				else
+				{
+					logSkip("volume criteria", "bar volume is not above EntryVolumePercent of the volume average, or the lookback is not readable");
 					return EMarketPositionSide.Flat; // volume criteria not met
+				}
 			}
 
 			// Check for bearish bar
@@ -141,6 +146,7 @@ namespace PowerLanguage.Strategy {
 					return EMarketPositionSide.Short; // high volume bearish bar
 			}
 
+			logSkip("opening bar criteria", "close percentile or volume did not qualify a high-volume opening bar");
 			return EMarketPositionSide.Flat; // criteria not met
 		}
 

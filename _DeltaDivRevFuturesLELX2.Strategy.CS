@@ -125,11 +125,12 @@ namespace PowerLanguage.Strategy
 		private void calcBarEntry()
 		{
 			// top level filters to allow/disallow entries
-			if (!AllowAsia && IsAsia()) return;
-			if (!AllowOutsideRth && !IsRth()) return;
-			if (inFlatWindow()) return;   //RB-40: no new entries in the flatten window
+			if (!AllowAsia && IsAsia()) { logSkip("session Asia", "Asia session is not allowed"); return; }
+			if (!AllowOutsideRth && !IsRth()) { logSkip("session outside RTH", "outside RTH is not allowed"); return; }
+			if (inFlatWindow()) { logSkip("flatten window", "no new entries in the flatten window (RB-40)"); return; }
 			if (!LelxRules.sessionEntryAllowed(m_entriesThisSession, EntriesPerSession))
 			{
+				logSkip("entries per session", "entriesThisSession(" + m_entriesThisSession + ") >= EntriesPerSession(" + EntriesPerSession + ")");
 				trace(ETraceLevel.Debug, $"entry blocked EntriesPerSession({EntriesPerSession}) already({m_entriesThisSession})");
 				return;
 			}
@@ -139,6 +140,7 @@ namespace PowerLanguage.Strategy
 			//RB-41: cumulative delta resets at the Globex open; do not difference across that boundary
 			if (Bars.CurrentBar < 2 || !LelxRules.sameGlobexSession(GlobexDate(m_price.Time[0]), GlobexDate(m_price.Time[1])))
 			{
+				logSkip("Globex reset", "cumulative delta is not comparable across a Globex reset (RB-41)");
 				trace(ETraceLevel.Debug, "entry skip: cumulative delta not comparable across a Globex reset (RB-41)");
 				return;
 			}
@@ -162,6 +164,7 @@ namespace PowerLanguage.Strategy
 				double risk = refPrice - low;
 				if (risk <= 0)
 				{
+					logSkip("risk not positive", "refPrice(" + refPrice.ToString("0.####") + ") is not above low(" + low.ToString("0.####") + ")");
 					trace(ETraceLevel.Debug, $"skip: refPrice({refPrice:F4}) not above low({low:F4})");
 					return;
 				}
@@ -183,6 +186,7 @@ namespace PowerLanguage.Strategy
 
 				if (size <= 0)
 				{
+					noteSkip("size 0");
 					trace(ETraceLevel.Debug, "skip: size 0");
 					return;
 				}

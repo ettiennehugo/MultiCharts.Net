@@ -83,17 +83,20 @@ namespace PowerLanguage.Strategy
 					trace(ETraceLevel.Debug, $"sendEntry - testing for bullish range - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value}) DailyRange({IntradayClose - IntradayOpen}) IC({IntradayClose}) IO({IntradayOpen}) DC({m_dailyTimeframe.Close[0]}) DO({m_dailyTimeframe.Open[0]})");
 
 				if (m_averageRange.Value == double.MaxValue)
-					filterTally("averageRangeUnavailable (LookBack needs history/MaxBarsBack)");
+					filterTally("averageRangeUnavailable (LookBack needs history/MaxBarsBack)", "m_averageRange is not ready (LookBack needs history/MaxBarsBack)");
 				else if (!(range > 0.0))
-					filterTally("dayNotBullish");
+					filterTally("dayNotBullish", "intraday range " + range.ToString("0.####") + " is not bullish");
 				else if (!(m_averageRange.Value < rangePct))
-					filterTally("noRangeExpansion");
+					filterTally("noRangeExpansion", "rangePct(" + rangePct.ToString("0.####") + ") <= AvgRange(" + m_averageRange.Value.ToString("0.####") + ")");
 				else
 				{
-					trace(ETraceLevel.Info, $"sendEntry - bullish range expansion detected - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value})");
 					int size = positionSize();
-					if (size > 0) { m_entry.Send(size); filterTally("ENTRY"); }
-					else filterTally("positionSize=0");
+					if (size > 0)
+					{
+						trace(ETraceLevel.Info, $"sendEntry - bullish range expansion detected - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value}) size({size})");
+						m_entry.Send(size); filterTally("ENTRY");
+					}
+					else filterTally("positionSize=0", "positionSize() returned 0 after a bullish range expansion (stop/equity/volume sizing)");
 				}
 			}
 		}

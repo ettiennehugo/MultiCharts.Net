@@ -425,18 +425,18 @@ static class Program
 
 		// RB-29: last-bar exit uses Bars.LastBarOnChart and a MarketThisBar order (fills at this bar's close)
 		string epSrc = Src("_EpisodicPivotBase.Strategy.CS");
-		string epCalc = Body(epSrc, "override void CalcBar()");
 		string epCreate = Body(epSrc, "override void Create()");
-		Check(epCalc != null && epCalc.Contains("Bars.LastBarOnChart") && !epCalc.Contains("m_dailyTimeFrame.LastBarOnChart"),
-			"RB-29 last-bar exit is gated on Bars.LastBarOnChart");
+		string epLast = Body(epSrc, "override void onLastHistoricalClose()");
 		Check(epCreate != null && epCreate.Contains("m_lxLastBar = OrderCreator.MarketThisBar(") && epCreate.Contains("\"EPLXLB\""),
 			"RB-29 last-bar exit is a MarketThisBar order (EPLXLB), not MarketNextBar");
 		Check(epCreate != null && epCreate.Contains("m_lxAll = OrderCreator.MarketNextBar("),
 			"RB-29 m_lxAll remains MarketNextBar for the other full exits");
-		int lboc = epCalc == null ? -1 : epCalc.IndexOf("Bars.LastBarOnChart");
-		string lbocBody = lboc < 0 ? "" : epCalc.Substring(lboc);
-		Check(lbocBody.Contains("m_lxLastBar.Send") && !lbocBody.Contains("m_lxAll.Send"),
-			"RB-29 last-bar send uses m_lxLastBar, not m_lxAll");
+		Check(epLast != null && epLast.Contains("m_lxLastBar.Send") && epLast.Contains("journalLastBarExit") && !epLast.Contains("m_lxAll.Send"),
+			"RB-29 last-bar send is in onLastHistoricalClose via m_lxLastBar (and journaled), not m_lxAll");
+		string csRb29 = Src("_CustomSignal.Strategy.CS");
+		int hookCall = csRb29.IndexOf("\tonLastHistoricalClose();");
+		Check(hookCall > 0 && csRb29.IndexOf("Bars.LastBarOnChart", hookCall - 200) > 0 && hookCall < csRb29.IndexOf("journalScan();", hookCall) && hookCall < csRb29.IndexOf("RUN-END id(", hookCall),
+			"RB-29 onLastHistoricalClose runs on Bars.LastBarOnChart, before journalScan and RUN-END");
 
 		// RB-30: DEFAULT_… are const
 		foreach (string f in new[] { "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS" })
@@ -641,7 +641,7 @@ static class Program
 		foreach (string f in new[] { "_BreakoutAutoLELX.Strategy.CS", "_BreakoutLELX.Strategy.CS", "_BreakoutSESX.Strategy.CS" })
 		{
 			string se = Body(Src(f), "override void sendEntry()") ?? "";
-			Check(se.Contains("filterTally(\"ENTRY\")") && se.Contains("filterTally(\"positionSize=0\")") && se.Contains("averageRangeUnavailable"), "RB-43 " + f + " tallies entries and the silent skips");
+			Check(se.Contains("filterTally(\"ENTRY\")") && se.Contains("filterTally(\"positionSize=0\"") && se.Contains("averageRangeUnavailable"), "RB-43 " + f + " tallies entries and the silent skips");
 		}
 		string autoSe = Body(Src("_BreakoutAutoLELX.Strategy.CS"), "override void sendEntry()") ?? "";
 		foreach (string key in new[] { "\"marketMode=\"", "noPreviousDailyBar", "avgVolume<=AvgVolumeFilter", "momentum: no 21/63/126-day low", "dayNotBullish", "noRangeExpansion" })
@@ -708,6 +708,38 @@ static class Program
 		// header note (comment only)
 		string rawAuto = File.ReadAllText(Path.Combine(s_root, "_BreakoutAutoLELX.Strategy.CS"));
 		Check(rawAuto.Contains("Optional market daily series") && rawAuto.Contains("SPY cannot be added to an @ES Exchange-time chart"), "RB-43 AutoLELX header documents optional Data3 and the futures time-zone rule");
+
+		// ---- skip-logging-2: filter detail, ENTRY line, processExit, market-filter stamp, #168 skip sites ----
+		string autoSe2 = Body(Src("_BreakoutAutoLELX.Strategy.CS"), "override void sendEntry()") ?? "";
+		int sizeGuard = autoSe2.IndexOf("if (size > 0)");
+		Check(sizeGuard >= 0 && autoSe2.IndexOf("bullish range expansion detected", sizeGuard) > sizeGuard && autoSe2.IndexOf("bullish range expansion detected") == autoSe2.IndexOf("bullish range expansion detected", sizeGuard),
+			"skip-log-2 AutoLELX sendEntry Info line is only written when size > 0 (ENTRY tally matches the entry line)");
+		foreach (string f in new[] { "_BreakoutLELX.Strategy.CS", "_BreakoutSESX.Strategy.CS" })
+		{
+			string se = Body(Src(f), "override void sendEntry()") ?? "";
+			int g = se.IndexOf("if (size > 0)");
+			Check(g >= 0 && se.IndexOf("range expansion detected", g) > g, "skip-log-2 " + f + " entry Info line is only written when size > 0");
+		}
+		string autoBase2 = Src("_BreakoutAutoBase.Strategy.CS");
+		string procExit = Body(autoBase2, "void processExit(") ?? "";
+		Check(procExit.Contains("m_processExitLogKeys") && procExit.Contains("ETraceLevel.Debug") && autoBase2.Contains("m_processExitLogKeys.Clear()"),
+			"skip-log-2 processExit Info is state-change-only (repeat sends are Debug); keys clear when flat");
+		Check(Body(Src("_BreakoutBase.Strategy.CS"), "void processExit(").Contains("m_processExitLogKeys"),
+			"skip-log-2 BreakoutBase processExit is also state-change-only");
+		Check((Body(autoBase2, "override void StartCalc()") ?? "").Contains("m_marketFilterLogPending = true") && (Body(autoBase2, "override void CalcBar()") ?? "").Contains("if (m_marketFilterLogPending)") && ! (Body(autoBase2, "override void StartCalc()") ?? "").Contains("trace(ETraceLevel.Info, m_marketFilterLog)"),
+			"skip-log-2 market filter ON/OFF is deferred from StartCalc to the first CalcBar (StartCalc has no bar stamp)");
+		var tOn = new Cs.RejectTally();
+		DateTime dOn = new DateTime(2024, 3, 4);
+		Check(tOn.Add(dOn, "momentum") == null && tOn.LastWasFirst, "skip-log-2 RejectTally.LastWasFirst is true on the first count of a key that day");
+		Check(tOn.Add(dOn, "momentum") == null && !tOn.LastWasFirst, "skip-log-2 RejectTally.LastWasFirst is false on a repeat of that key the same day");
+		Check(tOn.OnDay(dOn) == null && tOn.OnDay(dOn.AddDays(1)) == "filter summary 2024-03-04: momentum=2", "skip-log-2 RejectTally.OnDay flushes the finished day");
+		string cs3 = Src("_CustomSignal.Strategy.CS");
+		Check(cs3.Contains("flushFilterDay()") && cs3.Contains("filterTally(string key, string detail)") && cs3.Contains("journalLastBarExit("),
+			"skip-log-2 filter day flush, filterTally detail, and journalLastBarExit are in _CustomSignal");
+		foreach (string f in new[] { "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS",
+			"_ParabolicShortSESX.Strategy.CS", "_QullamaggieBase.Strategy.CS", "_TimeRangeSignal.Strategy.CS", "_DeltaDivRevFuturesLELX2.Strategy.CS" })
+			Check(Src(f).Contains("logSkip(") || Src(f).Contains("noteSkip(") || Src(f).Contains("logMissingData("), "skip-log-2 " + f + " wires logSkip/noteSkip/logMissingData");
+		Check(Src("_DeltaDivRevFuturesLELX.Strategy.CS").Contains("logMissingData(\"Data2 cumulative delta\")"), "skip-log-2 DeltaDiv LELX missing Data2 goes through logMissingData");
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;
