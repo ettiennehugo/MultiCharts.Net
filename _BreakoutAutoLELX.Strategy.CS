@@ -93,10 +93,15 @@ namespace PowerLanguage.Strategy
 				trace(ETraceLevel.Debug, $"sendEntry - no previous trading day bar on the daily feed before {m_tradingTimeframe.Time[0]:yyyy-MM-dd}");
 				return;
 			}
+			//RB-43/MBB: Lowest(63/126, y) reads 63/126 + y - 1 daily bars back; evaluating it unguarded threw "Tried to reference back more bars
+			//(MaxBarsBack + 1) than allowed by MaxBarsBack" on every bar when MaxBarsBack < 126 + y - 1 (the CurrentBar tests below only guard the
+			//result, not the read). A lookback that does not fit yields 0.0, which the `low != 0.0` tests below treat as "filter not available".
+			if (!hasBarsBack(m_dailyTimeframe, 3, y, "sendEntry avgVolume(3)"))
+				return;
 			double avgVolume = m_dailyTimeframe.Volume.Average(3, y);
-			double low21 = m_dailyTimeframe.Close.Lowest(21, y);
-			double low63 = m_dailyTimeframe.Close.Lowest(63, y);
-			double low126 = m_dailyTimeframe.Close.Lowest(126, y);
+			double low21 = hasBarsBack(m_dailyTimeframe, 21, y, "sendEntry low21") ? m_dailyTimeframe.Close.Lowest(21, y) : 0.0;
+			double low63 = hasBarsBack(m_dailyTimeframe, 63, y, "sendEntry low63") ? m_dailyTimeframe.Close.Lowest(63, y) : 0.0;
+			double low126 = hasBarsBack(m_dailyTimeframe, 126, y, "sendEntry low126") ? m_dailyTimeframe.Close.Lowest(126, y) : 0.0;
 			double closeY = m_dailyTimeframe.Close[y];
 			trace(ETraceLevel.Debug, $"sendEntry - momentum filter yesterday({yesterday:yyyy-MM-dd}) ago({y}) close({closeY}) avgVolume({avgVolume}) low21({low21}) low63({low63}) low126({low126})");
 			if (avgVolume > AvgVolumeFilter &&

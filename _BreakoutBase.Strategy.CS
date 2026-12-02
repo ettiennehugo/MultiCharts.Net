@@ -269,7 +269,7 @@ namespace PowerLanguage.Strategy
 
 		void updatePercentChange()
 		{
-			if (m_dailyTimeframe.CurrentBar <= LookBack + 1)
+			if (m_dailyTimeframe.CurrentBar <= LookBack + 1 || !hasBarsBack(m_dailyTimeframe, LookBack, 0, "updatePercentChange LookBack"))   //RB-43/MBB
 			{
 				m_averageRange.Value = double.MaxValue; // neutral / no-entry
 				return;
@@ -313,7 +313,10 @@ namespace PowerLanguage.Strategy
 						projectedStopLossPrice = m_dailyTimeframe.Low[0];
 						break;
 					case EStopLossPlacement.XDay:
-						projectedStopLossPrice = m_dailyTimeframe.Low.Lowest(LookBack, 0);
+						{
+							int n = clampedBarsBack(m_dailyTimeframe, LookBack, 0, "XDay stop LookBack");   //RB-43/MBB: never read past the first bar or MaxBarsBack
+							if (n > 0) projectedStopLossPrice = m_dailyTimeframe.Low.Lowest(n, 0);
+						}
 						break;
 				}
 
@@ -333,7 +336,10 @@ namespace PowerLanguage.Strategy
 						projectedStopLossPrice = m_dailyTimeframe.High[0];
 						break;
 					case EStopLossPlacement.XDay:
-						projectedStopLossPrice = m_dailyTimeframe.High.Highest(LookBack, 0);
+						{
+							int n = clampedBarsBack(m_dailyTimeframe, LookBack, 0, "XDay stop LookBack");   //RB-43/MBB
+							if (n > 0) projectedStopLossPrice = m_dailyTimeframe.High.Highest(n, 0);
+						}
 						break;
 				}
 

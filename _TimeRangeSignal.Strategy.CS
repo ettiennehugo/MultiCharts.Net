@@ -127,7 +127,7 @@ namespace PowerLanguage.Strategy {
 			if ((_EntryPositionSide == EMarketPositionSide.Flat || _EntryPositionSide == EMarketPositionSide.Long) &&
 					(m_entryInstrument.Close[0] - m_entryInstrument.Low[0]) / range > _ClosePercentile)
 			{
-				if (m_entryInstrument.Volume[0] > _EntryVolumePercent * m_volumeInstrument.Volume.AverageCustom(_VolumeLength, 1))
+				if (hasBarsBack(m_volumeInstrument, _VolumeLength, 1, "volume average") && m_entryInstrument.Volume[0] > _EntryVolumePercent * m_volumeInstrument.Volume.AverageCustom(_VolumeLength, 1))   //RB-43/MBB
 					return EMarketPositionSide.Long; // high volume bullish bar
 				else
 					return EMarketPositionSide.Flat; // volume criteria not met
@@ -137,7 +137,7 @@ namespace PowerLanguage.Strategy {
 			if ((_EntryPositionSide == EMarketPositionSide.Flat || _EntryPositionSide == EMarketPositionSide.Short) &&
 					bearishClose(m_entryInstrument.High[0], m_entryInstrument.Low[0], m_entryInstrument.Close[0], _ClosePercentile))   //RB-09: (high - close) / range on the entry feed (was (low - close), always <= 0, on Bars)
 			{
-				if (m_entryInstrument.Volume[0] > _EntryVolumePercent * m_volumeInstrument.Volume.AverageCustom(_VolumeLength, 1))
+				if (hasBarsBack(m_volumeInstrument, _VolumeLength, 1, "volume average") && m_entryInstrument.Volume[0] > _EntryVolumePercent * m_volumeInstrument.Volume.AverageCustom(_VolumeLength, 1))   //RB-43/MBB
 					return EMarketPositionSide.Short; // high volume bearish bar
 			}
 

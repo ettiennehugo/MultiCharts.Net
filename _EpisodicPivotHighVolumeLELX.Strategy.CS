@@ -183,7 +183,7 @@ namespace PowerLanguage.Strategy
 
 			//RB-28: percentile and volume both on the EP day; Average(..., ep+1) excludes the bar under test
 			if (MinimumDailyVolumePercentile > 0 && m_dailyVolumePercentile[ep] < MinimumDailyVolumePercentile) return;
-			if (AbsoluteAboveAverageVolume > 0 && m_dailyTimeFrame.Volume[ep] < (m_dailyTimeFrame.Volume.Average(VolumeLength, ep + 1) + AbsoluteAboveAverageVolume)) return;
+			if (AbsoluteAboveAverageVolume > 0 && (!hasBarsBack(m_dailyTimeFrame, VolumeLength, ep + 1, "volume average") || m_dailyTimeFrame.Volume[ep] < (m_dailyTimeFrame.Volume.Average(VolumeLength, ep + 1) + AbsoluteAboveAverageVolume))) return;   //RB-43/MBB
 
 			//required volume percentile on minute time frame
 			if (RequiredVolumePercentile > 0 && m_minuteVolumePercentile[0] < RequiredVolumePercentile) return; //ignore stocks that do not meet the volume percentile criteria

@@ -323,6 +323,7 @@ namespace PowerLanguage.Strategy
 		private bool m_widenedCloserWarned;   // M-PORT rev 2: closer widened stop warned once per instance
 		private bool m_lastEquityFromAccount;   // CS-4: last equityAvailable came from the broker account
 		private bool m_volumeMbbWarned;
+		private readonly HashSet<string> m_mbbWarnedTags = new HashSet<string>();   // RB-43/MBB: warn-once per read site, reset in StartCalc
 		private bool m_tradingDayWarned;
 		private int m_entryCacheBar;
 		private bool m_entryCacheClosed;
@@ -3961,6 +3962,7 @@ namespace PowerLanguage.Strategy
 			m_tmDay = DateTime.MinValue; m_tmEntrySeen.Clear(); m_tmExitSeen.Clear(); m_tmEntries = m_tmLosers = 0; m_tmNet = 0;   // CS-7
 			m_entryBlockedLog.Reset();
 			m_volumeMbbWarned = false;
+			m_mbbWarnedTags.Clear();
 			m_tradingDayWarned = false;
 			m_entryCacheBar = -1;
 			m_entryCacheSnapshot = 0;
@@ -5504,6 +5506,63 @@ namespace PowerLanguage.Strategy
 		{
 			return Math.Max(0, Math.Min(daily.CurrentBar, ExecInfo.MaxBarsBack));   //never index past the first bar or MaxBarsBack
 		}
+
+		/// <summary>
+		/// RB-43/MBB: true when <paramref name="bars"/> can be read <paramref name="length"/> bars deep starting <paramref name="offset"/> bars back
+		/// (Lowest/Highest/Average(length, offset) touch indexes offset .. offset+length-1) without going past the first bar or MaxBarsBack.
+		/// Guard every deep multi-bar read with this (or clampedBarsBack): MC disables the study with "Tried to reference back more bars (N) than
+		/// allowed by MaxBarsBack" (N = MaxBarsBack + 1) otherwise, and a CurrentBar guard on the result does not stop the read itself.
+		/// Warns once per <paramref name="tag"/> when MaxBarsBack (not a short history) is what blocks the read.
+		/// </summary>
+		protected bool hasBarsBack(IInstrument bars, int length, int offset, string tag)
+		{
+			bool ok = canReadBack(bars.CurrentBar, ExecInfo.MaxBarsBack, length, offset);
+			if (!ok) warnMbbLimited(bars, length, offset, tag);
+			return ok;
+		}
+
+		/// <summary>RB-43/MBB: the longest length (0 when none) that can be read from <paramref name="bars"/> at <paramref name="offset"/>; at most <paramref name="length"/>.</summary>
+		protected int clampedBarsBack(IInstrument bars, int length, int offset, string tag)
+		{
+			int available = maxReadLength(bars.CurrentBar, ExecInfo.MaxBarsBack, offset);
+			if (available < length) warnMbbLimited(bars, length, offset, tag);
+			return Math.Max(0, Math.Min(length, available));
+		}
+
+		private void warnMbbLimited(IInstrument bars, int length, int offset, string tag)
+		{
+			int needed = length + Math.Max(0, offset) - 1;
+			if (needed <= ExecInfo.MaxBarsBack || m_mbbWarnedTags.Contains(tag ?? "")) return;   //short history: normal during warm-up, no warning
+			m_mbbWarnedTags.Add(tag ?? "");
+			trace(ETraceLevel.Warning, $"{tag} - needs {needed} bars back (length {length}, offset {offset}) but MaxBarsBack is {ExecInfo.MaxBarsBack}; the read is skipped. Raise MaxBarsBack to at least {needed} to use it.");
+		}
+
+		// <rb-pure> RB-43/MBB
+		/// <summary>
+		/// RB-43/MBB: the longest read (number of bars) allowed starting <paramref name="offset"/> bars back. Indexes offset .. offset+len-1 must be
+		/// &lt;= currentBar-1 (CurrentBar is 1-based) and &lt;= maxBarsBack (MC allows index maxBarsBack, errors on maxBarsBack+1).
+		/// </summary>
+		public static int maxReadLength(int currentBar, int maxBarsBack, int offset)
+		{
+			if (offset < 0) offset = 0;
+			return Math.Max(0, Math.Min(currentBar - offset, maxBarsBack - offset + 1));
+		}
+
+		/// <summary>RB-43/MBB: whether a length-bar read starting <paramref name="offset"/> bars back stays inside the available bars and MaxBarsBack.</summary>
+		public static bool canReadBack(int currentBar, int maxBarsBack, int length, int offset)
+		{
+			return length >= 1 && length <= maxReadLength(currentBar, maxBarsBack, offset);
+		}
+
+		/// <summary>RB-43/MBB: lowest of at(offset .. offset+length-1), or 0.0 (the "not available" value the entry filters already test for) when not readable.</summary>
+		public static double lowestWithin(Func<int, double> at, int currentBar, int maxBarsBack, int length, int offset)
+		{
+			if (!canReadBack(currentBar, maxBarsBack, length, offset)) return 0.0;
+			double low = double.MaxValue;
+			for (int i = offset; i < offset + length; ++i) low = Math.Min(low, at(i));
+			return low;
+		}
+		// </rb-pure>
 
 		// <rb-pure> RB-15
 		/// <summary>RB-15: bars-ago of the first bar (index 0 = newest) with Time &lt;= now and Time.Date == date.Date; -1 if none.</summary>

@@ -552,6 +552,51 @@ static class Program
 			Check(calc == null || !calc.Contains(".Send("), "RB-46 " + f + " CalcBar has no .Send(");
 		}
 
+		// RB-43/MBB: "Tried to reference back more bars (MaxBarsBack+1) than allowed by MaxBarsBack" (AMD 5m + AMD Daily + SPY Daily, MBB 49 -> 50,
+		// MBB 100 -> 101). Cause: _BreakoutAutoLELX evaluated Close.Lowest(63/126, y) on every bar and only tested CurrentBar on the result.
+		// A reader that behaves like MC (throws on an index > MaxBarsBack or >= CurrentBar) reproduces the old unguarded read.
+		Func<int, int, Func<int, double>> mcReader = (mbb, currentBar) => i =>
+		{
+			if (i > mbb) throw new InvalidOperationException($"Tried to reference back more bars ({i}) than allowed by MaxBarsBack");
+			if (i >= currentBar) throw new InvalidOperationException($"Tried to reference before the first bar ({i})");
+			return 100.0 + i;
+		};
+		Func<Func<int, double>, int, int, double> unguardedLowest = (rd, len, off) => { double lo = double.MaxValue; for (int i = off; i < off + len; ++i) lo = Math.Min(lo, rd(i)); return lo; };
+		foreach (int mbb in new[] { 49, 100 })
+		{
+			string msg = null;
+			try { unguardedLowest(mcReader(mbb, 400), 126, 1); } catch (InvalidOperationException e) { msg = e.Message; }
+			Check(msg != null && msg.Contains("(" + (mbb + 1) + ")"), $"RB-43/MBB the old unguarded Lowest(126, y) throws at index MBB+1 ({mbb} -> {mbb + 1}) - the reported blocker");
+			Check(Cs.lowestWithin(mcReader(mbb, 400), 400, mbb, 126, 1) == 0.0, $"RB-43/MBB guarded lowestWithin(126, 1) is 'not available' (0.0) and does not throw at MBB {mbb}");
+			Check(Cs.lowestWithin(mcReader(mbb, 400), 400, mbb, 21, 1) == 101.0, $"RB-43/MBB a 21-bar lookback still works at MBB {mbb}");
+		}
+		Check(Cs.lowestWithin(mcReader(200, 400), 400, 200, 126, 1) == 101.0, "RB-43/MBB 126 deep at offset 1 is readable once MBB >= 126 (deepest index 126)");
+		Check(Cs.canReadBack(400, 126, 126, 1) && !Cs.canReadBack(400, 125, 126, 1), "RB-43/MBB MBB boundary: deepest index offset+length-1 must be <= MBB");
+		Check(Cs.canReadBack(21, 100, 21, 0) && !Cs.canReadBack(20, 100, 21, 0) && Cs.canReadBack(22, 100, 21, 1) && !Cs.canReadBack(21, 100, 21, 1), "RB-43/MBB CurrentBar boundary: deepest index must be <= CurrentBar-1");
+		Check(Cs.maxReadLength(5, 49, 0) == 5 && Cs.maxReadLength(400, 49, 0) == 50 && Cs.maxReadLength(400, 49, 1) == 49 && Cs.maxReadLength(3, 49, 7) == 0 && Cs.maxReadLength(400, 3, 7) == 0,
+			"RB-43/MBB maxReadLength clamps to the first bar and to MaxBarsBack");
+		Check(!Cs.canReadBack(400, 49, 0, 0) && Cs.lowestWithin(mcReader(49, 400), 400, 49, 0, 0) == 0.0, "RB-43/MBB a zero-length read is never 'readable'");
+
+		// every deep multi-bar read in the Breakout / EP-HV / TimeRange family goes through hasBarsBack / clampedBarsBack
+		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_BreakoutAutoBase.Strategy.CS", "_BreakoutAutoLELX.Strategy.CS", "_BreakoutLELX.Strategy.CS", "_BreakoutSESX.Strategy.CS",
+			"_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS", "_TimeRangeSignal.Strategy.CS", "_ParabolicShortSESX.Strategy.CS" })
+		{
+			foreach (string line in Src(f).Split('\n'))
+			{
+				if (!Regex.IsMatch(line, @"\.(Lowest|Highest|Average|AverageCustom)\(")) continue;
+				Check(line.Contains("hasBarsBack(") || line.Contains("clampedBarsBack(") || line.Contains("if (n > 0)") || line.Contains("double avgVolume"), "RB-43/MBB " + f + " guards: " + line.Trim());
+			}
+		}
+		string autoLelxSend = Body(Src("_BreakoutAutoLELX.Strategy.CS"), "override void sendEntry()") ?? "";
+		Check(Regex.Matches(autoLelxSend, @"hasBarsBack\(m_dailyTimeframe, (21|63|126), y,").Count == 3 && autoLelxSend.Contains("hasBarsBack(m_dailyTimeframe, 3, y,"), "RB-43/MBB AutoLELX guards the 3/21/63/126 daily lookbacks");
+		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_BreakoutAutoBase.Strategy.CS" })
+		{
+			string raw = Src(f);
+			Check(raw.Contains("hasBarsBack(m_dailyTimeframe, LookBack, 0,") && Regex.Matches(raw, @"clampedBarsBack\(m_dailyTimeframe, LookBack, 0,").Count == 2, "RB-43/MBB " + f + " guards updatePercentChange and the XDay stops");
+		}
+		string parab = Src("_ParabolicShortSESX.Strategy.CS");
+		Check(Regex.Matches(parab, @"hasBarsBack\(m_dailyTimeFrame, 1, ParabolicGrowthLength,").Count == 2, "RB-43/MBB Parabolic guards Close[ParabolicGrowthLength] in both entries");
+
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;
 	}
