@@ -987,7 +987,7 @@ static class Program
 		Check(Regex.Matches(ega, @"logGateSkip\(").Count == 2, "entryGateAllows logs both the not-ready and the blocked outcome");
 		int runEnd = cs.IndexOf("flushSkipLog();   // skip log: the last day and the run total, before RUN-END", StringComparison.Ordinal);
 		Check(runEnd > 0 && cs.IndexOf("RUN-END id(", runEnd, StringComparison.Ordinal) > runEnd, "the skip summaries are flushed at RUN-END, before the RUN-END line");
-		string stop = cs.Substring(cs.IndexOf("protected override void StopCalc()", StringComparison.Ordinal), 220);
+		string stop = cs.Substring(cs.IndexOf("protected override void StopCalc()", StringComparison.Ordinal)); stop = stop.Substring(0, stop.IndexOf("base.StopCalc();", StringComparison.Ordinal));
 		Check(stop.IndexOf("flushSkipLog();", StringComparison.Ordinal) > 0, "StopCalc flushes the skip summaries (written only when something was counted since RUN-END)");
 		Check(Regex.IsMatch(cs, @"m_entryBlockedLog\.Reset\(\);\s*m_skip\.Reset\(\);"), "StartCalc resets the skip tally (a new pass starts its counts at 0)");
 		Check(Regex.IsMatch(cs, @"if \(reason != null\) noteSkip\(""entry blocked: "), "entryAllowed counts every blocked entry in the skip summaries");
