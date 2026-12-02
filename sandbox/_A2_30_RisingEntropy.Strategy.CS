@@ -194,7 +194,7 @@ namespace PowerLanguage.Strategy
 		{
 			base.CalcBar();
 			if (Bars.Status != EBarState.Close) return;
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			DateTime day = GlobexDate(Bars.Time[0]);
 			TimeSpan tod = ToEastern(Bars.Time[0]).TimeOfDay;
 			if (day != m_day) { if (IsNoRthDay(day)) m_hi = m_lo = double.NaN; else remember(); m_day = day;   /* Analyst MC17: a no-RTH Globex date (holiday halt, abbreviated Good Friday) is not a trading day; the next RTH date logs the balance */ m_alert = m_done = false; m_filledSetup = false; m_restOn = false; m_side = 0; m_hDay.Clear(); m_outUp = m_outDn = 0; }
@@ -227,7 +227,7 @@ namespace PowerLanguage.Strategy
 			double floor = 14 * tick;
 			if (m_side * (entry - stop) < floor) stop = entry - m_side * floor;
 			double risk = Math.Abs(entry - stop);
-			if (!(risk > 0) || risk * Bars.Info.BigPointValue > equityAvailable(0.01)) { if (journalOn()) trace(ETraceLevel.Journal, $"A2-30 {m_day:yyyy-MM-dd} skip: stop {risk / tick:F0} ticks breaches risk budget"); m_done = true; return; }
+			if (!(risk > 0) || riskOverBudget(1, risk, 0.01)) { if (journalOn()) trace(ETraceLevel.Journal, $"A2-30 {m_day:yyyy-MM-dd} skip: stop {risk / tick:F0} ticks breaches risk budget"); m_done = true; return; }
 			m_stop = stop; m_target = m_side > 0 ? m_hi + range : m_lo - range; m_done = true;
 			if (m_side > 0) { (entryOpen() ? m_le : null)?.Send(); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(); m_sxStp.Send(m_stop); }
 			if (journalOn()) journalArm(m_side > 0 ? "A230LE" : "A230SE", entry, m_stop, m_target, null);

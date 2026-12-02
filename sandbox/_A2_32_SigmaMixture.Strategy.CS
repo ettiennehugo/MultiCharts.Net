@@ -233,7 +233,7 @@ namespace PowerLanguage.Strategy
 			double entry = c;
 			double tick = tickSize();
 			double stop = longSide ? below : above;
-			if (double.IsNaN(stop)) { m_done = true; return; }
+			if (double.IsNaN(stop)) { logSkip("stop unknown", "the stop is NaN"); m_done = true; return; }
 			stop = longSide ? stop - tick : stop + tick;
 			double floor = 14 * tick;
 			if ((longSide ? entry - stop : stop - entry) < floor) stop = entry - (longSide ? floor : -floor);
@@ -243,7 +243,7 @@ namespace PowerLanguage.Strategy
 			{ if (journalOn()) trace(ETraceLevel.Journal, $"A2-32 {day:yyyy-MM-dd} skip: next centre under 1.2R or missing"); m_done = true; return; }
 			// Owner decision 2026-11-22 14:03 ET ("Make A2-32 2 contracts", coding-plan decision 10): 2 contracts, budget on both.
 			if (journalOn()) trace(ETraceLevel.Warning, "A2-32 multi-contract size 2");
-			if (2 * risk * Bars.Info.BigPointValue > equityAvailable(0.01))
+			if (riskOverBudget(2, risk, 0.01))
 			{ if (journalOn()) trace(ETraceLevel.Error, "A2-32 skipped: multi-contract risk exceeds 1 percent"); m_done = true; return; }
 			double runner = double.NaN;   // the next component centre beyond the target, for the second lot
 			for (int i = 0; i < sig.levels.Length; i++)
@@ -288,6 +288,7 @@ namespace PowerLanguage.Strategy
 			if (GxConfig.SessionExit == ESessionExit.HoldOvernight || !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)) return false;   // #146 date-aware cutoff
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)); }
+			noteSkip("entry window (flat-by)");
 			return true;
 		}
 		private bool hostGate(bool buy)
@@ -308,9 +309,9 @@ namespace PowerLanguage.Strategy
 				notReady = _EntryGates.GateNotReady((EEntryGate)(int)Gate, poc, sma, prev, atr, DvpConfig.enabled);
 			}
 			catch (Exception ex) { notReady = ex.GetType().Name; }
-			if (notReady != null) { gateWarn(notReady); return false; }
+			if (notReady != null) { gateWarn(notReady); logGateSkip((EEntryGate)(int)Gate, buy, notReady, poc, hi, lo, atr, sma, prev, fam); return false; }
 			bool ok = _EntryGates.GateAllows((EEntryGate)(int)Gate, buy, Bars.Close[0], poc, hi, lo, atr, sma, prev, fam);
-			gateLog(ok, buy);
+			gateLog(ok, buy); if (!ok) logGateSkip((EEntryGate)(int)Gate, buy, null, poc, hi, lo, atr, sma, prev, fam);
 			return ok;
 		}
 
@@ -362,7 +363,7 @@ namespace PowerLanguage.Strategy
 			if (qty > 1 && journalOn()) trace(ETraceLevel.Warning, "multi-contract size " + qty);
 			if (qty > 1 && risk > 0 && qty * risk * Bars.Info.BigPointValue > equityAvailable(0.01))
 			{
-				if (journalOn()) trace(ETraceLevel.Error, "skipped: multi-contract risk exceeds 1 percent");
+				if (journalOn()) trace(ETraceLevel.Error, "skipped: multi-contract risk exceeds 1 percent"); logRiskSkip(risk, qty);
 				m_done = true; m_resting.On = false; return;
 			}
 			GxConfig.TargetMode = pct > 0 ? ETargetMode.ScaleOutThenRunner : ETargetMode.SingleTarget;

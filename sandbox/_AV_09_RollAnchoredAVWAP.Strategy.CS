@@ -173,7 +173,7 @@ namespace PowerLanguage.Strategy
 		{
 			base.CalcBar();
 			if (Bars.Status != EBarState.Close) return;
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) { m_day = day; m_used = false; m_counted = false; m_armed = m_side != 0 && m_side == m_prev ? m_side : 0; }
@@ -218,7 +218,7 @@ namespace PowerLanguage.Strategy
 			if (!buy && stop - entry < floor) return entry + floor;
 			return stop;
 		}
-		private bool budget(double a, double b) { return Math.Abs(a - b) > 0 && Math.Abs(a - b) * Bars.Info.BigPointValue <= equityAvailable(0.01); }
+		private bool budget(double a, double b) { return riskBudgetOk(a, b); }
 		private _Avwap anchor(EAvwapAnchor k) { var m = AvwapManager; return m == null ? null : m.Latest(k); }
 		private void arm(bool buy, double entry, double stop, double target, string name, bool hold)
 		{
@@ -256,9 +256,9 @@ namespace PowerLanguage.Strategy
 				notReady = _EntryGates.GateNotReady((EEntryGate)(int)Gate, poc, sma, prev, atr, DvpConfig.enabled);
 			}
 			catch (Exception ex) { notReady = ex.GetType().Name; }
-			if (notReady != null) { gateWarn(notReady); return false; }
+			if (notReady != null) { gateWarn(notReady); logGateSkip((EEntryGate)(int)Gate, buy, notReady, poc, hi, lo, atr, sma, prev, fam); return false; }
 			bool ok = _EntryGates.GateAllows((EEntryGate)(int)Gate, buy, Bars.Close[0], poc, hi, lo, atr, sma, prev, fam);
-			gateLog(ok, buy);
+			gateLog(ok, buy); if (!ok) logGateSkip((EEntryGate)(int)Gate, buy, null, poc, hi, lo, atr, sma, prev, fam);
 			return ok;
 		}
 
@@ -310,7 +310,7 @@ namespace PowerLanguage.Strategy
 			if (qty > 1 && journalOn()) trace(ETraceLevel.Warning, "multi-contract size " + qty);
 			if (qty > 1 && risk > 0 && qty * risk * Bars.Info.BigPointValue > equityAvailable(0.01))
 			{
-				if (journalOn()) trace(ETraceLevel.Error, "skipped: multi-contract risk exceeds 1 percent");
+				if (journalOn()) trace(ETraceLevel.Error, "skipped: multi-contract risk exceeds 1 percent"); logRiskSkip(risk, qty);
 				m_done = true; m_restOn = false; return;
 			}
 			GxConfig.TargetMode = pct > 0 ? ETargetMode.ScaleOutThenRunner : ETargetMode.SingleTarget;

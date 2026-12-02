@@ -327,7 +327,7 @@ namespace PowerLanguage.Strategy
 			}
 		}
 
-		private bool overRiskBudget(double stopDist) { return Cfg.contracts * stopDist * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction); }
+		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 
 		private TimeSpan flatAt(DateTime day)
 		{

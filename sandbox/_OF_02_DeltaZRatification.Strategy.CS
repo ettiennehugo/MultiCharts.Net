@@ -171,7 +171,7 @@ namespace PowerLanguage.Strategy
 			return stop;
 		}
 		private int m_timeStop, m_flatOverride;
-		private bool budget(double a, double b) { double r = Math.Abs(a - b); return r > 0 && r * Bars.Info.BigPointValue <= equityAvailable(0.01); }
+		private bool budget(double a, double b) { return riskBudgetOk(a, b); }
 		private void arm(bool buy, double entry, double stop, double target, string name, int holdDays)
 		{
 			GxConfig.InitialStop = EInitialStop.EntryProvided;

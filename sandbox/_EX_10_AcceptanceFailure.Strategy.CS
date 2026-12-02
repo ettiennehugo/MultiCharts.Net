@@ -156,7 +156,7 @@ namespace PowerLanguage.Strategy
 		protected override void CalcBar()
 		{
 			base.CalcBar(); if (Bars.Status != EBarState.Close) return; exitBar();
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			DateTime day = GlobexDate(Bars.Time[0]); if (day == m_day) return; m_day = day;
 			VpExtra c = Composite(1, 5); bool back = c != null && Bars.Close[0] < c.vah && Bars.Close[0] > c.val; if (journalOn()) trace(ETraceLevel.Journal, "EX-10 back inside value " + back + ". Host exit, no order.");
 		}
@@ -172,7 +172,7 @@ namespace PowerLanguage.Strategy
 		}
 		private int m_timeStop, m_flatOverride;
 		private bool m_atrTrail;
-		private bool budget(double a, double b) { double r = Math.Abs(a - b); return r > 0 && r * Bars.Info.BigPointValue <= equityAvailable(0.01); }
+		private bool budget(double a, double b) { return riskBudgetOk(a, b); }
 		private void arm(bool buy, double entry, double stop, double target, string name, int holdDays)
 		{
 			GxConfig.InitialStop = EInitialStop.EntryProvided;

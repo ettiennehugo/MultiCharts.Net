@@ -232,7 +232,7 @@ namespace PowerLanguage.Strategy
 			double floor = 14 * tick;
 			if (close - stop < floor) stop = close - floor;
 			double risk = close - stop;
-			if (!(risk > 0) || risk * Bars.Info.BigPointValue > equityAvailable(0.01))
+			if (!(risk > 0) || riskOverBudget(1, risk, 0.01))
 			{ if (journalOn()) trace(ETraceLevel.Journal, "A2-14 skip: risk budget"); m_below = 0; m_ready = false; return; }
 			m_stop = stop; m_target = close + 2 * risk; m_held = 0; m_below = 0; m_ready = false;
 			m_pending = true; m_pendingDay = DateTime.MinValue;   // the new trading date is set by CalcBar right after this call
@@ -258,7 +258,7 @@ namespace PowerLanguage.Strategy
 				if (journalOn()) trace(ETraceLevel.Journal, $"A2-14 {day:yyyy-MM-dd} skip: the pre-open price {px} is at or below the stop {m_stop}");
 				return;
 			}
-			if ((px - m_stop) * Bars.Info.BigPointValue > equityAvailable(0.01))
+			if (riskOverBudget(1, px - m_stop, 0.01))
 			{
 				if (journalOn()) trace(ETraceLevel.Journal, $"A2-14 {day:yyyy-MM-dd} skip: risk budget at the RTH open ({px} - stop {m_stop})");
 				return;

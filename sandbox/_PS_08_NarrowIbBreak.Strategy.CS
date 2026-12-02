@@ -203,7 +203,7 @@ namespace PowerLanguage.Strategy
 		private int m_nativeSeen = -1;
 		private bool takeNative()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "PS-08 Data2 missing"); return false; }
+			if (!IsExist(2)) { logMissingData("Data2"); return false; }
 			if (BarsOfData(2).Status != EBarState.Close) return false;
 			int bar = BarsOfData(2).CurrentBar;
 			if (bar == m_nativeSeen) return false;
@@ -221,7 +221,7 @@ namespace PowerLanguage.Strategy
 			if (Bars.Status != EBarState.Close) return;
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) { m_day = day; m_ibLogged = m_narrow = m_done = false; m_filledSetup = false; m_restOn = false; m_up = m_dn = 0; }
-			if (rollOn(1)) m_done = true;
+			if (rollOn(1)) { logSkip("roll day", "Data1 is on a roll: no entry today"); m_done = true; }
 			TimeSpan tod = ToEastern(Bars.Time[0]).TimeOfDay, flat = flatAt(day);
 			int pos = StrategyInfo.MarketPosition;
 						// Exits. The only place this bar sends an exit order. A later GX exitPlan replaces this local function.
@@ -278,7 +278,7 @@ namespace PowerLanguage.Strategy
 			return m_ibHist.Count == 0 ? 1.0 : (double)le / m_ibHist.Count;
 		}
 
-		private bool overRiskBudget(double stopDist) { return Cfg.contracts * stopDist * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction); }
+		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 
 		private TimeSpan flatAt(DateTime day)
 		{

@@ -2941,11 +2941,18 @@ namespace PowerLanguage.Strategy
 		protected RingBar ringAgo(int ds, int ago)
 		{
 			_BarRing r = Ring(ds);
-			return r == null ? _BarRing.NaNBar : r.AgoOrNaN(ago);
+			if (r != null && ago >= 0 && ago < r.Count) return r.AgoOrNaN(ago);
+			if (traceOn(ETraceLevel.Info)) logSkip("lookback unreadable", "Data" + ds + " ring ago(" + ago + ") but " + (r == null ? "no ring was required (requireRing)" : "the ring holds " + r.Count + " closed bars"));   // skip log (warm-up)
+			return _BarRing.NaNBar;
 		}
 
 		/// <summary>T-SR1 SR-1: true when the side lets this entry through (Both allows either; Long only buys; Short only sells).</summary>
-		protected bool sideAllows(ETradeSide s, bool buy) { return _EntryGates.SideAllows(s, buy); }
+		protected bool sideAllows(ETradeSide s, bool buy)
+		{
+			if (_EntryGates.SideAllows(s, buy)) return true;
+			if (traceOn(ETraceLevel.Info)) logSkip("side not allowed (" + (buy ? "buy" : "sell") + ")", "Side(" + s + ") does not allow a " + (buy ? "buy" : "sell"));   // skip log
+			return false;
+		}
 
 		/// <summary>
 		/// T-SR1 SR-2: one resting entry, one instance per setup. Step(anchor, windowOpen) reads StrategyInfo.MarketPosition and
@@ -3035,9 +3042,10 @@ namespace PowerLanguage.Strategy
 				notReady = _EntryGates.GateNotReady(g, poc, sma, prev, atr, DvpConfig.enabled);
 			}
 			catch (Exception ex) { notReady = ex.GetType().Name; }
-			if (notReady != null) { entryGateWarn(g, notReady); return false; }
+			if (notReady != null) { entryGateWarn(g, notReady); logGateSkip(g, buy, notReady, poc, hi, lo, atr, sma, prev, fam); return false; }
 			bool ok = _EntryGates.GateAllows(g, buy, Bars.Close[0], poc, hi, lo, atr, sma, prev, fam);
 			entryGateLog(g, ok, buy);
+			if (!ok) logGateSkip(g, buy, null, poc, hi, lo, atr, sma, prev, fam);
 			return ok;
 		}
 
@@ -4046,6 +4054,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StopCalc()
 		{
+			flushSkipLog();   // skip log: written only when something was counted since the RUN-END flush
 			if (flowStepsInCustomSignal) flowStopCalc();   // T-OF1: F-OF flush / end loads first (the futures base calls it in its own StopCalc)
 			stopEngines();   // §0.1 rule 6: re-calc starts clean
 			m_levelStudy = null;
@@ -4095,6 +4104,7 @@ namespace PowerLanguage.Strategy
 			m_barTz = null;   // CS-6
 			m_tmDay = DateTime.MinValue; m_tmEntrySeen.Clear(); m_tmExitSeen.Clear(); m_tmEntries = m_tmLosers = 0; m_tmNet = 0;   // CS-7
 			m_entryBlockedLog.Reset();
+			m_skip.Reset();
 			m_volumeMbbWarned = false;
 			m_tradingDayWarned = false;
 			m_entryCacheBar = -1;
@@ -4286,6 +4296,7 @@ namespace PowerLanguage.Strategy
 				m_runEndLogged = true;
 				finishLevelStudy();
 				dvpFinish();   // DV-11.3 DVP RUN lines (PR-D9: virtual, a host may write its summary first)
+				flushSkipLog();   // skip log: the last day and the run total, before RUN-END
 				if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, $"RUN-END id({RunId}) lastBar({Bars.Time[0]:yyyy-MM-dd HH:mm:ss}) barNumber({Bars.FullSymbolData.Current}) realTime({Environment.IsRealTimeCalc})");
 			}
 			if (flowStepsInCustomSignal) flowPostBar();   // T-OF1 §A.2 item 5: LAST statement (the McBidAsk recalc unwinds: P-RC4)
@@ -5255,6 +5266,7 @@ namespace PowerLanguage.Strategy
 		}
 
 		private readonly DailyOnceLog m_entryBlockedLog = new DailyOnceLog();
+		private readonly SkipTally m_skip = new SkipTally();   // skip log: per-day and per-run counts of skipped entries (logSkip / noteSkip)
 
 		/// <summary>CS-7: may the strategy enter now? reason names the first rule that blocks (traced at Info once per trading day and rule).</summary>
 		protected bool entryAllowed(out string reason)
@@ -5274,7 +5286,118 @@ namespace PowerLanguage.Strategy
 			// once per trading day and rule (a strategy that asks every bar wrote one Info line per bar: A2-78, 218k lines)
 			if (reason != null && traceOn(ETraceLevel.Info) && m_entryBlockedLog.ShouldLog(tradingDayKey(Bars.Time[0]), reason))
 				trace(ETraceLevel.Info, "entry blocked: " + reason + " (repeats suppressed until the next trading day)");
+			if (reason != null) noteSkip("entry blocked: " + DailyOnceLog.RuleOf(reason));   // skip log: counted in the summaries, the line above is its first-of-day line
 			return reason == null;
+		}
+
+		// ---- Skip log (Ettienne 2026-12-02: "add log lines when trades are skipped due to some condition not being met") ----
+		// A strategy that decides not to take an entry for a condition that is not met calls logSkip(reason, detail): reason is a fixed key naming
+		// the condition ("risk budget", "side not allowed (sell)", "gate ValueMigration blocked", "data series missing" ...), detail the values
+		// involved. Level Info, so it shows at TraceLevel Info, Journal, Verbose and Debug, like "entry blocked:" and "gate ... not ready".
+		// Rate limit: one "SKIP <reason>: <detail>" line per reason per trading day (the first occurrence), every occurrence counted, one
+		// "skip summary yyyy-MM-dd: reason=n, ..." line when the day changes, and a "skip summary (run): ..., total=N" line at RUN-END and
+		// at StopCalc (written only when something was counted since the last one). Nothing is written per bar.
+		// noteSkip(reason) counts a skip whose own line already exists (entryAllowed, sizeForRisk, gxArmEntry, host cutoff lines).
+
+		private DateTime skipDay()
+		{
+			try { return tradingDayKey(Bars.Time[0]); }
+			catch (Exception) { return Bars.Time[0].Date; }
+		}
+
+		private void skipCount(ETraceLevel level, string reason, string detail)
+		{
+			string dayLine;
+			bool first = m_skip.Add(skipDay(), reason, out dayLine);
+			if (dayLine != null) trace(ETraceLevel.Info, dayLine);
+			if (first && detail != null) trace(level, "SKIP " + reason + ": " + detail);
+		}
+
+		/// <summary>Skip log: an entry was not taken because a condition is not met. reason: fixed key, no changing numbers; detail: the values.</summary>
+		protected void logSkip(string reason, string detail) { logSkip(ETraceLevel.Info, reason, detail); }
+
+		/// <summary>Skip log with a level (Error for a missing data series, so it shows at TraceLevel Error). The summaries are Info.</summary>
+		protected void logSkip(ETraceLevel level, string reason, string detail)
+		{
+			if (!traceOn(level)) return;
+			skipCount(level, reason, detail);
+		}
+
+		/// <summary>Skip log: count a skip whose line is written elsewhere (it appears in the summaries only).</summary>
+		protected void noteSkip(string reason)
+		{
+			if (!traceOn(ETraceLevel.Info)) return;
+			skipCount(ETraceLevel.Info, reason, null);
+		}
+
+		/// <summary>Skip log: the shared 1 percent risk budget of the sandbox hosts (was a private budget() copy in each). True when qty x |entry - stop| x
+		/// BigPointValue fits within equityAvailable(fraction); when not, logs "risk budget" (or "stop distance zero") with the values and returns false.
+		/// requirePositiveRisk false keeps the one host copy that let a zero stop distance through.</summary>
+		protected bool riskBudgetOk(double entry, double stop, int qty = 1, double fraction = 0.01, bool requirePositiveRisk = true)
+		{
+			string reason, detail;
+			if (_EntryGates.RiskBudgetOk(entry, stop, qty, Bars.Info.BigPointValue, fraction, f => equityAvailable(f), requirePositiveRisk, out reason, out detail)) return true;
+			logSkip(reason, detail);
+			return false;
+		}
+
+		/// <summary>Skip log: the over-budget test of the hosts that size by Cfg.contracts (was a private overRiskBudget in each): true, with a
+		/// "risk budget" line naming the values, when contracts x stopDist x BigPointValue is above equityAvailable(fraction).</summary>
+		protected bool riskOverBudget(int contracts, double stopDist, double fraction)
+		{
+			string detail;
+			if (!_EntryGates.RiskOver(stopDist, contracts, Bars.Info.BigPointValue, fraction, f => equityAvailable(f), out detail)) return false;
+			logSkip("risk budget", detail);
+			return true;
+		}
+
+		/// <summary>Skip log: a host's own multi-contract risk skip (risk = widened stop distance in points). Logs "risk budget (multi-contract)".</summary>
+		protected void logRiskSkip(double risk, int qty, double fraction = 0.01)
+		{
+			if (!traceOn(ETraceLevel.Info)) return;
+			double limit = 0; try { limit = equityAvailable(fraction); } catch (Exception) { }
+			logSkip("risk budget (multi-contract)", _EntryGates.RiskBudgetDetail(risk, qty, Bars.Info.BigPointValue, limit, fraction));
+		}
+
+		/// <summary>Skip log: a gate that did not let the entry through (not ready, when notReady is set, or blocked), with the values it read.</summary>
+		protected void logGateSkip(EEntryGate g, bool buy, string notReady, double poc, double hi, double lo, double atr, double sma, double prior, int families)
+		{
+			if (!traceOn(ETraceLevel.Info)) return;
+			string values = _EntryGates.GateDetail(g, buy, Bars.Close[0], poc, hi, lo, atr, sma, prior, families);
+			logSkip(notReady != null ? "gate " + g + " not ready" : "gate " + g + " blocked", notReady != null ? notReady + "; " + values : values);
+		}
+
+		/// <summary>Skip log: logGateSkip for a host whose gate reads its own values (PS-01): the side and this bar's close only, plus its own text.</summary>
+		protected void logGateSkip(EEntryGate g, bool buy, string notReady)
+		{
+			if (!traceOn(ETraceLevel.Info)) return;
+			string values = (buy ? "buy" : "sell") + " close(" + Bars.Close[0].ToString("0.########", CultureInfo.InvariantCulture) + ")";
+			logSkip(notReady != null ? "gate " + g + " not ready" : "gate " + g + " blocked", notReady != null ? notReady + "; " + values : values);
+		}
+
+		/// <summary>Skip log: rollOn(1) for an entry gate. True, with a "roll day" line, when Data1 is on a roll (no entry), so a host's "flat, not done, RTH, not a roll" test says why it stopped.</summary>
+		protected bool rollSkip()
+		{
+			if (!rollOn(1)) return false;
+			if (traceOn(ETraceLevel.Info)) logSkip("roll day", "Data1 is on a roll: no entry");
+			return true;
+		}
+
+		/// <summary>Skip log: a required data series is not on the chart. Error level (the entry cannot be evaluated at all), once per trading day.</summary>
+		protected void logMissingData(string what)
+		{
+			logSkip(ETraceLevel.Error, "data series missing", what + " is not on the chart: no entries");
+		}
+
+		/// <summary>Skip log: a sizing function returned 0, so the caller sends no entry. fn names the function; detail the values.</summary>
+		private void logSizeZero(string fn, string detail)
+		{
+			if (traceOn(ETraceLevel.Info)) logSkip("size 0 (" + fn + ")", detail);
+		}
+
+		private void flushSkipLog()
+		{
+			foreach (string line in m_skip.Flush()) trace(ETraceLevel.Info, line);
 		}
 
 		/// <summary>CS-7: should the open position be closed now (FlatBy reached or TimeStopBars elapsed)?</summary>
@@ -5336,13 +5459,13 @@ namespace PowerLanguage.Strategy
 		{
 			if (bars == null || entry <= 0 || riskFraction <= 0 || riskFraction > 1)
 			{
-				trace(ETraceLevel.Info, $"sizeForRisk - 0: entry({entry}) riskFraction({riskFraction}) must be > 0 and riskFraction <= 1");
+				noteSkip("size 0 (sizeForRisk)"); trace(ETraceLevel.Info, $"sizeForRisk - 0: entry({entry}) riskFraction({riskFraction}) must be > 0 and riskFraction <= 1");
 				return 0;
 			}
 			double bpv = bars.Info.BigPointValue;
 			if (double.IsNaN(bpv) || double.IsInfinity(bpv) || bpv <= 0)
 			{
-				trace(ETraceLevel.Warning, $"sizeForRisk - 0: BigPointValue({bpv}) invalid");
+				noteSkip("size 0 (sizeForRisk)"); trace(ETraceLevel.Warning, $"sizeForRisk - 0: BigPointValue({bpv}) invalid");
 				return 0;
 			}
 			double distance = Math.Abs(entry - stop);
@@ -5350,7 +5473,7 @@ namespace PowerLanguage.Strategy
 				widenedStop = CostModel.WidenedStop(entry, stop, costFloorDistance(bars));
 			if (limits.minStopTicks > 0 && distance < limits.minStopTicks * tickSize() - tickSize() * 1e-6)
 			{
-				trace(ETraceLevel.Info, $"sizeForRisk - 0: stop distance {distance / tickSize():0.##} ticks < minStopTicks({limits.minStopTicks})");
+				noteSkip("size 0 (sizeForRisk)"); trace(ETraceLevel.Info, $"sizeForRisk - 0: stop distance {distance / tickSize():0.##} ticks < minStopTicks({limits.minStopTicks})");
 				return 0;
 			}
 			int qty = stopLossBasedPositionSize(bars, entry, stop, riskFraction, false);
@@ -5362,7 +5485,7 @@ namespace PowerLanguage.Strategy
 			{
 				double unit = limits.unitNotional > 0 ? limits.unitNotional : entry * notionalBpv(bars, bpv);
 				qty = capByNotional(qty, unit, limits.maxNotionalFraction);
-				if (qty <= 0) { trace(ETraceLevel.Info, $"sizeForRisk - 0: notional cap unit({unit}) fraction({limits.maxNotionalFraction})"); return 0; }
+				if (qty <= 0) { noteSkip("size 0 (sizeForRisk)"); trace(ETraceLevel.Info, $"sizeForRisk - 0: notional cap unit({unit}) fraction({limits.maxNotionalFraction})"); return 0; }
 			}
 			// rev 2.7 (PR-E): roundLots never overrides the maxQty / notional caps; on a conflict the capped qty is kept and a Warning names both
 			int rounded; bool lotConflict;
@@ -5378,7 +5501,7 @@ namespace PowerLanguage.Strategy
 				if (_PortArm.SkipForBudget(willArm, qty, entry, stop, widenedStop, bpv, budget))
 				{
 					double risk = qty * _PortArm.RDollarW(entry, stop, widenedStop, bpv);
-					trace(ETraceLevel.Info, $"sizeForRisk - 0: trade skipped, qty({qty}) x widened stop {Math.Abs(entry - widenedStop) / tickSize():0.##} ticks = risk ${risk:0.00} > budget ${budget:0.00} ({_PortArm.TradeBudgetFraction:P0} of equity)");
+					noteSkip("size 0 (sizeForRisk)"); trace(ETraceLevel.Info, $"sizeForRisk - 0: trade skipped, qty({qty}) x widened stop {Math.Abs(entry - widenedStop) / tickSize():0.##} ticks = risk ${risk:0.00} > budget ${budget:0.00} ({_PortArm.TradeBudgetFraction:P0} of equity)");
 					return 0;
 				}
 			}
@@ -5507,6 +5630,7 @@ namespace PowerLanguage.Strategy
 			if (entryPrice == 0.0d)
 			{
 				trace(ETraceLevel.Debug, $"equityBasedPositionSize - entryPrice is zero returning result {result}");
+				logSizeZero("equityBasedPositionSize", "entryPrice is zero");
 				return result;
 			}
 
@@ -5514,6 +5638,7 @@ namespace PowerLanguage.Strategy
 			result = (int)Math.Truncate(positionCash / entryPrice);
 			int positionBeforeRoundLots = result;
 			result = applyRoundLots(result, useRoundLots);
+			if (result <= 0) logSizeZero("equityBasedPositionSize", $"equity({positionCash:0.00}) at fraction({maxEquityPerPosPercent}) / entryPrice({entryPrice}) = {positionBeforeRoundLots} units, roundLots({useRoundLots})");
 			if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, $"equityBasedPositionSize - Equity({positionCash}) EntryPrice({entryPrice}) MaxEquityPercent({maxEquityPerPosPercent}) BeforeRoundLots({positionBeforeRoundLots}) Result/AfterRoundLots({result})");
 			return result;
 		}
@@ -5532,6 +5657,7 @@ namespace PowerLanguage.Strategy
 			if (bars.Close[0] == 0.0d)
 			{
 				trace(ETraceLevel.Debug, $"equityBasedPositionSize - bars close value is zero at time {bars.Time[0]:MM/dd/yyyy HH:mm:ss} returning result {result}");
+				logSizeZero("equityBasedPositionSize", "bars close is zero");
 				return result;
 			}
 
@@ -5539,6 +5665,7 @@ namespace PowerLanguage.Strategy
 			result = (int)Math.Truncate(positionCash / bars.Close[0]);
 			int positionBeforeRoundLots = result;
 			result = applyRoundLots(result, useRoundLots);
+			if (result <= 0) logSizeZero("equityBasedPositionSize", $"equity({positionCash:0.00}) at fraction({maxEquityPerPosPercent}) / close({bars.Close[0]}) = {positionBeforeRoundLots} units, roundLots({useRoundLots})");
 			if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, $"equityBasedPositionSize - Equity({positionCash}) BarsClose({bars.Close[0]}) MaxEquityPercent({maxEquityPerPosPercent}) BeforeRoundLots({positionBeforeRoundLots}) Result/AfterRoundLots({result})");
 			return result;
 		}
@@ -5552,6 +5679,7 @@ namespace PowerLanguage.Strategy
 			if (risk <= 0 || maxRiskEquityPerPosPercent <= 0)
 			{
 				trace(ETraceLevel.Debug, $"riskBasedPositionSize risk or maxRiskEquityPerPosPercent not correct - Risk({risk}) MaxRiskEquityPerPosPercent({maxRiskEquityPerPosPercent})");
+				logSizeZero("riskBasedPositionSize", $"risk per unit({risk}) and risk fraction({maxRiskEquityPerPosPercent}) must both be above 0");
 				return 0;
 			}
 
@@ -5559,6 +5687,7 @@ namespace PowerLanguage.Strategy
 			if (positionCash <= 0.0)
 			{
 				trace(ETraceLevel.Debug, $"riskBasedPositionSize zero equity available returning zero size");
+				logSizeZero("riskBasedPositionSize", $"equity available at fraction({maxRiskEquityPerPosPercent}) is {positionCash:0.00}");
 				return 0;
 			}
 
@@ -5566,11 +5695,13 @@ namespace PowerLanguage.Strategy
 			if (double.IsInfinity(shares) || double.IsNaN(shares) || shares > int.MaxValue || shares < 0)
 			{
 				trace(ETraceLevel.Warning, $"riskBasedPositionSize would result in overflow (possible data issue or very small risk) or negative shares returning zero - Risk({risk}) PositionCash({positionCash}) Shares({shares})");
+				logSizeZero("riskBasedPositionSize", $"overflow or negative: risk per unit({risk}) positionCash({positionCash:0.00}) shares({shares})");
 				return 0;
 			}
 
 			int result = (int)Math.Floor(shares);
 			result = applyRoundLots(result, useRoundLots);
+			if (result <= 0) logSizeZero("riskBasedPositionSize", $"positionCash({positionCash:0.00}) at fraction({maxRiskEquityPerPosPercent}) / risk per unit({risk:0.00}) = {shares:0.###} units, roundLots({useRoundLots})");
 			if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, $"riskBasedPositionSize - Risk({risk}) PositionCash({positionCash}) SharesBeforeRoundLots({(int)Math.Floor(shares)}) FinalSize({result})");
 			return result;
 		}
@@ -5591,6 +5722,7 @@ namespace PowerLanguage.Strategy
 			if (double.IsNaN(bpv) || double.IsInfinity(bpv) || bpv <= 0)
 			{
 				trace(ETraceLevel.Warning, $"stopLossBasedPositionSize - BigPointValue({bpv}) invalid, returning 0");
+				logSizeZero("stopLossBasedPositionSize", $"BigPointValue({bpv}) invalid");
 				return 0;
 			}
 			double dollarRiskPerUnit = Math.Abs(entryPrice - stopLossPrice) * bpv;
@@ -5623,6 +5755,7 @@ namespace PowerLanguage.Strategy
 
 			int beforeRoundLots = result;
 			result = applyRoundLots(result, useRoundLots);
+			if (result <= 0) logSizeZero("volumeBasedPositionSize", $"average volume({volumeAverage:0.##}) x maxAvgVolumePercent({maxAvgVolumePercent}) = {beforeRoundLots} units, roundLots({useRoundLots}); lookback needs {deepest} bars back (MaxBarsBack {ExecInfo.MaxBarsBack}, CurrentBar {bars.CurrentBar})");
 			if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, $"volumeBasedPositionSize - CurrentBar({bars.CurrentBar}) VolumeLength({volumePeriod}) VolumePeriodOffset({volumePeriodOffset}) Average({volumeAverage}) AvgVolumeWithMaxPercentage({volumeAverage * maxAvgVolumePercent}) SizeBeforeRoundLots({beforeRoundLots}) RoundedSize({result})");
 			return result;
 		}
@@ -6138,6 +6271,7 @@ namespace PowerLanguage.Strategy
 				if (traceOn(ETraceLevel.Journal)) trace(ETraceLevel.Journal, "EXIT Journal: GX ARM side=" + (longSide ? "long" : "short") + " qty=" + qty.ToString(CultureInfo.InvariantCulture) + " entry=" + entry.ToString("0.########", CultureInfo.InvariantCulture) + " stop=" + plannedStop.ToString("0.########", CultureInfo.InvariantCulture));
 				return true;
 			}
+			noteSkip("size 0 (GX ARM-SKIP)");   // skip log: counted, the ARM-SKIP line below carries the values
 			if (traceOn(ETraceLevel.Journal)) trace(ETraceLevel.Journal, "EXIT Journal: GX ARM-SKIP side=" + (longSide ? "long" : "short") + " entry=" + entry.ToString("0.########", CultureInfo.InvariantCulture) + " stop=" + structuralStop.ToString("0.########", CultureInfo.InvariantCulture) + " sizeForRisk 0");
 			return false;
 		}

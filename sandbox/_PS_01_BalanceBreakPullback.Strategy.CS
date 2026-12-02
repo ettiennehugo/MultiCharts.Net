@@ -208,7 +208,7 @@ namespace PowerLanguage.Strategy
 		private int m_nativeSeen = -1;
 		private bool takeNative()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "PS-01 Data2 missing"); return false; }
+			if (!IsExist(2)) { logMissingData("Data2"); return false; }
 			if (BarsOfData(2).Status != EBarState.Close) return false;
 			int bar = BarsOfData(2).CurrentBar;
 			if (bar == m_nativeSeen) return false;
@@ -222,7 +222,7 @@ namespace PowerLanguage.Strategy
 			if (Bars.Status != EBarState.Close) return;
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) newDay(day);
-			if (rollOn(1)) m_done = true;
+			if (rollOn(1)) { logSkip("roll day", "Data1 is on a roll: no entry today"); m_done = true; }
 			double tick = tickSize(), c = Bars.Close[0], d = Cfg.deltaTicks * tick;
 			int pos = StrategyInfo.MarketPosition;
 						// Exits. The only place this bar sends an exit order. A later GX exitPlan replaces this local function.
@@ -253,7 +253,7 @@ namespace PowerLanguage.Strategy
 				return;
 			}
 			double hold = m_side > 0 ? m_vah - Cfg.holdW * m_w : m_val + Cfg.holdW * m_w;
-			if (m_side > 0 ? BarsOfData(2).Low[0] < hold : BarsOfData(2).High[0] > hold) { m_done = true; return; }   // pullback failed to hold
+			if (m_side > 0 ? BarsOfData(2).Low[0] < hold : BarsOfData(2).High[0] > hold) { logSkip("setup failed", "the pullback did not hold: hold(" + hold + ") Data2 low(" + BarsOfData(2).Low[0] + ") high(" + BarsOfData(2).High[0] + ")"); m_done = true; return; }   // pullback failed to hold
 			_PriceActionEngine pa = PriceActionEngine;
 			if (pa != null && pa.IsWarm)
 			{
@@ -274,7 +274,7 @@ namespace PowerLanguage.Strategy
 			if (!hostGate(m_side > 0)) return;   // hostGate journals the decision
 			int qty = ExitMode == ESandboxExit.Partial1R || ExitMode == ESandboxExit.Partial15R ? 2 : Cfg.contracts;
 			if (qty > 1 && journalOn()) trace(ETraceLevel.Warning, "PS-01 multi-contract size " + qty);
-			if (qty > 1 && qty * m_entryRisk * Bars.Info.BigPointValue > equityAvailable(0.01)) { if (journalOn()) trace(ETraceLevel.Error, "PS-01 skipped: multi-contract risk exceeds 1 percent"); m_done = true; return; }
+			if (qty > 1 && riskOverBudget(qty, m_entryRisk, 0.01)) { if (journalOn()) trace(ETraceLevel.Error, "PS-01 skipped: multi-contract risk exceeds 1 percent"); m_done = true; return; }
 			if (m_side > 0) { { if (hostGate(true)) m_leStp.Send(m_trigger, qty); } m_lxStp.Send(m_stop); }
 			else { { if (hostGate(false)) m_seStp.Send(m_trigger, qty); } m_sxStp.Send(m_stop); }
 		}
@@ -291,6 +291,7 @@ namespace PowerLanguage.Strategy
 			if (GxConfig.SessionExit == ESessionExit.HoldOvernight || !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)) return false;   // #146 date-aware cutoff
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)); }
+			noteSkip("entry window (flat-by)");
 			return true;
 		}
 		private bool hostGate(bool buy)
@@ -335,8 +336,8 @@ namespace PowerLanguage.Strategy
 				}
 			}
 			catch (Exception ex) { notReady = ex.GetType().Name; }
-			if (notReady != null) { gateWarn(notReady); return false; }
-			gateLog(ok, buy);
+			if (notReady != null) { gateWarn(notReady); logGateSkip((EEntryGate)(int)Gate, buy, notReady); return false; }
+			gateLog(ok, buy); if (!ok) logGateSkip((EEntryGate)(int)Gate, buy, null);
 			return ok;
 		}
 
@@ -393,7 +394,7 @@ namespace PowerLanguage.Strategy
 		// A2-15 overrides this. The base returns true, so PS-01's orders are unchanged.
 		protected virtual bool legSkewAllows(int side) { return true; }
 
-		private bool overRiskBudget(double stopDist) { return Cfg.contracts * stopDist * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction); }
+		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 
 		private DateTime m_bookDay = DateTime.MinValue;
 		private bool sandboxBook()

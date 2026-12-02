@@ -269,7 +269,7 @@ namespace PowerLanguage.Strategy
 		/// <summary>ATR(14) of closed Data2 bars. Data2 is the 5-minute stream, so this is the catalogue's ATR5, length 14.</summary>
 		private double atr14Of5Minute()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return double.NaN; }
+			if (!IsExist(2)) { logMissingData("Data2"); return double.NaN; }
 			int n = Cfg.atrLength;
 			if (BarsOfData(2).CurrentBar < n + 2) return double.NaN;
 			double sum = 0;
@@ -283,6 +283,6 @@ namespace PowerLanguage.Strategy
 			return sum / n;
 		}
 
-		private bool overRiskBudget(double stopDist) { return Cfg.contracts * stopDist * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction); }
+		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 	}
 }

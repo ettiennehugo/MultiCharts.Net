@@ -199,7 +199,7 @@ namespace PowerLanguage.Strategy
 		{
 			base.CalcBar();
 			if (Bars.Status != EBarState.Close) return;
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			DateTime et = ToEastern(Bars.Time[0]);
 			TimeSpan tod = et.TimeOfDay;
 			DateTime day = GlobexDate(Bars.Time[0]);
@@ -217,14 +217,14 @@ namespace PowerLanguage.Strategy
 			}
 			if (pos > 0 && sendExits()) return;
 			if (m_done || pos != 0 || tod != new TimeSpan(11, 0, 0) || rollOn(1)) return;
-			if (m_atrCount < 14 || !(m_atr > 0) || m_twapN < 1 || double.IsNaN(vwap)) { m_done = true; return; }
+			if (m_atrCount < 14 || !(m_atr > 0) || m_twapN < 1 || double.IsNaN(vwap)) { logSkip("warm-up", "atrCount(" + m_atrCount + ") atr(" + m_atr + ") twapN(" + m_twapN + ") vwap(" + vwap + ")"); m_done = true; return; }
 			double d = (vwap - m_twapNum / m_twapN) / m_atr;
 			double thr = DeltaMin == EDeltaMin.D050 ? 0.5 : 0.25;
-			if (!(d > thr) || !(Bars.Close[0] > vwap)) { m_done = true; return; }
+			if (!(d > thr) || !(Bars.Close[0] > vwap)) { logSkip("setup not met", "divergence(" + d + ") threshold(" + thr + ") close(" + Bars.Close[0] + ") vwap(" + vwap + ")"); m_done = true; return; }
 			double tick = tickSize();
 			double stop = Bars.Close[0] - Math.Max(m_atr, 14 * tick);
 			double risk = Bars.Close[0] - stop;
-			if (risk * Bars.Info.BigPointValue > equityAvailable(0.01))
+			if (riskOverBudget(1, risk, 0.01))
 			{ if (journalOn()) trace(ETraceLevel.Journal, "A2-12 " + day.ToString("yyyy-MM-dd") + " skip: risk budget"); m_done = true; return; }
 			m_stop = stop; m_done = true;
 			(entryOpen() ? m_le : null)?.Send(); m_lxStp.Send(m_stop);

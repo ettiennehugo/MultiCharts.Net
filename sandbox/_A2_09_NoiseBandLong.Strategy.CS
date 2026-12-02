@@ -205,7 +205,7 @@ namespace PowerLanguage.Strategy
 		{
 			base.CalcBar();
 			if (Bars.Status != EBarState.Close) return;
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			TimeSpan tod = ToEastern(Bars.Time[0]).TimeOfDay;
 			// Coder 2026-11-22: the :00 / :30 decision close is the closed Data2 30-minute bar's close (owner rule: Data2 = native timeframe)
 			bool new30 = newNativeBar();

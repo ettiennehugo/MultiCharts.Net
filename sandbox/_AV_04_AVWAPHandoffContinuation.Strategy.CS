@@ -175,7 +175,7 @@ namespace PowerLanguage.Strategy
 			if (pos > 0) { if (a != null && a.Valid && Bars.Close[0] < a.Value) m_lx.Send(); else m_ls.Send(m_stop); return; }
 			if (a == null || !a.Valid || !(a.Sigma > 0) || m_used || rollOn(1)) return;
 			TimeSpan tod = sessionClock(Bars.Time[0]);
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			if (((int)tod.TotalMinutes) % 60 != 0) return;
 			double lo = Bars.Low[0]; for (int i = 1; i < 60 && i <= Bars.CurrentBar; i++) lo = Math.Min(lo, lbBar(i).l);
 			if (Math.Abs(lo - a.Value) <= 0.25 * a.Sigma) m_test = 0;
@@ -197,7 +197,7 @@ namespace PowerLanguage.Strategy
 			if (!buy && stop - entry < floor) return entry + floor;
 			return stop;
 		}
-		private bool budget(double a, double b) { return Math.Abs(a - b) > 0 && Math.Abs(a - b) * Bars.Info.BigPointValue <= equityAvailable(0.01); }
+		private bool budget(double a, double b) { return riskBudgetOk(a, b); }
 		private void arm(bool buy, double entry, double stop, double target, string name, bool hold)
 		{
 			GxConfig.InitialStop = EInitialStop.EntryProvided;
@@ -234,9 +234,9 @@ namespace PowerLanguage.Strategy
 				notReady = _EntryGates.GateNotReady((EEntryGate)(int)Gate, poc, sma, prev, atr, DvpConfig.enabled);
 			}
 			catch (Exception ex) { notReady = ex.GetType().Name; }
-			if (notReady != null) { gateWarn(notReady); return false; }
+			if (notReady != null) { gateWarn(notReady); logGateSkip((EEntryGate)(int)Gate, buy, notReady, poc, hi, lo, atr, sma, prev, fam); return false; }
 			bool ok = _EntryGates.GateAllows((EEntryGate)(int)Gate, buy, Bars.Close[0], poc, hi, lo, atr, sma, prev, fam);
-			gateLog(ok, buy);
+			gateLog(ok, buy); if (!ok) logGateSkip((EEntryGate)(int)Gate, buy, null, poc, hi, lo, atr, sma, prev, fam);
 			return ok;
 		}
 
@@ -288,7 +288,7 @@ namespace PowerLanguage.Strategy
 			if (qty > 1 && journalOn()) trace(ETraceLevel.Warning, "multi-contract size " + qty);
 			if (qty > 1 && risk > 0 && qty * risk * Bars.Info.BigPointValue > equityAvailable(0.01))
 			{
-				if (journalOn()) trace(ETraceLevel.Error, "skipped: multi-contract risk exceeds 1 percent");
+				if (journalOn()) trace(ETraceLevel.Error, "skipped: multi-contract risk exceeds 1 percent"); logRiskSkip(risk, qty);
 				m_done = true; m_restOn = false; return;
 			}
 			GxConfig.TargetMode = pct > 0 ? ETargetMode.ScaleOutThenRunner : ETargetMode.SingleTarget;

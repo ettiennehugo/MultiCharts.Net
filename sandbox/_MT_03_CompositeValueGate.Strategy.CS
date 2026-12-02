@@ -160,7 +160,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void CalcBar()
 		{
-			if (Bars.Status == EBarState.Close && !IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "MT-03 Data2 missing"); return; }
+			if (Bars.Status == EBarState.Close && !IsExist(2)) { logMissingData("Data2"); return; }
 			base.CalcBar();
 		}
 

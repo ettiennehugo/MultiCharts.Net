@@ -280,7 +280,7 @@ namespace PowerLanguage.Strategy
 
 		private double atr30()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return double.NaN; }
+			if (!IsExist(2)) { logMissingData("Data2"); return double.NaN; }
 			int n = AtrLength;
 			if (BarsOfData(2).CurrentBar < n + 2) return double.NaN;
 			double sum = 0;
@@ -316,7 +316,7 @@ namespace PowerLanguage.Strategy
 			return sum / n;
 		}
 
-		private bool overRiskBudget(double stopDist) { return Cfg.contracts * stopDist * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction); }
+		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 
 		private TimeSpan flatAt(DateTime day, TimeSpan exitAt)
 		{

@@ -274,7 +274,7 @@ namespace PowerLanguage.Strategy
 		private int m_nativeSeen = -1;
 		private bool takeNative()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "A2-49 Data2 missing"); return false; }
+			if (!IsExist(2)) { logMissingData("Data2"); return false; }
 			if (BarsOfData(2).Status != EBarState.Close) return false;
 			int bar = BarsOfData(2).CurrentBar;
 			if (bar == m_nativeSeen) return false;
@@ -397,7 +397,7 @@ namespace PowerLanguage.Strategy
 			}
 		}
 
-		private bool overRiskBudget(double stopDist) { return Cfg.contracts * stopDist * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction); }
+		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 		/// <summary>Coder 2026-11-23 (Analyst run 4ca93ff2: 0 trades, every logged event "at/after NoEntryAfter"): a break skipped by the
 		/// 1% risk budget was only a Journal trace, so the signal events showed the 15:30 ET block and never the midday breaks. The skip
 		/// is now also a taken=false signal event (blocked = riskBudget, with the stop and the dollars), and the trace names the dollars.</summary>

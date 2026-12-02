@@ -193,7 +193,7 @@ namespace PowerLanguage.Strategy
 			int ticks = 1;
 			try { InstrumentProfile p = InstrumentProfileOf(1); if (p != null && p.costFloorTicks > 0) ticks = p.costFloorTicks; } catch (Exception) { }
 			if (entry - m_stop < ticks * tickSize()) m_stop = entry - ticks * tickSize();
-			if ((entry - m_stop) * Bars.Info.BigPointValue > equityAvailable(0.01)) return;
+			if (riskOverBudget(1, entry - m_stop, 0.01)) return;
 			(entryOpen() ? m_le : null)?.Send(); m_used = true; m_state = 0; m_ls.Send(m_stop);
 		}
 		private double sma(int n, int ago) { double s = 0; for (int i = 0; i < n; i++) s += lbBar(ago + i).c; return s / n; }

@@ -206,7 +206,7 @@ namespace PowerLanguage.Strategy
 			
 			}
 			if (StrategyInfo.MarketPosition > 0 && sendExits()) return;
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "DV-08 Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			_FvgDetector det = FvgDetector;
 			if (det == null) return;
 			Fvg nf = det.NewThisBar;

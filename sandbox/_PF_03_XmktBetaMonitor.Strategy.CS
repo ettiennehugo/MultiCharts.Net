@@ -169,7 +169,7 @@ namespace PowerLanguage.Strategy
 		}
 		protected override void CalcBar()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			base.CalcBar();
 			if (Bars.Status != EBarState.Close || !IsRth()) return;
 			DateTime day = GlobexDate(Bars.Time[0]);
