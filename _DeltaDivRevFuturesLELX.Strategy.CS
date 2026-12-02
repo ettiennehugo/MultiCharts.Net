@@ -142,33 +142,27 @@ namespace PowerLanguage.Strategy
 			return isNewGlobexDay ? 0 : entriesThisSession;
 		}
 
-		/// <summary>RB-40: minutes until the 17:00 ET Globex close from an ET time of day.
-		/// Returns -1 during the 17:00–18:00 halt (already at or past the close).</summary>
-		public static int minutesUntilGlobexCloseEt(TimeSpan timeOfDay, TimeSpan globexOpen, TimeSpan globexClose)
+		/// <summary>RB-40: minutes until the RTH value close (16:00 ET, or an earlier RTH close) from an ET time of day.
+		/// The value window is (rthStart, rthValueEnd]; returns -1 when the time is outside that window.</summary>
+		public static int minutesUntilRthValueEndEt(TimeSpan timeOfDay, TimeSpan rthStart, TimeSpan rthValueEnd)
 		{
-			if (timeOfDay >= globexClose && timeOfDay < globexOpen)
+			if (timeOfDay <= rthStart || timeOfDay > rthValueEnd)
 				return -1;
-			if (timeOfDay < globexClose)
-				return (int)(globexClose - timeOfDay).TotalMinutes;
-			return (int)(TimeSpan.FromDays(1) - timeOfDay + globexClose).TotalMinutes;
+			return (int)(rthValueEnd - timeOfDay).TotalMinutes;
 		}
 
-		/// <summary>RB-40: flatten when the close is FlatMinutesBeforeClose minutes away (or already past it).
-		/// When AllowOutsideRth is false the close is RTH (16:15 ET); otherwise it is the Globex close (17:00 ET).
-		/// minutesUntil* is -1 when the clock says we are not in that session. flatMinutes &lt; 0 disables the flatten.</summary>
-		public static bool shouldFlatBeforeClose(int flatMinutes, bool allowOutsideRth, bool inRth, int minutesUntilRthClose, bool globexOpen, int minutesUntilGlobexClose)
+		/// <summary>RB-40: flatten only when AllowOutsideRth is false. The close is the RTH value end (16:00 ET).
+		/// Flatten FlatMinutesBeforeClose minutes before that close, or at once if already outside the RTH value window.
+		/// When AllowOutsideRth is true, never flatten here (positions may be held overnight). flatMinutes &lt; 0 disables.</summary>
+		public static bool shouldFlatBeforeClose(int flatMinutes, bool allowOutsideRth, bool inRthValue, int minutesUntilRthValueEnd)
 		{
 			if (flatMinutes < 0)
 				return false;
-			if (!allowOutsideRth)
-			{
-				if (!inRth)
-					return true;
-				return minutesUntilRthClose >= 0 && minutesUntilRthClose <= flatMinutes;
-			}
-			if (!globexOpen)
+			if (allowOutsideRth)
+				return false;
+			if (!inRthValue)
 				return true;
-			return minutesUntilGlobexClose >= 0 && minutesUntilGlobexClose <= flatMinutes;
+			return minutesUntilRthValueEnd >= 0 && minutesUntilRthValueEnd <= flatMinutes;
 		}
 		// </rb-pure>
 	}
@@ -204,7 +198,7 @@ namespace PowerLanguage.Strategy
 		[Input] public int ProfileLookback { get; set; }         // >= 1. completed profiles walked for POC/HVN
 		[Input] public double HvnStrengthFloor { get; set; }     // 0..1. Node.strength minimum
 		[Input] public bool TargetAtTouch { get; set; }          // order at touch; false = anchor/peak
-		[Input] public int FlatMinutesBeforeClose { get; set; }  //RB-40: market-exit this many minutes before the session close; default 5
+		[Input] public int FlatMinutesBeforeClose { get; set; }  //RB-40: market-exit this many minutes before the 16:00 ET RTH value close when AllowOutsideRth is false; default 5
 
 		private IOrderMarket m_le;
 		private IOrderPriced m_lxStop;
@@ -596,11 +590,14 @@ namespace PowerLanguage.Strategy
 
 		private bool inFlatWindow()
 		{
-			int untilRth = MinutesUntilClose(MarketSession.Rth);
-			int untilGx = LelxRules.minutesUntilGlobexCloseEt(EasternNow().TimeOfDay, DefaultGlobexOpen, DefaultGlobexClose);
-			bool flat = LelxRules.shouldFlatBeforeClose(FlatMinutesBeforeClose, AllowOutsideRth, IsRth(), untilRth, GetGlobexState() == GlobexState.Open, untilGx);
+			//RB-40: RTH flat-by is measured from the 16:00 ET value close (RthValueEnd), not 16:15 (RthEnd).
+			//When AllowOutsideRth is true, do not flatten — positions may be held overnight.
+			DateTime et = EasternNow();
+			int until = LelxRules.minutesUntilRthValueEndEt(et.TimeOfDay, m_rthStart, RthValueEndEt(GlobexDate(Bars.Time[0])));
+			bool inValue = until >= 0;
+			bool flat = LelxRules.shouldFlatBeforeClose(FlatMinutesBeforeClose, AllowOutsideRth, inValue, until);
 			if (flat)
-				trace(ETraceLevel.Debug, $"flat window allowOutsideRth({AllowOutsideRth}) inRth({IsRth()}) untilRth({untilRth}) gx({GetGlobexState()}) untilGx({untilGx}) flatMin({FlatMinutesBeforeClose})");
+				trace(ETraceLevel.Debug, $"flat window allowOutsideRth({AllowOutsideRth}) inRthValue({inValue}) untilValueEnd({until}) flatMin({FlatMinutesBeforeClose})");
 			return flat;
 		}
 

@@ -65,6 +65,7 @@ namespace PowerLanguage.Strategy
 		//attribute
 		private IOrderMarket m_lxPartial;
 		private IOrderMarket m_lxAll;
+		private IOrderMarket m_lxLastBar;   //RB-29: MarketThisBar so the last-bar exit fills at this bar's close
 		private IOrderPriced m_lxStopLoss;
 		private IOrderPriced m_lxTightStopAll;
 		private PowerLanguage.Function._SuperSmoother m_fastMA;
@@ -105,6 +106,7 @@ namespace PowerLanguage.Strategy
 			ProfitPercentBreakeven = DEFAULT_PROFIT_PERCENT_BREAKEVEN;
 			m_lxPartial = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "EPLXP", EOrderAction.Sell, OrderExit.Total));
 			m_lxAll = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "EPLXA", EOrderAction.Sell));
+			m_lxLastBar = OrderCreator.MarketThisBar(new SOrderParameters(Contracts.Default, "EPLXLB", EOrderAction.Sell));   //RB-29
 			m_lxStopLoss = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "EPLXSL", EOrderAction.Sell));
 			m_lxTightStopAll = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "EPLXTSL", EOrderAction.Sell));
 
@@ -295,8 +297,8 @@ namespace PowerLanguage.Strategy
 			//close position when we're back testing and this is the last bar
 			if (!Environment.IsRealTimeCalc && Bars.LastBarOnChart)   //RB-29: Data2 LastBarOnChart is true all day on the last daily bar
 			{
-				trace(ETraceLevel.Info, $"CalcBar - exiting position with {m_lxAll.Info.Name + "LBOC"} on last bar during back testing");
-				m_lxAll.Send(m_lxAll.Info.Name + "LBOC"); // LBOC = last bar on chart
+				trace(ETraceLevel.Info, $"CalcBar - exiting position with {m_lxLastBar.Info.Name + "LBOC"} on last bar during back testing (this bar's close)");
+				m_lxLastBar.Send(m_lxLastBar.Info.Name + "LBOC"); // LBOC = last bar on chart; MarketThisBar fills at this close
 			}
 		}
 

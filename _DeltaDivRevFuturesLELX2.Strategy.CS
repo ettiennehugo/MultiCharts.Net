@@ -42,7 +42,7 @@ namespace PowerLanguage.Strategy
 		[Input] public bool AllowOutsideRth { get; set; }       // Allow trading outside of New York session (main session)
 		[Input] public bool AllowAsia { get; set; }             // Allow trading the Asia session
 		[Input] public int EntriesPerSession { get; set; }      // Number of entries per Globex session - 0 = unlimited (RB-39)
-		[Input] public int FlatMinutesBeforeClose { get; set; }  //RB-40: market-exit this many minutes before the session close; default 5
+		[Input] public int FlatMinutesBeforeClose { get; set; }  //RB-40: market-exit this many minutes before the 16:00 ET RTH value close when AllowOutsideRth is false; default 5
 		[Input] public int AbsoluteSize { get; set; } // [alternate A] Overrides the below position sizing parameters to take an absolute position size irrespective or risk/equity, this is the BIG HAMMER for position sizing use with caution, default 0 to disable, greater than 0 to enable.
 		[Input] public double MaximumEquityPerPosPercent { get; set; } // [alternate B] maximum equity per position as a fraction of equityAvailable - caps the contract count at equity * fraction / contract notional (price * BigPointValue)
 		[Input] public double RiskBasedEntryPercent { get; set; } // [alternate B] risk based entry percentage - this is used to base the position size as a percentage of the euity based on the risk taken, set to zero to disable risk based entries
@@ -237,9 +237,12 @@ namespace PowerLanguage.Strategy
 
 		private bool inFlatWindow()
 		{
-			int untilRth = MinutesUntilClose(MarketSession.Rth);
-			int untilGx = LelxRules.minutesUntilGlobexCloseEt(EasternNow().TimeOfDay, DefaultGlobexOpen, DefaultGlobexClose);
-			return LelxRules.shouldFlatBeforeClose(FlatMinutesBeforeClose, AllowOutsideRth, IsRth(), untilRth, GetGlobexState() == GlobexState.Open, untilGx);
+			//RB-40: RTH flat-by is measured from the 16:00 ET value close (RthValueEnd), not 16:15 (RthEnd).
+			//When AllowOutsideRth is true, do not flatten — positions may be held overnight.
+			DateTime et = EasternNow();
+			int until = LelxRules.minutesUntilRthValueEndEt(et.TimeOfDay, m_rthStart, RthValueEndEt(GlobexDate(Bars.Time[0])));
+			bool inValue = until >= 0;
+			return LelxRules.shouldFlatBeforeClose(FlatMinutesBeforeClose, AllowOutsideRth, inValue, until);
 		}
 
 		// <rb-pure> RB-06

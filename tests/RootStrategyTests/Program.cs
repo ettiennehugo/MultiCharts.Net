@@ -393,10 +393,20 @@ static class Program
 		Check(hvLx.Contains("m_dailyVolumePercentile[ep]") && hvLx.Contains("Volume.Average(VolumeLength, ep + 1)"),
 			"RB-28 HV-LELX percentile and volume both on the EP day; average excludes the bar under test");
 
-		// RB-29: last-bar exit uses Bars.LastBarOnChart (Data2's flag is true all day)
-		string epCalc = Body(Src("_EpisodicPivotBase.Strategy.CS"), "override void CalcBar()");
+		// RB-29: last-bar exit uses Bars.LastBarOnChart and a MarketThisBar order (fills at this bar's close)
+		string epSrc = Src("_EpisodicPivotBase.Strategy.CS");
+		string epCalc = Body(epSrc, "override void CalcBar()");
+		string epCreate = Body(epSrc, "override void Create()");
 		Check(epCalc != null && epCalc.Contains("Bars.LastBarOnChart") && !epCalc.Contains("m_dailyTimeFrame.LastBarOnChart"),
 			"RB-29 last-bar exit is gated on Bars.LastBarOnChart");
+		Check(epCreate != null && epCreate.Contains("m_lxLastBar = OrderCreator.MarketThisBar(") && epCreate.Contains("\"EPLXLB\""),
+			"RB-29 last-bar exit is a MarketThisBar order (EPLXLB), not MarketNextBar");
+		Check(epCreate != null && epCreate.Contains("m_lxAll = OrderCreator.MarketNextBar("),
+			"RB-29 m_lxAll remains MarketNextBar for the other full exits");
+		int lboc = epCalc == null ? -1 : epCalc.IndexOf("Bars.LastBarOnChart");
+		string lbocBody = lboc < 0 ? "" : epCalc.Substring(lboc);
+		Check(lbocBody.Contains("m_lxLastBar.Send") && !lbocBody.Contains("m_lxAll.Send"),
+			"RB-29 last-bar send uses m_lxLastBar, not m_lxAll");
 
 		// RB-30: DEFAULT_… are const
 		foreach (string f in new[] { "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS" })
@@ -452,25 +462,32 @@ static class Program
 		Check(LelxSess.sameGlobexSession(new DateTime(2024, 9, 11), new DateTime(2024, 9, 11)), "RB-41 same Globex date");
 		Check(!LelxSess.sameGlobexSession(new DateTime(2024, 9, 11), new DateTime(2024, 9, 12)), "RB-41 different Globex date");
 
-		TimeSpan gxOpen = new TimeSpan(18, 0, 0), gxClose = new TimeSpan(17, 0, 0);
-		Check(LelxSess.minutesUntilGlobexCloseEt(new TimeSpan(16, 55, 0), gxOpen, gxClose) == 5, "RB-40 16:55 ET -> 5 minutes to 17:00");
-		Check(LelxSess.minutesUntilGlobexCloseEt(new TimeSpan(17, 30, 0), gxOpen, gxClose) == -1, "RB-40 17:30 ET halt -> -1");
-		Check(LelxSess.minutesUntilGlobexCloseEt(new TimeSpan(18, 0, 0), gxOpen, gxClose) == 23 * 60, "RB-40 18:00 ET -> 23 hours to the next 17:00");
+		TimeSpan rthStart = new TimeSpan(9, 30, 0), rthValueEnd = new TimeSpan(16, 0, 0);
+		Check(LelxSess.minutesUntilRthValueEndEt(new TimeSpan(15, 55, 0), rthStart, rthValueEnd) == 5, "RB-40 15:55 ET -> 5 minutes to 16:00");
+		Check(LelxSess.minutesUntilRthValueEndEt(new TimeSpan(16, 0, 0), rthStart, rthValueEnd) == 0, "RB-40 16:00 ET -> 0 minutes to the value close");
+		Check(LelxSess.minutesUntilRthValueEndEt(new TimeSpan(16, 05, 0), rthStart, rthValueEnd) == -1, "RB-40 16:05 ET is past the 16:00 value close");
+		Check(LelxSess.minutesUntilRthValueEndEt(new TimeSpan(16, 15, 0), rthStart, rthValueEnd) == -1, "RB-40 16:15 ET (RthEnd) is past the value close");
+		Check(LelxSess.minutesUntilRthValueEndEt(new TimeSpan(9, 30, 0), rthStart, rthValueEnd) == -1, "RB-40 9:30 ET is not inside (RthStart, RthValueEnd]");
+		Check(LelxSess.minutesUntilRthValueEndEt(new TimeSpan(9, 31, 0), rthStart, rthValueEnd) == 6 * 60 + 29, "RB-40 9:31 ET is in the value window");
 
-		// !AllowOutsideRth: flatten when not in RTH, or when RTH close is within flatMinutes
-		Check(LelxSess.shouldFlatBeforeClose(5, false, true, 5, true, 60), "RB-40 RTH, 5 minutes left, flatMinutes 5");
-		Check(!LelxSess.shouldFlatBeforeClose(5, false, true, 6, true, 60), "RB-40 RTH, 6 minutes left, still in session");
-		Check(LelxSess.shouldFlatBeforeClose(5, false, false, -1, true, 60), "RB-40 already out of RTH with a position -> flatten");
-		// AllowOutsideRth: flatten before Globex close, or immediately when Globex is not Open
-		Check(LelxSess.shouldFlatBeforeClose(5, true, false, -1, true, 5), "RB-40 AllowOutsideRth, 5 minutes to Globex close");
-		Check(!LelxSess.shouldFlatBeforeClose(5, true, false, -1, true, 6), "RB-40 AllowOutsideRth, 6 minutes to Globex close");
-		Check(LelxSess.shouldFlatBeforeClose(5, true, false, -1, false, -1), "RB-40 AllowOutsideRth, Globex not Open -> flatten");
-		Check(!LelxSess.shouldFlatBeforeClose(-1, false, false, -1, false, -1), "RB-40 flatMinutes < 0 disables the flatten");
+		// !AllowOutsideRth: flatten FlatMinutesBeforeClose minutes before 16:00, or at once if already outside RTH
+		Check(LelxSess.shouldFlatBeforeClose(5, false, true, 5), "RB-40 RTH value window, 5 minutes to 16:00, flatMinutes 5");
+		Check(!LelxSess.shouldFlatBeforeClose(5, false, true, 6), "RB-40 RTH value window, 6 minutes to 16:00, still in session");
+		Check(LelxSess.shouldFlatBeforeClose(5, false, true, 0), "RB-40 RTH value window, at the 16:00 close");
+		Check(LelxSess.shouldFlatBeforeClose(5, false, false, -1), "RB-40 already outside RTH with a position -> flatten at once");
+		// AllowOutsideRth: never flatten here; positions may be held overnight (including through 17:00)
+		Check(!LelxSess.shouldFlatBeforeClose(5, true, true, 5), "RB-40 AllowOutsideRth, 5 minutes to 16:00, do not flatten");
+		Check(!LelxSess.shouldFlatBeforeClose(5, true, false, -1), "RB-40 AllowOutsideRth, already outside RTH, do not flatten");
+		Check(!LelxSess.shouldFlatBeforeClose(-1, false, false, -1), "RB-40 flatMinutes < 0 disables the flatten");
 
 		string lelx = Src("_DeltaDivRevFuturesLELX.Strategy.CS");
 		string lelx2 = Src("_DeltaDivRevFuturesLELX2.Strategy.CS");
 		Check(lelx.Contains("inFlatWindow()") && lelx.Contains("m_lxFlat") && lelx.Contains("\"DdrFlat\""), "RB-40 LELX has DdrFlat and uses the flat window");
 		Check(lelx2.Contains("inFlatWindow()") && lelx2.Contains("m_lxFlat") && lelx2.Contains("\"DdrFlat\""), "RB-40 LELX2 has DdrFlat and uses the flat window");
+		Check(lelx.Contains("minutesUntilRthValueEndEt(") && lelx.Contains("RthValueEndEt(") && !lelx.Contains("MinutesUntilClose(MarketSession.Rth)") && !lelx.Contains("minutesUntilGlobexCloseEt("),
+			"RB-40 LELX measures the flat window from RthValueEnd, not RthEnd or the Globex close");
+		Check(lelx2.Contains("minutesUntilRthValueEndEt(") && lelx2.Contains("RthValueEndEt(") && !lelx2.Contains("MinutesUntilClose(MarketSession.Rth)") && !lelx2.Contains("minutesUntilGlobexCloseEt("),
+			"RB-40 LELX2 measures the flat window from RthValueEnd, not RthEnd or the Globex close");
 		Check(lelx2.Contains("resetSessionEntries(") && lelx2.Contains("sessionEntryAllowed(") && lelx2.Contains("m_entriesThisSession++"),
 			"RB-39 LELX2 increments the per-session counter on Send and resets on a new Globex day");
 		Check(lelx.Contains("sameGlobexSession(GlobexDate(Bars.Time[swingAgo]), GlobexDate(Bars.Time[prevAgo]))"),
