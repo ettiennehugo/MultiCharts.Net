@@ -229,10 +229,11 @@ namespace PowerLanguage.Strategy
 			m_limit = m_sell ? vwap + sig : vwap - sig;
 			m_stop = widen(!m_sell, m_limit, m_sell ? h + 0.15 * atr : l - 0.15 * atr);   // beyond the 30-minute signal bar
 			if (!budget(m_limit, m_stop)) { m_done = true; return; }
+			if (!sideAllows((ETradeSide)(int)Side, !m_sell)) return;
 			arm(!m_sell, m_limit, m_stop, vwap, m_sell ? "DV11SE" : "DV11LE");
 			m_arm = 8; sendLimit();
 		}
-		private void sendLimit() { if (m_sell) { if (hostGate(false)) m_se.Send(m_limit); } else { if (hostGate(true)) m_le.Send(m_limit); } }
+		private void sendLimit() { if (!sideAllows((ETradeSide)(int)Side, !m_sell)) return; if (m_sell) { if (hostGate(false)) m_se.Send(m_limit); } else { if (hostGate(true)) m_le.Send(m_limit); } }
 
 		private double widen(bool buy, double entry, double stop)
 		{
@@ -358,6 +359,7 @@ namespace PowerLanguage.Strategy
 			ERestStep step = m_resting.Step(anchor, window);
 			if (step == ERestStep.Done) { m_done = true; return true; }
 			if (step != ERestStep.Resend) return false;
+			if (!sideAllows((ETradeSide)(int)Side, m_restBuy)) return true;
 			if (m_restBuy)
 			{
 				{ if (hostGate(true)) m_le.Send(m_restPx, m_restQty); }

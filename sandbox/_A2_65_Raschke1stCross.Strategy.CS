@@ -201,6 +201,7 @@ namespace PowerLanguage.Strategy
 			double entry = Bars.Close[0];
 			m_stop = widen(buy, entry, buy ? entry - 2.5 * atr : entry + 2.5 * atr);
 			if (riskOverBudget(1, Math.Abs(entry - m_stop), 0.01)) return;
+			if (!sideAllows((ETradeSide)(int)Side, buy)) return;
 			if (buy) { (entryOpen() ? m_le : null)?.Send(); m_ls.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(); m_ss.Send(m_stop); }
 		}
 		private DateTime m_bookDay = DateTime.MinValue;

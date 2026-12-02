@@ -4285,6 +4285,8 @@ namespace PowerLanguage.Strategy
 			if (m_levelStudy != null && m_dvp != null) dvpLevelStudyStep();   // M-DVP DV-12 A2-33 hook: after BeginSession of the new session
 			if (m_portOn) portfolioBar();   // M-PORT: position/equity keys; the derived strategy arms after base.CalcBar()
 
+			// skip log: write yesterday's skip summary on the first bar of a new trading day, not only when the next skip or RUN-END arrives
+			if (Bars.Status == EBarState.Close && traceOn(ETraceLevel.Info)) flushSkipDay();
 			// CS-1: journal closed trades once per closed bar (only at ETraceLevel.Journal and above)
 			if (Bars.Status == EBarState.Close && traceOn(ETraceLevel.Journal))
 				journalScan();
@@ -5393,6 +5395,12 @@ namespace PowerLanguage.Strategy
 		private void logSizeZero(string fn, string detail)
 		{
 			if (traceOn(ETraceLevel.Info)) logSkip("size 0 (" + fn + ")", detail);
+		}
+
+		private void flushSkipDay()
+		{
+			string line = m_skip.OnDay(skipDay());
+			if (line != null) trace(ETraceLevel.Info, line);
 		}
 
 		private void flushSkipLog()

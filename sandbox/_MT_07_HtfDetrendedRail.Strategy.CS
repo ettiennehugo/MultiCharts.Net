@@ -186,7 +186,7 @@ namespace PowerLanguage.Strategy
 		private int m_htfLogState = -1;
 		protected override void htfStep()
 		{
-			if (!IsExist(HtfDs)) { if (m_htfLogState != -2) { m_htfLogState = -2; if (journalOn()) trace(ETraceLevel.Error, "Data3 (60m) missing"); } return; }
+			if (!IsExist(HtfDs)) { m_htfLogState = -2; logMissingData("Data3 (60m)"); return; }
 			if (!newNativeBar()) return;
 			double o, h, l, c, v; nativeBar(0, out o, out h, out l, out c, out v);
 			double vah = dvpRailPrice(HtfDs, ELevelKind.DvpVah, 0);

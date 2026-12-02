@@ -240,6 +240,7 @@ namespace PowerLanguage.Strategy
 				else if (Cfg.hvnVeto && side > 0 && hvnCeilingBelow(c, target)) why = "1R target beyond HVN ceiling";
 				m_done = true;
 				if (why != null) { logSignal("PS22", side, c, stop, null, false); if (journalOn()) trace(ETraceLevel.Journal, $"PS-22 {day:yyyy-MM-dd} skip: {why}"); return; }
+				if (!sideAllows((ETradeSide)(int)Side, side > 0)) return;
 				m_stop = stop; m_target = target;
 				logSignal("PS22", side, c, stop, null, true);
 				takeGx(side > 0, Bars.Close[0], m_stop, m_target, side > 0 ? "PS22LE" : "PS22SE");

@@ -172,10 +172,8 @@ namespace PowerLanguage.Strategy
 		/// <summary>Analyst MC17 run: Data1 lookback past MaxBarsBack 49 comes from the engine ring (see ringAgo).</summary>
 		private RingBar lbBar(int ago) { return ringAgo(1, ago); }
 
-		private bool m_data2MissingLogged;
 
 		protected override void StartCalc() {
-			m_data2MissingLogged = false;
 			applyGateNeeds();   // before base.StartCalc: the gate input decides which engines start
 			_SandboxRules.ApplyPit(Bars.Info.Name, ref m_rthStart, ref m_rthEnd, ref m_rthValueEnd, Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero);
 
@@ -210,7 +208,7 @@ namespace PowerLanguage.Strategy
 			// Coder 2026-11-22: a missing Data2 no longer returns before the exits; the base, exitBar and the own-order exits still run
 			// and only new entries are blocked. The EMA9 / SMA20 / ATR14 and the signal bar are read from the closed Data2 5-minute bars.
 			bool hasData2 = IsExist(2);
-			if (!hasData2 && !m_data2MissingLogged && journalOn()) { m_data2MissingLogged = true; trace(ETraceLevel.Error, "Data2 missing"); }   // Analyst MC17: once per run (was 605k lines without Data2)
+			if (!hasData2) logMissingData("Data2");   // once per day (SKIP + summaries); was a once-per-run Error, and 605k lines before that
 			base.CalcBar(); if (Bars.Status != EBarState.Close || Bars.CurrentBar < 40) return; exitBar();
 			DateTime day = GlobexDate(Bars.Time[0]); if (day != m_day) { m_day = day; m_done = false; m_resting.Filled = false; m_resting.On = false; }
 			int pos = StrategyInfo.MarketPosition;
@@ -252,6 +250,7 @@ namespace PowerLanguage.Strategy
 			double risk = Math.Abs(entry - m_stop);
 			m_hasTarget = up ? sma200 >= entry + risk : sma200 <= entry - risk && sma200 > 0;
 			m_target = sma200;
+			if (!sideAllows((ETradeSide)(int)Side, up)) return;
 			m_restPx = entry; m_restBuy = up; m_resting.On = true; m_restQty = 1; if (up) { { if (hostGate(true)) m_le.Send(entry); } m_ls.Send(m_stop); } else { { if (hostGate(false)) m_se.Send(entry); } m_ss.Send(m_stop); }
 		}
 		private double smaN(int n, int ago) { double s = 0; for (int i = 0; i < n; i++) { double o, h, l, c, v; nativeBar(ago + i, out o, out h, out l, out c, out v); s += c; } return s / n; }
@@ -402,6 +401,7 @@ namespace PowerLanguage.Strategy
 			ERestStep step = m_resting.Step(anchor, window);
 			if (step == ERestStep.Done) { m_done = true; return true; }
 			if (step != ERestStep.Resend) return false;
+			if (!sideAllows((ETradeSide)(int)Side, m_restBuy)) return true;
 			if (m_restBuy)
 			{
 				{ if (hostGate(true)) m_le.Send(m_restPx, m_restQty); }

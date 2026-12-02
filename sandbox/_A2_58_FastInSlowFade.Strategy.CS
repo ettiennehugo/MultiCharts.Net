@@ -266,6 +266,7 @@ namespace PowerLanguage.Strategy
 			double r = Math.Max(Cfg.stopAtr * atr, Cfg.costFloorTicks * tick);
 			if (overRiskBudget(r)) { if (journalOn()) trace(ETraceLevel.Journal, $"A2-58 {Bars.Time[0]:yyyy-MM-dd HH:mm} skip: stop {r / tick:F0} ticks breaches risk budget"); return; }
 			m_stop = c - side * r;                                    // approximate: from the signal close, not the fill
+			if (!sideAllows((ETradeSide)(int)Side, side > 0)) return;
 			if (side > 0) { (entryOpen() ? m_le : null)?.Send(Cfg.contracts); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(Cfg.contracts); m_sxStp.Send(m_stop); }
 			if (journalOn()) journalArm(side > 0 ? "A258LE" : "A258SE", c, m_stop, double.NaN, null);
 		}

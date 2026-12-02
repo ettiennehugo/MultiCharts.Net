@@ -271,6 +271,7 @@ namespace PowerLanguage.Strategy
 			}
 			if (double.IsNaN(m_trigger)) return;
 			if (!legSkewAllows(m_side)) { if (journalOn()) trace(ETraceLevel.Journal, $"PS-01 {day:yyyy-MM-dd} skip: leg skew gate"); m_done = true; return; }
+			if (!sideAllows((ETradeSide)(int)Side, m_side > 0)) return;
 			if (!hostGate(m_side > 0)) return;   // hostGate journals the decision
 			int qty = ExitMode == ESandboxExit.Partial1R || ExitMode == ESandboxExit.Partial15R ? 2 : Cfg.contracts;
 			if (qty > 1 && journalOn()) trace(ETraceLevel.Warning, "PS-01 multi-contract size " + qty);
@@ -406,6 +407,7 @@ namespace PowerLanguage.Strategy
 			ERestStep step = m_resting.Step(anchor, window);
 			if (step == ERestStep.Done) { m_done = true; return true; }
 			if (step != ERestStep.Resend) return false;
+			if (!sideAllows((ETradeSide)(int)Side, m_restBuy)) return true;
 			if (m_restBuy)
 			{
 				{ if (hostGate(true)) m_leStp.Send(m_restPx, m_restQty); }

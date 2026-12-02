@@ -216,7 +216,7 @@ namespace PowerLanguage.Strategy
 		private bool sigReady(int ds, int ago) { return IsExist(ds) && BarsOfData(ds).CurrentBar > ago + 2; }
 		private bool newSignalBar(int ds)
 		{
-			if (!IsExist(ds)) { if (m_sigTime != DateTime.MaxValue) { m_sigTime = DateTime.MaxValue; if (journalOn()) trace(ETraceLevel.Error, "Data" + ds + " missing"); } return false; }
+			if (!IsExist(ds)) { logMissingData("Data" + ds); return false; }
 			if (!sigReady(ds, 15)) return false;
 			DateTime t; double o, h, l, c, v; HtfClosedBar(ds, 0, out t, out o, out h, out l, out c, out v);
 			if (t == m_sigTime) return false;

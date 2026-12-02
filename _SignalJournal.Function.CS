@@ -74,6 +74,15 @@ namespace PowerLanguage.Function
 
 		public void Reset() { m_day = DateTime.MinValue; m_dayCounts.Clear(); m_runCounts.Clear(); m_total = 0; Dirty = false; }
 
+		/// <summary>Call on each bar: when the trading day has moved on, returns the finished day's summary (null if nothing was counted) so it can be written without waiting for the next skip or RUN-END.</summary>
+		public string OnDay(DateTime day)
+		{
+			if (day == m_day) return null;
+			string line = FlushDay();
+			m_day = day;
+			return line;
+		}
+
 		/// <summary>Counts one skip. firstOfDay: true when this is the first occurrence of reason on day. dayLine: the previous day's summary when day moved on (else null).</summary>
 		public bool Add(DateTime day, string reason, out string dayLine)
 		{

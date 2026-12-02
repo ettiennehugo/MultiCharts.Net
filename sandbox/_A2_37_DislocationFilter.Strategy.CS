@@ -161,7 +161,7 @@ namespace PowerLanguage.Strategy
 			if (!IsExist(2))
 			{   // Coder 2026-11-22: one guard (the second, journalling one was unreachable); the Error and the no-pair journal are once per trading day
 				DateTime day = tradingDayKey(Bars.Time[0]);
-				if (day != m_day) { m_day = day; if (journalOn()) { trace(ETraceLevel.Error, "Data2 missing"); trace(ETraceLevel.Journal, "A2-37 " + day.ToString("yyyy-MM-dd") + " no Data2 pair"); } }
+				if (day != m_day) { m_day = day; logMissingData("Data2"); if (journalOn()) trace(ETraceLevel.Journal, "A2-37 " + day.ToString("yyyy-MM-dd") + " no Data2 pair"); }
 				return;
 			}
 			IInstrument b2 = BarsOfData(2);

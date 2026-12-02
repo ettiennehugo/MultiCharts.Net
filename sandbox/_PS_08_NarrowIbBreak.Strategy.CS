@@ -250,6 +250,7 @@ namespace PowerLanguage.Strategy
 			m_dn = c2 < s.ibLow - Cfg.deltaTicks * tick ? m_dn + 1 : 0;
 			int side = m_up >= Cfg.closesNeeded ? +1 : m_dn >= Cfg.closesNeeded ? -1 : 0;
 			if (side == 0) return;
+			if (!sideAllows((ETradeSide)(int)Side, side > 0)) return;
 			m_done = true;                                        // one attempt per session
 			string why;
 			if (!hostGate(side, out why)) { if (journalOn()) trace(ETraceLevel.Journal, $"PS-08 {Bars.Time[0]:yyyy-MM-dd HH:mm} gate blocked side {side}: {why}"); return; }

@@ -240,6 +240,7 @@ namespace PowerLanguage.Strategy
 			if (side * (c - stop) < Cfg.costFloorTicks * tick) stop = c - side * Cfg.costFloorTicks * tick;
 			if (why == null && Cfg.contracts * Math.Abs(c - stop) * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction)) why = "risk budget";
 			if (why != null) { if (journalOn()) trace(ETraceLevel.Journal, $"PS-02 {day:yyyy-MM-dd} skip: {why}"); return; }
+			if (!sideAllows((ETradeSide)(int)Side, side > 0)) return;
 			m_stop = stop; m_target = side > 0 ? m_vah + Cfg.targetW * m_w : m_val - Cfg.targetW * m_w;
 			if (journalOn()) journalArm(side > 0 ? "PS02LE" : "PS02SE", c, m_stop, m_target, null);
 			takeGx(side > 0, c, m_stop, m_target, side > 0 ? "PS02LE" : "PS02SE");

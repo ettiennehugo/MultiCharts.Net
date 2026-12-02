@@ -174,7 +174,7 @@ namespace PowerLanguage.Strategy
 			if (sandboxBook()) return;   // before any position return, so Rest() sees the fill: one attempt per anchor per day
 			if (StrategyInfo.MarketPosition != 0 || m_done || !IsRth() || rollSkip()) return;
 			VpExtra prior = PriorRthProfile(); double atr = DailyContext.Atr20d;
-			if (prior == null || !(atr > 0) || !(prior.poc > 0)) { logSkip("warm-up", "prior RTH profile(" + (prior == null ? "null" : "poc " + prior.poc) + ")" + " atr(" + atr + ")"); return; }
+			if (prior == null || !(atr > 0) || !(prior.poc > 0)) { logSkip("warm-up", "prior RTH profile(" + (prior == null ? "null" : "poc " + prior.poc) + ") atr(" + atr + ") daysSeen(" + (DailyContext == null ? 0 : DailyContext.DaysSeen) + ")"); return; }
 			var shape = ProfileShape(prior);
 			bool p = shape == ProfileMath.Shape.P && Session.rthOpen > prior.poc;
 			bool b = shape == ProfileMath.Shape.b && Session.rthOpen < prior.poc;

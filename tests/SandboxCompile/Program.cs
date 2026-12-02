@@ -304,9 +304,9 @@ static class Program
 		Check(raw.ContainsKey("PS_09") && raw["PS_09"].Contains("// Chart: Data1 = 1-minute. Data2 = 30-minute"), "PS_09 declares Data2 = 30-minute");
 		string yv11 = MethodBody(code("YV_11"), @"void\s+CalcBar\s*\(\s*\)");
 		Check(!Regex.IsMatch(yv11, @"if\s*\(\s*!IsExist\(2\)\s*\)\s*\{[^}]*return;"), "YV_11 runs its exits when Data2 is missing");
-		// Analyst MC17: YV-11 without Data2 wrote 605k Error lines; the missing-Data2 Error is once per run (reset in StartCalc).
-		Check(Regex.IsMatch(yv11, @"!hasData2\s*&&\s*!m_data2MissingLogged\s*&&\s*journalOn\(\)\)\s*\{\s*m_data2MissingLogged\s*=\s*true;\s*trace\(ETraceLevel\.Error,\s*""Data2 missing""\)")
-			&& Regex.IsMatch(MethodBody(code("YV_11"), @"void\s+StartCalc\s*\(\s*\)"), @"m_data2MissingLogged\s*=\s*false"), "YV_11 logs 'Data2 missing' once per run");
+		// Analyst #169: the missing-Data2 Error goes through logMissingData (once per day, SKIP + summaries). Exits still run.
+		Check(yv11.Contains("if (!hasData2) logMissingData(\"Data2\")") && !yv11.Contains("m_data2MissingLogged")
+			&& !Regex.IsMatch(yv11, @"if\s*\(\s*!IsExist\(2\)\s*\)\s*\{[^}]*return;"), "YV_11 logs missing Data2 through logMissingData and still runs its exits");
 		// Analyst PS-23 parity question: PS-23's entry path cannot reach arm() or hostGate() without a prior RTH profile with a positive POC
 		// (ValueMigration needs it, and the early return is the host's own), and the budget() skip (m_done) is what a small initial capital hits (skip log: it now logs 'risk budget' with the values).
 		string ps23 = MethodBody(code("PS_23"), @"void\s+CalcBar\s*\(\s*\)");
@@ -987,6 +987,7 @@ static class Program
 		Check(Regex.Matches(ega, @"logGateSkip\(").Count == 2, "entryGateAllows logs both the not-ready and the blocked outcome");
 		int runEnd = cs.IndexOf("flushSkipLog();   // skip log: the last day and the run total, before RUN-END", StringComparison.Ordinal);
 		Check(runEnd > 0 && cs.IndexOf("RUN-END id(", runEnd, StringComparison.Ordinal) > runEnd, "the skip summaries are flushed at RUN-END, before the RUN-END line");
+		Check(cs.Contains("flushSkipDay();") && cs.Contains("m_skip.OnDay(skipDay())"), "the previous day's skip summary is flushed on the first bar of a new trading day");
 		string stop = cs.Substring(cs.IndexOf("protected override void StopCalc()", StringComparison.Ordinal)); stop = stop.Substring(0, stop.IndexOf("base.StopCalc();", StringComparison.Ordinal));
 		Check(stop.IndexOf("flushSkipLog();", StringComparison.Ordinal) > 0, "StopCalc flushes the skip summaries (written only when something was counted since RUN-END)");
 		Check(Regex.IsMatch(cs, @"m_entryBlockedLog\.Reset\(\);\s*m_skip\.Reset\(\);"), "StartCalc resets the skip tally (a new pass starts its counts at 0)");
@@ -1012,7 +1013,7 @@ static class Program
 			}
 			if (c.Contains("private bool entryCutoff()")) { cutHosts++; if (!c.Contains("noteSkip(\"entry window (flat-by)\")")) bad.Add(name + " entryCutoff does not count its skips"); }
 			if (Regex.IsMatch(c, @"private bool overRiskBudget\(")) { ovHosts++; if (!c.Contains("riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction)")) bad.Add(name + " overRiskBudget does not use riskOverBudget"); }
-			if (Regex.IsMatch(c, @"trace\(ETraceLevel\.Error, ""(?:[A-Z0-9]+-[0-9]+ )?Data2 missing""\)") && !c.Contains("m_data2MissingLogged") && !name.StartsWith("_A2_37_", StringComparison.Ordinal)) bad.Add(name + " still writes 'Data2 missing' on every bar");
+			if (Regex.IsMatch(c, @"trace\(ETraceLevel\.Error, ""(?:[A-Z0-9]+-[0-9]+ )?Data2 missing""\)") && !c.Contains("m_data2MissingLogged")) bad.Add(name + " still writes 'Data2 missing' on every bar");
 			if (c.Contains("logMissingData(")) d2Hosts++;
 		}
 		foreach (string b in bad) Console.WriteLine("FAIL " + b);
@@ -1020,6 +1021,23 @@ static class Program
 		Check(budgetHosts >= 150 && gateHosts >= 89 && cutHosts >= 76 && ovHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
 		string ps23 = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_23_", StringComparison.Ordinal)));
 		Check(Regex.IsMatch(ps23, @"private bool budget\(double a, double b\) \{ return riskBudgetOk\(a, b\); \}") && ps23.Contains("if (!budget(entry, stop)) { m_done = true; return; }"), "PS_23 (IC 25,000 case): the budget skip still ends the day and now logs through riskBudgetOk");
+		// Side input: every host that declares Side and sends an entry must call sideAllows (Analyst #169: A2-13 sent A213SE with Side=Long).
+		var sideBad = new List<string>();
+		int sideHosts = 0, sideWired = 0;
+		foreach (string f in files)
+		{
+			string name = Path.GetFileName(f), t = File.ReadAllText(f);
+			if (!Regex.IsMatch(t, @"\[Input\]\s*public\s+ESandboxSide\s+Side\s*\{")) continue;
+			sideHosts++;
+			bool sends = Regex.IsMatch(t, @"\b(m_le|m_se|m_leStp|m_seStp|m_leLmt|m_seLmt).{0,40}Send\s*\(");
+			if (!sends) continue;   // LE-05 / VX-02 declare Side but send no entry (stubs)
+			if (t.Contains("sideAllows((ETradeSide)(int)Side,")) sideWired++;
+			else sideBad.Add(name);
+		}
+		foreach (string b in sideBad) Console.WriteLine("FAIL " + b + " declares Side and sends an entry but never calls sideAllows");
+		Check(sideBad.Count == 0 && sideWired >= 15 && sideHosts >= 17, "Side input honoured via sideAllows: " + sideWired + " entry hosts, " + sideHosts + " declarations (" + sideBad.Count + " omissions)");
+		string a213src = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_A2_13_", StringComparison.Ordinal)));
+		Check(Regex.Matches(a213src, @"if \(!sideAllows\(\(ETradeSide\)\(int\)Side, side > 0\)\) return;").Count == 2, "A2_13 hold() and fail() both honour Side via sideAllows");
 	}
 
 	// Runs the compiled skip-log pieces: the budget decision and its detail (the PS-23 IC 25,000 case), and the tally's rate limit, day summary and run total.
@@ -1079,5 +1097,12 @@ static class Program
 		Check(after.Count == 2 && after[1] == "skip summary (run): gate ValueMigration blocked=1, risk budget=301, side not allowed (sell)=1, total=303", "a count after the flush writes a new cumulative run total: " + (after.Count > 1 ? after[1] : "none"));
 		tally.GetMethod("Reset").Invoke(t, null);
 		Check(runLine.Invoke(t, null) == null && (long)tally.GetProperty("Total").GetValue(t) == 0, "Reset clears the run (a re-calc pass starts at 0)");
+		object t2 = Activator.CreateInstance(tally, true);
+		MethodInfo onDay = tally.GetMethod("OnDay");
+		object[] a2 = { d1, "risk budget", null };
+		add.Invoke(t2, a2);
+		Check(onDay.Invoke(t2, new object[] { d1 }) == null, "OnDay same day writes nothing");
+		Check((string)onDay.Invoke(t2, new object[] { d2 }) == "skip summary 2024-11-06: risk budget=1", "OnDay on a new day writes the previous day's summary without a new skip");
+		Check(onDay.Invoke(t2, new object[] { d2.AddDays(1) }) == null, "OnDay a quiet day writes nothing");
 	}
 }

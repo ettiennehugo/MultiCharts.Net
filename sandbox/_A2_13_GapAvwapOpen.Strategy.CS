@@ -271,6 +271,7 @@ namespace PowerLanguage.Strategy
 			if (side * (Bars.Close[0] - stop) < floor) stop = Bars.Close[0] - side * floor;
 			double risk = Math.Abs(Bars.Close[0] - stop);
 			if (riskOverBudget(2, risk, 0.01)) { if (journalOn()) trace(ETraceLevel.Error, "A2-13 skipped: multi-contract risk exceeds 1 percent"); m_done = true; return; }
+			if (!sideAllows((ETradeSide)(int)Side, side > 0)) return;
 			if (journalOn()) trace(ETraceLevel.Warning, "multi-contract size 2");
 			m_stop = stop; m_target = Bars.Close[0] + side * risk; m_done = true;
 			if (side > 0) { (entryOpen() ? m_le : null)?.Send(2); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(2); m_sxStp.Send(m_stop); }
@@ -292,6 +293,7 @@ namespace PowerLanguage.Strategy
 			double risk = Math.Abs(Bars.Close[0] - stop);
 			if (double.IsNaN(target) || side * (target - Bars.Close[0]) <= 0) { if (journalOn()) trace(ETraceLevel.Journal, "A2-13 skip: prior VA target missing or not ahead of the entry"); m_done = true; return; }
 			if (riskOverBudget(2, risk, 0.01)) { if (journalOn()) trace(ETraceLevel.Error, "A2-13 skipped: multi-contract risk exceeds 1 percent"); m_done = true; return; }
+			if (!sideAllows((ETradeSide)(int)Side, side > 0)) return;
 			if (journalOn()) trace(ETraceLevel.Warning, "multi-contract size 2");
 			m_stop = stop; m_target = target; m_done = true;
 			if (side > 0) { (entryOpen() ? m_le : null)?.Send(2); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(2); m_sxStp.Send(m_stop); }
