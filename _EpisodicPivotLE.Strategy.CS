@@ -60,6 +60,7 @@ namespace PowerLanguage.Strategy
 		private DateTime m_previousDayFilter;
 		private IInstrument m_minuteTimeFrame;
 		private IInstrument m_dailyTimeFrame;
+		private bool m_exchangeTimeZone;     //RB-24: Exchange time zone on Data1 and Data2
 		private int m_entriesPerTimeFilter;
 		private int m_previousPositionSide;
 
@@ -102,6 +103,10 @@ namespace PowerLanguage.Strategy
 			if (StopLossBuffer < 0) throw new Exception("StopLossBuffer must be larger than or equal to zero.");
 			m_minuteTimeFrame = BarsOfData(1); //get the minute time frame for the stock
 			m_dailyTimeFrame = BarsOfData(2); //get the daily time frame for the stock
+			m_exchangeTimeZone = m_minuteTimeFrame.Info.TimeZone == RequestTimeZone.Exchange
+				&& m_dailyTimeFrame.Info.TimeZone == RequestTimeZone.Exchange;
+			if (!m_exchangeTimeZone)
+				trace(ETraceLevel.Error, "StartCalc - minute or daily TimeZone is not Exchange; entries are disabled. Use an exchange-time RTH session (RB-24).");
 		}
 
 		protected override void CalcBar()

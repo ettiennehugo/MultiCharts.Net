@@ -68,6 +68,7 @@ namespace PowerLanguage.Strategy {
 		private DateTime m_previousDayFilter;
 		private IInstrument m_minuteTimeFrame;
 		private IInstrument m_dailyTimeFrame;
+		private bool m_exchangeTimeZone;     //RB-24: Exchange time zone on Data1 and Data2
 		private int m_entriesPerTimeFilter;
 		private int m_previousPositionSide;
 		private PowerLanguage.Function._VolumePercentile m_dailyVolumePercentile;
@@ -122,6 +123,10 @@ namespace PowerLanguage.Strategy {
 			m_dailyTimeFrame = BarsOfData(2); //get the daily time frame for the stock
 			m_dailyVolumePercentile.Instrument = m_dailyTimeFrame;
 			m_minuteVolumePercentile.Instrument = m_minuteTimeFrame;
+			m_exchangeTimeZone = m_minuteTimeFrame.Info.TimeZone == RequestTimeZone.Exchange
+				&& m_dailyTimeFrame.Info.TimeZone == RequestTimeZone.Exchange;
+			if (!m_exchangeTimeZone)
+				trace(ETraceLevel.Error, "StartCalc - minute or daily TimeZone is not Exchange; entries are disabled. Use an exchange-time RTH session (RB-24).");
 		}
 
 		static DateTime testDate = DateTime.Parse("11/29/2023");

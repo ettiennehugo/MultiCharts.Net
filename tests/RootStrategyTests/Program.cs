@@ -370,6 +370,35 @@ static class Program
 		}
 		foreach (string f in new[] { "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS" })
 			Check(Body(Src(f), "override void CalcBar()").Contains("if (!m_exchangeTimeZone) return;"), "RB-24 " + f + " CalcBar returns before entries when the flag is off");
+		// LE and HV-LE derive from _CustomSignal, not _EpisodicPivotBase, so they must own the RB-24 flag
+		foreach (string f in new[] { "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS" })
+		{
+			string s = Src(f);
+			Check(s.Contains(": _CustomSignal") && s.Contains("private bool m_exchangeTimeZone"),
+				"RB-24 " + f + " derives from _CustomSignal and declares its own m_exchangeTimeZone");
+			string start = Body(s, "override void StartCalc()");
+			Check(start != null && start.Contains("m_exchangeTimeZone") && start.Contains("RequestTimeZone.Exchange") && start.Contains("ETraceLevel.Error"),
+				"RB-24 " + f + " StartCalc sets the Exchange flag and traces Error");
+		}
+
+		// The #168 root-study compile list must include every file this PR touched, including both LE files
+		{
+			string stage = File.ReadAllText(Path.Combine(s_root, "tests", "GxMcCompile", "stage-root.py"));
+			string[] mustCompile = new[] {
+				"_AbsorptionRevFuturesLELX.Strategy.CS", "_AbsorptionRevFuturesSESX.Strategy.CS",
+				"_BreakoutAutoBase.Strategy.CS", "_BreakoutAutoLELX.Strategy.CS", "_BreakoutBase.Strategy.CS",
+				"_BreakoutLELX.Strategy.CS", "_BreakoutSESX.Strategy.CS",
+				"_DeltaDivRevFuturesLELX.Strategy.CS", "_DeltaDivRevFuturesLELX2.Strategy.CS", "_DeltaDivRevFuturesSESX.Strategy.CS",
+				"_EpisodicPivotBase.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS",
+				"_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS",
+				"_POCPullbackLELX.Strategy.CS", "_POCPullbackSESX.Strategy.CS",
+				"_ParabolicShortSESX.Strategy.CS", "_QullamaggieBase.Strategy.CS",
+				"_StackedImblContLELX.Strategy.CS", "_StackedImblContSESX.Strategy.CS",
+				"_TimeRangeSignal.Strategy.CS" };
+			foreach (string f in mustCompile)
+				Check(stage.Contains("\"" + f + "\""), "GxMcCompile stage-root.py compiles " + f);
+		}
+
 
 		// RB-25 (D-4): StopLossBuffer stays an absolute price — docs only, the value is still subtracted as a price
 		string epBase2 = File.ReadAllText(Path.Combine(s_root, "_EpisodicPivotBase.Strategy.CS"));

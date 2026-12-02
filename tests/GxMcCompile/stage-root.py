@@ -1,0 +1,124 @@
+# Stage a semantic C# 7.3 compile of every root study file touched by PR #168
+# (plus the bases and functions they need) against the documented MC-shaped stubs.
+# Copies sources into Generated/root so no csproj Compile Include points at the repo root.
+# Real MultiCharts reference assemblies are not in this environment.
+import pathlib
+
+here = pathlib.Path(__file__).resolve().parent
+root = here.parent.parent
+gen = here / "Generated" / "root"
+src = gen / "src"
+if gen.exists():
+    for p in sorted(gen.rglob("*"), reverse=True):
+        if p.is_file() and p.suffix.lower() != ".dll":
+            # keep bin/obj out; we only wipe src + the staged csproj
+            if "bin" in p.parts or "obj" in p.parts:
+                continue
+            p.unlink()
+src.mkdir(parents=True, exist_ok=True)
+
+# Root .CS files changed in #168. Both EP LE files must stay on this list (they derive
+# from _CustomSignal, not _EpisodicPivotBase; that is the class of bug this compile catches).
+TOUCHED = [
+    "_AbsorptionRevFuturesLELX.Strategy.CS",
+    "_AbsorptionRevFuturesSESX.Strategy.CS",
+    "_BreakoutAutoBase.Strategy.CS",
+    "_BreakoutAutoLELX.Strategy.CS",
+    "_BreakoutBase.Strategy.CS",
+    "_BreakoutLELX.Strategy.CS",
+    "_BreakoutSESX.Strategy.CS",
+    "_DeltaDivRevFuturesLELX.Strategy.CS",
+    "_DeltaDivRevFuturesLELX2.Strategy.CS",
+    "_DeltaDivRevFuturesSESX.Strategy.CS",
+    "_EpisodicPivotBase.Strategy.CS",
+    "_EpisodicPivotHighVolumeLE.Strategy.CS",
+    "_EpisodicPivotHighVolumeLELX.Strategy.CS",
+    "_EpisodicPivotLE.Strategy.CS",
+    "_EpisodicPivotLELX.Strategy.CS",
+    "_POCPullbackLELX.Strategy.CS",
+    "_POCPullbackSESX.Strategy.CS",
+    "_ParabolicShortSESX.Strategy.CS",
+    "_QullamaggieBase.Strategy.CS",
+    "_StackedImblContLELX.Strategy.CS",
+    "_StackedImblContSESX.Strategy.CS",
+    "_TimeRangeSignal.Strategy.CS",
+]
+
+FUNCTIONS = [
+    "_PortMM.Function.CS", "_SignalJournal.Function.CS", "_MtfMath.Function.CS", "_BarRing.Function.CS",
+    "_LevelRef.Function.CS", "_LevelStudy.Function.CS", "_Holidays.Function.CS", "_CmeHolidays.Function.CS",
+    "_CmeSessionClock.Function.CS", "_Gmm.Function.CS", "_ProfileMath.Function.CS", "_OrderFlow.Function.CS",
+    "_Rng.Function.CS", "_ProfileStats.Function.CS", "_Gate0.Function.CS", "_NyseHolidays.Function.CS",
+    "_InstrumentProfile.Function.CS", "_RollDetector.Function.CS", "_PriceActionEngine.Function.CS",
+    "_DvpEngine.Function.CS", "_DailyContext.Function.CS", "_RegimeEngine.Function.CS", "_EventCalendar.Function.CS",
+    "_AvwapManager.Function.CS", "_TodNormaliser.Function.CS", "_FvgDetector.Function.CS", "_TickStream.Function.CS",
+    "_XmktLeg.Function.CS", "_BarLadder.Function.CS", "_VpHistogram.Function.CS", "_VpVwapEngine.Function.CS",
+    "_RangeProfile.Function.CS", "_WeeklyProfiles.Function.CS", "_VpConfluenceEngine.Function.CS",
+    "_EntryGates.Function.CS",
+    "_VolumePercentile.Function.CS", "_SuperSmoother.Function.CS", "_ADR.Function.CS", "_VolumeWithSD.Function.CS",
+]
+
+BASES = [
+    "_VolumeProfileBase.Strategy.CS",
+    "_VolumeProfileFuturesBase.Strategy.CS",
+    "_GenericExit.Strategy.CS",
+]
+
+def stage_text(text):
+    # Same TradeManager alias as tests/GxMcCompile and tests/SandboxCompile.
+    text = text.replace("using PowerLanguage.TradeManager;", "using TradeManager = McTradeManager;")
+    # Standard C# does not import a parent namespace. MC studies live in PowerLanguage.Strategy /
+    # PowerLanguage.Function and refer to PowerLanguage types; inject the usings on the copy only.
+    inject = []
+    if "using PowerLanguage;" not in text.replace("using PowerLanguage.Strategy", "").replace("using PowerLanguage.Function", "").replace("using PowerLanguage.TradeManager", "").replace("using PowerLanguage.VolumeProfile", ""):
+        # cheaper exact-line check:
+        pass
+    has = set()
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("using ") and s.endswith(";"):
+            has.add(s)
+    extra = []
+    if "using PowerLanguage;" not in has:
+        extra.append("using PowerLanguage;")
+    if "using PowerLanguage.Function;" not in has:
+        extra.append("using PowerLanguage.Function;")
+    if extra:
+        text = "\n".join(extra) + "\n" + text
+    return text
+
+names = []
+
+custom = (root / "_CustomSignal.Strategy.CS").read_text()
+(src / "CustomSignal.cs").write_text(stage_text(custom))
+names.append("src/CustomSignal.cs")
+
+for name in FUNCTIONS + BASES + TOUCHED:
+    (src / name).write_text(stage_text((root / name).read_text()))
+    names.append("src/" + name)
+
+(gen / "touched.txt").write_text("\n".join(TOUCHED) + "\n")
+
+includes = "\n".join('    <Compile Include="%s" />' % n for n in names)
+stubs = here.parent / "SandboxCompile" / "McStubs.cs"
+root_stubs = here / "RootMcStubs.cs"
+proj = """<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>CS0649;CS0169;CS0414</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.1" />
+    <Compile Include="%s" Link="McStubs.cs" />
+    <Compile Include="%s" Link="RootMcStubs.cs" />
+%s
+  </ItemGroup>
+</Project>
+""" % (stubs.as_posix(), root_stubs.as_posix(), includes)
+(gen / "RootTouched.csproj").write_text(proj)
+print("staged", len(TOUCHED), "touched root studies +", len(names), "sources")
