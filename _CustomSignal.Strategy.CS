@@ -4054,9 +4054,9 @@ namespace PowerLanguage.Strategy
 
 		protected override void StopCalc()
 		{
-			flushSkipLog();   // skip log: written only when something was counted since the RUN-END flush
 			if (flowStepsInCustomSignal) flowStopCalc();   // T-OF1: F-OF flush / end loads first (the futures base calls it in its own StopCalc)
 			stopEngines();   // §0.1 rule 6: re-calc starts clean
+			flushSkipLog();   // skip log: written only when something was counted since the RUN-END flush
 			m_levelStudy = null;
 			m_portOn = false;
 			m_instr = null;   // M-INSTR PR-M4: no stale Data1 profile tick before the next pass builds profiles
@@ -4294,9 +4294,9 @@ namespace PowerLanguage.Strategy
 			if (!m_runEndLogged && Bars.LastBarOnChart && Bars.Status == EBarState.Close)
 			{
 				m_runEndLogged = true;
+				flushSkipLog();   // skip log: the last day and the run total, before RUN-END
 				finishLevelStudy();
 				dvpFinish();   // DV-11.3 DVP RUN lines (PR-D9: virtual, a host may write its summary first)
-				flushSkipLog();   // skip log: the last day and the run total, before RUN-END
 				if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, $"RUN-END id({RunId}) lastBar({Bars.Time[0]:yyyy-MM-dd HH:mm:ss}) barNumber({Bars.FullSymbolData.Current}) realTime({Environment.IsRealTimeCalc})");
 			}
 			if (flowStepsInCustomSignal) flowPostBar();   // T-OF1 §A.2 item 5: LAST statement (the McBidAsk recalc unwinds: P-RC4)
