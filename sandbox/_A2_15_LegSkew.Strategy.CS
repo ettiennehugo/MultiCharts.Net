@@ -157,8 +157,8 @@ namespace PowerLanguage.Strategy
 			RangeProfiles.enabled = true;   // the leg profile is RangeProfileAfter; null while RangeProfiles is off
 		}
 
-		/// <summary>Analyst MC17 run: Data1 lookback past MaxBarsBack 49 comes from the engine ring (see _SandboxRules.RingAgo).</summary>
-		private RingBar lbBar(int ago) { return _SandboxRules.RingAgo(Ring(1), ago); }
+		/// <summary>Analyst MC17 run: Data1 lookback past MaxBarsBack 49 comes from the engine ring (see ringAgo).</summary>
+		private RingBar lbBar(int ago) { return ringAgo(1, ago); }
 
 		protected override void StartCalc()
 		{

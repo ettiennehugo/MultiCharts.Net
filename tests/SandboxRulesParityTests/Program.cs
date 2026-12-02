@@ -16,7 +16,7 @@ using PowerLanguage.Strategy;
 //    input grid. It was written once with the old file (bcc80b0):
 //      git show bcc80b0:sandbox/_SandboxRules.Function.CS > /tmp/old.cs && RULES_SRC=/tmp/old.cs bash run.sh --write-golden
 //    It stays after T-SR3 deletes _SandboxRules (the old-file link goes, the golden CSV stays).
-//  - The new home and the [Obsolete] forwarders are each checked against the golden CSV, so old == new == forwarder.
+//  - The new homes are checked against the golden CSV (old == new). The [Obsolete] forwarders have been deleted.
 //  - E6: EEntryGate keeps ESandboxGate's member order and numeric values.
 static class Program
 {
@@ -86,21 +86,6 @@ static class Program
 			seen = st.SeenEntries; prev = st.PrevPosition; filled = st.Filled; at = st.FillAnchor; on = st.On; return r;
 		}
 		public RingBar Ago(_BarRing r, int ago) { return r == null ? _BarRing.NaNBar : r.AgoOrNaN(ago); }
-	}
-
-	sealed class Sandbox : IRules   // the forwarders now; the original code when RULES_SRC is the pre-T-SR1 file
-	{
-		public bool Allows(int g, bool buy, double c, double p, double h, double l, double a, double s, double pr, int f) { return _SandboxRules.GateAllows((ESandboxGate)g, buy, c, p, h, l, a, s, pr, f); }
-		public void Needs(int g, bool cud, out bool o, out bool d, out bool v) { _SandboxRules.GateNeeds((ESandboxGate)g, cud, out o, out d, out v); }
-		public bool ReadsDaily(int g) { return _SandboxRules.GateReadsDaily((ESandboxGate)g); }
-		public string NotReady(int g, double p, double s, double pr, double a, bool dvp) { return _SandboxRules.GateNotReady((ESandboxGate)g, p, s, pr, a, dvp); }
-		public bool Side(int side, bool buy) { return _SandboxRules.Allows((ESandboxSide)side, buy); }
-		public bool Scale(int m, out double t1, out int pct, out bool be) { return _SandboxRules.ScaleExit((ESandboxExit)m, out t1, out pct, out be); }
-		public void Preset(ExitConfig c, int m) { double t1; int pct; bool be; bool ok = _SandboxRules.ScaleExit((ESandboxExit)m, out t1, out pct, out be); HostBlock(c, ok, t1, pct, be); }
-		public double Mid(bool l, double e, double t, double k) { return _SandboxRules.MidT1Points(l, e, t, k); }
-		public int RestA(int pos, ref int prev, ref bool filled, ref int at, int anchor, ref bool on, bool window) { return (int)_SandboxRules.Rest(pos, ref prev, ref filled, ref at, anchor, ref on, window); }
-		public int RestB(int pos, int entries, ref int seen, ref int prev, ref bool filled, ref int at, int anchor, ref bool on, bool window) { return (int)_SandboxRules.Rest(pos, entries, ref seen, ref prev, ref filled, ref at, anchor, ref on, window); }
-		public RingBar Ago(_BarRing r, int ago) { return _SandboxRules.RingAgo(r, ago); }
 	}
 
 	static string Cfg(ExitConfig c)
@@ -283,17 +268,14 @@ static class Program
 		string golden = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "golden", "sandbox-rules.csv"));
 		if (args.Length > 0 && args[0] == "--write-golden")
 		{
-			List<string> old = Table(new Sandbox());
-			File.WriteAllText(golden, Header + "\n" + string.Join("\n", old) + "\n");
-			Console.WriteLine("wrote " + golden + " (" + old.Count + " rows) from the staged _SandboxRules");
-			return 0;
+			Console.Error.WriteLine("golden/sandbox-rules.csv is frozen (written once from the pre-T-SR1 _SandboxRules at bcc80b0). Do not regenerate it.");
+			return 2;
 		}
 		Check(File.Exists(golden), "golden/sandbox-rules.csv present");
 		List<string> want = File.Exists(golden) ? File.ReadAllLines(golden).Where(l => l.Length > 0).ToList() : new List<string>();
 		Check(want.Count > 0 && want[0] == Header, "golden header");
 		if (want.Count > 0) want.RemoveAt(0);
 		Compare("_EntryGates vs golden (pre-T-SR1 _SandboxRules)", Table(new NewHome()), want);
-		Compare("_SandboxRules forwarders vs golden", Table(new Sandbox()), want);
 		EnumIdentity();
 		Console.WriteLine("SandboxRulesParityTests: " + pass + " passed, " + fail + " failed");
 		return fail == 0 ? 0 : 1;

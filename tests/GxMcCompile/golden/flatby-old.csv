@@ -1,0 +1,925 @@
+# Old _SandboxRules flat-by outputs (bcc80b0), written by tests/GxMcCompile/golden/FlatByOldGen.cs.txt. Do not hand-edit.
+flatby,ES,CME,0,1455
+flatby,ES,CME,1130,1030
+flatby,ES,CME,1530,1430
+flatby,ES,CME,1655,1555
+flatby,MES,CME,0,1455
+flatby,MES,CME,1130,1030
+flatby,MES,CME,1530,1430
+flatby,MES,CME,1655,1555
+flatby,NQ,CME,0,1455
+flatby,NQ,CME,1130,1030
+flatby,NQ,CME,1530,1430
+flatby,NQ,CME,1655,1555
+flatby,MNQ,CME,0,1455
+flatby,MNQ,CME,1130,1030
+flatby,MNQ,CME,1530,1430
+flatby,MNQ,CME,1655,1555
+flatby,CL,NYMEX,0,1325
+flatby,CL,NYMEX,1130,1030
+flatby,CL,NYMEX,1530,1430
+flatby,CL,NYMEX,1655,1555
+flatby,GC,COMEX,0,1225
+flatby,GC,COMEX,1130,1030
+flatby,GC,COMEX,1530,1430
+flatby,GC,COMEX,1655,1555
+flatby,ZN,CBOT,0,1355
+flatby,ZN,CBOT,1130,1030
+flatby,ZN,CBOT,1530,1430
+flatby,ZN,CBOT,1655,1555
+flatby,6E,CME,0,1455
+flatby,6E,CME,1130,1030
+flatby,6E,CME,1530,1430
+flatby,6E,CME,1655,1555
+flatby,YM,CBOT,0,1455
+flatby,YM,CBOT,1130,1030
+flatby,YM,CBOT,1530,1430
+flatby,YM,CBOT,1655,1555
+flatby,RTY,CME,0,1455
+flatby,RTY,CME,1130,1030
+flatby,RTY,CME,1530,1430
+flatby,RTY,CME,1655,1555
+flatby,SPY,NYSE,0,1555
+flatby,SPY,NYSE,1130,1130
+flatby,SPY,NYSE,1530,1530
+flatby,SPY,NYSE,1655,1655
+regular,ES,125|955-1079|0|-1--1|regular session ends 16:00 ET
+day,ES,2016-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ES,2016-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ES,2016-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ES,2016-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ES,2016-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ES,2016-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ES,2016-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ES,2017-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ES,2017-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ES,2017-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ES,2017-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,ES,2017-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ES,2017-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ES,2017-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ES,2017-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ES,2018-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ES,2018-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ES,2018-05-28|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ES,2018-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,ES,2018-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ES,2018-09-03|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ES,2018-11-22|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ES,2018-11-23|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ES,2018-12-05|515|565-1079|515|565-1079|Day of mourning session ends 09:30 ET
+day,ES,2018-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,ES,2019-01-21|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ES,2019-02-18|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ES,2019-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ES,2019-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,ES,2019-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ES,2019-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ES,2019-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ES,2019-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ES,2019-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,ES,2020-01-20|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ES,2020-02-17|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ES,2020-05-25|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ES,2020-07-03|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ES,2020-09-07|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ES,2020-11-26|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ES,2020-11-27|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ES,2020-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,ES,2021-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ES,2021-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ES,2021-04-02|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,ES,2021-05-31|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ES,2021-07-05|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ES,2021-09-06|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ES,2021-11-25|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ES,2021-11-26|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ES,2022-01-17|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ES,2022-02-21|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ES,2022-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ES,2022-06-20|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,ES,2022-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ES,2022-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ES,2022-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ES,2022-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ES,2023-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ES,2023-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ES,2023-04-07|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,ES,2023-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ES,2023-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,ES,2023-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,ES,2023-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ES,2023-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ES,2023-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ES,2023-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ES,2024-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ES,2024-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ES,2024-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ES,2024-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,ES,2024-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,ES,2024-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ES,2024-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ES,2024-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ES,2024-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ES,2024-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+weekend,ES,117500,0
+regular,MES,125|955-1079|0|-1--1|regular session ends 16:00 ET
+day,MES,2016-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MES,2016-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MES,2016-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MES,2016-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MES,2016-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MES,2016-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MES,2016-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MES,2017-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MES,2017-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MES,2017-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MES,2017-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,MES,2017-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MES,2017-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MES,2017-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MES,2017-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MES,2018-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MES,2018-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MES,2018-05-28|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MES,2018-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,MES,2018-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MES,2018-09-03|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MES,2018-11-22|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MES,2018-11-23|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MES,2018-12-05|515|565-1079|515|565-1079|Day of mourning session ends 09:30 ET
+day,MES,2018-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,MES,2019-01-21|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MES,2019-02-18|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MES,2019-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MES,2019-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,MES,2019-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MES,2019-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MES,2019-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MES,2019-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MES,2019-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,MES,2020-01-20|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MES,2020-02-17|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MES,2020-05-25|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MES,2020-07-03|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MES,2020-09-07|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MES,2020-11-26|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MES,2020-11-27|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MES,2020-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,MES,2021-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MES,2021-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MES,2021-04-02|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,MES,2021-05-31|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MES,2021-07-05|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MES,2021-09-06|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MES,2021-11-25|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MES,2021-11-26|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MES,2022-01-17|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MES,2022-02-21|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MES,2022-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MES,2022-06-20|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,MES,2022-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MES,2022-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MES,2022-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MES,2022-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MES,2023-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MES,2023-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MES,2023-04-07|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,MES,2023-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MES,2023-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,MES,2023-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,MES,2023-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MES,2023-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MES,2023-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MES,2023-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MES,2024-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MES,2024-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MES,2024-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MES,2024-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,MES,2024-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,MES,2024-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MES,2024-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MES,2024-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MES,2024-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MES,2024-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+weekend,MES,117500,0
+regular,NQ,125|955-1079|0|-1--1|regular session ends 16:00 ET
+day,NQ,2016-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,NQ,2016-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,NQ,2016-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,NQ,2016-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,NQ,2016-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,NQ,2016-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,NQ,2016-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,NQ,2017-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,NQ,2017-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,NQ,2017-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,NQ,2017-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,NQ,2017-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,NQ,2017-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,NQ,2017-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,NQ,2017-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,NQ,2018-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,NQ,2018-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,NQ,2018-05-28|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,NQ,2018-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,NQ,2018-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,NQ,2018-09-03|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,NQ,2018-11-22|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,NQ,2018-11-23|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,NQ,2018-12-05|515|565-1079|515|565-1079|Day of mourning session ends 09:30 ET
+day,NQ,2018-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,NQ,2019-01-21|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,NQ,2019-02-18|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,NQ,2019-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,NQ,2019-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,NQ,2019-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,NQ,2019-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,NQ,2019-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,NQ,2019-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,NQ,2019-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,NQ,2020-01-20|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,NQ,2020-02-17|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,NQ,2020-05-25|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,NQ,2020-07-03|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,NQ,2020-09-07|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,NQ,2020-11-26|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,NQ,2020-11-27|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,NQ,2020-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,NQ,2021-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,NQ,2021-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,NQ,2021-04-02|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,NQ,2021-05-31|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,NQ,2021-07-05|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,NQ,2021-09-06|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,NQ,2021-11-25|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,NQ,2021-11-26|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,NQ,2022-01-17|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,NQ,2022-02-21|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,NQ,2022-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,NQ,2022-06-20|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,NQ,2022-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,NQ,2022-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,NQ,2022-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,NQ,2022-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,NQ,2023-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,NQ,2023-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,NQ,2023-04-07|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,NQ,2023-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,NQ,2023-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,NQ,2023-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,NQ,2023-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,NQ,2023-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,NQ,2023-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,NQ,2023-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,NQ,2024-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,NQ,2024-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,NQ,2024-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,NQ,2024-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,NQ,2024-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,NQ,2024-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,NQ,2024-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,NQ,2024-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,NQ,2024-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,NQ,2024-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+weekend,NQ,117500,0
+regular,MNQ,125|955-1079|0|-1--1|regular session ends 16:00 ET
+day,MNQ,2016-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MNQ,2016-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MNQ,2016-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MNQ,2016-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MNQ,2016-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MNQ,2016-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MNQ,2016-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MNQ,2017-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MNQ,2017-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MNQ,2017-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MNQ,2017-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,MNQ,2017-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MNQ,2017-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MNQ,2017-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MNQ,2017-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MNQ,2018-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MNQ,2018-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MNQ,2018-05-28|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MNQ,2018-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,MNQ,2018-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MNQ,2018-09-03|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MNQ,2018-11-22|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MNQ,2018-11-23|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MNQ,2018-12-05|515|565-1079|515|565-1079|Day of mourning session ends 09:30 ET
+day,MNQ,2018-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,MNQ,2019-01-21|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MNQ,2019-02-18|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MNQ,2019-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MNQ,2019-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,MNQ,2019-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MNQ,2019-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MNQ,2019-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MNQ,2019-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MNQ,2019-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,MNQ,2020-01-20|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MNQ,2020-02-17|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MNQ,2020-05-25|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MNQ,2020-07-03|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MNQ,2020-09-07|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MNQ,2020-11-26|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MNQ,2020-11-27|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MNQ,2020-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,MNQ,2021-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MNQ,2021-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MNQ,2021-04-02|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,MNQ,2021-05-31|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MNQ,2021-07-05|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MNQ,2021-09-06|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MNQ,2021-11-25|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MNQ,2021-11-26|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MNQ,2022-01-17|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MNQ,2022-02-21|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MNQ,2022-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MNQ,2022-06-20|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,MNQ,2022-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MNQ,2022-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MNQ,2022-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MNQ,2022-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MNQ,2023-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MNQ,2023-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MNQ,2023-04-07|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,MNQ,2023-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MNQ,2023-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,MNQ,2023-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,MNQ,2023-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MNQ,2023-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MNQ,2023-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MNQ,2023-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MNQ,2024-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,MNQ,2024-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,MNQ,2024-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,MNQ,2024-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,MNQ,2024-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,MNQ,2024-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,MNQ,2024-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,MNQ,2024-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,MNQ,2024-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,MNQ,2024-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+weekend,MNQ,117500,0
+regular,CL,215|865-1079|0|-1--1|regular session ends 14:30 ET
+day,CL,2016-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,CL,2016-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,CL,2016-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,CL,2016-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,CL,2016-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,CL,2016-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,CL,2016-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,CL,2017-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,CL,2017-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,CL,2017-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,CL,2017-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,CL,2017-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,CL,2017-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,CL,2017-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,CL,2017-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,CL,2018-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,CL,2018-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,CL,2018-05-28|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,CL,2018-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,CL,2018-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,CL,2018-09-03|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,CL,2018-11-22|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,CL,2018-11-23|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,CL,2018-12-05|515|565-1079|515|565-1079|Day of mourning session ends 09:30 ET
+day,CL,2018-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,CL,2019-01-21|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,CL,2019-02-18|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,CL,2019-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,CL,2019-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,CL,2019-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,CL,2019-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,CL,2019-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,CL,2019-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,CL,2019-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,CL,2020-01-20|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,CL,2020-02-17|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,CL,2020-05-25|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,CL,2020-07-03|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,CL,2020-09-07|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,CL,2020-11-26|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,CL,2020-11-27|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,CL,2020-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,CL,2021-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,CL,2021-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,CL,2021-04-02|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,CL,2021-05-31|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,CL,2021-07-05|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,CL,2021-09-06|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,CL,2021-11-25|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,CL,2021-11-26|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,CL,2022-01-17|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,CL,2022-02-21|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,CL,2022-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,CL,2022-06-20|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,CL,2022-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,CL,2022-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,CL,2022-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,CL,2022-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,CL,2023-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,CL,2023-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,CL,2023-04-07|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,CL,2023-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,CL,2023-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,CL,2023-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,CL,2023-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,CL,2023-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,CL,2023-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,CL,2023-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,CL,2024-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,CL,2024-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,CL,2024-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,CL,2024-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,CL,2024-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,CL,2024-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,CL,2024-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,CL,2024-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,CL,2024-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,CL,2024-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+weekend,CL,202100,0
+regular,GC,275|805-1079|0|-1--1|regular session ends 13:30 ET
+day,GC,2016-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,GC,2016-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,GC,2016-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,GC,2016-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,GC,2016-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,GC,2016-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,GC,2016-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,GC,2017-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,GC,2017-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,GC,2017-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,GC,2017-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,GC,2017-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,GC,2017-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,GC,2017-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,GC,2017-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,GC,2018-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,GC,2018-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,GC,2018-05-28|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,GC,2018-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,GC,2018-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,GC,2018-09-03|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,GC,2018-11-22|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,GC,2018-11-23|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,GC,2018-12-05|515|565-1079|515|565-1079|Day of mourning session ends 09:30 ET
+day,GC,2018-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,GC,2019-01-21|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,GC,2019-02-18|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,GC,2019-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,GC,2019-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,GC,2019-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,GC,2019-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,GC,2019-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,GC,2019-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,GC,2019-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,GC,2020-01-20|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,GC,2020-02-17|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,GC,2020-05-25|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,GC,2020-07-03|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,GC,2020-09-07|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,GC,2020-11-26|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,GC,2020-11-27|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,GC,2020-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,GC,2021-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,GC,2021-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,GC,2021-04-02|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,GC,2021-05-31|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,GC,2021-07-05|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,GC,2021-09-06|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,GC,2021-11-25|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,GC,2021-11-26|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,GC,2022-01-17|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,GC,2022-02-21|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,GC,2022-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,GC,2022-06-20|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,GC,2022-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,GC,2022-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,GC,2022-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,GC,2022-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,GC,2023-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,GC,2023-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,GC,2023-04-07|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,GC,2023-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,GC,2023-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,GC,2023-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,GC,2023-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,GC,2023-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,GC,2023-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,GC,2023-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,GC,2024-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,GC,2024-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,GC,2024-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,GC,2024-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,GC,2024-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,GC,2024-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,GC,2024-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,GC,2024-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,GC,2024-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,GC,2024-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+weekend,GC,258500,0
+regular,ZN,185|895-1079|0|-1--1|regular session ends 15:00 ET
+day,ZN,2016-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ZN,2016-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ZN,2016-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ZN,2016-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ZN,2016-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ZN,2016-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ZN,2016-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ZN,2017-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ZN,2017-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ZN,2017-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ZN,2017-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,ZN,2017-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ZN,2017-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ZN,2017-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ZN,2017-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ZN,2018-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ZN,2018-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ZN,2018-05-28|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ZN,2018-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,ZN,2018-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ZN,2018-09-03|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ZN,2018-11-22|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ZN,2018-11-23|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ZN,2018-12-05|515|565-1079|515|565-1079|Day of mourning session ends 09:30 ET
+day,ZN,2018-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,ZN,2019-01-21|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ZN,2019-02-18|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ZN,2019-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ZN,2019-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,ZN,2019-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ZN,2019-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ZN,2019-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ZN,2019-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ZN,2019-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,ZN,2020-01-20|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ZN,2020-02-17|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ZN,2020-05-25|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ZN,2020-07-03|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ZN,2020-09-07|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ZN,2020-11-26|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ZN,2020-11-27|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ZN,2020-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,ZN,2021-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ZN,2021-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ZN,2021-04-02|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,ZN,2021-05-31|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ZN,2021-07-05|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ZN,2021-09-06|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ZN,2021-11-25|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ZN,2021-11-26|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ZN,2022-01-17|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ZN,2022-02-21|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ZN,2022-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ZN,2022-06-20|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,ZN,2022-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ZN,2022-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ZN,2022-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ZN,2022-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ZN,2023-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ZN,2023-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ZN,2023-04-07|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,ZN,2023-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ZN,2023-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,ZN,2023-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,ZN,2023-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ZN,2023-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ZN,2023-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ZN,2023-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ZN,2024-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,ZN,2024-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,ZN,2024-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,ZN,2024-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,ZN,2024-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,ZN,2024-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,ZN,2024-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,ZN,2024-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,ZN,2024-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,ZN,2024-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+weekend,ZN,173900,0
+regular,6E,125|955-1079|0|-1--1|regular session ends 16:00 ET
+day,6E,2016-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,6E,2016-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,6E,2016-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,6E,2016-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,6E,2016-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,6E,2016-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,6E,2016-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,6E,2017-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,6E,2017-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,6E,2017-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,6E,2017-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,6E,2017-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,6E,2017-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,6E,2017-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,6E,2017-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,6E,2018-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,6E,2018-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,6E,2018-05-28|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,6E,2018-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,6E,2018-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,6E,2018-09-03|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,6E,2018-11-22|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,6E,2018-11-23|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,6E,2018-12-05|515|565-1079|515|565-1079|Day of mourning session ends 09:30 ET
+day,6E,2018-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,6E,2019-01-21|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,6E,2019-02-18|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,6E,2019-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,6E,2019-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,6E,2019-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,6E,2019-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,6E,2019-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,6E,2019-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,6E,2019-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,6E,2020-01-20|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,6E,2020-02-17|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,6E,2020-05-25|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,6E,2020-07-03|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,6E,2020-09-07|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,6E,2020-11-26|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,6E,2020-11-27|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,6E,2020-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,6E,2021-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,6E,2021-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,6E,2021-04-02|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,6E,2021-05-31|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,6E,2021-07-05|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,6E,2021-09-06|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,6E,2021-11-25|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,6E,2021-11-26|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,6E,2022-01-17|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,6E,2022-02-21|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,6E,2022-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,6E,2022-06-20|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,6E,2022-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,6E,2022-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,6E,2022-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,6E,2022-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,6E,2023-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,6E,2023-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,6E,2023-04-07|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,6E,2023-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,6E,2023-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,6E,2023-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,6E,2023-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,6E,2023-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,6E,2023-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,6E,2023-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,6E,2024-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,6E,2024-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,6E,2024-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,6E,2024-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,6E,2024-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,6E,2024-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,6E,2024-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,6E,2024-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,6E,2024-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,6E,2024-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+weekend,6E,117500,0
+regular,YM,125|955-1079|0|-1--1|regular session ends 16:00 ET
+day,YM,2016-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,YM,2016-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,YM,2016-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,YM,2016-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,YM,2016-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,YM,2016-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,YM,2016-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,YM,2017-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,YM,2017-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,YM,2017-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,YM,2017-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,YM,2017-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,YM,2017-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,YM,2017-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,YM,2017-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,YM,2018-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,YM,2018-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,YM,2018-05-28|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,YM,2018-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,YM,2018-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,YM,2018-09-03|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,YM,2018-11-22|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,YM,2018-11-23|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,YM,2018-12-05|515|565-1079|515|565-1079|Day of mourning session ends 09:30 ET
+day,YM,2018-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,YM,2019-01-21|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,YM,2019-02-18|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,YM,2019-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,YM,2019-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,YM,2019-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,YM,2019-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,YM,2019-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,YM,2019-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,YM,2019-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,YM,2020-01-20|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,YM,2020-02-17|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,YM,2020-05-25|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,YM,2020-07-03|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,YM,2020-09-07|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,YM,2020-11-26|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,YM,2020-11-27|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,YM,2020-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,YM,2021-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,YM,2021-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,YM,2021-04-02|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,YM,2021-05-31|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,YM,2021-07-05|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,YM,2021-09-06|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,YM,2021-11-25|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,YM,2021-11-26|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,YM,2022-01-17|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,YM,2022-02-21|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,YM,2022-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,YM,2022-06-20|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,YM,2022-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,YM,2022-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,YM,2022-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,YM,2022-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,YM,2023-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,YM,2023-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,YM,2023-04-07|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,YM,2023-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,YM,2023-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,YM,2023-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,YM,2023-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,YM,2023-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,YM,2023-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,YM,2023-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,YM,2024-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,YM,2024-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,YM,2024-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,YM,2024-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,YM,2024-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,YM,2024-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,YM,2024-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,YM,2024-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,YM,2024-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,YM,2024-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+weekend,YM,117500,0
+regular,RTY,125|955-1079|0|-1--1|regular session ends 16:00 ET
+day,RTY,2016-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,RTY,2016-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,RTY,2016-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,RTY,2016-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,RTY,2016-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,RTY,2016-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,RTY,2016-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,RTY,2017-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,RTY,2017-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,RTY,2017-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,RTY,2017-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,RTY,2017-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,RTY,2017-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,RTY,2017-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,RTY,2017-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,RTY,2018-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,RTY,2018-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,RTY,2018-05-28|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,RTY,2018-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,RTY,2018-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,RTY,2018-09-03|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,RTY,2018-11-22|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,RTY,2018-11-23|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,RTY,2018-12-05|515|565-1079|515|565-1079|Day of mourning session ends 09:30 ET
+day,RTY,2018-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,RTY,2019-01-21|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,RTY,2019-02-18|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,RTY,2019-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,RTY,2019-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,RTY,2019-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,RTY,2019-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,RTY,2019-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,RTY,2019-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,RTY,2019-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,RTY,2020-01-20|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,RTY,2020-02-17|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,RTY,2020-05-25|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,RTY,2020-07-03|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,RTY,2020-09-07|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,RTY,2020-11-26|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,RTY,2020-11-27|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,RTY,2020-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,RTY,2021-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,RTY,2021-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,RTY,2021-04-02|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,RTY,2021-05-31|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,RTY,2021-07-05|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,RTY,2021-09-06|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,RTY,2021-11-25|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,RTY,2021-11-26|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,RTY,2022-01-17|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,RTY,2022-02-21|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,RTY,2022-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,RTY,2022-06-20|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,RTY,2022-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,RTY,2022-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,RTY,2022-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,RTY,2022-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,RTY,2023-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,RTY,2023-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,RTY,2023-04-07|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,RTY,2023-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,RTY,2023-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,RTY,2023-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,RTY,2023-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,RTY,2023-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,RTY,2023-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,RTY,2023-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,RTY,2024-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,RTY,2024-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,RTY,2024-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,RTY,2024-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,RTY,2024-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,RTY,2024-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,RTY,2024-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,RTY,2024-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,RTY,2024-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,RTY,2024-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+weekend,RTY,117500,0
+regular,SPY,125|955-1079|0|-1--1|regular session ends 16:00 ET
+day,SPY,2016-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,SPY,2016-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,SPY,2016-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,SPY,2016-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,SPY,2016-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,SPY,2016-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,SPY,2016-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,SPY,2017-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,SPY,2017-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,SPY,2017-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,SPY,2017-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,SPY,2017-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,SPY,2017-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,SPY,2017-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,SPY,2017-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,SPY,2018-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,SPY,2018-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,SPY,2018-05-28|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,SPY,2018-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,SPY,2018-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,SPY,2018-09-03|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,SPY,2018-11-22|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,SPY,2018-11-23|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,SPY,2018-12-05|515|565-1079|515|565-1079|Day of mourning session ends 09:30 ET
+day,SPY,2018-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,SPY,2019-01-21|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,SPY,2019-02-18|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,SPY,2019-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,SPY,2019-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,SPY,2019-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,SPY,2019-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,SPY,2019-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,SPY,2019-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,SPY,2019-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,SPY,2020-01-20|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,SPY,2020-02-17|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,SPY,2020-05-25|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,SPY,2020-07-03|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,SPY,2020-09-07|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,SPY,2020-11-26|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,SPY,2020-11-27|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,SPY,2020-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+day,SPY,2021-01-18|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,SPY,2021-02-15|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,SPY,2021-04-02|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,SPY,2021-05-31|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,SPY,2021-07-05|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,SPY,2021-09-06|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,SPY,2021-11-25|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,SPY,2021-11-26|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,SPY,2022-01-17|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,SPY,2022-02-21|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,SPY,2022-05-30|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,SPY,2022-06-20|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,SPY,2022-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,SPY,2022-09-05|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,SPY,2022-11-24|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,SPY,2022-11-25|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,SPY,2023-01-16|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,SPY,2023-02-20|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,SPY,2023-04-07|530|550-1079|530|550-1079|Good Friday (abbreviated) session ends 09:15 ET
+day,SPY,2023-05-29|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,SPY,2023-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,SPY,2023-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,SPY,2023-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,SPY,2023-09-04|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,SPY,2023-11-23|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,SPY,2023-11-24|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,SPY,2024-01-15|305|775-1079|305|775-1079|Martin Luther King Jr. Day session ends 13:00 ET
+day,SPY,2024-02-19|305|775-1079|305|775-1079|Presidents Day session ends 13:00 ET
+day,SPY,2024-05-27|305|775-1079|305|775-1079|Memorial Day session ends 13:00 ET
+day,SPY,2024-06-19|305|775-1079|305|775-1079|Juneteenth session ends 13:00 ET
+day,SPY,2024-07-03|290|790-1079|290|790-1079|Independence Day eve session ends 13:15 ET
+day,SPY,2024-07-04|305|775-1079|305|775-1079|Independence Day session ends 13:00 ET
+day,SPY,2024-09-02|305|775-1079|305|775-1079|Labor Day session ends 13:00 ET
+day,SPY,2024-11-28|305|775-1079|305|775-1079|Thanksgiving session ends 13:00 ET
+day,SPY,2024-11-29|290|790-1079|290|790-1079|Day after Thanksgiving session ends 13:15 ET
+day,SPY,2024-12-24|290|790-1079|290|790-1079|Christmas Eve session ends 13:15 ET
+weekend,SPY,117500,0

@@ -215,7 +215,7 @@ namespace PowerLanguage.Strategy
 		// Coder 2026-11-22 (Analyst native retest of #152: entries filled after the flat-by cutoff): no entry order is sent on or after
 		// the cutoff bar (session end minus 5 minutes, early-close aware) until 18:00 ET; an order sent on that bar would fill after the cutoff.
 		// Coder 2026-11-22 (owner 22:50 CT): catalogue 2.1 "no new entries after 15:30" as the NoEntryMinutesBeforeFlat input (default 25; 0 = off).
-		private bool entryOpen() { return !gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
+		private bool entryOpen() { return !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
 		protected override void CalcBar()
 		{
 			base.CalcBar();
@@ -230,7 +230,7 @@ namespace PowerLanguage.Strategy
 			bool sendExits()
 			{
 				m_done = true;
-				bool flat = (mustFlatten() || _SandboxRules.EarlyFlatDue(ToEastern(Bars.Time[0]), Bars.Info.Name, TimeSpan.Zero)) || (Bars.Time[0] - m_entryTime).TotalMinutes >= Cfg.timeStopMin;
+				bool flat = (mustFlatten() || flatByEarlyCloseDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, TimeSpan.Zero)))) || (Bars.Time[0] - m_entryTime).TotalMinutes >= Cfg.timeStopMin;
 				if (pos > 0)
 				{
 					if (flat) { m_lx.Send(); return true; }
@@ -247,8 +247,8 @@ namespace PowerLanguage.Strategy
 			if (m_done || !m_ok || !IsRth()) return;
 			if (!takeNative()) return;
 			double c = BarsOfData(2).Close[0], tick = tickSize();
-			bool wantLong = _SandboxRules.Allows(Side, true);
-			bool wantShort = _SandboxRules.Allows(Side, false);
+			bool wantLong = sideAllows((ETradeSide)(int)Side, true);
+			bool wantShort = sideAllows((ETradeSide)(int)Side, false);
 			if (wantLong && c <= m_e1) { m_armed = true; m_up = 0; }
 			if (wantShort && c >= m_e2) { m_shortArmed = true; m_dn = 0; }
 			if (wantLong && m_armed && c > m_e1) m_up++;

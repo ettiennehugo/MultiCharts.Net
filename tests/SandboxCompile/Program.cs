@@ -170,11 +170,17 @@ static class Program
 			int bse = start.IndexOf("base.StartCalc();", StringComparison.Ordinal);
 			Check(apply >= 0 && bse > apply, name + " applies the gate's needs in StartCalc before base.StartCalc");
 			string needs = MethodBody(code, @"void\s+applyGateNeeds\s*\(\s*\)");
-			Check(needs.Contains("_SandboxRules.GateNeeds(Gate,") && needs.Contains("NeedsDaily = true") && needs.Contains("DvpConfig.enabled = true")
+			Check(needs.Contains("_EntryGates.GateNeeds((EEntryGate)(int)Gate,") && needs.Contains("NeedsDaily = true") && needs.Contains("DvpConfig.enabled = true")
 				&& needs.Contains("OwnProfileWindow = EOwnProfileWindow.Rth") && needs.Contains("NeedsDaily = false"), name + " applyGateNeeds turns on (and restores) Own RTH, daily and DVP from GateNeeds");
 			string gate = MethodBody(code, @"bool\s+hostGate\s*\(\s*bool\s+buy\s*\)");
 			Check(gate.Length > 0 && gate.Contains("try") && gate.Contains("catch (Exception") && gate.Contains("gateWarn(") && !Regex.IsMatch(gate, @"\bDailyContext\s*\."),
 				name + " hostGate guards its reads (try, no DailyContext dereference, Warning on not ready)");
+			// ValueMigration readiness (Analyst PS-23 parity): the host reads the prior RTH profile only when it exists, asks GateNotReady first and
+			// blocks on a non-null reason before it ever calls GateAllows, so a missing profile cannot reach an allow.
+			int iPrior = gate.IndexOf("PriorRthProfile()", StringComparison.Ordinal), iNr = gate.IndexOf("_EntryGates.GateNotReady(", StringComparison.Ordinal), iBlock = gate.IndexOf("if (notReady != null)", StringComparison.Ordinal), iAllow = gate.IndexOf("_EntryGates.GateAllows(", StringComparison.Ordinal);
+			bool inlineVm = Regex.IsMatch(gate, @"prior\s*==\s*null\s*\|\|\s*!\(prior\.poc\s*>\s*0\)\)\s*notReady\s*=");   // PS-01 keeps its own per-gate arms; its ValueMigration arm blocks the same way
+			Check(inlineVm || iPrior >= 0 && Regex.IsMatch(gate, @"prior\s*!=\s*null\)\s*poc\s*=\s*prior\.poc") && iNr > iPrior && iBlock > iNr && iAllow > iBlock && Regex.IsMatch(gate.Substring(iBlock, iAllow - iBlock), @"gateWarn\(notReady\);\s*return false;"),
+				name + " hostGate: ValueMigration poc from PriorRthProfile (null stays NaN), GateNotReady blocks before GateAllows");
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
@@ -210,7 +216,7 @@ static class Program
 		Check(hosts >= 89, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
 	}
 
-	// Coder 2026-11-22 (owner rule: one attempt per anchor per day). _SandboxRules.Rest() only sees a fill if it runs on the
+	// Coder 2026-11-22 (owner rule: one attempt per anchor per day). RestingEntry.Step only sees a fill if it runs on the
 	// bar the position opens. A position early-return before sandboxBook() hid every fill, so after a same-day exit the book
 	// resent the old entry. Every study with a resting book calls sandboxBook() in CalcBar before any position early-return.
 	static readonly Regex PosGateRx = new Regex(@"if\s*\((?:[^;{()]|\([^;{()]*\))*(?:StrategyInfo\.MarketPosition|\bpos)\s*(?:!=|>|<)\s*0");
@@ -222,7 +228,7 @@ static class Program
 			string name = Path.GetFileName(path);
 			if (OriginalTen.Contains(name)) continue;
 			string code = Regex.Replace(File.ReadAllText(path), @"//[^\n]*", "");
-			if (!code.Contains("_SandboxRules.Rest(") || !Regex.IsMatch(code, @"\bm_restOn\s*=\s*true")) continue;
+			if (!code.Contains("m_resting.Step(") || !Regex.IsMatch(code, @"\bm_resting\.On\s*=\s*true")) continue;
 			string calc = WithoutMethod(MethodBody(code, @"void\s+CalcBar\s*\(\s*\)"), "sendExits");   // a local exit function is not a return
 			if (calc.Length == 0) continue;
 			books++;
@@ -260,7 +266,7 @@ static class Program
 		Check(!MethodBody(code("A2_14"), @"void\s+dailyClose\s*\(\s*int\s+pos\s*\)").Contains("m_le.Send(") && MethodBody(code("A2_14"), @"void\s+openEntry\s*\(\s*DateTime\s+day\s*\)").Contains("et.TimeOfDay < m_rthStart"), "A2_14 buys at the next RTH open (catalogue), not the Globex reopen (Analyst MES 12563c11)");
 		Check(raw.ContainsKey("A2_14") && raw["A2_14"].Contains("// Chart: Data1 = 1-minute (owner rule). The daily swing builds its daily bars"), "A2_14 header: Data1 1-minute, daily bars built from it");
 		Check(code("A2_14").Contains("private void dailyClose(int pos)") && Regex.IsMatch(MethodBody(code("A2_14"), @"void\s+dailyClose\s*\(\s*int\s+pos\s*\)"), @"m_held\+\+") && !Regex.IsMatch(MethodBody(code("A2_14"), @"void\s+CalcBar\s*\(\s*\)"), @"m_held\+\+|m_closes\.Insert"), "A2_14 counts held days and daily closes once per trading day, not per 1m bar");
-		Check(Regex.IsMatch(code("VW_04"), @"if \(day != m_day\) \{[^}]*m_restOn = m_filledSetup = false"), "VW_04 new day clears the resting book");
+		Check(Regex.IsMatch(code("VW_04"), @"if \(day != m_day\) \{[^}]*m_resting\.On = m_resting\.Filled = false"), "VW_04 new day clears the resting book");
 		// Daily checks run on the first RTH bar, not the first Globex bar.
 		foreach (string k in new[] { "TS_07", "RG_01", "RG_02", "RG_04", "RG_05", "RG_06", "RG_08", "RG_09", "RG_10", "YV_02", "A2_43" })
 		{
@@ -274,7 +280,7 @@ static class Program
 		foreach (string k in new[] { "AV_11", "A2_62", "A2_54" })
 		{
 			string book = MethodBody(code(k), @"bool\s+sandboxBook\s*\(\s*\)");
-			int rs = book.IndexOf("ERest.Resend", StringComparison.Ordinal);
+			int rs = book.IndexOf("ERestStep.Resend", StringComparison.Ordinal);
 			Check(rs >= 0 && book.IndexOf(".Send(", rs, StringComparison.Ordinal) > rs, k + " sandboxBook resend sends the entry");
 		}
 		Check(MethodBody(code("A2_54"), @"void\s+CalcBar\s*\(\s*\)").Contains("sandboxBook()"), "A2_54 CalcBar runs its resting book");
@@ -296,6 +302,15 @@ static class Program
 		Check(raw.ContainsKey("PS_09") && raw["PS_09"].Contains("// Chart: Data1 = 1-minute. Data2 = 30-minute"), "PS_09 declares Data2 = 30-minute");
 		string yv11 = MethodBody(code("YV_11"), @"void\s+CalcBar\s*\(\s*\)");
 		Check(!Regex.IsMatch(yv11, @"if\s*\(\s*!IsExist\(2\)\s*\)\s*\{[^}]*return;"), "YV_11 runs its exits when Data2 is missing");
+		// Analyst MC17: YV-11 without Data2 wrote 605k Error lines; the missing-Data2 Error is once per run (reset in StartCalc).
+		Check(Regex.IsMatch(yv11, @"!hasData2\s*&&\s*!m_data2MissingLogged\s*&&\s*journalOn\(\)\)\s*\{\s*m_data2MissingLogged\s*=\s*true;\s*trace\(ETraceLevel\.Error,\s*""Data2 missing""\)")
+			&& Regex.IsMatch(MethodBody(code("YV_11"), @"void\s+StartCalc\s*\(\s*\)"), @"m_data2MissingLogged\s*=\s*false"), "YV_11 logs 'Data2 missing' once per run");
+		// Analyst PS-23 parity question: PS-23's entry path cannot reach arm() or hostGate() without a prior RTH profile with a positive POC
+		// (ValueMigration needs it, and the early return is the host's own), and the silent budget() skip (m_done) is what a small initial capital hits.
+		string ps23 = MethodBody(code("PS_23"), @"void\s+CalcBar\s*\(\s*\)");
+		int ps23Guard = ps23.IndexOf("if (prior == null || !(atr > 0) || !(prior.poc > 0)) return;", StringComparison.Ordinal), ps23Arm = ps23.IndexOf("arm(p, entry, stop, target,", StringComparison.Ordinal), ps23Gate = ps23.IndexOf("hostGate(true)", StringComparison.Ordinal);
+		Check(ps23Guard >= 0 && ps23Arm > ps23Guard && ps23Gate > ps23Arm, "PS_23 returns before arm() / hostGate() when there is no prior RTH profile or its POC is not positive");
+
 		Check(code("DV_01").Contains("mins >= -5 && mins < 10") && code("DV_01").Contains("GxConfig.NewsExitMinutes = 5") && code("DV_01").Contains("GxMinutesToNews = minutesToNews(day)"), "DV_01 news blackout [-5, +10] and GX NEWS flatten");
 		Check(!code("TS_04").Contains("new TimeSpan(9, 0, 0)") && !code("TS_04").Contains("configureSessions"), "TS_04 takes its pit clock from ApplyPit, not a hard-coded CL clock");
 		Check(Regex.IsMatch(MethodBody(code("OF_01"), @"bool\s+sandboxBook\s*\(\s*\)"), @"m_seLmt( : null\)\?)?\.Send\(") && MethodBody(code("OF_01"), @"void\s+CalcBar\s*\(\s*\)").Contains("sandboxBook()"), "OF_01 runs its book and resends the short limit");
@@ -322,8 +337,8 @@ static class Program
 				if (holdHosts.Contains(kv.Key)) { Check(Regex.IsMatch(c, @"SessionExit\s*=\s*ESessionExit\.HoldOvernight"), kv.Key + " is exempt from the cutoff guard only because GX holds it overnight"); continue; }
 				string hg = MethodBody(c, @"bool\s+hostGate\s*\(\s*bool\s+buy\s*\)");
 				string ecb = MethodBody(c, @"bool\s+entryCutoff\s*\(\s*\)");
-				bool hostWindow = ecb.Contains("!gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd), NoEntryMinutesBeforeFlat)");
-				Check((hostWindow || ecb.Contains("!gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd))")) && !ecb.Contains("PastFlat("), kv.Key + " entryCutoff uses the GX date-aware cutoff (#146), not a duplicate");
+				bool hostWindow = ecb.Contains("!gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)");
+				Check((hostWindow || ecb.Contains("!gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)))")) && !ecb.Contains("_SandboxRules.PastFlat("), kv.Key + " entryCutoff uses the GX date-aware cutoff (#146), not a duplicate");
 				// Owner 2026-11-22 22:50 CT: every intraday GX host has the NoEntryMinutesBeforeFlat input (default 25); the all-hold hosts are exempt.
 				Check(hostWindow == !holdWindowExempt.Contains(kv.Key), kv.Key + (hostWindow ? " passes NoEntryMinutesBeforeFlat to the cutoff" : " is exempt from NoEntryMinutesBeforeFlat (every entry held overnight)"));
 				if (hostWindow) checkWindowInput(kv.Key, c);
@@ -334,8 +349,8 @@ static class Program
 			var entries = new HashSet<string>();
 			foreach (Match em in Regex.Matches(c, @"(m_\w+)\s*=\s*OrderCreator\.\w+\(new SOrderParameters\([^;]*EOrderAction\.(?:Buy|SellShort)\)")) entries.Add(em.Groups[1].Value);
 			if (entries.Count == 0 || overnightOwn.Contains(kv.Key)) continue;
-			bool ownWindow = Regex.IsMatch(c, @"bool entryOpen\(\) \{ return !gxPastFlatCutoff\(_SandboxRules\.FlatBy\(0, Bars\.Info\.Exchange, Bars\.Info\.Name, (m_rthValueEnd|Clock\.RthValueEnd)\), (Hold == ESessionHold\.Overnight \? 0 : )?NoEntryMinutesBeforeFlat\); \}");
-			Check(ownWindow || Regex.IsMatch(c, @"bool entryOpen\(\) \{ return !gxPastFlatCutoff\(_SandboxRules\.FlatBy\(0, Bars\.Info\.Exchange, Bars\.Info\.Name, (m_rthValueEnd|Clock\.RthValueEnd)\)\); \}"), kv.Key + " has the flat-by entry cutoff (GX date-aware cutoff, #146)");
+			bool ownWindow = Regex.IsMatch(c, @"bool entryOpen\(\) \{ return !gxPastFlatCutoff\(etToExchangeHhmm\(_SandboxRules\.FlatByEtHhmm\(0, Bars\.Info\.Name, (m_rthValueEnd|Clock\.RthValueEnd)\)\), (Hold == ESessionHold\.Overnight \? 0 : )?NoEntryMinutesBeforeFlat\); \}");
+			Check(ownWindow || Regex.IsMatch(c, @"bool entryOpen\(\) \{ return !gxPastFlatCutoff\(etToExchangeHhmm\(_SandboxRules\.FlatByEtHhmm\(0, Bars\.Info\.Name, (m_rthValueEnd|Clock\.RthValueEnd)\)\)\); \}"), kv.Key + " has the flat-by entry cutoff (GX date-aware cutoff, #146)");
 			Check(ownWindow == !ownWindowExempt.Contains(kv.Key), kv.Key + (ownWindow ? " passes NoEntryMinutesBeforeFlat to the cutoff" : " is exempt from NoEntryMinutesBeforeFlat (overnight hold or a catalogue entry after 15:30)"));
 			if (ownWindow) checkWindowInput(kv.Key, c);
 			foreach (string e in entries)
@@ -388,24 +403,24 @@ static class Program
 		Check(code("PS_25").Contains("+ \" time stop 41 bars = \" + (41 * sigMin) + \" min\")"), "PS_25 plan line shows the time stop (41 bars = 41 min on Data1, 615 min for MT-07 / KD-05)");
 		// Analyst LE-01 recheck: 'days' is ring occupancy (cap 253); the journal prints the uncapped count and the ring.
 		Check(code("LE_01").Contains("DailyContext.DaysSeen + \" (ring \" + DailyContext.Days + \"/\" + DailyContext.Capacity"), "LE_01 journals the uncapped day count and the ring occupancy");
-		// Resting-order windows use the GX date-aware cutoff (#146), not _SandboxRules.PastFlat.
+		// Resting-order windows use the GX date-aware cutoff (#146), not a duplicate clock.
 		{
 			int books = 0;
 			foreach (var kv in src)
 			{
 				string sb = MethodBody(kv.Value, @"bool\s+sandboxBook\s*\(\s*\)");
-				if (sb.Length == 0 || !sb.Contains("_SandboxRules.Rest(")) continue;
-				Check(!sb.Contains("PastFlat("), kv.Key + " sandboxBook window does not use _SandboxRules.PastFlat");
-				if (sb.Contains("gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, ")) books++;
+				if (sb.Length == 0 || !sb.Contains("m_resting.Step(")) continue;
+				Check(!sb.Contains("_SandboxRules.PastFlat(") && !sb.Contains("flatByDue("), kv.Key + " sandboxBook window uses the GX entry cutoff (next-bar), not the own-exit flatByDue");
+				if (sb.Contains("gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, ")) books++;
 			}
 			Check(Regex.Matches(code("A2_49"), @"if \(overRiskBudget\(r\)\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 risk-budget skips are taken=false signal events (Analyst run 4ca93ff2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
-				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(_SandboxRules\.FlatBy\(0, Bars\.Info\.Exchange, Bars\.Info\.Name, (m_rthValueEnd|Clock\.RthValueEnd)\)\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
+				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(etToExchangeHhmm\(_SandboxRules\.FlatByEtHhmm\(0, Bars\.Info\.Name, (m_rthValueEnd|Clock\.RthValueEnd)\)\)\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
 			Check(books >= 90, "sandboxBook windows on the GX cutoff: " + books);
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
-		Check(code("A2_28").Contains("_SandboxRules.MidT1Points(longSide, entry, target, tickSize())") && code("A2_28").Contains("t1Src = \"mid\"") && code("A2_28").Contains("\" source \" + t1Src")
+		Check(code("A2_28").Contains("_ExitEngine.MidT1Points(longSide, entry, target, tickSize())") && code("A2_28").Contains("t1Src = \"mid\"") && code("A2_28").Contains("\" source \" + t1Src")
 			&& raw["A2_28"].Contains("A2-28: use T1 halfway between entry and mu_major when the void is behind entry"), "A2_28 T1 falls back to the entry / mu_major midpoint (owner 2026-11-22 16:39 CT), journals its source, header quotes the decision");
 		Check(code("A2_04").Contains("tod.Minutes % 5 == 0 && m_rthDen > 0 && Bars.Close[0] < m_rthNum / m_rthDen"), "A2_04 sVWAP trail tests 5-minute closes");
 		// Analyst #152 recheck: GX re-resolves a host's per-trade modes while flat; A2-28 journals its plan once per trade; the DVP
@@ -448,9 +463,9 @@ static class Program
 	static void GateRuleProbes(string dll)
 	{
 		Type rules = null, gateT = null;
-		try { Assembly a = Assembly.LoadFrom(Path.GetFullPath(dll)); rules = a.GetType("PowerLanguage.Strategy._SandboxRules"); gateT = a.GetType("PowerLanguage.Strategy.ESandboxGate"); }
+		try { Assembly a = Assembly.LoadFrom(Path.GetFullPath(dll)); rules = a.GetType("PowerLanguage.Function._EntryGates"); gateT = a.GetType("PowerLanguage.Function.EEntryGate"); }
 		catch (Exception ex) { Console.WriteLine("  gate probe load: " + ex.Message); }
-		Check(rules != null && gateT != null, "SandboxLib _SandboxRules loads for the gate probes");
+		Check(rules != null && gateT != null, "SandboxLib _EntryGates loads for the gate probes");
 		if (rules == null || gateT == null) return;
 		MethodInfo allows = rules.GetMethod("GateAllows"), needs = rules.GetMethod("GateNeeds"), notReady = rules.GetMethod("GateNotReady");
 		Func<object, bool, double, double, double, double, double, double, double, int, bool> A = (g, buy, c, poc, hi, lo, atr, sma, prev, fam) =>
@@ -488,6 +503,16 @@ static class Program
 			if (readsFam) Check(R(poc, sma, prev, atr, false) != null, n + ": not ready with the DVP engine off");
 			if (atrGate) Check(R(poc, sma, prev, double.NaN, true) != null, n + ": not ready without ATR(14)");
 			if (n == "Off") Check(!own && !daily && !dvp && R(double.NaN, double.NaN, double.NaN, double.NaN, false) == null, "Off: needs nothing and is always ready");
+		}
+		// T-SR1 follow-up pin (Analyst PS-23 parity question): ValueMigration with no usable prior RTH profile is NOT ready and never allows,
+		// on either side, whatever the close; the migration to _EntryGates must not turn a missing profile into an allow.
+		object vm = Enum.Parse(gateT, "ValueMigration");
+		foreach (double missing in new[] { double.NaN, 0.0, -1.0 })
+		{
+			Check((string)notReady.Invoke(null, new object[] { vm, missing, 95.0, 98.0, 2.0, true }) != null, "ValueMigration: not ready with prior POC " + missing);
+			bool nanPoc = double.IsNaN(missing);
+			if (nanPoc) foreach (bool buy in new[] { true, false })
+				Check(!A(vm, buy, 100, missing, 100.5, 100.2, 2, 95, 98, 3), "ValueMigration: no prior POC never allows a " + (buy ? "buy" : "sell"));
 		}
 		object comp = Enum.Parse(gateT, "Compression");
 		object[] ca = { comp, true, false, false, false }; needs.Invoke(null, ca);
@@ -560,20 +585,20 @@ static class Program
 	}
 
 	// Analyst MC17 run (A2-32 / A2-35 traded once, then never again): sandboxBook ran before the day reset, so after the first
-	// fill Rest returned Done on every later bar. Every sandboxBook re-arms m_filledSetup at the trading-day change before Rest.
+	// fill Step returned Done on every later bar. Every sandboxBook re-arms m_resting.Filled at the trading-day change before Step.
 	static void BookChecks(List<string> files)
 	{
-		var rearm = new Regex(@"if\s*\(\s*bookDay\s*!=\s*m_bookDay\s*\)\s*\{\s*m_bookDay\s*=\s*bookDay;\s*m_filledSetup\s*=\s*false;");
+		var rearm = new Regex(@"if\s*\(\s*bookDay\s*!=\s*m_bookDay\s*\)\s*\{\s*m_bookDay\s*=\s*bookDay;\s*m_resting\.Filled\s*=\s*false;");
 		foreach (string path in files)
 		{
 			string name = Path.GetFileName(path);
 			if (OriginalTen.Contains(name)) continue;
 			string code = Regex.Replace(File.ReadAllText(path), @"//[^\n]*", "");
-			if (!code.Contains("_SandboxRules.Rest(")) continue;
+			if (!code.Contains("m_resting.Step(")) continue;
 			string book = MethodBody(code, @"bool\s+sandboxBook\s*\(\s*\)");
 			Match m = rearm.Match(book);
-			int rest = book.IndexOf("_SandboxRules.Rest(", StringComparison.Ordinal);
-			Check(m.Success && rest > m.Index, name + " sandboxBook re-arms the one-trade-per-day state at the trading-day change before Rest");
+			int rest = book.IndexOf("m_resting.Step(", StringComparison.Ordinal);
+			Check(m.Success && rest > m.Index, name + " sandboxBook re-arms the one-trade-per-day state at the trading-day change before Step");
 		}
 	}
 
@@ -617,13 +642,13 @@ static class Program
 		Check(a15.Contains("averageTrueRange(BarsOfData(2), 14)") && !a15.Contains("averageTrueRange(Bars, 14)"), "A2-15 ATR5 is ATR(14) of the 5-minute Data2 stream");
 		Check(Regex.Matches(a15, @"skewLine\(").Count >= 5, "A2-15 writes a skew journal line for every evaluated setup");
 		Check(a15.Contains("legWindow(side, out t0, out t1)") && a15.Contains("RangeProfile(1, t0, t1)"), "A2-15 leg is origin to extreme, not acceptance to now");
-		Check(Src(files, "_A2_35_").Contains("if (_SandboxRules.PastFlat(ToEastern(Bars.Time[0]), Bars.Info.Name, m_rthValueEnd)) return;"), "A2-35 sends no entry after that day's flat-by cutoff");
+		Check(Src(files, "_A2_35_").Contains("if (flatByDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), out _)) return;"), "A2-35 sends no entry after that day's flat-by cutoff");
 	}
 
 	static readonly HashSet<string> NoEtClock = new HashSet<string>(StringComparer.Ordinal) { "_A2_49_MiddayBreakout.Strategy.CS", "_A2_57_TwoTimeframeTurn.Strategy.CS" };
 
 	// Owner 2026-11-22 11:03 CT ("Switch all 19 to hold overnight"): studies whose idea is multi-day or overnight by its catalogue
-	// entry. Their arm() template selects HoldOvernight, and no mustFlatten / EarlyFlatDue / sandbox flat-by path closes them intraday.
+	// entry. Their arm() template selects HoldOvernight, and no mustFlatten / flatByEarlyCloseDue / sandbox flat-by path closes them intraday.
 	static readonly HashSet<string> HoldOvernightByOwner = new HashSet<string>(StringComparer.Ordinal)
 	{
 		"AV-04", "AV-09", "LE-01", "LE-02", "LE-03", "LE-05", "LE-06", "LE-07", "PF-01", "PF-08",
@@ -651,7 +676,7 @@ static class Program
 			{
 				hold++;
 				Check(!code.Contains("ESessionExit.FlatBy") && Regex.IsMatch(code, @"GxConfig\.SessionExit = ESessionExit\.HoldOvernight;"), name + " is multi-day by the owner's ruling and its arm() selects HoldOvernight only");
-				Check(!code.Contains("mustFlatten()") && !code.Contains("EarlyFlatDue") && !code.Contains("FlatByReason") && !Regex.IsMatch(code, @"bool flat = _SandboxRules\.PastFlat\("), name + " has no intraday flat-by path that contradicts the overnight hold");
+				Check(!code.Contains("mustFlatten()") && !code.Contains("flatByEarlyCloseDue") && !code.Contains("flatWhy") && !Regex.IsMatch(code, @"bool flat = flatByDue\("), name + " has no intraday flat-by path that contradicts the overnight hold");
 			}
 			if (code.Contains("ESessionExit.FlatBy"))
 			{
@@ -668,18 +693,18 @@ static class Program
 			}
 			Check(!code.Contains("sandboxEarlyFlat"), name + " has no sandboxEarlyFlat: GX's own early-close flat-by is the one path (no double FLATBY)");
 			// A study that flattens with its own orders at the cutoff never arms GX, so the two paths cannot both send an exit.
-			if (code.Contains("ESessionExit.FlatBy") && Regex.IsMatch(code, @"bool flat = _SandboxRules\.PastFlat\("))
+			if (code.Contains("ESessionExit.FlatBy") && Regex.IsMatch(code, @"bool flat = flatByDue\("))
 			{
 				own++;
 				int arms = Regex.Matches(code, @"(?<![\w.])arm\(").Count - Regex.Matches(code, @"void arm\(").Count;
 				Check(arms == 0, name + " flattens with its own orders and never arms GX (" + arms + " arm calls)");
-				Check(code.Contains("flat-by: \" + _SandboxRules.FlatByReason("), name + " journals its own flat-by exit with the shared reason");
+				Check(code.Contains("flat-by: \" + flatWhy"), name + " journals its own flat-by exit with the flatByDue reason (GX EXIT CLOSE wording)");
 			}
-			int bare = Regex.Matches(code, @"mustFlatten\(\)").Count, paired = Regex.Matches(code, @"\(mustFlatten\(\) \|\| _SandboxRules\.EarlyFlatDue\(").Count;
+			int bare = Regex.Matches(code, @"mustFlatten\(\)").Count, paired = Regex.Matches(code, @"\(mustFlatten\(\) \|\| flatByEarlyCloseDue\(").Count;
 			if (bare > 0)
 			{
 				mf++;
-				Check(bare == paired, name + " pairs every mustFlatten() with EarlyFlatDue");
+				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
 		Check(flatBy == 132, "futures studies that select GX FlatBy: " + flatBy);
@@ -772,33 +797,24 @@ static class Program
 		Type r = Assembly.LoadFrom(dll).GetType("PowerLanguage.Strategy._SandboxRules");
 		Check(r != null, "_SandboxRules type loaded");
 		if (r == null) return;
-		MethodInfo past = r.GetMethod("PastFlat", new[] { typeof(DateTime), typeof(string), typeof(TimeSpan) });
-		MethodInfo early = r.GetMethod("EarlyFlatDue", new[] { typeof(DateTime), typeof(string), typeof(TimeSpan) });
-		MethodInfo end = r.GetMethod("SessionEndEt", new[] { typeof(DateTime), typeof(string), typeof(TimeSpan) });
-		Func<int, int, int, int, int, bool> P = (y, mo, d, h, mi) => (bool)past.Invoke(null, new object[] { new DateTime(y, mo, d, h, mi, 0), "ES", TimeSpan.Zero });
-		Func<int, int, int, int, int, bool> E = (y, mo, d, h, mi) => (bool)early.Invoke(null, new object[] { new DateTime(y, mo, d, h, mi, 0), "ES", TimeSpan.Zero });
-		Func<int, int, int, TimeSpan> End = (y, mo, d) => (TimeSpan)end.Invoke(null, new object[] { new DateTime(y, mo, d), "ES", TimeSpan.Zero });
-		Check(End(2023, 4, 7) == new TimeSpan(9, 15, 0), "Good Friday 2023 session ends 09:15 ET (" + End(2023, 4, 7) + ")");
-		Check(!P(2023, 4, 7, 9, 9) && P(2023, 4, 7, 9, 10) && E(2023, 4, 7, 9, 10), "Good Friday 2023 flat-by 09:10 ET");
-		Check(End(2024, 1, 15) == new TimeSpan(13, 0, 0) && E(2024, 1, 15, 12, 55) && !E(2024, 1, 15, 12, 54), "MLK 2024 halt 13:00 ET, flat-by 12:55 ET");
-		Check(End(2024, 11, 29) == new TimeSpan(13, 15, 0) && E(2024, 11, 29, 13, 10) && !P(2024, 11, 29, 13, 9), "day after Thanksgiving 2024 flat-by 13:10 ET");
-		Check(End(2024, 6, 3) == new TimeSpan(16, 0, 0) && P(2024, 6, 3, 15, 55) && !P(2024, 6, 3, 15, 54) && !E(2024, 6, 3, 15, 56), "regular day flat-by 15:55 ET, no early flat");
-		Check(!P(2023, 4, 6, 18, 30) && !E(2023, 4, 6, 18, 30), "the 18:00 ET evening belongs to the next Globex date");
-
-		// Shared journal reason for an own-order flat-by (YV-11).
-		MethodInfo reason = r.GetMethod("FlatByReason", new[] { typeof(DateTime), typeof(string), typeof(TimeSpan) });
-		Check(reason != null, "_SandboxRules.FlatByReason found");
-		if (reason != null)
+		// The old flat-by members are gone (no [Obsolete] shims). Their behaviour is pinned in tests/GxMcCompile (golden/flatby-old.csv).
+		foreach (string gone in new[] { "FlatBy", "EtToExchangeHhmm", "PastFlat", "SessionEndEt", "EarlyFlatDue", "FlatByReason",
+			"RingAgo", "GateAllows", "GateNeeds", "GateReadsDaily", "GateNotReady", "ScaleExit", "Rest", "MidT1Points", "Allows" })
+			Check(r.GetMethod(gone) == null, "_SandboxRules." + gone + " is removed");
+		MethodInfo flatEt = r.GetMethod("FlatByEtHhmm", new[] { typeof(int), typeof(string), typeof(TimeSpan) });
+		Check(flatEt != null, "_SandboxRules.FlatByEtHhmm (the ET half of the removed FlatBy) found");
+		if (flatEt != null)
 		{
-			Func<DateTime, string> Why = t => (string)reason.Invoke(null, new object[] { t, "ES", TimeSpan.Zero });
-			Check(Why(new DateTime(2024, 6, 3, 15, 55, 0)) == "regular session ends 16:00 ET", "regular-day flat-by reason: " + Why(new DateTime(2024, 6, 3, 15, 55, 0)));
-			Check(Why(new DateTime(2023, 4, 7, 9, 10, 0)).StartsWith("Good Friday") && Why(new DateTime(2023, 4, 7, 9, 10, 0)).EndsWith(" session ends 09:15 ET"), "Good Friday 2023 flat-by reason: " + Why(new DateTime(2023, 4, 7, 9, 10, 0)));
-			Check(Why(new DateTime(2024, 1, 15, 12, 55, 0)).EndsWith(" session ends 13:00 ET") && !Why(new DateTime(2024, 1, 15, 12, 55, 0)).StartsWith("regular"), "MLK 2024 flat-by reason names the halt");
+			Func<int, string, int> F = (ov, sym) => (int)flatEt.Invoke(null, new object[] { ov, sym, TimeSpan.Zero });
+			Check(F(0, "@ES") == 1555 && F(0, "ES") == 1555 && F(0, "@NQ") == 1555, "regular flat-by is 15:55 ET on the equity-index futures");
+			Check(F(0, "@CL") == 1425 && F(0, "@GC") == 1325 && F(0, "@ZN") == 1455, "regular flat-by is five minutes before the pit close: CL 14:25, GC 13:25, ZN 14:55 ET");
+			Check(F(1130, "@ES") == 1130 && F(1655, "@ES") == 1655, "a positive override is an Eastern clock returned as given");
 		}
 		WiredStudyFlatProbes(r);
 		// Owner 2026-11-22 16:39 CT (A2-28): T1 halfway between entry and mu_major when the void is behind the entry.
-		MethodInfo mid = r.GetMethod("MidT1Points");
-		Check(mid != null, "_SandboxRules.MidT1Points exists");
+		Type eng = r.Assembly.GetType("PowerLanguage.Function._ExitEngine");
+		MethodInfo mid = eng == null ? null : eng.GetMethod("MidT1Points");
+		Check(mid != null, "_ExitEngine.MidT1Points exists");
 		if (mid != null)
 		{
 			Func<bool, double, double, double> M = (lg, en, tg) => (double)mid.Invoke(null, new object[] { lg, en, tg, 0.25 });
@@ -810,19 +826,21 @@ static class Program
 	}
 
 	// Behaviour of the flat-by path a wired study runs (owner 2026-11-22). Every wired study's arm() sets SessionExit = FlatBy and
-	// FlatByHHMM = _SandboxRules.FlatBy(0 or its override, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd); exitBar() lets GX
+	// FlatByHHMM = etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0 or its override, Bars.Info.Name, m_rthValueEnd)); exitBar() lets GX
 	// close at the first FlatByHHMM after the fill. Early closes and holiday halts are GX's (PR #146, tested in ExitEngineTests there).
 	// Representative: OF-08 and RG-04 on @ES 1-minute (CME, Central exchange clock), a regular day and a fill after the cutoff.
 	static void WiredStudyFlatProbes(Type rules)
 	{
 		Type es = rules.Assembly.GetType("PowerLanguage.Function.ExitSession");
-		MethodInfo flatBy = rules.GetMethod("FlatBy", new[] { typeof(int), typeof(string), typeof(string), typeof(TimeSpan) });
+		MethodInfo flatEt = rules.GetMethod("FlatByEtHhmm", new[] { typeof(int), typeof(string), typeof(TimeSpan) });
+		Type cs = rules.Assembly.GetType("PowerLanguage.Strategy._CustomSignal");
+		MethodInfo toExchange = cs == null ? null : cs.GetMethod("EtToExchangeHhmm", new[] { typeof(int), typeof(string), typeof(DateTime) });
 		MethodInfo deadline = es == null ? null : es.GetMethod("FlatByDeadline", new[] { typeof(DateTime), typeof(int) });
-		Check(es != null && flatBy != null && deadline != null, "GX ExitSession.FlatByDeadline and _SandboxRules.FlatBy load from SandboxLib");
-		if (es == null || flatBy == null || deadline == null) return;
+		Check(es != null && flatEt != null && toExchange != null && deadline != null, "GX ExitSession.FlatByDeadline, _SandboxRules.FlatByEtHhmm and _CustomSignal.EtToExchangeHhmm load from SandboxLib");
+		if (es == null || flatEt == null || toExchange == null || deadline == null) return;
 		foreach (string study in new[] { "OF-08", "RG-04" })
 		{
-			int hhmm = (int)flatBy.Invoke(null, new object[] { 0, "CME", "@ES", TimeSpan.Zero });
+			int hhmm = (int)toExchange.Invoke(null, new object[] { (int)flatEt.Invoke(null, new object[] { 0, "@ES", TimeSpan.Zero }), "CME", new DateTime(2024, 6, 3) });
 			Check(hhmm == 1455, study + " on @ES (CME): GX FlatByHHMM is 14:55 exchange time, 15:55 ET (" + hhmm + ")");
 			Func<DateTime, DateTime> Flat = fillCt => (DateTime)deadline.Invoke(null, new object[] { fillCt, hhmm });
 			Check(Flat(new DateTime(2024, 6, 3, 10, 0, 0)) == new DateTime(2024, 6, 3, 14, 55, 0), study + " regular day 2024-06-03: a 10:00 CT fill flattens at 14:55 CT (15:55 ET)");
@@ -882,19 +900,15 @@ static class Program
 					&& body.IndexOf("if (!GxArmed)", StringComparison.Ordinal) < 0)
 					ownLoop.Add(name);
 			}
-			if (text.IndexOf("_SandboxRules.Rest(", StringComparison.Ordinal) >= 0)
+			if (text.IndexOf("m_resting.Step(", StringComparison.Ordinal) >= 0)
 			{
-				if (text.IndexOf("_SandboxRules.Rest(StrategyInfo.MarketPosition, TradesToday,", StringComparison.Ordinal) >= 0
-					|| text.IndexOf("_SandboxRules.Rest(pos, TradesToday,", StringComparison.Ordinal) >= 0)
-					restToday++;
-				else
-					restOld++;
+				restToday++;
 			}
 		}
 		Check(ownLoop.Count == 0, "every GX study with its own resting resend loop guards !GxArmed: " + string.Join(", ", ownLoop.ToArray()));
-		Check(restOld == 0 && restToday > 0, "every GX Rest() caller uses the TradesToday overload (" + restToday + " studies)");
+		Check(restOld == 0 && restToday > 0, "every GX resting-book caller uses RestingEntry.Step (TradesToday is read inside) (" + restToday + " studies)");
 		Check(exitPlan > 50, "audited exitPlan sandbox studies: " + exitPlan);
-		Check(File.ReadAllText(Path.Combine(root, "sandbox", "_SandboxRules.Function.CS")).IndexOf("public static ERest Rest(int position, int entriesToday, ref int seenEntries", StringComparison.Ordinal) >= 0, "Rest(TradesToday) still detects a same-bar fill-and-stop");
+		Check(File.ReadAllText(Path.Combine(root, "_EntryGates.Function.CS")).IndexOf("public ERestStep Step(int position, int entriesToday, int anchor, bool windowOpen)", StringComparison.Ordinal) >= 0, "RestingEntryState.Step(TradesToday) still detects a same-bar fill-and-stop");
 	}
 
 	// Comments and quoted names are removed so two placeholders that differ only by an order name still match.
