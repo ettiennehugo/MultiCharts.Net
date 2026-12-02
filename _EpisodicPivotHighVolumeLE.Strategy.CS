@@ -28,8 +28,8 @@ namespace PowerLanguage.Strategy {
 		//constants
 		public const string DEFAULT_START_TIME = "09:30"; //stock market regular open time
 		public const string DEFAULT_END_TIME = "16:00";   //stock market regular close time
-		public int DEFAULT_ENTRIES_PER_TIME_FILTER = 1; //number of entries per time filter - this is used to determine the number of entries per time filter
-		public const double DEFAULT_STOP_LOSS_BUFFER = 0.01; //stop-loss buffer - this is used to determine the stop-loss based on the entry date
+		public const int DEFAULT_ENTRIES_PER_TIME_FILTER = 1; //number of entries per time filter - this is used to determine the number of entries per time filter
+		public const double DEFAULT_STOP_LOSS_BUFFER = 0.01; //absolute price below the stop reference, e.g. 0.01 = $0.01 (D-4 / RB-25)
 		public const double DEFAULT_MINIMUM_PERCENTAGE_CHANGE = 0.1;      //ignore stocks that fall below this minimum percentage change
 		public const double DEFAULT_MAXIMUM_PERCENTAGE_CHANGE = 0.3;      //ignore stocks that have massive overextended moves as to avoid parabolic moves that will just reverse
 		public const double DEFAULT_MINIMUM_DAILY_VOLUME_PERCENTILE = -1; //[disable == -1] minimum above average DAILY volume percentage for the entry - this is used for volume confirmation, e.g. 0.1 means 10% of the daily volume needs to be traded on the entry bar \
@@ -59,7 +59,7 @@ namespace PowerLanguage.Strategy {
 		[Input] public double RequiredClosePercentile { get; set; } //required close percentile on the minute timeframe for entry - bar needs to close above this percentile for an entry to be considered, set to zero (0) to disable close percentile filter
 		[Input] public double RequiredVolumePercentile { get; set; } //required volume percentile on the minute timeframe for entry - volume on bar need to be above this percentile for an entry to be considered, set to zero (0) to disable volume percentile filter
 		[Input] public bool UseRoundLots { get; set; } //use round lots for the entry size - this is used to determine the entry size based on the average trading volume
-		[Input] public double StopLossBuffer { get; set; } //stop-loss buffer - this is used to determine the stop-loss based on the entry date
+		[Input] public double StopLossBuffer { get; set; } //absolute price below the stop reference, e.g. 0.01 = $0.01 (D-4 / RB-25)
 
 		//attribute
 		private IOrderPriced m_le;
@@ -68,6 +68,7 @@ namespace PowerLanguage.Strategy {
 		private DateTime m_previousDayFilter;
 		private IInstrument m_minuteTimeFrame;
 		private IInstrument m_dailyTimeFrame;
+		private bool m_exchangeTimeZone;     //RB-24: Exchange time zone on Data1 and Data2
 		private int m_entriesPerTimeFilter;
 		private int m_previousPositionSide;
 		private PowerLanguage.Function._VolumePercentile m_dailyVolumePercentile;
@@ -122,6 +123,10 @@ namespace PowerLanguage.Strategy {
 			m_dailyTimeFrame = BarsOfData(2); //get the daily time frame for the stock
 			m_dailyVolumePercentile.Instrument = m_dailyTimeFrame;
 			m_minuteVolumePercentile.Instrument = m_minuteTimeFrame;
+			m_exchangeTimeZone = m_minuteTimeFrame.Info.TimeZone == RequestTimeZone.Exchange
+				&& m_dailyTimeFrame.Info.TimeZone == RequestTimeZone.Exchange;
+			if (!m_exchangeTimeZone)
+				trace(ETraceLevel.Error, "StartCalc - minute or daily TimeZone is not Exchange; entries are disabled. Use an exchange-time RTH session (RB-24).");
 		}
 
 		static DateTime testDate = DateTime.Parse("11/29/2023");
@@ -129,6 +134,7 @@ namespace PowerLanguage.Strategy {
 		protected override void CalcBar()
 		{
 			base.CalcBar();
+			if (!m_exchangeTimeZone) return;   //RB-24: entries disabled unless the chart is in Exchange time
 
 			if (Bars.Time[0].Date == testDate.Date)
 				Output.WriteLine("Test");
@@ -149,7 +155,7 @@ namespace PowerLanguage.Strategy {
 				m_previousDayFilter = m_minuteTimeFrame.Time[0].Date;
 			}
 			if (PositionSide != 0) return;
-			if (m_dailyTimeFrame.CurrentBar < Math.Max(2, VolumeLength)) return;
+			if (barsAvailable(m_dailyTimeFrame) < Math.Max(2, VolumeLength)) return;   //RB-43/MBB: bars that exist, not the stream-relative CurrentBar
 			if (m_entriesPerTimeFilter >= EntriesPerTimeFilter) return; //do not enter if the number of entries per time filter is reached
 			if (m_minuteTimeFrame.Close[0] < m_dailyTimeFrame.High[0]) return;	//only enter if the stock still has momentum from the previous day otherwise you get entries on sideways to down moving stocks
 
@@ -161,7 +167,7 @@ namespace PowerLanguage.Strategy {
 
 			//check required volume traded on the PREVIOUS DAILY bar to be considered an episodic pivot
 			if (MinimumDailyVolumePercentile > 0 && m_dailyVolumePercentile[0] < MinimumDailyVolumePercentile) return;
-			if (AbsoluteAboveAverageVolume > 0 && m_dailyTimeFrame.Volume[0] < (m_dailyTimeFrame.Volume.Average(VolumeLength) + AbsoluteAboveAverageVolume)) return;
+			if (AbsoluteAboveAverageVolume > 0 && (!hasBarsBack(m_dailyTimeFrame, VolumeLength, 0, "volume average") || m_dailyTimeFrame.Volume[0] < (m_dailyTimeFrame.Volume.Average(VolumeLength) + AbsoluteAboveAverageVolume))) return;   //RB-43/MBB
 
 			//required volume percentile on minute time frame
 			if (RequiredVolumePercentile > 0 && m_minuteVolumePercentile[0] < RequiredVolumePercentile) return; //ignore stocks that do not meet the volume percentile criteria
@@ -189,8 +195,7 @@ namespace PowerLanguage.Strategy {
 			int equityBasedSize = equityBasedPositionSize(m_minuteTimeFrame.Close[0], MaximumEquityPerPosPercent, UseRoundLots);
 			int riskBasedSize = riskBasedPositionSize(risk, RiskBasedEntryPercent, UseRoundLots);
 			int volumeBasedSize = volumeBasedPositionSize(m_dailyTimeFrame, VolumeLength, 1, MaximumVolumeBasedPercent, UseRoundLots);
-			int size = equityBasedSize < riskBasedSize ? equityBasedSize : riskBasedSize;
-			size = size < volumeBasedSize ? size : volumeBasedSize;
+			int size = _EpisodicPivotBase.pickSize(equityBasedSize, riskBasedSize, volumeBasedSize, RiskBasedEntryPercent > 0);   //RB-26: percent 0 leaves risk out of the min
 
 			if (size == 0)
 			{

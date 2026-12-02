@@ -7,6 +7,7 @@ using System.Linq;
 
 namespace PowerLanguage.Strategy {
 	/// <summary>
+	/// Requires an exchange-time RTH session on the primary/daily feeds (RequestTimeZone.Exchange). A local-time or extended-hours chart disables entries (RB-24).
 	/// Parabolic Short SE - this strategy is used to enter a short position when a bearish bar or lower high is formed after a parabolic bullish move up.
 	/// The strategy uses the price action analysis to determine the entry point and the exit point.
 	/// Timeframes used:
@@ -52,7 +53,7 @@ namespace PowerLanguage.Strategy {
 		public const string DEFAULT_END_TIME = "16:00";   //stock market regular close time
 		public const int DEFAULT_PARABOLIC_GROWTH_LENGTH = 5;	//price growth length on the daily timeframe to use to measure whether this is a parabolic move
 		public const double DEFAULT_PARABOLIC_GROWTH_FACTOR = 3.0;	//price growth on the daily timeframe, price needs to grow by this factor to be considered a parabolic move over the given price growth length above 
-		public int DEFAULT_FRACTAL_LAYERS = 3; //number of fractal layers to use for the price action analysis
+		public const int DEFAULT_FRACTAL_LAYERS = 3; //number of fractal layers to use for the price action analysis
 		public const double DEFAULT_FACTOR_CLOSE = 0.05; //factor close - user a more finely tuned factor close to determine lower highs, this uses 5% of the ATR as parabolic shorts can have huge bar moves
 		public const int DEFAULT_ABSOLUTE_SIZE = 0; //default absolute size to control the entry size exactly
 		public const double DEFAULT_MAXIMUM_EQUITY_PER_POS_PERCENT = 0.15; //per default don't enter positions larger than 15% of available equity
@@ -106,6 +107,9 @@ namespace PowerLanguage.Strategy {
 		private IOrderMarket m_sxAll;
 		private IOrderPriced m_sxStopLoss;
 		private bool m_retracementExitFilled;
+		private bool m_retracementExitSent;    //RB-31: SxP was sent; the flag is set once |position| drops
+		private int m_sizeAtRetracementSend;
+		private bool m_exchangeTimeZone;       //RB-24
 		private bool m_priceActionChanged;
 		private bool m_lowerHighDetected;
 		private int m_entryCount;
@@ -185,6 +189,13 @@ namespace PowerLanguage.Strategy {
 			m_primaryTimeFrame = BarsOfData(1);
 			m_secondaryTimeFrame = BarsOfData(2);
 			m_dailyTimeFrame = BarsOfData(3);
+			m_exchangeTimeZone = Bars.Info.TimeZone == RequestTimeZone.Exchange
+				&& m_primaryTimeFrame.Info.TimeZone == RequestTimeZone.Exchange
+				&& m_dailyTimeFrame.Info.TimeZone == RequestTimeZone.Exchange;
+			if (!m_exchangeTimeZone)
+				trace(ETraceLevel.Error, "StartCalc - TimeZone is not Exchange; entries are disabled. Use an exchange-time RTH session (RB-24).");
+			m_retracementExitSent = false;
+			m_sizeAtRetracementSend = 0;
 			m_volumePercentile.Instrument = m_primaryTimeFrame;
 			m_entryDate = DateTime.MinValue;
 			m_stopLoss = -1;
@@ -198,7 +209,7 @@ namespace PowerLanguage.Strategy {
 			m_todayPositivePL = false;
 			m_todayNegativePL = false;
 
-			m_retracementExitFilled = false;
+			m_retracementExitFilled = false; m_retracementExitSent = false; m_sizeAtRetracementSend = 0;
 			m_priceActionChanged = false;
 			m_lowerHighDetected = false;
 		}
@@ -248,7 +259,7 @@ namespace PowerLanguage.Strategy {
 
 			if (PositionSide == 0)
 			{
-				m_retracementExitFilled = false;
+				m_retracementExitFilled = false; m_retracementExitSent = false; m_sizeAtRetracementSend = 0;
 				m_entryDate = DateTime.MinValue;
 				m_stopLoss = -1;
 				m_entryDayHigh = -1;
@@ -273,7 +284,8 @@ namespace PowerLanguage.Strategy {
 
 			if (m_primaryTimeFrame.Status != EBarState.Close || m_primaryTimeFrame.CurrentBar < 2) return;
 
-			if (m_dailyTimeFrame.CurrentBar < 10) return; //ensure we have enough daily bars to evaluate rest of the entry criteria
+			if (barsAvailable(m_dailyTimeFrame) < 10) return; //ensure we have enough daily bars to evaluate rest of the entry criteria
+			if (!hasBarsBack(m_dailyTimeFrame, 1, ParabolicGrowthLength, "parabolic growth Close[ParabolicGrowthLength]")) return;   //RB-43/MBB: Close[ParabolicGrowthLength] must exist and be within MaxBarsBack
 
 			//ensure that the daily timeframe has a significant move up, this is used to filter out stocks that are not moving enough
 			if (m_primaryTimeFrame.Close[0] / m_dailyTimeFrame.Close[ParabolicGrowthLength] < ParabolicGrowthFactor)
@@ -284,7 +296,9 @@ namespace PowerLanguage.Strategy {
 			trace(ETraceLevel.Debug, $"entryFirstBearishBar - parabolic move of factor {ParabolicGrowthFactor} detected over {ParabolicGrowthLength} days ({m_primaryTimeFrame.Close[0] / m_dailyTimeFrame.Close[ParabolicGrowthLength]} >= {ParabolicGrowthFactor})");
 
 			// only enter if the time filter is met
+			if (!m_exchangeTimeZone) return;   //RB-24
 			if (m_primaryTimeFrame.Time[0].TimeOfDay < m_startTime.TimeOfDay || m_primaryTimeFrame.Time[0].TimeOfDay > m_endTime.TimeOfDay) return; //exit if time filter not met
+			if (ExitFriday && m_primaryTimeFrame.Time[0].DayOfWeek == DayOfWeek.Friday && m_primaryTimeFrame.Time[0].TimeOfDay >= m_exitTime.TimeOfDay) return;   //RB-32: do not enter on Friday at or after the Friday exit time
 
 			// we only enter on the first bearish bar
 			if (m_primaryTimeFrame.Open[0] < m_primaryTimeFrame.Close[0]) return; //ignore bullish bars
@@ -312,7 +326,8 @@ namespace PowerLanguage.Strategy {
 			if (m_primaryTimeFrame.Status != EBarState.Close || m_primaryTimeFrame.CurrentBar < 2) return;
 
 			// only enter if the time filter is met
-			if (m_dailyTimeFrame.CurrentBar < ParabolicGrowthLength) return; //ensure we have enough daily bars to evaluate rest of the entry criteria
+			if (barsAvailable(m_dailyTimeFrame) < ParabolicGrowthLength) return; //ensure we have enough daily bars to evaluate rest of the entry criteria
+			if (!hasBarsBack(m_dailyTimeFrame, 1, ParabolicGrowthLength, "parabolic growth Close[ParabolicGrowthLength]")) return;   //RB-43/MBB: index ParabolicGrowthLength must exist and be within MaxBarsBack
 
 			//ensure that the daily timeframe has a significant move up, this is used to filter out stocks that are not moving enough
 			if (m_primaryTimeFrame.Close[0] / m_dailyTimeFrame.Close[ParabolicGrowthLength] < ParabolicGrowthFactor)
@@ -322,7 +337,9 @@ namespace PowerLanguage.Strategy {
 			}
 			trace(ETraceLevel.Debug, $"entryFirstLowerHigh - parabolic move of factor {ParabolicGrowthFactor} detected over {ParabolicGrowthLength} days ({m_primaryTimeFrame.Close[0] / m_dailyTimeFrame.Close[ParabolicGrowthLength]} >= {ParabolicGrowthFactor})");
 
+			if (!m_exchangeTimeZone) return;   //RB-24
 			if (m_primaryTimeFrame.Time[0].TimeOfDay < m_startTime.TimeOfDay || m_primaryTimeFrame.Time[0].TimeOfDay > m_endTime.TimeOfDay) return; //exit if time filter not met
+			if (ExitFriday && m_primaryTimeFrame.Time[0].DayOfWeek == DayOfWeek.Friday && m_primaryTimeFrame.Time[0].TimeOfDay >= m_exitTime.TimeOfDay) return;   //RB-32: do not enter on Friday at or after the Friday exit time
 
 			//perform price action analysis on secondary timeframe close 
 			if (!m_lowerHighDetected) return; //only enter when lower high is formed on secondary timeframe
@@ -450,11 +467,21 @@ namespace PowerLanguage.Strategy {
 			trace(ETraceLevel.Debug, $"exit - Stop loss {m_sxStopLoss.Info.Name} at price {m_stopLoss}");
 			m_sxStopLoss.Send(m_stopLoss);
 
+			//RB-31: set the filled flag once |MarketPosition| has dropped after SxP was sent (MC may block a second fill)
+			int openSize = Math.Abs(StrategyInfo.MarketPosition);
+			if (m_retracementExitSent && !m_retracementExitFilled && openSize < m_sizeAtRetracementSend)
+			{
+				m_retracementExitFilled = true;
+				trace(ETraceLevel.Debug, $"exit - retracement partial {m_sxPartial.Info.Name} filled, size {m_sizeAtRetracementSend} -> {openSize}");
+			}
+
 			//exit partial position if we reach the specific retracement of the spike
-			if (!m_retracementExitFilled && entryDayHigh * RetracementExitPercent > m_primaryTimeFrame.Close[0])
+			if (!m_retracementExitFilled && !m_retracementExitSent && entryDayHigh * RetracementExitPercent > m_primaryTimeFrame.Close[0])
 			{
 				trace(ETraceLevel.Debug, $"exit - sending partial exit {m_sxPartial.Info.Name} at price {m_primaryTimeFrame.Close[0]} EntryDayHigh({entryDayHigh}) RetracementExitPercent({RetracementExitPercent})");
-				m_sxPartial.Send((int)Math.Ceiling(Math.Abs(StrategyInfo.MarketPosition) / (double)2));
+				m_sizeAtRetracementSend = openSize;
+				m_retracementExitSent = true;
+				m_sxPartial.Send((int)Math.Ceiling(openSize / (double)2));
 				return;
 			}
 		}

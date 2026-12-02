@@ -5,6 +5,7 @@ using System.Drawing;
 namespace PowerLanguage.Strategy
 {
 	/// <summary>
+	/// Requires an exchange-time RTH session on Data1 and Data2 (Bars.Info.TimeZone == RequestTimeZone.Exchange). A local-time or extended-hours chart disables entries (RB-24).
 	/// Common base class for breakout classes for auto trading testing. Mainly encapsulates the trade management and exit logic.
 	/// </summary>
 	public abstract class _BreakoutAutoBase : _CustomSignal
@@ -84,19 +85,9 @@ namespace PowerLanguage.Strategy
 				//need market daily timeframe set (data feed 3) to get market mode calculation
 				if (m_marketDailyTimeframe != null)
 				{
-					if (m_marketFastMASeries.Value > m_marketSlowMASeries.Value &&
-							m_marketFastMASeries[0] - m_marketFastMASeries[1] > 0.0 &&
-							m_marketSlowMASeries[0] - m_marketSlowMASeries[1] > 0.0)
-					{
-						return EMarketMode.Bullish;
-					}
-
-					if (m_marketFastMASeries.Value < m_marketSlowMASeries.Value &&
-							m_marketFastMASeries[0] - m_marketFastMASeries[1] < 0.0 &&
-							m_marketSlowMASeries[0] - m_marketSlowMASeries[1] < 0.0)
-					{
-						return EMarketMode.Bearish;
-					}
+					int trend = marketTrend(m_marketFast0, m_marketFast1, m_marketSlow0, m_marketSlow1);
+					if (trend > 0) return EMarketMode.Bullish;
+					if (trend < 0) return EMarketMode.Bearish;
 
 					//market is neither bullish not bearish
 					return EMarketMode.Consolidating;
@@ -108,6 +99,8 @@ namespace PowerLanguage.Strategy
 
 		//attribute
 		private double m_stopLossPrice;
+		private int m_originalSize;   //RB-20: size when the position opened; EntryOrder.Contracts can double-count after a partial
+		private bool m_exchangeTimeZone;  //RB-24
 		private double m_projectedStopLossPrice;
 		private bool m_longPosition;
 		protected IInstrument m_tradingTimeframe;
@@ -128,9 +121,11 @@ namespace PowerLanguage.Strategy
 		private DateTime m_previousBarDateTime;
 		private int m_previousMarketPosition;
 		private Function._SuperSmoother m_marketFastMA;
-		private VariableSeries<double> m_marketFastMASeries;
+		//RB-43: market MA values of the current (index 0) and previous (index 1) Data3 bar. Tracked by hand instead of VariableSeries(this, 0, 3):
+		//a series bound to data stream 3 makes MultiCharts demand Data3 before StartCalc ("Study is missing Data 3"), which the optional market filter must not.
+		private double m_marketFast0, m_marketFast1, m_marketSlow0, m_marketSlow1;
+		private int m_marketBar = -1;
 		private Function._SuperSmoother m_marketSlowMA;
-		private VariableSeries<double> m_marketSlowMASeries;
 
 		//interface methods
 		public _BreakoutAutoBase(object _ctx, bool longPosition) : base(_ctx) { m_longPosition = longPosition; }
@@ -166,9 +161,7 @@ namespace PowerLanguage.Strategy
 			UseRoundLots = DEFAULT_USE_ROUND_LOTS;
 
 			m_marketFastMA = new Function._SuperSmoother(this);
-			m_marketFastMASeries = new VariableSeries<double>(this, 0, 2);
 			m_marketSlowMA = new Function._SuperSmoother(this);
-			m_marketSlowMASeries = new VariableSeries<double>(this, 0, 2);
 
 			if (m_longPosition)
 			{
@@ -237,12 +230,17 @@ namespace PowerLanguage.Strategy
 
 			//optional market data feed
 			m_marketDailyTimeframe = null;
+			m_marketFast0 = m_marketFast1 = m_marketSlow0 = m_marketSlow1 = 0.0;
+			m_marketBar = -1;
 			if (IsExist(3))
 			{
 				m_marketDailyTimeframe = BarsOfData(3);
 				m_marketFastMA.Instrument = m_marketDailyTimeframe;
 				m_marketSlowMA.Instrument = m_marketDailyTimeframe;
+				trace(ETraceLevel.Info, $"StartCalc - market filter ON: Data3 {m_marketDailyTimeframe.Info.Name} fast/slow MA {DEFAULT_MARKET_MA_FAST}/{DEFAULT_MARKET_MA_SLOW}; entries need a bullish market.");
 			}
+			else
+				trace(ETraceLevel.Info, "StartCalc - market filter OFF: no Data3 on the chart (market mode Unknown, entries are not market-filtered).");
 
 			//ensure trading timeframe is higher resolution (shorter) than the daily timeframe
 			if (m_tradingTimeframe.Info.Resolution.Duration() >= m_dailyTimeframe.Info.Resolution.Duration())
@@ -252,6 +250,12 @@ namespace PowerLanguage.Strategy
 						$"must be strictly shorter than daily timeframe ({m_dailyTimeframe.Info.Resolution.Duration()}). " +
 						"The primary chart, Data1, must use a lower timeframe than Data2.");
 			}
+
+			m_originalSize = 0;
+			m_exchangeTimeZone = m_tradingTimeframe.Info.TimeZone == RequestTimeZone.Exchange
+				&& m_dailyTimeframe.Info.TimeZone == RequestTimeZone.Exchange;
+			if (!m_exchangeTimeZone)
+				trace(ETraceLevel.Error, "StartCalc - Bars.Info.TimeZone is not Exchange; entries are disabled. Use an exchange-time RTH session (RB-24).");
 		}
 
 		//static DateTime testDateTime = DateTime.Parse("04/23/2026");
@@ -278,14 +282,22 @@ namespace PowerLanguage.Strategy
 			{
 				//reset the stop-loss price
 				m_stopLossPrice = 0.0;
+				m_originalSize = 0;
 
 				//update the projected stop-loss while no position
 				updateProjectedStopLoss();
 
 				//check whether we need to request and entry based on the entry count
 				//for the day
-				if (m_entryCountForDay < EntryCount)
+				if (m_exchangeTimeZone && m_entryCountForDay < EntryCount)
 					sendEntry();
+				else if (!m_exchangeTimeZone)
+				{
+					filterTally("notExchangeTime");
+					trace(ETraceLevel.Debug, "CalcBar - entries disabled: chart is not in Exchange time (RB-24)");
+				}
+				else
+					filterTally("entryCountReached");
 			}
 			else
 			{
@@ -294,7 +306,8 @@ namespace PowerLanguage.Strategy
 				{
 					++m_entryCountForDay;
 					m_stopLossPrice = m_projectedStopLossPrice;
-					trace(ETraceLevel.Verbose, $"CalcBar - new entry detected: EntryCountForDay({m_entryCountForDay})");
+					m_originalSize = Math.Abs(CurrentPosition.OpenLots);   //RB-20
+					trace(ETraceLevel.Verbose, $"CalcBar - new entry detected: EntryCountForDay({m_entryCountForDay}) OriginalSize({m_originalSize})");
 				}
 
 				//manage open trades
@@ -320,7 +333,7 @@ namespace PowerLanguage.Strategy
 
 		private void updatePercentChange()
 		{
-			if (m_dailyTimeframe.CurrentBar <= LookBack + 1)
+			if (!hasBarsBack(m_dailyTimeframe, LookBack, 0, "updatePercentChange LookBack (no average range, so no range-expansion entries)"))   //RB-43/MBB
 			{
 				m_averageRange.Value = double.MaxValue; // neutral / no-entry
 				return;
@@ -351,8 +364,15 @@ namespace PowerLanguage.Strategy
 		{
 			if (m_marketDailyTimeframe != null)
 			{
-				m_marketFastMASeries.Value = m_marketFastMA.Value;
-				m_marketSlowMASeries.Value = m_marketSlowMA.Value;
+				int bar = m_marketDailyTimeframe.CurrentBar;
+				if (bar != m_marketBar)   //a new Data3 bar: what was the current value becomes the previous one
+				{
+					m_marketFast1 = m_marketFast0;
+					m_marketSlow1 = m_marketSlow0;
+					m_marketBar = bar;
+				}
+				m_marketFast0 = m_marketFastMA.Value;
+				m_marketSlow0 = m_marketSlowMA.Value;
 			}
 
 			//if (this.Environment.CalcReason == CalculationReason.Default)
@@ -387,7 +407,10 @@ namespace PowerLanguage.Strategy
 						projectedStopLossPrice = m_dailyTimeframe.Low[0];
 						break;
 					case EStopLossPlacement.XDay:
-						projectedStopLossPrice = m_dailyTimeframe.Low.Lowest(LookBack, 0);
+						{
+							int n = clampedBarsBack(m_dailyTimeframe, LookBack, 0, "XDay stop LookBack");   //RB-43/MBB: never read past the first bar or MaxBarsBack
+							if (n > 0) projectedStopLossPrice = m_dailyTimeframe.Low.Lowest(n, 0);
+						}
 						break;
 				}
 
@@ -407,7 +430,10 @@ namespace PowerLanguage.Strategy
 						projectedStopLossPrice = m_dailyTimeframe.High[0];
 						break;
 					case EStopLossPlacement.XDay:
-						projectedStopLossPrice = m_dailyTimeframe.High.Highest(LookBack, 0);
+						{
+							int n = clampedBarsBack(m_dailyTimeframe, LookBack, 0, "XDay stop LookBack");   //RB-43/MBB
+							if (n > 0) projectedStopLossPrice = m_dailyTimeframe.High.Highest(n, 0);
+						}
 						break;
 				}
 
@@ -430,9 +456,10 @@ namespace PowerLanguage.Strategy
 			}
 
 			double risk = Math.Abs(IntradayClose - m_projectedStopLossPrice);
+			double dollarRisk = dollarRiskPerUnit(risk, m_tradingTimeframe.Info.BigPointValue);   //RB-21: riskBasedPositionSize takes dollar risk per unit
 			double equity = equityAvailable();
 			int equitySize = m_tradingTimeframe.CloseValue != 0 ? (int)Math.Truncate((equity * MaxEquityPercent) / m_tradingTimeframe.CloseValue) : 0;
-			int riskSize = riskBasedPositionSize(risk, MaxRiskBasedPercent, UseRoundLots);
+			int riskSize = riskBasedPositionSize(dollarRisk, MaxRiskBasedPercent, UseRoundLots);
 			int volumeSize = volumeBasedPositionSize(m_dailyTimeframe, DEFAULT_VOLUME_LENGTH, 0, MaxVolumePercent, UseRoundLots);
 
 			//determine final entry size - the final size must be smallest of the entry size non-zero values 
@@ -449,7 +476,7 @@ namespace PowerLanguage.Strategy
 		{
 			if (StrategyInfo.MarketPosition != 0)
 			{
-				if (m_stopLossPrice >= 0)
+				if (m_stopLossPrice > 0)   //RB-23: a short stop at 0 would fill at once
 				{
 					trace(ETraceLevel.Debug, $"sendStopLoss - sending {m_stopLossExit.Info.Name} at price StopLossPrice({m_stopLossPrice})");
 					m_stopLossExit.Send(m_stopLossPrice);
@@ -465,7 +492,7 @@ namespace PowerLanguage.Strategy
 			{
 				this.CurSpecOrdersMode = ESpecOrdersMode.PerContract;
 				IMarketPosition position = Positions[0];
-				double profit = StrategyInfo.AvgEntryPrice * BreakEvenProfit;
+				double profit = StrategyInfo.AvgEntryPrice * BreakEvenProfit * Bars.Info.BigPointValue;   //RB-22: GenerateBreakEven takes currency, not a price
 				trace(ETraceLevel.Debug, $"sendBreakEvenStop - sending breakeven stop ProfitPerPos({profit}) OpenProfit({position.OpenProfit}) RealizedProfit({position.Profit}) NetProfit({position.Profit + position.OpenProfit})");
 				GenerateBreakEven(profit);
 			}
@@ -492,48 +519,16 @@ namespace PowerLanguage.Strategy
 				return;
 			}
 
-			//determine target price for long/short position and whether it was achieved
+			//RB-19: send the target limit every bar while in the position (waiting for a close beyond the target filled a bar late and past it)
 			double targetPrice = (CurrentPosition.Value > 0) ? entryPrice * (1 + profitPercent) : entryPrice * (1 - profitPercent);
-			bool targetAchieved = (CurrentPosition.Value > 0 && m_tradingTimeframe.CloseValue >= targetPrice) ||
-														(CurrentPosition.Value < 0 && m_tradingTimeframe.CloseValue <= targetPrice);
-			trace(ETraceLevel.Verbose, $"processExit - ProfitTarget({targetPrice}) OrderName({order.Info.Name}) IntradayClose({IntradayClose}) TargetAchieved({targetAchieved})");
+			int originalSize = m_originalSize > 0 ? m_originalSize : (int)Math.Abs(CurrentPosition.OpenLots);   //RB-20
+			int qtyToExit = targetExitQty(originalSize, positionSize, (int)Math.Abs(CurrentPosition.OpenLots));
+			trace(ETraceLevel.Debug, $"processExit - ProfitTarget({targetPrice}) OrderName({order.Info.Name}) OriginalSize({originalSize}) CurrentOpen({CurrentPosition.OpenLots}) QuantityToExit({qtyToExit}) OpenProfit({CurrentPosition.OpenProfit}) RealizedProfit({CurrentPosition.Profit}) NetProfit({CurrentPosition.Profit + CurrentPosition.OpenProfit})");
 
-			if (targetAchieved)
+			if (qtyToExit > 0)
 			{
-				//compute the total position size that was held by trade
-				double openSize = 0.0;
-				foreach (ITrade t in CurrentPosition.OpenTrades)
-				{
-					if (t.EntryOrder != null)
-						openSize += Math.Abs(t.EntryOrder.Contracts);
-				}
-
-				double closedSize = 0.0;
-				foreach (ITrade t in CurrentPosition.ClosedTrades)
-				{
-					if (t.EntryOrder != null)
-						closedSize += Math.Abs(t.EntryOrder.Contracts);
-				}
-
-				double originalSize = openSize + closedSize;
-
-				//safety fallback (in case the collections are empty on first bar)
-				if (originalSize == 0.0)
-					originalSize = Math.Abs(CurrentPosition.OpenLots);
-
-				//positionSize is a PERCENTAGE of the ORIGINAL size
-				int qtyToExit = (int)Math.Round(originalSize * positionSize);
-
-				//never exit more than we currently have open
-				int currentOpen = (int)Math.Abs(CurrentPosition.OpenLots);
-				qtyToExit = Math.Max(0, Math.Min(qtyToExit, currentOpen));
-				trace(ETraceLevel.Debug, $"processExit - OriginalSize({originalSize}) OpenSize({openSize}) ClosedSize({closedSize}) CurrentOpen({currentOpen}) QuantityToExit({qtyToExit}) OpenProfit({CurrentPosition.OpenProfit}) RealizedProfit({CurrentPosition.Profit}) NetProfit({CurrentPosition.Profit + CurrentPosition.OpenProfit})");
-
-				if (qtyToExit > 0)
-				{
-					trace(ETraceLevel.Info, $"processExit - sending exit order {order.Info.Name} ProfitTarget({profitPercent}%) ExitOrder({order.ID}) TargetPrice({targetPrice}) QuantityToExit({qtyToExit}) OpenProfit({CurrentPosition.OpenProfit}) RealizedProfit({CurrentPosition.Profit}) NetProfit({CurrentPosition.Profit + CurrentPosition.OpenProfit})");
-					order.Send(targetPrice, qtyToExit);
-				}
+				trace(ETraceLevel.Info, $"processExit - sending exit order {order.Info.Name} ProfitTarget({profitPercent}%) ExitOrder({order.ID}) TargetPrice({targetPrice}) QuantityToExit({qtyToExit}) OpenProfit({CurrentPosition.OpenProfit}) RealizedProfit({CurrentPosition.Profit}) NetProfit({CurrentPosition.Profit + CurrentPosition.OpenProfit})");
+				order.Send(targetPrice, qtyToExit);
 			}
 		}
 
@@ -563,7 +558,14 @@ namespace PowerLanguage.Strategy
 
 			if (daysCount >= EntryDayExtremeCheck)
 			{
-				double entryDayExtreme = CurrentPosition.Side == EMarketPositionSide.Long ? m_dailyTimeframe.High[daysCount] : m_dailyTimeframe.Low[daysCount];
+				//same Data2 daysCount shift as RB-15 on _BreakoutBase: find the entry day's bar by date
+				int entryDayAgo;
+				if (!dailyBarForDate(m_dailyTimeframe, entryDate, out entryDayAgo))
+				{
+					trace(ETraceLevel.Warning, $"processEntryDayExtremeExit - no daily bar for entry date {entryDate:yyyy-MM-dd} in the lookback, skipping the check");
+					return;
+				}
+				double entryDayExtreme = CurrentPosition.Side == EMarketPositionSide.Long ? m_dailyTimeframe.High[entryDayAgo] : m_dailyTimeframe.Low[entryDayAgo];
 				bool exitPosition = CurrentPosition.Side == EMarketPositionSide.Long ? m_tradingTimeframe.CloseValue <= entryDayExtreme : m_tradingTimeframe.Close[0] >= entryDayExtreme;
 				trace(ETraceLevel.Debug, $"processEntryDayExtremeExit - EntryDayExtreme({entryDayExtreme}) Close({m_tradingTimeframe.CloseValue}) ExitPosition({exitPosition})");
 
@@ -629,5 +631,29 @@ namespace PowerLanguage.Strategy
 				m_exitAll.Send(m_maxHoldPeriodOrderName);
 			}
 		}
+		// <rb-pure> RB-19/20/21
+		/// <summary>RB-43: +1 when the fast MA is above the slow MA and both are rising from the previous Data3 bar, -1 when below and both falling, else 0 (consolidating).</summary>
+		public static int marketTrend(double fast0, double fast1, double slow0, double slow1)
+		{
+			if (fast0 > slow0 && fast0 - fast1 > 0.0 && slow0 - slow1 > 0.0) return 1;
+			if (fast0 < slow0 && fast0 - fast1 < 0.0 && slow0 - slow1 < 0.0) return -1;
+			return 0;
+		}
+
+		/// <summary>RB-21: dollar risk per unit is the price distance times BigPointValue (1 for stocks).</summary>
+		public static double dollarRiskPerUnit(double priceDistance, double bigPointValue)
+		{
+			return priceDistance * bigPointValue;
+		}
+
+		/// <summary>RB-19/20: exit qty is a percentage of the original size, never more than the current open size.</summary>
+		public static int targetExitQty(int originalSize, double positionPercent, int currentOpen)
+		{
+			if (originalSize <= 0 || positionPercent <= 0 || currentOpen <= 0) return 0;
+			int qty = (int)Math.Round(originalSize * positionPercent);
+			return Math.Max(0, Math.Min(qty, currentOpen));
+		}
+		// </rb-pure>
+
 	}
 }

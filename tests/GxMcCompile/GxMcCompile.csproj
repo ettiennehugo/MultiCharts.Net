@@ -60,4 +60,10 @@
          Alias that one using so the real file's calls typecheck. Every other line is the real file. -->
     <Exec Command="sed 's/using PowerLanguage.TradeManager;/using TradeManager = McTradeManager;/' ../../_CustomSignal.Strategy.CS &gt; Generated/CustomSignal.cs" />
   </Target>
+  <!-- Semantic compile of every root study file touched by PR #168 (including both EP LE files)
+       against the documented MC-shaped stubs. Real MC reference assemblies are not in this environment. -->
+  <Target Name="CompileTouchedRootStudies" BeforeTargets="CoreCompile">
+    <Exec Command="python3 stage-root.py" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <Exec Command="dotnet build Generated/root/RootTouched.csproj -c $(Configuration) --disable-build-servers --nologo" WorkingDirectory="$(MSBuildProjectDirectory)" />
+  </Target>
 </Project>

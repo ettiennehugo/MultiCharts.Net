@@ -19,4 +19,10 @@
       <Compile Include="Generated\*.cs" />
     </ItemGroup>
   </Target>
+  <!-- Same #168 root-study compile as tests/GxMcCompile, so a RootStrategyTests-only run still catches
+       members used from a base the type does not derive from (the EP LE m_exchangeTimeZone gap). -->
+  <Target Name="CompileTouchedRootStudies" BeforeTargets="BeforeBuild">
+    <Exec Command="python3 ../GxMcCompile/stage-root.py" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <Exec Command="dotnet build ../GxMcCompile/Generated/root/RootTouched.csproj -c $(Configuration) --disable-build-servers --nologo" WorkingDirectory="$(MSBuildProjectDirectory)" />
+  </Target>
 </Project>

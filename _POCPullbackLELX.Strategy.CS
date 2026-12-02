@@ -11,7 +11,7 @@ namespace PowerLanguage.Strategy
 	/// Timeframes:
 	///   * 10-minute bars with VP over daily sessions (span = 138 bars for full futures day)
 	///   * [Optional] Additional datastreams for confluence for things like VWAP, Price Action, Fibonacci
-	/// Entry:
+	/// Entry: none (placeholder) (RB-46 / D-10). Planned:
 	/// Rules:
 	///   1. Daily profile is fully formed (entry will be next day so this day is described as previous day)
 	///   2. Price moves away from POC - builds an HVN next day ABOVE the previous day POC
@@ -50,6 +50,7 @@ namespace PowerLanguage.Strategy
 		protected override void StartCalc()
 		{
 			base.StartCalc();
+			trace(ETraceLevel.Info, "StartCalc - Entry: none (placeholder) (RB-46)");
 
 		}
 

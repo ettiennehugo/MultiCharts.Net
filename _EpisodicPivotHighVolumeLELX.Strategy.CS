@@ -32,7 +32,7 @@ namespace PowerLanguage.Strategy
 	public class _EpisodicPivotHighVolumeLELX : _EpisodicPivotBase
 	{
 		//constants
-		public int DEFAULT_ENTRIES_PER_TIME_FILTER = 1; //number of entries per time filter - this is used to determine the number of entries per time filter
+		public const int DEFAULT_ENTRIES_PER_TIME_FILTER = 1; //number of entries per time filter - this is used to determine the number of entries per time filter
 		public const double DEFAULT_MINIMUM_PERCENTAGE_CHANGE = 0.1;      //ignore stocks that fall below this minimum percentage change
 		public const double DEFAULT_MAXIMUM_PERCENTAGE_CHANGE = 0.3;      //ignore stocks that have massive overextended moves as to avoid parabolic moves that will just reverse
 		public const double DEFAULT_MINIMUM_DAILY_VOLUME_PERCENTILE = -1; //[disable == -1] minimum above average DAILY volume percentage for the entry - this is used for volume confirmation, e.g. 0.1 means 10% of the daily volume needs to be traded on the entry bar \
@@ -135,6 +135,7 @@ namespace PowerLanguage.Strategy
 		protected override void CalcBar()
 		{
 			base.CalcBar();
+			if (!m_exchangeTimeZone) return;   //RB-24: entries disabled unless the chart is in Exchange time
 
 			//if (Bars.Time[0].Date == s_testDate.Date)
 			//	Output.WriteLine("TestPoint");
@@ -155,19 +156,34 @@ namespace PowerLanguage.Strategy
 				m_previousDayFilter = m_minuteTimeFrame.Time[0].Date;
 			}
 			if (StrategyInfo.MarketPosition != 0) return;
-			if (m_dailyTimeFrame.CurrentBar < Math.Max(2, VolumeLength)) return;
+			if (barsAvailable(m_dailyTimeFrame) < Math.Max(2, VolumeLength)) return;   //RB-43/MBB: bars that exist, not the stream-relative CurrentBar
 			if (m_entriesPerTimeFilter >= EntriesPerTimeFilter) return; //do not enter if the number of entries per time filter is reached
-			if (m_minuteTimeFrame.Close[0] < m_dailyTimeFrame.High[0]) return;  //only enter if the stock still has momentum from the previous day otherwise you get entries on sideways to down moving stocks
 
-			//check if PREVIOUS DAILY bar met the specific percentage change to be considered an episodic pivot
-			if (m_dailyTimeFrame.Low[0] == 0) return; //avoid division by zero
-			double percentageChange = (m_dailyTimeFrame.Close[0] / m_dailyTimeFrame.Low[0]) - 1.0;  //make sure previous day was a bullish day
-			if (m_dailyTimeFrame.Open[0] > m_dailyTimeFrame.Close[0]) return; //we only take bullish entries to ensure there are preexisting momentum
+			//RB-15/27/28: the EP day is the previous trading day's daily bar, found by date (Data2[0] may already be today)
+			int ep, priorAgo;
+			DateTime epDate = previousTradingDate(m_dailyTimeFrame, m_minuteTimeFrame.Time[0]);
+			if (epDate == DateTime.MinValue || !dailyBarForDate(m_dailyTimeFrame, epDate, out ep))
+			{
+				trace(ETraceLevel.Debug, $"CalcBar - no previous trading day on the daily feed before {m_minuteTimeFrame.Time[0]:yyyy-MM-dd}");
+				return;
+			}
+			DateTime priorDate = previousTradingDate(m_dailyTimeFrame, epDate);
+			if (priorDate == DateTime.MinValue || !dailyBarForDate(m_dailyTimeFrame, priorDate, out priorAgo))
+			{
+				trace(ETraceLevel.Debug, $"CalcBar - no prior close before the EP day {epDate:yyyy-MM-dd}");
+				return;
+			}
+			if (m_minuteTimeFrame.Close[0] < m_dailyTimeFrame.High[ep]) return;  //only enter if the stock still has momentum from the EP day otherwise you get entries on sideways to down moving stocks
+
+			//RB-27 (D-5): the move is from the prior close, not the day's low-to-close range
+			if (m_dailyTimeFrame.Close[priorAgo] == 0) return; //avoid division by zero
+			double percentageChange = moveFromPriorClose(m_dailyTimeFrame.Close[ep], m_dailyTimeFrame.Close[priorAgo]);
+			if (m_dailyTimeFrame.Open[ep] > m_dailyTimeFrame.Close[ep]) return; //we only take bullish entries to ensure there are preexisting momentum
 			if (percentageChange < MinimumPercentageChange || percentageChange > MaximumPercentageChange) return; //ignore stocks that do not meet the percentage change criteria
 
-			//check required volume traded on the PREVIOUS DAILY bar to be considered an episodic pivot
-			if (MinimumDailyVolumePercentile > 0 && m_dailyVolumePercentile[1] < MinimumDailyVolumePercentile) return;
-			if (AbsoluteAboveAverageVolume > 0 && m_dailyTimeFrame.Volume[0] < (m_dailyTimeFrame.Volume.Average(VolumeLength, 0) + AbsoluteAboveAverageVolume)) return;
+			//RB-28: percentile and volume both on the EP day; Average(..., ep+1) excludes the bar under test
+			if (MinimumDailyVolumePercentile > 0 && m_dailyVolumePercentile[ep] < MinimumDailyVolumePercentile) return;
+			if (AbsoluteAboveAverageVolume > 0 && (!hasBarsBack(m_dailyTimeFrame, VolumeLength, ep + 1, "volume average") || m_dailyTimeFrame.Volume[ep] < (m_dailyTimeFrame.Volume.Average(VolumeLength, ep + 1) + AbsoluteAboveAverageVolume))) return;   //RB-43/MBB
 
 			//required volume percentile on minute time frame
 			if (RequiredVolumePercentile > 0 && m_minuteVolumePercentile[0] < RequiredVolumePercentile) return; //ignore stocks that do not meet the volume percentile criteria
@@ -230,7 +246,7 @@ namespace PowerLanguage.Strategy
 				volumeBasedSize = volumeBasedPositionSize(m_dailyTimeFrame, DEFAULT_VOLUME_LENGTH, 0, MaximumVolumeBasedPercent, UseRoundLots);
 
 				//determine final entry size - the final size must be smallest of the entry size non-zero values 
-				size = (int)Math.Min(equityBasedSize, Math.Min(riskBasedSize, volumeBasedSize));
+				size = pickSize(equityBasedSize, riskBasedSize, volumeBasedSize, RiskBasedEntryPercent > 0);   //RB-26: percent 0 leaves risk out of the min
 			}
 
 			//log position size parameters and calculations
