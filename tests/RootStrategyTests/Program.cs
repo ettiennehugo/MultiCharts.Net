@@ -662,6 +662,53 @@ static class Program
 		string csSrc = Src("_CustomSignal.Strategy.CS");
 		Check((Body(csSrc, "override void StopCalc()") ?? "").Contains("flushFilterTally();") && csSrc.Contains("m_filterTally.Reset();"), "RB-43 tally flushed at StopCalc and reset in StartCalc");
 
+		// ---- RB-43 follow-up 2 (2026-12-02): secondary-stream bar counts, RUN-END tally ----
+		// MC: CurrentBar is relative to the first calculated bar of each stream; FullSymbolData.Current = CurrentBar + MaxBarsBack. A 5m chart with a
+		// daily Data2 (from 1/2/2024, MBB 200) starts at Data2 bar ~201, where Data2.CurrentBar is 1, 2, 3 ... but 200 daily bars can be read.
+		Check(Cs.availableBars(1, 201, 200) == 201 && Cs.availableBars(3, 0, 200) == 203 && Cs.availableBars(150, 350, 200) == 350, "RB-43 availableBars = max(FullSymbolData.Current, CurrentBar + MaxBarsBack)");
+		Func<int, int, int, Func<int, double>> dailyReader = (mbb, absBars, cur) => i => { if (i > mbb) throw new InvalidOperationException("MBB " + i); if (i >= absBars) throw new InvalidOperationException("before first bar " + i); return 100.0 + i; };
+		int wrongReadable = 0, rightReadable = 0;
+		for (int cur = 1; cur <= 400; ++cur)   // Data2.CurrentBar after the study started; Data2 had 200 bars before the first calculated bar
+		{
+			int full = cur + 200;   // FullSymbolData.Current
+			bool old126 = Cs.canReadBack(cur, 200, 126, 1);                    // the ee75723..dd81e45 rule: CurrentBar as the bar count
+			bool now126 = Cs.canReadBack(Cs.availableBars(cur, full, 200), 200, 126, 1);
+			if (old126) wrongReadable++;
+			if (now126) rightReadable++;
+			Check(now126 && Cs.canReadBack(Cs.availableBars(cur, full, 200), 200, 21, 1) && Cs.canReadBack(Cs.availableBars(cur, full, 200), 200, 63, 1) && Cs.canReadBack(Cs.availableBars(cur, full, 200), 200, 3, 1),
+				"RB-43 secondary daily stream, MBB 200, Data2.CurrentBar " + cur + ": 3/21/63/126-day reads are readable");
+			if (cur == 1 || cur == 20) Check(!old126, "RB-43 (regression model) the CurrentBar-based rule wrongly said 'not readable' at Data2.CurrentBar " + cur);
+			Func<int, double> rd = dailyReader(200, full, cur);
+			Check(Cs.lowestWithin(rd, Cs.availableBars(cur, full, 200), 200, 126, 1) == 101.0, "RB-43 lowestWithin(126, 1) reads at Data2.CurrentBar " + cur + " without a toast");
+		}
+		Check(wrongReadable == 400 - 126 && rightReadable == 400, "RB-43 the old rule blocked the 126-day read for the first 126 daily bars (" + wrongReadable + " readable of 400); the new rule never");
+		// the toast stays prevented: never deeper than MaxBarsBack, whatever the bar count
+		Check(!Cs.canReadBack(Cs.availableBars(300, 500, 200), 200, 202, 0) && Cs.canReadBack(Cs.availableBars(300, 500, 200), 200, 201, 0) && !Cs.canReadBack(Cs.availableBars(300, 500, 200), 200, 126, 76) && Cs.canReadBack(Cs.availableBars(300, 500, 200), 200, 126, 75),
+			"RB-43 deepest index stays <= MaxBarsBack on a long stream (202 deep / 126 at offset 76 refused; 201 deep, 126 at offset 75 ok)");
+		Check(!Cs.canReadBack(Cs.availableBars(1, 40, 49), 49, 63, 1) && Cs.canReadBack(Cs.availableBars(1, 40, 49), 49, 21, 1) && !Cs.canReadBack(Cs.availableBars(1, 10, 0), 0, 21, 1),
+			"RB-43 MBB 49: 21-day readable, 63-day not; a stream with fewer bars than asked is still refused");
+		// the strategy files use barsAvailable, not CurrentBar, for 'do enough daily bars exist'
+		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_BreakoutAutoBase.Strategy.CS", "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS",
+			"_EpisodicPivotHighVolumeLELX.Strategy.CS", "_ParabolicShortSESX.Strategy.CS", "_QullamaggieBase.Strategy.CS", "_BreakoutAutoLELX.Strategy.CS" })
+		{
+			string src = Src(f);
+			Check(!Regex.IsMatch(src, @"m_dailyTime[fF]rame\.CurrentBar") && !src.Contains("bars.CurrentBar"), "RB-43 " + f + " has no stream-relative CurrentBar test on the daily stream");
+		}
+		string cs2 = Src("_CustomSignal.Strategy.CS");
+		Check(Body(cs2, "bool hasBarsBack(") != null && Body(cs2, "bool hasBarsBack(").Contains("barsAvailable(bars)") && Body(cs2, "int clampedBarsBack(").Contains("barsAvailable(bars)") && Body(cs2, "int dailyLookback(").Contains("barsAvailable(daily)"),
+			"RB-43 hasBarsBack / clampedBarsBack / dailyLookback use barsAvailable");
+		// RUN-END: the run total is written with RUN-END (StopCalc is not reached at the end of a backtest) and not twice
+		int runEnd = cs2.IndexOf("if (!m_runEndLogged && Bars.LastBarOnChart");
+		Check(runEnd > 0 && cs2.IndexOf("flushFilterTally();", runEnd) > runEnd && cs2.IndexOf("flushFilterTally();", runEnd) < cs2.IndexOf("RUN-END id(", runEnd), "RB-43 filter summary is flushed just before the RUN-END line");
+		var t2 = new Cs.RejectTally();
+		t2.Add(new DateTime(2024, 3, 4), "momentum");
+		Check(t2.FlushDay() == "filter summary 2024-03-04: momentum=1" && t2.RunLine() == "filter summary (run): momentum=1" && t2.RunLine() == null, "RB-43 tally: run total printed once (RUN-END then StopCalc)");
+		t2.Add(new DateTime(2024, 3, 5), "ENTRY");
+		Check(t2.RunLine() == "filter summary (run): ENTRY=1, momentum=1", "RB-43 tally: counts after RUN-END are reported again at StopCalc");
+		// header note (comment only)
+		string rawAuto = File.ReadAllText(Path.Combine(s_root, "_BreakoutAutoLELX.Strategy.CS"));
+		Check(rawAuto.Contains("Optional market daily series") && rawAuto.Contains("SPY cannot be added to an @ES Exchange-time chart"), "RB-43 AutoLELX header documents optional Data3 and the futures time-zone rule");
+
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;
 	}

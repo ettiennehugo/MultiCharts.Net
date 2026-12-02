@@ -10,6 +10,9 @@ namespace PowerLanguage.Strategy
 	/// Timeframes:
 	///		1 - Minute timeframe - you'd like to keep this to short timeframes as breakouts occur quickly and early entry is imperative.
 	///		2 - Daily - Daily timeframe used to measure %change of previous days to decide entry for current day.
+	///		3 - Optional market daily series (e.g. SPY Daily) for the market-mode filter (fast/slow MA 11/21 must be bullish). Leave it out to trade without a market
+	///		    filter. MultiCharts does not mix chart time zones, and RB-24 requires every series on Exchange time, so on a futures chart Data3 must itself be an
+	///		    exchange-time series of the same exchange (e.g. @ES Daily on an @ES chart) or be left out; SPY cannot be added to an @ES Exchange-time chart.
 	///	
 	/// Entry:
 	///		Measures the average percentage change over the last X days to determine average % change.

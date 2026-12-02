@@ -156,7 +156,7 @@ namespace PowerLanguage.Strategy
 				m_previousDayFilter = m_minuteTimeFrame.Time[0].Date;
 			}
 			if (StrategyInfo.MarketPosition != 0) return;
-			if (m_dailyTimeFrame.CurrentBar < Math.Max(2, VolumeLength)) return;
+			if (barsAvailable(m_dailyTimeFrame) < Math.Max(2, VolumeLength)) return;   //RB-43/MBB: bars that exist, not the stream-relative CurrentBar
 			if (m_entriesPerTimeFilter >= EntriesPerTimeFilter) return; //do not enter if the number of entries per time filter is reached
 
 			//RB-15/27/28: the EP day is the previous trading day's daily bar, found by date (Data2[0] may already be today)

@@ -274,7 +274,7 @@ namespace PowerLanguage.Strategy
 
 		void updatePercentChange()
 		{
-			if (m_dailyTimeframe.CurrentBar <= LookBack + 1 || !hasBarsBack(m_dailyTimeframe, LookBack, 0, "updatePercentChange LookBack (no average range, so no range-expansion entries)"))   //RB-43/MBB
+			if (!hasBarsBack(m_dailyTimeframe, LookBack, 0, "updatePercentChange LookBack (no average range, so no range-expansion entries)"))   //RB-43/MBB
 			{
 				m_averageRange.Value = double.MaxValue; // neutral / no-entry
 				return;

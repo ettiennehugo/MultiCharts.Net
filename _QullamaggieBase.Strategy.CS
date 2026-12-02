@@ -253,7 +253,7 @@ namespace PowerLanguage.Strategy {
 		/// </summary>
 		protected double growthPercent(IInstrument bars, int lookback)
 		{
-			if (bars.CurrentBar <= lookback) return 0;  //not enough data yet
+			if (!hasBarsBack(bars, 1, lookback, "growthPercent Close[lookback]")) return 0;  //not enough data yet (RB-43/MBB: bars that exist and MaxBarsBack, not the stream-relative CurrentBar)
 			return bars.Close[0] / bars.Close[lookback];
 		}
 	}

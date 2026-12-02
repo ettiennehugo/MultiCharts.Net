@@ -284,7 +284,7 @@ namespace PowerLanguage.Strategy {
 
 			if (m_primaryTimeFrame.Status != EBarState.Close || m_primaryTimeFrame.CurrentBar < 2) return;
 
-			if (m_dailyTimeFrame.CurrentBar < 10) return; //ensure we have enough daily bars to evaluate rest of the entry criteria
+			if (barsAvailable(m_dailyTimeFrame) < 10) return; //ensure we have enough daily bars to evaluate rest of the entry criteria
 			if (!hasBarsBack(m_dailyTimeFrame, 1, ParabolicGrowthLength, "parabolic growth Close[ParabolicGrowthLength]")) return;   //RB-43/MBB: Close[ParabolicGrowthLength] must exist and be within MaxBarsBack
 
 			//ensure that the daily timeframe has a significant move up, this is used to filter out stocks that are not moving enough
@@ -326,8 +326,8 @@ namespace PowerLanguage.Strategy {
 			if (m_primaryTimeFrame.Status != EBarState.Close || m_primaryTimeFrame.CurrentBar < 2) return;
 
 			// only enter if the time filter is met
-			if (m_dailyTimeFrame.CurrentBar < ParabolicGrowthLength) return; //ensure we have enough daily bars to evaluate rest of the entry criteria
-			if (!hasBarsBack(m_dailyTimeFrame, 1, ParabolicGrowthLength, "parabolic growth Close[ParabolicGrowthLength]")) return;   //RB-43/MBB: index ParabolicGrowthLength needs CurrentBar > ParabolicGrowthLength and MaxBarsBack >= ParabolicGrowthLength
+			if (barsAvailable(m_dailyTimeFrame) < ParabolicGrowthLength) return; //ensure we have enough daily bars to evaluate rest of the entry criteria
+			if (!hasBarsBack(m_dailyTimeFrame, 1, ParabolicGrowthLength, "parabolic growth Close[ParabolicGrowthLength]")) return;   //RB-43/MBB: index ParabolicGrowthLength must exist and be within MaxBarsBack
 
 			//ensure that the daily timeframe has a significant move up, this is used to filter out stocks that are not moving enough
 			if (m_primaryTimeFrame.Close[0] / m_dailyTimeFrame.Close[ParabolicGrowthLength] < ParabolicGrowthFactor)

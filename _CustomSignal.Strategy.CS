@@ -4156,6 +4156,7 @@ namespace PowerLanguage.Strategy
 				m_runEndLogged = true;
 				finishLevelStudy();
 				dvpFinish();   // DV-11.3 DVP RUN lines (PR-D9: virtual, a host may write its summary first)
+				flushFilterTally();   // RB-43/diag: the filter summary of the last day and the run total, just before RUN-END (StopCalc is not reached at the end of a backtest)
 				if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, $"RUN-END id({RunId}) lastBar({Bars.Time[0]:yyyy-MM-dd HH:mm:ss}) barNumber({Bars.FullSymbolData.Current}) realTime({Environment.IsRealTimeCalc})");
 			}
 			if (flowStepsInCustomSignal) flowPostBar();   // T-OF1 §A.2 item 5: LAST statement (the McBidAsk recalc unwinds: P-RC4)
@@ -5507,7 +5508,7 @@ namespace PowerLanguage.Strategy
 
 		private int dailyLookback(IInstrument daily)
 		{
-			return Math.Max(0, Math.Min(daily.CurrentBar, ExecInfo.MaxBarsBack));   //never index past the first bar or MaxBarsBack
+			return Math.Max(0, Math.Min(barsAvailable(daily), ExecInfo.MaxBarsBack));   //never index past the first bar or MaxBarsBack
 		}
 
 		/// <summary>
@@ -5519,15 +5520,26 @@ namespace PowerLanguage.Strategy
 		/// </summary>
 		protected bool hasBarsBack(IInstrument bars, int length, int offset, string tag)
 		{
-			bool ok = canReadBack(bars.CurrentBar, ExecInfo.MaxBarsBack, length, offset);
+			bool ok = canReadBack(barsAvailable(bars), ExecInfo.MaxBarsBack, length, offset);
 			if (!ok) warnMbbLimited(bars, length, offset, tag);
 			return ok;
+		}
+
+		/// <summary>
+		/// RB-43/MBB: how many bars of <paramref name="bars"/> exist up to the current one. NOT CurrentBar: CurrentBar is relative to the first calculated
+		/// bar of that stream (MultiCharts starts the study MaxBarsBack bars into every stream), so on a secondary daily stream it is 1, 2, 3 ... at the
+		/// first calculated 5m bar although MaxBarsBack daily bars already exist and can be read. MultiCharts staff: FullSymbolData.Current = CurrentBar +
+		/// ExecInfo.MaxBarsBack; take the larger of that and the reported FullSymbolData.Current. Use this, not CurrentBar, for "do enough bars exist".
+		/// </summary>
+		protected int barsAvailable(IInstrument bars)
+		{
+			return availableBars(bars.CurrentBar, bars.FullSymbolData.Current, ExecInfo.MaxBarsBack);
 		}
 
 		/// <summary>RB-43/MBB: the longest length (0 when none) that can be read from <paramref name="bars"/> at <paramref name="offset"/>; at most <paramref name="length"/>.</summary>
 		protected int clampedBarsBack(IInstrument bars, int length, int offset, string tag)
 		{
-			int available = maxReadLength(bars.CurrentBar, ExecInfo.MaxBarsBack, offset);
+			int available = maxReadLength(barsAvailable(bars), ExecInfo.MaxBarsBack, offset);
 			if (available < length) warnMbbLimited(bars, length, offset, tag);
 			return Math.Max(0, Math.Min(length, available));
 		}
@@ -5562,20 +5574,27 @@ namespace PowerLanguage.Strategy
 		}
 
 		// <rb-pure> RB-43/MBB
+		/// <summary>RB-43/MBB: bars that exist up to the current one = max(FullSymbolData.Current, CurrentBar + MaxBarsBack); CurrentBar alone is relative to the first calculated bar.</summary>
+		public static int availableBars(int currentBar, int fullSymbolCurrent, int maxBarsBack)
+		{
+			return Math.Max(fullSymbolCurrent, currentBar + maxBarsBack);
+		}
+
 		/// <summary>RB-43/diag: per-trading-day and per-run counters of entry-filter outcomes. Add returns the previous day's summary line when the day changes.</summary>
 		public sealed class RejectTally
 		{
 			private DateTime m_day = DateTime.MinValue;
+			private bool m_runDirty;
 			private readonly System.Collections.Generic.SortedDictionary<string, int> m_dayCounts = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
 			private readonly System.Collections.Generic.SortedDictionary<string, int> m_runCounts = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
 
-			public void Reset() { m_day = DateTime.MinValue; m_dayCounts.Clear(); m_runCounts.Clear(); }
+			public void Reset() { m_day = DateTime.MinValue; m_dayCounts.Clear(); m_runCounts.Clear(); m_runDirty = false; }
 
 			public string Add(DateTime day, string key)
 			{
 				string line = null;
 				if (day != m_day) { line = FlushDay(); m_day = day; }
-				Bump(m_dayCounts, key); Bump(m_runCounts, key);
+				Bump(m_dayCounts, key); Bump(m_runCounts, key); m_runDirty = true;
 				return line;
 			}
 
@@ -5587,7 +5606,13 @@ namespace PowerLanguage.Strategy
 				return line;
 			}
 
-			public string RunLine() { return m_runCounts.Count == 0 ? null : "filter summary (run): " + Join(m_runCounts); }
+			/// <summary>The run total line, once: null when nothing was counted since the last RunLine (RUN-END and StopCalc both ask).</summary>
+			public string RunLine()
+			{
+				if (m_runCounts.Count == 0 || !m_runDirty) return null;
+				m_runDirty = false;
+				return "filter summary (run): " + Join(m_runCounts);
+			}
 
 			private static void Bump(System.Collections.Generic.SortedDictionary<string, int> d, string key) { int n; d.TryGetValue(key, out n); d[key] = n + 1; }
 			private static string Join(System.Collections.Generic.SortedDictionary<string, int> d)
@@ -5600,24 +5625,24 @@ namespace PowerLanguage.Strategy
 
 		/// <summary>
 		/// RB-43/MBB: the longest read (number of bars) allowed starting <paramref name="offset"/> bars back. Indexes offset .. offset+len-1 must be
-		/// &lt;= currentBar-1 (CurrentBar is 1-based) and &lt;= maxBarsBack (MC allows index maxBarsBack, errors on maxBarsBack+1).
+		/// &lt;= availableBars-1 (availableBars: see availableBars(); not the stream-relative CurrentBar) and &lt;= maxBarsBack (MC allows index maxBarsBack, errors on maxBarsBack+1).
 		/// </summary>
-		public static int maxReadLength(int currentBar, int maxBarsBack, int offset)
+		public static int maxReadLength(int availableBars, int maxBarsBack, int offset)
 		{
 			if (offset < 0) offset = 0;
-			return Math.Max(0, Math.Min(currentBar - offset, maxBarsBack - offset + 1));
+			return Math.Max(0, Math.Min(availableBars - offset, maxBarsBack - offset + 1));
 		}
 
 		/// <summary>RB-43/MBB: whether a length-bar read starting <paramref name="offset"/> bars back stays inside the available bars and MaxBarsBack.</summary>
-		public static bool canReadBack(int currentBar, int maxBarsBack, int length, int offset)
+		public static bool canReadBack(int availableBars, int maxBarsBack, int length, int offset)
 		{
-			return length >= 1 && length <= maxReadLength(currentBar, maxBarsBack, offset);
+			return length >= 1 && length <= maxReadLength(availableBars, maxBarsBack, offset);
 		}
 
 		/// <summary>RB-43/MBB: lowest of at(offset .. offset+length-1), or 0.0 (the "not available" value the entry filters already test for) when not readable.</summary>
-		public static double lowestWithin(Func<int, double> at, int currentBar, int maxBarsBack, int length, int offset)
+		public static double lowestWithin(Func<int, double> at, int availableBars, int maxBarsBack, int length, int offset)
 		{
-			if (!canReadBack(currentBar, maxBarsBack, length, offset)) return 0.0;
+			if (!canReadBack(availableBars, maxBarsBack, length, offset)) return 0.0;
 			double low = double.MaxValue;
 			for (int i = offset; i < offset + length; ++i) low = Math.Min(low, at(i));
 			return low;

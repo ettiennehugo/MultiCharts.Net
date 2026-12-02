@@ -125,7 +125,7 @@ namespace PowerLanguage.Strategy
 			}
 			if (m_previousDayFilter.Date != m_minuteTimeFrame.Time[0].Date) m_entriesPerTimeFilter = 0;
 			m_previousDayFilter = m_minuteTimeFrame.Time[0].Date;
-			if (PositionSide != 0 || m_dailyTimeFrame.CurrentBar < 2) return; //do not enter if there is already a position or not enough data
+			if (PositionSide != 0 || barsAvailable(m_dailyTimeFrame) < 2) return; //do not enter if there is already a position or not enough data
 			if (m_entriesPerTimeFilter >= EntriesPerTimeFilter)
             {
 				trace(ETraceLevel.Verbose, $"Entries per time filter reached, not taking entry.");                

@@ -155,7 +155,7 @@ namespace PowerLanguage.Strategy {
 				m_previousDayFilter = m_minuteTimeFrame.Time[0].Date;
 			}
 			if (PositionSide != 0) return;
-			if (m_dailyTimeFrame.CurrentBar < Math.Max(2, VolumeLength)) return;
+			if (barsAvailable(m_dailyTimeFrame) < Math.Max(2, VolumeLength)) return;   //RB-43/MBB: bars that exist, not the stream-relative CurrentBar
 			if (m_entriesPerTimeFilter >= EntriesPerTimeFilter) return; //do not enter if the number of entries per time filter is reached
 			if (m_minuteTimeFrame.Close[0] < m_dailyTimeFrame.High[0]) return;	//only enter if the stock still has momentum from the previous day otherwise you get entries on sideways to down moving stocks
 
