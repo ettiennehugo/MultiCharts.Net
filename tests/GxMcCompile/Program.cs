@@ -6,7 +6,8 @@ using PowerLanguage.Strategy;
 
 // Compiles the GX MultiCharts half (no GX_OFFMC) against McStubs, and runs host-free tests of the T-SR1
 // follow-up wrappers on _CustomSignal (SR-1 sideAllows, SR-2 RestingEntry, SR-3 entryGateNeeds/Allows,
-// SR-6 ringAgo, SR-8 etToExchangeHhmm, SR-9 flatByDue). A missing using or a wrong MC name still fails the build.
+// SR-6 ringAgo, SR-8 etToExchangeHhmm, SR-9 flatByDue) and of the removal of _SandboxRules.FlatBy / PastFlat / EarlyFlatDue /
+// FlatByReason (the flat-by migration against golden/flatby-old.csv). A missing using or a wrong MC name still fails the build.
 static class Program
 {
 	static int pass, fail;
@@ -116,7 +117,7 @@ static class Program
 			Check(_CustomSignal.EtToExchangeHhmm(1600, "UNKNOWN", d) == 1600 && _CustomSignal.EtToExchangeHhmm(1600, "", d) == 1600, "an unknown or empty exchange leaves the clock unchanged");
 			Check(_CustomSignal.EtToExchangeHhmm(0, "CME", d) == 2300, "00:00 ET is 23:00 CT the previous clock hour (wrap)");
 		}
-		// The sandbox LagMinutes table (still used by _SandboxRules.EtToExchangeHhmm) and the new helper agree on every listed token.
+		// The removed sandbox LagMinutes table was a flat 60 minutes for these tokens; the helper must agree on every one.
 		string[] central = { "CME", "XCME", "GLOBEX", "CBOT", "ECBOT", "CBT", "XCBT", "CBOE", "NYMEX", "COMEX", "XNYM", "XCEC" };
 		int[] clocks = { 0, 820, 830, 900, 1330, 1430, 1500, 1555, 1600, 1615, 1800, 2359 };
 		int bad = 0;
@@ -138,6 +139,100 @@ static class Program
 		Check(!h.Due(out why) && why == null, "flatByDue is not due on a host with no instrument profile / no resolved cutoff");
 	}
 
+
+	// ---- flat-by migration: the removed _SandboxRules.FlatBy / PastFlat / EarlyFlatDue / FlatByReason vs their replacements ----
+	// golden/flatby-old.csv holds the pre-T-SR1 outputs (bcc80b0; generator: golden/FlatByOldGen.cs.txt). The replacements are
+	// etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(..)) for FlatBy, and _CustomSignal.FlatByDueAt (the pure core of flatByDue /
+	// flatByEarlyCloseDue) for PastFlat / EarlyFlatDue, fed the exchange-zone clock and the instrument's calendar.
+	static ECalendar CalendarOf(string sym)
+	{
+		switch (sym) { case "CL": return ECalendar.CmeEnergy; case "GC": return ECalendar.CmeMetals; case "ZN": return ECalendar.CmeRates; case "6E": return ECalendar.CmeFx; case "SPY": return ECalendar.Nyse; case "YM": case "RTY": return ECalendar.Observed; default: return ECalendar.CmeEquityIndex; }
+	}
+
+	static string Fmt(int count, int first, int last) { return count + "|" + first + "-" + last; }
+
+	static void FlatByMigration()
+	{
+		string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "golden", "flatby-old.csv"));
+		Check(System.IO.File.Exists(path), "golden/flatby-old.csv present");
+		if (!System.IO.File.Exists(path)) return;
+		TimeZoneInfo eastern = TZ("Eastern Standard Time"), central = TZ("Central Standard Time");
+		var regular = new Dictionary<string, string>();
+		var days = new Dictionary<string, Dictionary<string, string>>();
+		int flatChecks = 0, flatBad = 0;
+		foreach (string line in System.IO.File.ReadAllLines(path))
+		{
+			if (line.Length == 0 || line[0] == '#') continue;
+			string[] f = line.Split(',');
+			if (f[0] == "flatby")
+			{
+				// FlatBy(override, exchange, symbol, listedEnd): the HHMM in the exchange zone, the same on any date (DST moves ET and CT together).
+				int ov = int.Parse(f[3]), want = int.Parse(f[4]);
+				TimeSpan le = f[2] == "NYSE" ? new TimeSpan(16, 0, 0) : TimeSpan.Zero;
+				foreach (DateTime d in new[] { new DateTime(2024, 1, 15), new DateTime(2024, 6, 3), new DateTime(2023, 3, 12), new DateTime(2023, 11, 5), new DateTime(2024, 3, 10), new DateTime(2024, 11, 3) })
+				{
+					flatChecks++;
+					if (_CustomSignal.EtToExchangeHhmm(_SandboxRules.FlatByEtHhmm(ov, f[1], le), f[2], d) != want) flatBad++;
+				}
+			}
+			else if (f[0] == "regular") regular[f[1]] = f[2];
+			else if (f[0] == "day") { string[] kv = f[2].Split(new[] { '|' }, 2); if (!days.ContainsKey(f[1])) days[f[1]] = new Dictionary<string, string>(); days[f[1]][kv[0]] = kv[1]; }
+			else if (f[0] == "weekend") { /* handled below: weekend bars are never due on the new side */ }
+		}
+		Check(flatChecks > 0 && flatBad == 0, "FlatBy replacement clock equals the removed FlatBy for every golden (symbol, exchange, override) on winter, summer and DST dates (" + flatChecks + " checks, " + flatBad + " bad)");
+
+		string[] roots = { "ES", "MES", "NQ", "MNQ", "YM", "RTY", "CL", "GC", "ZN", "6E", "SPY" };
+		var diffLog = new List<string>();
+		foreach (string sym in roots)
+		{
+			ECalendar cal = CalendarOf(sym);
+			bool central60 = sym != "SPY";
+			TimeZoneInfo zone = central60 ? central : eastern;
+			string exch = sym == "SPY" ? "NYSE" : sym == "CL" ? "NYMEX" : sym == "GC" ? "COMEX" : sym == "ZN" || sym == "YM" ? "CBOT" : "CME";
+			TimeSpan le = sym == "SPY" ? new TimeSpan(16, 0, 0) : TimeSpan.Zero;
+			int diffs = 0, closedDiffs = 0, dates = 0;
+			for (DateTime d = new DateTime(2016, 1, 1); d <= new DateTime(2024, 12, 31); d = d.AddDays(1))
+			{
+				if (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday) continue;
+				int flat = _CustomSignal.EtToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, sym, le), exch, d);
+				int pc = 0, pf = -1, pl = -1, ec = 0, ef = -1, el = -1;
+				for (int m = 0; m < 1440; m++)
+				{
+					DateTime exTime = d.AddMinutes(m - (central60 ? 60 : 0));
+					string why; bool early;
+					if (_CustomSignal.FlatByDueAt(cal, central60 ? central : null, flat, exTime, out why, out early))
+					{
+						pc++; if (pf < 0) pf = m; pl = m;
+						if (early) { ec++; if (ef < 0) ef = m; el = m; }
+					}
+				}
+				string row = Fmt(pc, pf, pl) + "|" + Fmt(ec, ef, el);
+				string key = d.ToString("yyyy-MM-dd");
+				string oldRow = null, old;
+				if (days.ContainsKey(sym) && days[sym].TryGetValue(key, out old)) { string[] p = old.Split('|'); oldRow = p[0] + "|" + p[1] + "|" + p[2] + "|" + p[3]; }
+				else { string[] p = regular[sym].Split('|'); oldRow = p[0] + "|" + p[1] + "|" + p[2] + "|" + p[3]; }
+				dates++;
+				if (row != oldRow)
+				{
+					bool closed = _CustomSignal.FlatDayFor(cal, central60 ? central : null, d).Closed;   // no bars exist on a calendar-closed date
+					if (closed) { closedDiffs++; diffLog.Add(sym + " " + key + " CLOSED old[" + oldRow + "] new[" + row + "]"); }
+					else { diffs++; diffLog.Add(sym + " " + key + " OPEN old[" + oldRow + "] new[" + row + "]"); }
+				}
+			}
+			Console.WriteLine("flat-by migration " + sym + ": " + dates + " weekdays, " + diffs + " open-date and " + closedDiffs + " closed-date windows differ from the removed PastFlat/EarlyFlatDue");
+			if (cal == ECalendar.CmeEquityIndex) Check(diffs == 0, sym + " (CmeEquityIndex): PastFlat and EarlyFlatDue windows identical on every open weekday 2016-2024 (" + diffs + " differ; calendar-closed dates have no bars)");
+		}
+		string outPath = System.IO.Path.Combine(AppContext.BaseDirectory, "flatby-diffs.txt");
+		System.IO.File.WriteAllLines(outPath, diffLog);
+		Console.WriteLine("flat-by migration differences written to " + outPath + " (" + diffLog.Count + " lines)");
+	}
+
+	static TimeZoneInfo TZ(string id)
+	{
+		try { return TimeZoneInfo.FindSystemTimeZoneById(id); }
+		catch (TimeZoneNotFoundException) { return TimeZoneInfo.FindSystemTimeZoneById(id == "Central Standard Time" ? "America/Chicago" : "America/New_York"); }
+	}
+
 	static int Shift(int hhmm, int minutes)
 	{
 		int mins = (hhmm / 100) * 60 + (hhmm % 100) + minutes;
@@ -154,6 +249,7 @@ static class Program
 			Ring();
 			Gates();
 			ExchangeAndFlat();
+			FlatByMigration();
 		}
 		catch (Exception ex)
 		{

@@ -4951,7 +4951,8 @@ namespace PowerLanguage.Strategy
 		}
 
 		/// <summary>T-SR1 SR-8: an Eastern catalogue clock (HHMM) expressed in the exchange zone, via exchangeTimeZoneId.
-		/// Replaces the sandbox hard-coded 60-minute ET→CT lag. An unknown exchange, or a clock that does not resolve, is returned unchanged.</summary>
+		/// Replaces the sandbox hard-coded 60-minute ET→CT lag. An unknown exchange, or a clock that does not resolve, is returned unchanged.
+		/// Cached per (clock, Eastern date): the answer only changes with the date through DST rules.</summary>
 		protected int etToExchangeHhmm(int etHhmm)
 		{
 			string exchange = null;
@@ -4970,17 +4971,35 @@ namespace PowerLanguage.Strategy
 				}
 			}
 			catch (Exception) { }
-			return EtToExchangeHhmm(etHhmm, exchange, etDate);
+			string zoneId = exchangeTimeZoneId(exchange);
+			if (m_etToExchangeCache == null || m_etToExchangeCacheZone != zoneId)
+			{
+				m_etToExchangeCache = new Dictionary<long, int>();
+				m_etToExchangeCacheZone = zoneId;
+			}
+			long key = etDate.Date.Ticks ^ ((long)etHhmm << 48);
+			int cached;
+			if (m_etToExchangeCache.TryGetValue(key, out cached)) return cached;
+			int r = EtToZoneHhmm(etHhmm, zoneId, etDate);
+			m_etToExchangeCache[key] = r;
+			return r;
 		}
+		private Dictionary<long, int> m_etToExchangeCache;
+		private string m_etToExchangeCacheZone;
 
-		/// <summary>ET HHMM in the named exchange's zone on etDate (the date is only used for DST rules). Used by etToExchangeHhmm
-		/// and by tests. Unknown or unresolved exchanges leave the clock unchanged.</summary>
+		/// <summary>ET HHMM in the named exchange's zone on etDate (the date is only used for DST rules), for the built-in exchange
+		/// table (exchangeZoneIdOf). Used by tests. Unknown or unresolved exchanges leave the clock unchanged.</summary>
 		public static int EtToExchangeHhmm(int etHhmm, string exchange, DateTime etDate)
 		{
-			string id = exchangeZoneIdOf(exchange);
-			if (id == null) return etHhmm;
+			return EtToZoneHhmm(etHhmm, exchangeZoneIdOf(exchange), etDate);
+		}
+
+		/// <summary>ET HHMM in the Windows zone id on etDate. A null or unresolved zone, or the Eastern zone itself, leaves the clock unchanged.</summary>
+		private static int EtToZoneHhmm(int etHhmm, string zoneId, DateTime etDate)
+		{
+			if (zoneId == null) return etHhmm;
 			TimeZoneInfo eastern = findTz("Eastern Standard Time");
-			TimeZoneInfo ex = findTzStrict(id);
+			TimeZoneInfo ex = findTzStrict(zoneId);
 			if (eastern == null || ex == null || eastern.Id == ex.Id) return etHhmm;
 			DateTime day = etDate == DateTime.MinValue ? new DateTime(2024, 6, 3) : etDate.Date;
 			return ExitSession.ExchangeHhmm(day, etHhmm, eastern, ex);
@@ -6382,9 +6401,16 @@ namespace PowerLanguage.Strategy
 		{
 			InstrumentProfile p = null;
 			try { p = InstrumentProfileOf(1); } catch (Exception) { p = null; }
+			if (p == null) return ExitSession.RolloverTradingDate(exchangeTime, -1);
+			return TradingDateFor(p.calendar, p.exchangeZone, exchangeTime);
+		}
+
+		/// <summary>The trading date of an exchange-zone time on a calendar (the pure core of gxTradingDate).</summary>
+		public static DateTime TradingDateFor(ECalendar calendar, TimeZoneInfo exchangeZone, DateTime exchangeTime)
+		{
 			int roll = -1;
-			if (p != null && (p.calendar == ECalendar.CmeEquityIndex || InstrumentCalendars.IsProduct(p.calendar)))
-				roll = p.exchangeZone != null ? ExitSession.ExchangeHhmm(exchangeTime.Date, 1800, findTz("Eastern Standard Time"), p.exchangeZone) : 1800;
+			if (calendar == ECalendar.CmeEquityIndex || InstrumentCalendars.IsProduct(calendar))
+				roll = exchangeZone != null ? ExitSession.ExchangeHhmm(exchangeTime.Date, 1800, findTz("Eastern Standard Time"), exchangeZone) : 1800;
 			return ExitSession.RolloverTradingDate(exchangeTime, roll);
 		}
 
@@ -6457,17 +6483,39 @@ namespace PowerLanguage.Strategy
 		/// </summary>
 		protected bool flatByDue(out string reason)
 		{
-			reason = null;
+			return flatByDue(m_gxFlatResolved ? m_gxFlatHhmm : m_gxCfg.FlatByHHMM, out reason);
+		}
+
+		/// <summary>flatByDue for a host that flattens with its own orders and has no GxConfig.FlatByHHMM: flatByHHMM is the host's own
+		/// concrete flat-by clock in the exchange zone (or -1 for the regular-session clock, SR-8).</summary>
+		protected bool flatByDue(int flatByHHMM, out string reason)
+		{
+			bool early;
+			return flatByDueCore(flatByHHMM, out reason, out early);
+		}
+
+		/// <summary>True only when that day's early close or holiday halt, not the regular flat-by clock, has put the bar at or after the
+		/// cutoff. For own-exit hosts that already flatten on their own regular clock and only need the early-close day added.</summary>
+		protected bool flatByEarlyCloseDue(int flatByHHMM)
+		{
+			string reason; bool early;
+			return flatByDueCore(flatByHHMM, out reason, out early) && early;
+		}
+
+		private bool flatByDueCore(int flatByHHMM, out string reason, out bool early)
+		{
+			reason = null; early = false;
 			DateTime ex;
 			try { ex = gxExchangeTime(Bars.Time[0]); } catch (Exception) { return false; }
 			DateTime d = gxTradingDate(ex);
 			if (d != ex.Date) return false;   // the evening session belongs to the next trading date
-			int hhmm = gxResolvedFlatByHhmm(m_gxFlatResolved ? m_gxFlatHhmm : m_gxCfg.FlatByHHMM);
+			int hhmm = gxResolvedFlatByHhmm(flatByHHMM);
 			ExitSession.FlatDay f = gxFlatDay(d);
 			if (f.Closed) return false;
 			ExitSession.FlatCutoff c = ExitSession.CutoffFor(d, hhmm, f);
 			if (c.At == DateTime.MaxValue || ex < c.At) return false;
 			reason = ExitSession.FlatByDueReason(c);
+			early = !string.IsNullOrEmpty(c.EarlyReason);
 			return true;
 		}
 
@@ -6493,19 +6541,42 @@ namespace PowerLanguage.Strategy
 			f = ExitSession.FlatDay.Regular;
 			InstrumentProfile p = null;
 			try { p = InstrumentProfileOf(1); } catch (Exception) { p = null; }
-			if (p != null)
-			{
-				InstrumentFlatCalendar.Day r = InstrumentFlatCalendar.Of(p.calendar, day);
-				if (r.Closed) f = new ExitSession.FlatDay { Closed = true, EndHhmm = -1, Reason = r.Name };
-				else if (r.EndEt.HasValue)
-				{
-					int et = r.EndEt.Value.Hours * 100 + r.EndEt.Value.Minutes;
-					int x = p.exchangeZone != null ? ExitSession.ExchangeHhmm(day, et, findTz("Eastern Standard Time"), p.exchangeZone) : et;
-					f = new ExitSession.FlatDay { EndHhmm = x, Reason = (r.Name ?? "early close") + ", session ends " + (x / 100).ToString("00", CultureInfo.InvariantCulture) + ":" + (x % 100).ToString("00", CultureInfo.InvariantCulture) + " " + ExitSession.ZoneLabel(p.exchangeZone) };
-				}
-			}
+			if (p != null) f = FlatDayFor(p.calendar, p.exchangeZone, day);
 			m_gxFlatDays[day] = f;
 			return f;
+		}
+
+		/// <summary>One exchange-zone trading date from the instrument calendar (the pure core of gxFlatDay): its early close or
+		/// holiday halt moved into the exchange zone, or Closed.</summary>
+		public static ExitSession.FlatDay FlatDayFor(ECalendar calendar, TimeZoneInfo exchangeZone, DateTime day)
+		{
+			day = day.Date;
+			ExitSession.FlatDay f = ExitSession.FlatDay.Regular;
+			InstrumentFlatCalendar.Day r = InstrumentFlatCalendar.Of(calendar, day);
+			if (r.Closed) f = new ExitSession.FlatDay { Closed = true, EndHhmm = -1, Reason = r.Name };
+			else if (r.EndEt.HasValue)
+			{
+				int et = r.EndEt.Value.Hours * 100 + r.EndEt.Value.Minutes;
+				int x = exchangeZone != null ? ExitSession.ExchangeHhmm(day, et, findTz("Eastern Standard Time"), exchangeZone) : et;
+				f = new ExitSession.FlatDay { EndHhmm = x, Reason = (r.Name ?? "early close") + ", session ends " + (x / 100).ToString("00", CultureInfo.InvariantCulture) + ":" + (x % 100).ToString("00", CultureInfo.InvariantCulture) + " " + ExitSession.ZoneLabel(exchangeZone) };
+			}
+			return f;
+		}
+
+		/// <summary>The pure core of flatByDue: whether an exchange-zone bar time is at or after its trading date's flat-by cutoff on
+		/// a calendar. early is true when that day's early close or holiday halt (not flatByHHMM) set the cutoff.</summary>
+		public static bool FlatByDueAt(ECalendar calendar, TimeZoneInfo exchangeZone, int flatByHHMM, DateTime exchangeTime, out string reason, out bool early)
+		{
+			reason = null; early = false;
+			DateTime d = TradingDateFor(calendar, exchangeZone, exchangeTime);
+			if (d != exchangeTime.Date) return false;   // the evening session belongs to the next trading date
+			ExitSession.FlatDay f = FlatDayFor(calendar, exchangeZone, d);
+			if (f.Closed) return false;
+			ExitSession.FlatCutoff c = ExitSession.CutoffFor(d, flatByHHMM, f);
+			if (c.At == DateTime.MaxValue || exchangeTime < c.At) return false;
+			reason = ExitSession.FlatByDueReason(c);
+			early = !string.IsNullOrEmpty(c.EarlyReason);
+			return true;
 		}
 
 		/// <summary>Built-in stop, dollars per contract, so the fill bar is protected at the fill ± the planned distance for the whole position.</summary>

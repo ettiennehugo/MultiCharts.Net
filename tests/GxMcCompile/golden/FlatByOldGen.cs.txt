@@ -1,0 +1,53 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using PowerLanguage.Strategy;
+
+static class P
+{
+	// Old (pre-T-SR1, bcc80b0) _SandboxRules flat-by behaviour over a date x instrument grid.
+	static void Main(string[] a)
+	{
+		var sb = new StringBuilder();
+		sb.Append("# Old _SandboxRules flat-by outputs (bcc80b0), written by tests/GxMcCompile/golden/FlatByOldGen.cs.txt. Do not hand-edit.\n");
+		string[][] syms = {
+			new[]{"ES","CME","00:00:00"}, new[]{"MES","CME","00:00:00"}, new[]{"NQ","CME","00:00:00"}, new[]{"MNQ","CME","00:00:00"},
+			new[]{"CL","NYMEX","00:00:00"}, new[]{"GC","COMEX","00:00:00"}, new[]{"ZN","CBOT","00:00:00"}, new[]{"6E","CME","00:00:00"},
+			new[]{"YM","CBOT","00:00:00"}, new[]{"RTY","CME","00:00:00"}, new[]{"SPY","NYSE","16:00:00"} };
+		int[] overrides = { 0, 1130, 1530, 1655 };
+		foreach (var s in syms)
+		{
+			TimeSpan le = TimeSpan.Parse(s[2]);
+			foreach (int o in overrides)
+				sb.Append("flatby," + s[0] + "," + s[1] + "," + o + "," + _SandboxRules.FlatBy(o, s[1], s[0], le) + "\n");
+		}
+		foreach (var s in syms)
+		{
+			TimeSpan le = TimeSpan.Parse(s[2]);
+			string regular = null;
+			int wkP = 0, wkE = 0;
+			var lines = new List<string>();
+			for (DateTime d = new DateTime(2016, 1, 1); d <= new DateTime(2024, 12, 31); d = d.AddDays(1))
+			{
+				int pf = -1, pl = -1, pc = 0, ef = -1, el = -1, ec = 0;
+				for (int m = 0; m < 1440; m++)
+				{
+					DateTime t = d.AddMinutes(m);
+					if (_SandboxRules.PastFlat(t, s[0], le)) { if (pf < 0) pf = m; pl = m; pc++; }
+					if (_SandboxRules.EarlyFlatDue(t, s[0], le)) { if (ef < 0) ef = m; el = m; ec++; }
+				}
+				if (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday) { wkP += pc; wkE += ec; continue; }
+				string why = _SandboxRules.FlatByReason(d.AddHours(12), s[0], le);
+				string row = pc + "|" + pf + "-" + pl + "|" + ec + "|" + ef + "-" + el + "|" + why;
+				if (d == new DateTime(2024, 6, 12)) { regular = row; sb.Append("regular," + s[0] + "," + row + "\n"); }
+				lines.Add(d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "|" + row);
+			}
+			foreach (string l in lines) { if (l.Substring(11) != regular) sb.Append("day," + s[0] + "," + l + "\n"); }
+			sb.Append("weekend," + s[0] + "," + wkP + "," + wkE + "\n");
+		}
+		File.WriteAllText(a[0], sb.ToString());
+		Console.WriteLine("wrote " + a[0]);
+	}
+}

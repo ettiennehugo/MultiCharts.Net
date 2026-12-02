@@ -322,8 +322,8 @@ static class Program
 				if (holdHosts.Contains(kv.Key)) { Check(Regex.IsMatch(c, @"SessionExit\s*=\s*ESessionExit\.HoldOvernight"), kv.Key + " is exempt from the cutoff guard only because GX holds it overnight"); continue; }
 				string hg = MethodBody(c, @"bool\s+hostGate\s*\(\s*bool\s+buy\s*\)");
 				string ecb = MethodBody(c, @"bool\s+entryCutoff\s*\(\s*\)");
-				bool hostWindow = ecb.Contains("!gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd), NoEntryMinutesBeforeFlat)");
-				Check((hostWindow || ecb.Contains("!gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd))")) && !ecb.Contains("PastFlat("), kv.Key + " entryCutoff uses the GX date-aware cutoff (#146), not a duplicate");
+				bool hostWindow = ecb.Contains("!gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)");
+				Check((hostWindow || ecb.Contains("!gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)))")) && !ecb.Contains("_SandboxRules.PastFlat("), kv.Key + " entryCutoff uses the GX date-aware cutoff (#146), not a duplicate");
 				// Owner 2026-11-22 22:50 CT: every intraday GX host has the NoEntryMinutesBeforeFlat input (default 25); the all-hold hosts are exempt.
 				Check(hostWindow == !holdWindowExempt.Contains(kv.Key), kv.Key + (hostWindow ? " passes NoEntryMinutesBeforeFlat to the cutoff" : " is exempt from NoEntryMinutesBeforeFlat (every entry held overnight)"));
 				if (hostWindow) checkWindowInput(kv.Key, c);
@@ -334,8 +334,8 @@ static class Program
 			var entries = new HashSet<string>();
 			foreach (Match em in Regex.Matches(c, @"(m_\w+)\s*=\s*OrderCreator\.\w+\(new SOrderParameters\([^;]*EOrderAction\.(?:Buy|SellShort)\)")) entries.Add(em.Groups[1].Value);
 			if (entries.Count == 0 || overnightOwn.Contains(kv.Key)) continue;
-			bool ownWindow = Regex.IsMatch(c, @"bool entryOpen\(\) \{ return !gxPastFlatCutoff\(_SandboxRules\.FlatBy\(0, Bars\.Info\.Exchange, Bars\.Info\.Name, (m_rthValueEnd|Clock\.RthValueEnd)\), (Hold == ESessionHold\.Overnight \? 0 : )?NoEntryMinutesBeforeFlat\); \}");
-			Check(ownWindow || Regex.IsMatch(c, @"bool entryOpen\(\) \{ return !gxPastFlatCutoff\(_SandboxRules\.FlatBy\(0, Bars\.Info\.Exchange, Bars\.Info\.Name, (m_rthValueEnd|Clock\.RthValueEnd)\)\); \}"), kv.Key + " has the flat-by entry cutoff (GX date-aware cutoff, #146)");
+			bool ownWindow = Regex.IsMatch(c, @"bool entryOpen\(\) \{ return !gxPastFlatCutoff\(etToExchangeHhmm\(_SandboxRules\.FlatByEtHhmm\(0, Bars\.Info\.Name, (m_rthValueEnd|Clock\.RthValueEnd)\)\), (Hold == ESessionHold\.Overnight \? 0 : )?NoEntryMinutesBeforeFlat\); \}");
+			Check(ownWindow || Regex.IsMatch(c, @"bool entryOpen\(\) \{ return !gxPastFlatCutoff\(etToExchangeHhmm\(_SandboxRules\.FlatByEtHhmm\(0, Bars\.Info\.Name, (m_rthValueEnd|Clock\.RthValueEnd)\)\)\); \}"), kv.Key + " has the flat-by entry cutoff (GX date-aware cutoff, #146)");
 			Check(ownWindow == !ownWindowExempt.Contains(kv.Key), kv.Key + (ownWindow ? " passes NoEntryMinutesBeforeFlat to the cutoff" : " is exempt from NoEntryMinutesBeforeFlat (overnight hold or a catalogue entry after 15:30)"));
 			if (ownWindow) checkWindowInput(kv.Key, c);
 			foreach (string e in entries)
@@ -388,19 +388,19 @@ static class Program
 		Check(code("PS_25").Contains("+ \" time stop 41 bars = \" + (41 * sigMin) + \" min\")"), "PS_25 plan line shows the time stop (41 bars = 41 min on Data1, 615 min for MT-07 / KD-05)");
 		// Analyst LE-01 recheck: 'days' is ring occupancy (cap 253); the journal prints the uncapped count and the ring.
 		Check(code("LE_01").Contains("DailyContext.DaysSeen + \" (ring \" + DailyContext.Days + \"/\" + DailyContext.Capacity"), "LE_01 journals the uncapped day count and the ring occupancy");
-		// Resting-order windows use the GX date-aware cutoff (#146), not _SandboxRules.PastFlat.
+		// Resting-order windows use the GX date-aware cutoff (#146), not a duplicate clock.
 		{
 			int books = 0;
 			foreach (var kv in src)
 			{
 				string sb = MethodBody(kv.Value, @"bool\s+sandboxBook\s*\(\s*\)");
 				if (sb.Length == 0 || !sb.Contains("_SandboxRules.Rest(")) continue;
-				Check(!sb.Contains("PastFlat("), kv.Key + " sandboxBook window does not use _SandboxRules.PastFlat");
-				if (sb.Contains("gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, ")) books++;
+				Check(!sb.Contains("_SandboxRules.PastFlat(") && !sb.Contains("flatByDue("), kv.Key + " sandboxBook window uses the GX entry cutoff (next-bar), not the own-exit flatByDue");
+				if (sb.Contains("gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, ")) books++;
 			}
 			Check(Regex.Matches(code("A2_49"), @"if \(overRiskBudget\(r\)\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 risk-budget skips are taken=false signal events (Analyst run 4ca93ff2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
-				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(_SandboxRules\.FlatBy\(0, Bars\.Info\.Exchange, Bars\.Info\.Name, (m_rthValueEnd|Clock\.RthValueEnd)\)\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
+				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(etToExchangeHhmm\(_SandboxRules\.FlatByEtHhmm\(0, Bars\.Info\.Name, (m_rthValueEnd|Clock\.RthValueEnd)\)\)\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
 			Check(books >= 90, "sandboxBook windows on the GX cutoff: " + books);
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
@@ -617,13 +617,13 @@ static class Program
 		Check(a15.Contains("averageTrueRange(BarsOfData(2), 14)") && !a15.Contains("averageTrueRange(Bars, 14)"), "A2-15 ATR5 is ATR(14) of the 5-minute Data2 stream");
 		Check(Regex.Matches(a15, @"skewLine\(").Count >= 5, "A2-15 writes a skew journal line for every evaluated setup");
 		Check(a15.Contains("legWindow(side, out t0, out t1)") && a15.Contains("RangeProfile(1, t0, t1)"), "A2-15 leg is origin to extreme, not acceptance to now");
-		Check(Src(files, "_A2_35_").Contains("if (_SandboxRules.PastFlat(ToEastern(Bars.Time[0]), Bars.Info.Name, m_rthValueEnd)) return;"), "A2-35 sends no entry after that day's flat-by cutoff");
+		Check(Src(files, "_A2_35_").Contains("if (flatByDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), out _)) return;"), "A2-35 sends no entry after that day's flat-by cutoff");
 	}
 
 	static readonly HashSet<string> NoEtClock = new HashSet<string>(StringComparer.Ordinal) { "_A2_49_MiddayBreakout.Strategy.CS", "_A2_57_TwoTimeframeTurn.Strategy.CS" };
 
 	// Owner 2026-11-22 11:03 CT ("Switch all 19 to hold overnight"): studies whose idea is multi-day or overnight by its catalogue
-	// entry. Their arm() template selects HoldOvernight, and no mustFlatten / EarlyFlatDue / sandbox flat-by path closes them intraday.
+	// entry. Their arm() template selects HoldOvernight, and no mustFlatten / flatByEarlyCloseDue / sandbox flat-by path closes them intraday.
 	static readonly HashSet<string> HoldOvernightByOwner = new HashSet<string>(StringComparer.Ordinal)
 	{
 		"AV-04", "AV-09", "LE-01", "LE-02", "LE-03", "LE-05", "LE-06", "LE-07", "PF-01", "PF-08",
@@ -651,7 +651,7 @@ static class Program
 			{
 				hold++;
 				Check(!code.Contains("ESessionExit.FlatBy") && Regex.IsMatch(code, @"GxConfig\.SessionExit = ESessionExit\.HoldOvernight;"), name + " is multi-day by the owner's ruling and its arm() selects HoldOvernight only");
-				Check(!code.Contains("mustFlatten()") && !code.Contains("EarlyFlatDue") && !code.Contains("FlatByReason") && !Regex.IsMatch(code, @"bool flat = _SandboxRules\.PastFlat\("), name + " has no intraday flat-by path that contradicts the overnight hold");
+				Check(!code.Contains("mustFlatten()") && !code.Contains("flatByEarlyCloseDue") && !code.Contains("flatWhy") && !Regex.IsMatch(code, @"bool flat = flatByDue\("), name + " has no intraday flat-by path that contradicts the overnight hold");
 			}
 			if (code.Contains("ESessionExit.FlatBy"))
 			{
@@ -668,18 +668,18 @@ static class Program
 			}
 			Check(!code.Contains("sandboxEarlyFlat"), name + " has no sandboxEarlyFlat: GX's own early-close flat-by is the one path (no double FLATBY)");
 			// A study that flattens with its own orders at the cutoff never arms GX, so the two paths cannot both send an exit.
-			if (code.Contains("ESessionExit.FlatBy") && Regex.IsMatch(code, @"bool flat = _SandboxRules\.PastFlat\("))
+			if (code.Contains("ESessionExit.FlatBy") && Regex.IsMatch(code, @"bool flat = flatByDue\("))
 			{
 				own++;
 				int arms = Regex.Matches(code, @"(?<![\w.])arm\(").Count - Regex.Matches(code, @"void arm\(").Count;
 				Check(arms == 0, name + " flattens with its own orders and never arms GX (" + arms + " arm calls)");
-				Check(code.Contains("flat-by: \" + _SandboxRules.FlatByReason("), name + " journals its own flat-by exit with the shared reason");
+				Check(code.Contains("flat-by: \" + flatWhy"), name + " journals its own flat-by exit with the flatByDue reason (GX EXIT CLOSE wording)");
 			}
-			int bare = Regex.Matches(code, @"mustFlatten\(\)").Count, paired = Regex.Matches(code, @"\(mustFlatten\(\) \|\| _SandboxRules\.EarlyFlatDue\(").Count;
+			int bare = Regex.Matches(code, @"mustFlatten\(\)").Count, paired = Regex.Matches(code, @"\(mustFlatten\(\) \|\| flatByEarlyCloseDue\(").Count;
 			if (bare > 0)
 			{
 				mf++;
-				Check(bare == paired, name + " pairs every mustFlatten() with EarlyFlatDue");
+				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
 		Check(flatBy == 132, "futures studies that select GX FlatBy: " + flatBy);
@@ -772,28 +772,17 @@ static class Program
 		Type r = Assembly.LoadFrom(dll).GetType("PowerLanguage.Strategy._SandboxRules");
 		Check(r != null, "_SandboxRules type loaded");
 		if (r == null) return;
-		MethodInfo past = r.GetMethod("PastFlat", new[] { typeof(DateTime), typeof(string), typeof(TimeSpan) });
-		MethodInfo early = r.GetMethod("EarlyFlatDue", new[] { typeof(DateTime), typeof(string), typeof(TimeSpan) });
-		MethodInfo end = r.GetMethod("SessionEndEt", new[] { typeof(DateTime), typeof(string), typeof(TimeSpan) });
-		Func<int, int, int, int, int, bool> P = (y, mo, d, h, mi) => (bool)past.Invoke(null, new object[] { new DateTime(y, mo, d, h, mi, 0), "ES", TimeSpan.Zero });
-		Func<int, int, int, int, int, bool> E = (y, mo, d, h, mi) => (bool)early.Invoke(null, new object[] { new DateTime(y, mo, d, h, mi, 0), "ES", TimeSpan.Zero });
-		Func<int, int, int, TimeSpan> End = (y, mo, d) => (TimeSpan)end.Invoke(null, new object[] { new DateTime(y, mo, d), "ES", TimeSpan.Zero });
-		Check(End(2023, 4, 7) == new TimeSpan(9, 15, 0), "Good Friday 2023 session ends 09:15 ET (" + End(2023, 4, 7) + ")");
-		Check(!P(2023, 4, 7, 9, 9) && P(2023, 4, 7, 9, 10) && E(2023, 4, 7, 9, 10), "Good Friday 2023 flat-by 09:10 ET");
-		Check(End(2024, 1, 15) == new TimeSpan(13, 0, 0) && E(2024, 1, 15, 12, 55) && !E(2024, 1, 15, 12, 54), "MLK 2024 halt 13:00 ET, flat-by 12:55 ET");
-		Check(End(2024, 11, 29) == new TimeSpan(13, 15, 0) && E(2024, 11, 29, 13, 10) && !P(2024, 11, 29, 13, 9), "day after Thanksgiving 2024 flat-by 13:10 ET");
-		Check(End(2024, 6, 3) == new TimeSpan(16, 0, 0) && P(2024, 6, 3, 15, 55) && !P(2024, 6, 3, 15, 54) && !E(2024, 6, 3, 15, 56), "regular day flat-by 15:55 ET, no early flat");
-		Check(!P(2023, 4, 6, 18, 30) && !E(2023, 4, 6, 18, 30), "the 18:00 ET evening belongs to the next Globex date");
-
-		// Shared journal reason for an own-order flat-by (YV-11).
-		MethodInfo reason = r.GetMethod("FlatByReason", new[] { typeof(DateTime), typeof(string), typeof(TimeSpan) });
-		Check(reason != null, "_SandboxRules.FlatByReason found");
-		if (reason != null)
+		// The old flat-by members are gone (no [Obsolete] shims). Their behaviour is pinned in tests/GxMcCompile (golden/flatby-old.csv).
+		foreach (string gone in new[] { "FlatBy", "EtToExchangeHhmm", "PastFlat", "SessionEndEt", "EarlyFlatDue", "FlatByReason" })
+			Check(r.GetMethod(gone) == null, "_SandboxRules." + gone + " is removed");
+		MethodInfo flatEt = r.GetMethod("FlatByEtHhmm", new[] { typeof(int), typeof(string), typeof(TimeSpan) });
+		Check(flatEt != null, "_SandboxRules.FlatByEtHhmm (the ET half of the removed FlatBy) found");
+		if (flatEt != null)
 		{
-			Func<DateTime, string> Why = t => (string)reason.Invoke(null, new object[] { t, "ES", TimeSpan.Zero });
-			Check(Why(new DateTime(2024, 6, 3, 15, 55, 0)) == "regular session ends 16:00 ET", "regular-day flat-by reason: " + Why(new DateTime(2024, 6, 3, 15, 55, 0)));
-			Check(Why(new DateTime(2023, 4, 7, 9, 10, 0)).StartsWith("Good Friday") && Why(new DateTime(2023, 4, 7, 9, 10, 0)).EndsWith(" session ends 09:15 ET"), "Good Friday 2023 flat-by reason: " + Why(new DateTime(2023, 4, 7, 9, 10, 0)));
-			Check(Why(new DateTime(2024, 1, 15, 12, 55, 0)).EndsWith(" session ends 13:00 ET") && !Why(new DateTime(2024, 1, 15, 12, 55, 0)).StartsWith("regular"), "MLK 2024 flat-by reason names the halt");
+			Func<int, string, int> F = (ov, sym) => (int)flatEt.Invoke(null, new object[] { ov, sym, TimeSpan.Zero });
+			Check(F(0, "@ES") == 1555 && F(0, "ES") == 1555 && F(0, "@NQ") == 1555, "regular flat-by is 15:55 ET on the equity-index futures");
+			Check(F(0, "@CL") == 1425 && F(0, "@GC") == 1325 && F(0, "@ZN") == 1455, "regular flat-by is five minutes before the pit close: CL 14:25, GC 13:25, ZN 14:55 ET");
+			Check(F(1130, "@ES") == 1130 && F(1655, "@ES") == 1655, "a positive override is an Eastern clock returned as given");
 		}
 		WiredStudyFlatProbes(r);
 		// Owner 2026-11-22 16:39 CT (A2-28): T1 halfway between entry and mu_major when the void is behind the entry.
@@ -810,19 +799,21 @@ static class Program
 	}
 
 	// Behaviour of the flat-by path a wired study runs (owner 2026-11-22). Every wired study's arm() sets SessionExit = FlatBy and
-	// FlatByHHMM = _SandboxRules.FlatBy(0 or its override, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd); exitBar() lets GX
+	// FlatByHHMM = etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0 or its override, Bars.Info.Name, m_rthValueEnd)); exitBar() lets GX
 	// close at the first FlatByHHMM after the fill. Early closes and holiday halts are GX's (PR #146, tested in ExitEngineTests there).
 	// Representative: OF-08 and RG-04 on @ES 1-minute (CME, Central exchange clock), a regular day and a fill after the cutoff.
 	static void WiredStudyFlatProbes(Type rules)
 	{
 		Type es = rules.Assembly.GetType("PowerLanguage.Function.ExitSession");
-		MethodInfo flatBy = rules.GetMethod("FlatBy", new[] { typeof(int), typeof(string), typeof(string), typeof(TimeSpan) });
+		MethodInfo flatEt = rules.GetMethod("FlatByEtHhmm", new[] { typeof(int), typeof(string), typeof(TimeSpan) });
+		Type cs = rules.Assembly.GetType("PowerLanguage.Strategy._CustomSignal");
+		MethodInfo toExchange = cs == null ? null : cs.GetMethod("EtToExchangeHhmm", new[] { typeof(int), typeof(string), typeof(DateTime) });
 		MethodInfo deadline = es == null ? null : es.GetMethod("FlatByDeadline", new[] { typeof(DateTime), typeof(int) });
-		Check(es != null && flatBy != null && deadline != null, "GX ExitSession.FlatByDeadline and _SandboxRules.FlatBy load from SandboxLib");
-		if (es == null || flatBy == null || deadline == null) return;
+		Check(es != null && flatEt != null && toExchange != null && deadline != null, "GX ExitSession.FlatByDeadline, _SandboxRules.FlatByEtHhmm and _CustomSignal.EtToExchangeHhmm load from SandboxLib");
+		if (es == null || flatEt == null || toExchange == null || deadline == null) return;
 		foreach (string study in new[] { "OF-08", "RG-04" })
 		{
-			int hhmm = (int)flatBy.Invoke(null, new object[] { 0, "CME", "@ES", TimeSpan.Zero });
+			int hhmm = (int)toExchange.Invoke(null, new object[] { (int)flatEt.Invoke(null, new object[] { 0, "@ES", TimeSpan.Zero }), "CME", new DateTime(2024, 6, 3) });
 			Check(hhmm == 1455, study + " on @ES (CME): GX FlatByHHMM is 14:55 exchange time, 15:55 ET (" + hhmm + ")");
 			Func<DateTime, DateTime> Flat = fillCt => (DateTime)deadline.Invoke(null, new object[] { fillCt, hhmm });
 			Check(Flat(new DateTime(2024, 6, 3, 10, 0, 0)) == new DateTime(2024, 6, 3, 14, 55, 0), study + " regular day 2024-06-03: a 10:00 CT fill flattens at 14:55 CT (15:55 ET)");

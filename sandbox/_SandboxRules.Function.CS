@@ -49,104 +49,15 @@ namespace PowerLanguage.Strategy
 			return TimeSpan.Zero;
 		}
 
-		/// <summary>A positive override is an Eastern catalogue clock. Zero is five minutes before the regular close, in the exchange zone.</summary>
-		[Obsolete("use GxConfig.FlatByHHMM = -1 and gxPastFlatCutoff(-1) (or etToExchangeHhmm for an explicit ET clock)")]
-		public static int FlatBy(int etOverrideHhmm, string exchange, string symbol, TimeSpan listedSessionEnd)
+		/// <summary>The sandbox half of a host's flat-by clock, in US Eastern (HHMM). A positive override is returned as given. Zero is five
+		/// minutes before RegularCloseEt (the SR-7 pit table, which stays here until SR-7 is decided). The host passes the result to
+		/// _CustomSignal.etToExchangeHhmm for its exchange-zone clock, so the clock is exactly what the removed FlatBy returned.</summary>
+		public static int FlatByEtHhmm(int etOverrideHhmm, string symbol, TimeSpan listedSessionEnd)
 		{
-			if (etOverrideHhmm > 0) return EtToExchangeHhmm(etOverrideHhmm, exchange);
+			if (etOverrideHhmm > 0) return etOverrideHhmm;
 			TimeSpan flat = RegularCloseEt(symbol, listedSessionEnd) - TimeSpan.FromMinutes(5);
 			if (flat < TimeSpan.Zero) flat += TimeSpan.FromDays(1);
-			return EtToExchangeHhmm(flat.Hours * 100 + flat.Minutes, exchange);
-		}
-
-		[Obsolete("use GxConfig.FlatByHHMM = -1 and gxPastFlatCutoff(-1)")]
-		public static int FlatBy(int etOverrideHhmm, string exchange)
-		{
-			return FlatBy(etOverrideHhmm, exchange, "", TimeSpan.Zero);
-		}
-
-		[Obsolete("use _CustomSignal.etToExchangeHhmm")]
-		public static int EtToExchangeHhmm(int etHhmm, string exchange)
-		{
-			return Shift(etHhmm, -LagMinutes(exchange));
-		}
-
-		/// <summary>sessionClock is Eastern. True once that clock is within five minutes of the regular close, and before 18:00 ET.</summary>
-		[Obsolete("use gxPastFlatCutoff / flatByDue")]
-		public static bool PastFlat(TimeSpan etTod, string symbol, TimeSpan listedSessionEnd)
-		{
-			TimeSpan flat = RegularCloseEt(symbol, listedSessionEnd) - TimeSpan.FromMinutes(5);
-			if (flat < TimeSpan.Zero) flat += TimeSpan.FromDays(1);
-			int now = etTod.Hours * 100 + etTod.Minutes;
-			int limit = flat.Hours * 100 + flat.Minutes;
-			return now >= limit && now < 1800;
-		}
-
-		[Obsolete("use gxPastFlatCutoff / flatByDue")]
-		public static bool PastFlat(TimeSpan etTod, string exchange)
-		{
-			return PastFlat(etTod, "", TimeSpan.Zero);
-		}
-
-		/// <summary>Analyst MC17 (A2-35 held over Good Friday 2023): the session end on this bar's Globex trading date, in ET. The regular
-		/// close, or the CME calendar's earlier Globex halt (holiday 13:00, Good Friday / mourning 09:15 / 09:30) or early RTH close (13:15),
-		/// from _CmeHolidays.Rules (the M8 / VPF-6 table, keyed on the Globex trade date).</summary>
-		[Obsolete("use gxFlatDay / flatByDue")]
-		public static TimeSpan SessionEndEt(DateTime globexDate, string symbol, TimeSpan listedSessionEnd)
-		{
-			TimeSpan end = RegularCloseEt(symbol, listedSessionEnd);
-			PowerLanguage.Function._CmeHolidays.Rules.Day d = PowerLanguage.Function._CmeHolidays.Rules.Get(globexDate);
-			if (d.HaltEt.HasValue && d.HaltEt.Value < end) end = d.HaltEt.Value;
-			if (d.RthCloseEt.HasValue && d.RthCloseEt.Value < end) end = d.RthCloseEt.Value;
-			return end;
-		}
-
-		/// <summary>The flat-by cutoff for this ET bar time: that day's session end minus five minutes. False on the evening part of a
-		/// Globex date (at or after 18:00 ET the bar belongs to the next date) and on weekend bars.</summary>
-		[Obsolete("use gxPastFlatCutoff / flatByDue")]
-		public static bool PastFlat(DateTime barEt, string symbol, TimeSpan listedSessionEnd)
-		{
-			DateTime gx = PowerLanguage.Function._CmeSessionClock.GlobexTradingDayEt(barEt);
-			if (barEt.Date != gx.Date) return false;
-			TimeSpan flat = SessionEndEt(gx, symbol, listedSessionEnd) - TimeSpan.FromMinutes(5);
-			if (flat < TimeSpan.Zero) flat += TimeSpan.FromDays(1);
-			int now = barEt.Hour * 100 + barEt.Minute;
-			int limit = flat.Hours * 100 + flat.Minutes;
-			return now >= limit && now < 1800;
-		}
-
-		/// <summary>True on a day whose session ends before the regular close (early close, holiday halt, abbreviated session) once the
-		/// bar is at or past that day's end minus five minutes. The studies' own mustFlatten() exits use this; GX-managed positions get
-		/// the early close from GX itself (PR #146). On a regular day this is false.</summary>
-		[Obsolete("use flatByDue")]
-		public static bool EarlyFlatDue(DateTime barEt, string symbol, TimeSpan listedSessionEnd, out string why)
-		{
-			why = null;
-			DateTime gx = PowerLanguage.Function._CmeSessionClock.GlobexTradingDayEt(barEt);
-			if (barEt.Date != gx.Date) return false;
-			TimeSpan regular = RegularCloseEt(symbol, listedSessionEnd), end = SessionEndEt(gx, symbol, listedSessionEnd);
-			if (end >= regular || !PastFlat(barEt, symbol, listedSessionEnd)) return false;
-			why = PowerLanguage.Function._CmeHolidays.Rules.Get(gx).Name + " session ends " + end.ToString(@"hh\:mm") + " ET";
-			return true;
-		}
-
-		/// <summary>The reason a sandbox study that flattens with its own orders (YV-11) journals: that Globex date's session end in ET,
-		/// named by the CME calendar on an early close or holiday halt, otherwise "regular". GX-managed studies journal FLATBY in GX's
-		/// EXIT CLOSE line instead.</summary>
-		[Obsolete("use flatByDue (reason text matches GX EXIT CLOSE)")]
-		public static string FlatByReason(DateTime barEt, string symbol, TimeSpan listedSessionEnd)
-		{
-			DateTime gx = PowerLanguage.Function._CmeSessionClock.GlobexTradingDayEt(barEt);
-			TimeSpan regular = RegularCloseEt(symbol, listedSessionEnd), end = SessionEndEt(gx, symbol, listedSessionEnd);
-			string name = end < regular ? PowerLanguage.Function._CmeHolidays.Rules.Get(gx).Name : "regular";
-			return name + " session ends " + end.ToString(@"hh\:mm") + " ET";
-		}
-
-		[Obsolete("use flatByDue")]
-		public static bool EarlyFlatDue(DateTime barEt, string symbol, TimeSpan listedSessionEnd)
-		{
-			string why;
-			return EarlyFlatDue(barEt, symbol, listedSessionEnd, out why);
+			return flat.Hours * 100 + flat.Minutes;
 		}
 
 		/// <summary>Regular-session start, end, and value end. A futures base passes the three spans to ApplyPit.</summary>
@@ -230,32 +141,6 @@ namespace PowerLanguage.Strategy
 		[Obsolete("use PowerLanguage.Function._EntryGates.SideAllows")]
 		public static bool Allows(ESandboxSide side, bool buy) { return PowerLanguage.Function._EntryGates.SideAllows((PowerLanguage.Function.ETradeSide)(int)side, buy); }
 
-		static int LagMinutes(string exchange)
-		{
-			// Central is 60 minutes behind Eastern. PR #141 puts NYMEX, COMEX, XNYM and XCEC on Central with CME and CBOT.
-			if (string.IsNullOrEmpty(exchange)) return 0;
-			string e = exchange.ToUpperInvariant();
-			string[] central = { "CME", "XCME", "GLOBEX", "CBOT", "ECBOT", "CBT", "XCBT", "CBOE", "NYMEX", "COMEX", "XNYM", "XCEC" };
-			for (int i = 0; i < central.Length; i++)
-				if (Token(e, central[i])) return 60;
-			return 0;
-		}
-
-		static bool Token(string exchange, string token)
-		{
-			int n = token.Length, i = 0;
-			while (i + n <= exchange.Length)
-			{
-				int at = exchange.IndexOf(token, i, StringComparison.Ordinal);
-				if (at < 0) return false;
-				bool left = at == 0 || !char.IsLetterOrDigit(exchange[at - 1]);
-				bool right = at + n == exchange.Length || !char.IsLetterOrDigit(exchange[at + n]);
-				if (left && right) return true;
-				i = at + 1;
-			}
-			return false;
-		}
-
 		static string Root(string name)
 		{
 			if (string.IsNullOrEmpty(name)) return "";
@@ -269,14 +154,6 @@ namespace PowerLanguage.Strategy
 				if (with == "6E") return with;
 			}
 			return name.Substring(i, j - i).ToUpperInvariant();
-		}
-
-		static int Shift(int hhmm, int minutes)
-		{
-			int mins = (hhmm / 100) * 60 + (hhmm % 100) + minutes;
-			mins %= 24 * 60;
-			if (mins < 0) mins += 24 * 60;
-			return (mins / 60) * 100 + (mins % 60);
 		}
 	}
 }
