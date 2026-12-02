@@ -172,7 +172,10 @@ namespace PowerLanguage.Strategy
 		/// <summary>Analyst MC17 run: Data1 lookback past MaxBarsBack 49 comes from the engine ring (see ringAgo).</summary>
 		private RingBar lbBar(int ago) { return ringAgo(1, ago); }
 
+		private bool m_data2MissingLogged;
+
 		protected override void StartCalc() {
+			m_data2MissingLogged = false;
 			applyGateNeeds();   // before base.StartCalc: the gate input decides which engines start
 			_SandboxRules.ApplyPit(Bars.Info.Name, ref m_rthStart, ref m_rthEnd, ref m_rthValueEnd, Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero);
 
@@ -207,7 +210,7 @@ namespace PowerLanguage.Strategy
 			// Coder 2026-11-22: a missing Data2 no longer returns before the exits; the base, exitBar and the own-order exits still run
 			// and only new entries are blocked. The EMA9 / SMA20 / ATR14 and the signal bar are read from the closed Data2 5-minute bars.
 			bool hasData2 = IsExist(2);
-			if (!hasData2 && journalOn()) trace(ETraceLevel.Error, "Data2 missing");
+			if (!hasData2 && !m_data2MissingLogged && journalOn()) { m_data2MissingLogged = true; trace(ETraceLevel.Error, "Data2 missing"); }   // Analyst MC17: once per run (was 605k lines without Data2)
 			base.CalcBar(); if (Bars.Status != EBarState.Close || Bars.CurrentBar < 40) return; exitBar();
 			DateTime day = GlobexDate(Bars.Time[0]); if (day != m_day) { m_day = day; m_done = false; m_resting.Filled = false; m_resting.On = false; }
 			int pos = StrategyInfo.MarketPosition;

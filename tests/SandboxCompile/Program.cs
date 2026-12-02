@@ -175,6 +175,12 @@ static class Program
 			string gate = MethodBody(code, @"bool\s+hostGate\s*\(\s*bool\s+buy\s*\)");
 			Check(gate.Length > 0 && gate.Contains("try") && gate.Contains("catch (Exception") && gate.Contains("gateWarn(") && !Regex.IsMatch(gate, @"\bDailyContext\s*\."),
 				name + " hostGate guards its reads (try, no DailyContext dereference, Warning on not ready)");
+			// ValueMigration readiness (Analyst PS-23 parity): the host reads the prior RTH profile only when it exists, asks GateNotReady first and
+			// blocks on a non-null reason before it ever calls GateAllows, so a missing profile cannot reach an allow.
+			int iPrior = gate.IndexOf("PriorRthProfile()", StringComparison.Ordinal), iNr = gate.IndexOf("_EntryGates.GateNotReady(", StringComparison.Ordinal), iBlock = gate.IndexOf("if (notReady != null)", StringComparison.Ordinal), iAllow = gate.IndexOf("_EntryGates.GateAllows(", StringComparison.Ordinal);
+			bool inlineVm = Regex.IsMatch(gate, @"prior\s*==\s*null\s*\|\|\s*!\(prior\.poc\s*>\s*0\)\)\s*notReady\s*=");   // PS-01 keeps its own per-gate arms; its ValueMigration arm blocks the same way
+			Check(inlineVm || iPrior >= 0 && Regex.IsMatch(gate, @"prior\s*!=\s*null\)\s*poc\s*=\s*prior\.poc") && iNr > iPrior && iBlock > iNr && iAllow > iBlock && Regex.IsMatch(gate.Substring(iBlock, iAllow - iBlock), @"gateWarn\(notReady\);\s*return false;"),
+				name + " hostGate: ValueMigration poc from PriorRthProfile (null stays NaN), GateNotReady blocks before GateAllows");
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
@@ -296,6 +302,15 @@ static class Program
 		Check(raw.ContainsKey("PS_09") && raw["PS_09"].Contains("// Chart: Data1 = 1-minute. Data2 = 30-minute"), "PS_09 declares Data2 = 30-minute");
 		string yv11 = MethodBody(code("YV_11"), @"void\s+CalcBar\s*\(\s*\)");
 		Check(!Regex.IsMatch(yv11, @"if\s*\(\s*!IsExist\(2\)\s*\)\s*\{[^}]*return;"), "YV_11 runs its exits when Data2 is missing");
+		// Analyst MC17: YV-11 without Data2 wrote 605k Error lines; the missing-Data2 Error is once per run (reset in StartCalc).
+		Check(Regex.IsMatch(yv11, @"!hasData2\s*&&\s*!m_data2MissingLogged\s*&&\s*journalOn\(\)\)\s*\{\s*m_data2MissingLogged\s*=\s*true;\s*trace\(ETraceLevel\.Error,\s*""Data2 missing""\)")
+			&& Regex.IsMatch(MethodBody(code("YV_11"), @"void\s+StartCalc\s*\(\s*\)"), @"m_data2MissingLogged\s*=\s*false"), "YV_11 logs 'Data2 missing' once per run");
+		// Analyst PS-23 parity question: PS-23's entry path cannot reach arm() or hostGate() without a prior RTH profile with a positive POC
+		// (ValueMigration needs it, and the early return is the host's own), and the silent budget() skip (m_done) is what a small initial capital hits.
+		string ps23 = MethodBody(code("PS_23"), @"void\s+CalcBar\s*\(\s*\)");
+		int ps23Guard = ps23.IndexOf("if (prior == null || !(atr > 0) || !(prior.poc > 0)) return;", StringComparison.Ordinal), ps23Arm = ps23.IndexOf("arm(p, entry, stop, target,", StringComparison.Ordinal), ps23Gate = ps23.IndexOf("hostGate(true)", StringComparison.Ordinal);
+		Check(ps23Guard >= 0 && ps23Arm > ps23Guard && ps23Gate > ps23Arm, "PS_23 returns before arm() / hostGate() when there is no prior RTH profile or its POC is not positive");
+
 		Check(code("DV_01").Contains("mins >= -5 && mins < 10") && code("DV_01").Contains("GxConfig.NewsExitMinutes = 5") && code("DV_01").Contains("GxMinutesToNews = minutesToNews(day)"), "DV_01 news blackout [-5, +10] and GX NEWS flatten");
 		Check(!code("TS_04").Contains("new TimeSpan(9, 0, 0)") && !code("TS_04").Contains("configureSessions"), "TS_04 takes its pit clock from ApplyPit, not a hard-coded CL clock");
 		Check(Regex.IsMatch(MethodBody(code("OF_01"), @"bool\s+sandboxBook\s*\(\s*\)"), @"m_seLmt( : null\)\?)?\.Send\(") && MethodBody(code("OF_01"), @"void\s+CalcBar\s*\(\s*\)").Contains("sandboxBook()"), "OF_01 runs its book and resends the short limit");
@@ -488,6 +503,16 @@ static class Program
 			if (readsFam) Check(R(poc, sma, prev, atr, false) != null, n + ": not ready with the DVP engine off");
 			if (atrGate) Check(R(poc, sma, prev, double.NaN, true) != null, n + ": not ready without ATR(14)");
 			if (n == "Off") Check(!own && !daily && !dvp && R(double.NaN, double.NaN, double.NaN, double.NaN, false) == null, "Off: needs nothing and is always ready");
+		}
+		// T-SR1 follow-up pin (Analyst PS-23 parity question): ValueMigration with no usable prior RTH profile is NOT ready and never allows,
+		// on either side, whatever the close; the migration to _EntryGates must not turn a missing profile into an allow.
+		object vm = Enum.Parse(gateT, "ValueMigration");
+		foreach (double missing in new[] { double.NaN, 0.0, -1.0 })
+		{
+			Check((string)notReady.Invoke(null, new object[] { vm, missing, 95.0, 98.0, 2.0, true }) != null, "ValueMigration: not ready with prior POC " + missing);
+			bool nanPoc = double.IsNaN(missing);
+			if (nanPoc) foreach (bool buy in new[] { true, false })
+				Check(!A(vm, buy, 100, missing, 100.5, 100.2, 2, 95, 98, 3), "ValueMigration: no prior POC never allows a " + (buy ? "buy" : "sell"));
 		}
 		object comp = Enum.Parse(gateT, "Compression");
 		object[] ca = { comp, true, false, false, false }; needs.Invoke(null, ca);
