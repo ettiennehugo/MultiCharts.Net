@@ -31,7 +31,7 @@ namespace PowerLanguage.Strategy
 	public class _EpisodicPivotLELX : _EpisodicPivotBase
 	{
 		//constants
-		public int DEFAULT_ENTRIES_PER_TIME_FILTER = 1; //number of entries per time filter - this is used to determine the number of entries per time filter
+		public const int DEFAULT_ENTRIES_PER_TIME_FILTER = 1; //number of entries per time filter - this is used to determine the number of entries per time filter
 		public const double DEFAULT_MINIMUM_PERCENTAGE_CHANGE = 0.1;      //ignore stocks that fall below this minimum percentage change
 		public const double DEFAULT_MAXIMUM_PERCENTAGE_CHANGE = 0.3;      //ignore stocks that have massive gap ups as to avoid parabolic moves that will just reverse
 		public const double DEFAULT_MAXIMUM_EQUITY_PER_POS_PERCENT = 0.3; //per default don't enter positions larger than 30% of available equity
@@ -113,6 +113,7 @@ namespace PowerLanguage.Strategy
 		protected override void CalcBar()
 		{
 			base.CalcBar();
+			if (!m_exchangeTimeZone) return;   //RB-24: entries disabled unless the chart is in Exchange time
 
       //if (Bars.Time[0].Date == s_testDate.Date)
 			//	Output.WriteLine("TestPoint");
@@ -215,7 +216,7 @@ namespace PowerLanguage.Strategy
 				volumeBasedSize = volumeBasedPositionSize(m_dailyTimeFrame, DEFAULT_VOLUME_LENGTH, 0, MaximumVolumeBasedPercent, UseRoundLots);
 
 				//determine final entry size - the final size must be smallest of the entry size non-zero values 
-				size = (int)Math.Min(equityBasedSize, Math.Min(riskBasedSize, volumeBasedSize));
+				size = pickSize(equityBasedSize, riskBasedSize, volumeBasedSize, RiskBasedEntryPercent > 0);   //RB-26: percent 0 leaves risk out of the min
 			}
 
 			//log position size parameters and calculations

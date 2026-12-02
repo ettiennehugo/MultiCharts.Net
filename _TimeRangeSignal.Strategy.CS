@@ -7,7 +7,7 @@ namespace PowerLanguage.Strategy {
 	/// Ensure that given times are aligned with the data feed time zone, e.g. local vs exchange.
 	/// Entry bars are typically 1/5/10/15-minute bars and volume bars are typically daily bars.
 	/// </summary>
-	public class _TimeRangeSignal : _CustomSignal
+	public abstract class _TimeRangeSignal : _CustomSignal   //RB-34 (D-6): abstract; no additional [Input] properties
 	{
 		//constants
 		public const int DEFAULT_DATA_FEED = 1;
@@ -88,6 +88,7 @@ namespace PowerLanguage.Strategy {
 
 		protected override void CalcBar()
 		{
+			base.CalcBar();   //RB-33: run the CustomSignal lifecycle before the time-range entry
 			//only process entries on bar close when we're flat and we just have a high volume opening bar for the session
 			if (PositionSide == 0 && Environment.CalcReason == CalculationReason.Default && m_entryInstrument.Status == EBarState.Close)
 			{

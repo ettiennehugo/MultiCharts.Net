@@ -3,6 +3,7 @@
 namespace PowerLanguage.Strategy
 {
 	/// <summary>
+	/// Requires an exchange-time RTH session on Data1 and Data2. A local-time or extended-hours chart disables entries (RB-24).
 	/// Enter a short position and manage it around a range expansion breakout (e.g. %change of today > %change of last X days).
 	/// Strategy exit is controlled to look for a specific 
 	/// 

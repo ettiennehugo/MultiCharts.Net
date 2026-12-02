@@ -1,6 +1,6 @@
 #!/bin/bash
 # Usage: tests/RootStrategyTests/gen.sh   (needs the .NET 8 SDK; on Windows run the same steps in Git Bash or WSL)
-# Root strategy bug-fix spec (specs/root-strategy-bugfix-spec.md) batch 1: extracts the MC-free "// <rb-pure>" regions of the
+# Root strategy bug-fix spec (specs/root-strategy-bugfix-spec.md) batch 1 and 2: extracts the MC-free "// <rb-pure>" regions of the
 # strategy files into Generated/, one static class per file. The regions hold public static helpers only (no MC types).
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"; root="$here/../.."
@@ -19,3 +19,6 @@ emit DdrLELX2 _DeltaDivRevFuturesLELX2.Strategy.CS
 emit TimeRange _TimeRangeSignal.Strategy.CS
 emit CustomSignal _CustomSignal.Strategy.CS
 emit AssCross _AdaptiveSuperSmootherCross.Strategy.CS
+emit BreakoutBase _BreakoutBase.Strategy.CS
+emit BreakoutAutoBase _BreakoutAutoBase.Strategy.CS
+emit LelxSession _DeltaDivRevFuturesLELX.Strategy.CS
