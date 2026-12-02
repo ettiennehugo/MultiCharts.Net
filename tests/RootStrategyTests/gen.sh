@@ -21,4 +21,5 @@ emit CustomSignal _CustomSignal.Strategy.CS
 emit AssCross _AdaptiveSuperSmootherCross.Strategy.CS
 emit BreakoutBase _BreakoutBase.Strategy.CS
 emit BreakoutAutoBase _BreakoutAutoBase.Strategy.CS
+emit AutoLELX _BreakoutAutoLELX.Strategy.CS
 emit LelxSession _DeltaDivRevFuturesLELX.Strategy.CS

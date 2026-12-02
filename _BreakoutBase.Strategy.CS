@@ -233,7 +233,12 @@ namespace PowerLanguage.Strategy
 				if (m_exchangeTimeZone && m_entryCountForDay < EntryCount)
 					sendEntry();
 				else if (!m_exchangeTimeZone)
+				{
+					filterTally("notExchangeTime");
 					trace(ETraceLevel.Debug, "CalcBar - entries disabled: chart is not in Exchange time (RB-24)");
+				}
+				else
+					filterTally("entryCountReached");
 			}
 			else
 			{
@@ -269,7 +274,7 @@ namespace PowerLanguage.Strategy
 
 		void updatePercentChange()
 		{
-			if (m_dailyTimeframe.CurrentBar <= LookBack + 1 || !hasBarsBack(m_dailyTimeframe, LookBack, 0, "updatePercentChange LookBack"))   //RB-43/MBB
+			if (m_dailyTimeframe.CurrentBar <= LookBack + 1 || !hasBarsBack(m_dailyTimeframe, LookBack, 0, "updatePercentChange LookBack (no average range, so no range-expansion entries)"))   //RB-43/MBB
 			{
 				m_averageRange.Value = double.MaxValue; // neutral / no-entry
 				return;

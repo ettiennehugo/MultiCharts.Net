@@ -85,19 +85,9 @@ namespace PowerLanguage.Strategy
 				//need market daily timeframe set (data feed 3) to get market mode calculation
 				if (m_marketDailyTimeframe != null)
 				{
-					if (m_marketFastMASeries.Value > m_marketSlowMASeries.Value &&
-							m_marketFastMASeries[0] - m_marketFastMASeries[1] > 0.0 &&
-							m_marketSlowMASeries[0] - m_marketSlowMASeries[1] > 0.0)
-					{
-						return EMarketMode.Bullish;
-					}
-
-					if (m_marketFastMASeries.Value < m_marketSlowMASeries.Value &&
-							m_marketFastMASeries[0] - m_marketFastMASeries[1] < 0.0 &&
-							m_marketSlowMASeries[0] - m_marketSlowMASeries[1] < 0.0)
-					{
-						return EMarketMode.Bearish;
-					}
+					int trend = marketTrend(m_marketFast0, m_marketFast1, m_marketSlow0, m_marketSlow1);
+					if (trend > 0) return EMarketMode.Bullish;
+					if (trend < 0) return EMarketMode.Bearish;
 
 					//market is neither bullish not bearish
 					return EMarketMode.Consolidating;
@@ -131,9 +121,11 @@ namespace PowerLanguage.Strategy
 		private DateTime m_previousBarDateTime;
 		private int m_previousMarketPosition;
 		private Function._SuperSmoother m_marketFastMA;
-		private VariableSeries<double> m_marketFastMASeries;
+		//RB-43: market MA values of the current (index 0) and previous (index 1) Data3 bar. Tracked by hand instead of VariableSeries(this, 0, 3):
+		//a series bound to data stream 3 makes MultiCharts demand Data3 before StartCalc ("Study is missing Data 3"), which the optional market filter must not.
+		private double m_marketFast0, m_marketFast1, m_marketSlow0, m_marketSlow1;
+		private int m_marketBar = -1;
 		private Function._SuperSmoother m_marketSlowMA;
-		private VariableSeries<double> m_marketSlowMASeries;
 
 		//interface methods
 		public _BreakoutAutoBase(object _ctx, bool longPosition) : base(_ctx) { m_longPosition = longPosition; }
@@ -169,9 +161,7 @@ namespace PowerLanguage.Strategy
 			UseRoundLots = DEFAULT_USE_ROUND_LOTS;
 
 			m_marketFastMA = new Function._SuperSmoother(this);
-			m_marketFastMASeries = new VariableSeries<double>(this, 0, 3);   //RB-43: the series is fed from Data3
 			m_marketSlowMA = new Function._SuperSmoother(this);
-			m_marketSlowMASeries = new VariableSeries<double>(this, 0, 3);   //RB-43: the series is fed from Data3
 
 			if (m_longPosition)
 			{
@@ -240,12 +230,17 @@ namespace PowerLanguage.Strategy
 
 			//optional market data feed
 			m_marketDailyTimeframe = null;
+			m_marketFast0 = m_marketFast1 = m_marketSlow0 = m_marketSlow1 = 0.0;
+			m_marketBar = -1;
 			if (IsExist(3))
 			{
 				m_marketDailyTimeframe = BarsOfData(3);
 				m_marketFastMA.Instrument = m_marketDailyTimeframe;
 				m_marketSlowMA.Instrument = m_marketDailyTimeframe;
+				trace(ETraceLevel.Info, $"StartCalc - market filter ON: Data3 {m_marketDailyTimeframe.Info.Name} fast/slow MA {DEFAULT_MARKET_MA_FAST}/{DEFAULT_MARKET_MA_SLOW}; entries need a bullish market.");
 			}
+			else
+				trace(ETraceLevel.Info, "StartCalc - market filter OFF: no Data3 on the chart (market mode Unknown, entries are not market-filtered).");
 
 			//ensure trading timeframe is higher resolution (shorter) than the daily timeframe
 			if (m_tradingTimeframe.Info.Resolution.Duration() >= m_dailyTimeframe.Info.Resolution.Duration())
@@ -297,7 +292,12 @@ namespace PowerLanguage.Strategy
 				if (m_exchangeTimeZone && m_entryCountForDay < EntryCount)
 					sendEntry();
 				else if (!m_exchangeTimeZone)
+				{
+					filterTally("notExchangeTime");
 					trace(ETraceLevel.Debug, "CalcBar - entries disabled: chart is not in Exchange time (RB-24)");
+				}
+				else
+					filterTally("entryCountReached");
 			}
 			else
 			{
@@ -333,7 +333,7 @@ namespace PowerLanguage.Strategy
 
 		private void updatePercentChange()
 		{
-			if (m_dailyTimeframe.CurrentBar <= LookBack + 1 || !hasBarsBack(m_dailyTimeframe, LookBack, 0, "updatePercentChange LookBack"))   //RB-43/MBB
+			if (m_dailyTimeframe.CurrentBar <= LookBack + 1 || !hasBarsBack(m_dailyTimeframe, LookBack, 0, "updatePercentChange LookBack (no average range, so no range-expansion entries)"))   //RB-43/MBB
 			{
 				m_averageRange.Value = double.MaxValue; // neutral / no-entry
 				return;
@@ -364,8 +364,15 @@ namespace PowerLanguage.Strategy
 		{
 			if (m_marketDailyTimeframe != null)
 			{
-				m_marketFastMASeries.Value = m_marketFastMA.Value;
-				m_marketSlowMASeries.Value = m_marketSlowMA.Value;
+				int bar = m_marketDailyTimeframe.CurrentBar;
+				if (bar != m_marketBar)   //a new Data3 bar: what was the current value becomes the previous one
+				{
+					m_marketFast1 = m_marketFast0;
+					m_marketSlow1 = m_marketSlow0;
+					m_marketBar = bar;
+				}
+				m_marketFast0 = m_marketFastMA.Value;
+				m_marketSlow0 = m_marketSlowMA.Value;
 			}
 
 			//if (this.Environment.CalcReason == CalculationReason.Default)
@@ -625,6 +632,14 @@ namespace PowerLanguage.Strategy
 			}
 		}
 		// <rb-pure> RB-19/20/21
+		/// <summary>RB-43: +1 when the fast MA is above the slow MA and both are rising from the previous Data3 bar, -1 when below and both falling, else 0 (consolidating).</summary>
+		public static int marketTrend(double fast0, double fast1, double slow0, double slow1)
+		{
+			if (fast0 > slow0 && fast0 - fast1 > 0.0 && slow0 - slow1 > 0.0) return 1;
+			if (fast0 < slow0 && fast0 - fast1 < 0.0 && slow0 - slow1 < 0.0) return -1;
+			return 0;
+		}
+
 		/// <summary>RB-21: dollar risk per unit is the price distance times BigPointValue (1 for stocks).</summary>
 		public static double dollarRiskPerUnit(double priceDistance, double bigPointValue)
 		{

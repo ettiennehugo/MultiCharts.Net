@@ -323,6 +323,7 @@ namespace PowerLanguage.Strategy
 		private bool m_widenedCloserWarned;   // M-PORT rev 2: closer widened stop warned once per instance
 		private bool m_lastEquityFromAccount;   // CS-4: last equityAvailable came from the broker account
 		private bool m_volumeMbbWarned;
+		private readonly RejectTally m_filterTally = new RejectTally();   // RB-43/diag: per-day filter-rejection counts, one Info line per day
 		private readonly HashSet<string> m_mbbWarnedTags = new HashSet<string>();   // RB-43/MBB: warn-once per read site, reset in StartCalc
 		private bool m_tradingDayWarned;
 		private int m_entryCacheBar;
@@ -3912,6 +3913,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StopCalc()
 		{
+			flushFilterTally();   // RB-43/diag: last day + run totals
 			if (flowStepsInCustomSignal) flowStopCalc();   // T-OF1: F-OF flush / end loads first (the futures base calls it in its own StopCalc)
 			stopEngines();   // §0.1 rule 6: re-calc starts clean
 			m_levelStudy = null;
@@ -3963,6 +3965,7 @@ namespace PowerLanguage.Strategy
 			m_entryBlockedLog.Reset();
 			m_volumeMbbWarned = false;
 			m_mbbWarnedTags.Clear();
+			m_filterTally.Reset();
 			m_tradingDayWarned = false;
 			m_entryCacheBar = -1;
 			m_entryCacheSnapshot = 0;
@@ -5537,7 +5540,64 @@ namespace PowerLanguage.Strategy
 			trace(ETraceLevel.Warning, $"{tag} - needs {needed} bars back (length {length}, offset {offset}) but MaxBarsBack is {ExecInfo.MaxBarsBack}; the read is skipped. Raise MaxBarsBack to at least {needed} to use it.");
 		}
 
+		/// <summary>
+		/// RB-43/diag: counts that an entry filter rejected (or that an entry was sent) on this bar, keyed by <paramref name="key"/> (e.g.
+		/// "marketMode=Consolidating", "momentum", "ENTRY"). Nothing is written per bar: one Info line "filter summary yyyy-MM-dd: key=n, ..." is
+		/// traced when the trading day changes, and one run total from StopCalc, so a 0-trade run says which filter stopped the entries.
+		/// </summary>
+		protected void filterTally(string key)
+		{
+			if (!traceOn(ETraceLevel.Info)) return;
+			string line = m_filterTally.Add(tradingDayKey(Bars.Time[0]), key);
+			if (line != null) trace(ETraceLevel.Info, line);
+		}
+
+		private void flushFilterTally()
+		{
+			if (!traceOn(ETraceLevel.Info)) return;
+			string line = m_filterTally.FlushDay();
+			if (line != null) trace(ETraceLevel.Info, line);
+			string run = m_filterTally.RunLine();
+			if (run != null) trace(ETraceLevel.Info, run);
+		}
+
 		// <rb-pure> RB-43/MBB
+		/// <summary>RB-43/diag: per-trading-day and per-run counters of entry-filter outcomes. Add returns the previous day's summary line when the day changes.</summary>
+		public sealed class RejectTally
+		{
+			private DateTime m_day = DateTime.MinValue;
+			private readonly System.Collections.Generic.SortedDictionary<string, int> m_dayCounts = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
+			private readonly System.Collections.Generic.SortedDictionary<string, int> m_runCounts = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
+
+			public void Reset() { m_day = DateTime.MinValue; m_dayCounts.Clear(); m_runCounts.Clear(); }
+
+			public string Add(DateTime day, string key)
+			{
+				string line = null;
+				if (day != m_day) { line = FlushDay(); m_day = day; }
+				Bump(m_dayCounts, key); Bump(m_runCounts, key);
+				return line;
+			}
+
+			/// <summary>The current day's summary line (null when nothing was counted); clears the day.</summary>
+			public string FlushDay()
+			{
+				string line = m_dayCounts.Count == 0 ? null : "filter summary " + m_day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + ": " + Join(m_dayCounts);
+				m_dayCounts.Clear();
+				return line;
+			}
+
+			public string RunLine() { return m_runCounts.Count == 0 ? null : "filter summary (run): " + Join(m_runCounts); }
+
+			private static void Bump(System.Collections.Generic.SortedDictionary<string, int> d, string key) { int n; d.TryGetValue(key, out n); d[key] = n + 1; }
+			private static string Join(System.Collections.Generic.SortedDictionary<string, int> d)
+			{
+				var sb = new System.Text.StringBuilder();
+				foreach (var kv in d) { if (sb.Length > 0) sb.Append(", "); sb.Append(kv.Key).Append('=').Append(kv.Value); }
+				return sb.ToString();
+			}
+		}
+
 		/// <summary>
 		/// RB-43/MBB: the longest read (number of bars) allowed starting <paramref name="offset"/> bars back. Indexes offset .. offset+len-1 must be
 		/// &lt;= currentBar-1 (CurrentBar is 1-based) and &lt;= maxBarsBack (MC allows index maxBarsBack, errors on maxBarsBack+1).

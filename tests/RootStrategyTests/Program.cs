@@ -11,6 +11,7 @@ using Cs = Extracted.CustomSignal;
 using AssCross = Extracted.AssCross;
 using Bb = Extracted.BreakoutBase;
 using AutoBb = Extracted.BreakoutAutoBase;
+using AutoLx = Extracted.AutoLELX;
 using LelxSess = Extracted.LelxSession;
 
 // Batch 1 (RB-01..RB-18) and batch 2 (RB-19..RB-46) of specs/root-strategy-bugfix-spec.md: the <rb-pure> helpers kept in the strategy files, plus source
@@ -351,10 +352,10 @@ static class Program
 		Check(autoExtreme != null && autoExtreme.Contains("dailyBarForDate(m_dailyTimeframe, entryDate, out entryDayAgo)") && !autoExtreme.Contains("[daysCount]"),
 			"AutoBase entry-day extreme uses dailyBarForDate, not High/Low[daysCount]");
 
-		// RB-43: market MA VariableSeries bound to the Data3 stream they are fed from
+		// RB-43: the market MA previous/current values are kept per Data3 bar by hand (see the 2026-12-02 follow-up: a VariableSeries bound to stream 3 makes MC require Data3)
 		string autoCreate = Body(autoBase, "override void Create()");
-		Check(autoCreate != null && autoCreate.Contains("new VariableSeries<double>(this, 0, 3)") && !autoCreate.Contains(", 0, 2)"),
-			"RB-43 AutoBase VariableSeries data stream is 3");
+		Check(autoCreate != null && !autoCreate.Contains(", 0, 2)") && !autoCreate.Contains(", 0, 3)"), "RB-43 AutoBase Create binds no market series to data stream 2 or 3");
+		Check(Body(autoBase, "void updateMarketIndicators()") != null && Body(autoBase, "void updateMarketIndicators()").Contains("m_marketDailyTimeframe.CurrentBar"), "RB-43 AutoBase tracks the market MA per Data3 bar");
 
 		// RB-24: Exchange time zone — trace(Error) and a flag; no throw; entries gated
 		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_BreakoutAutoBase.Strategy.CS", "_EpisodicPivotBase.Strategy.CS", "_ParabolicShortSESX.Strategy.CS" })
@@ -596,6 +597,70 @@ static class Program
 		}
 		string parab = Src("_ParabolicShortSESX.Strategy.CS");
 		Check(Regex.Matches(parab, @"hasBarsBack\(m_dailyTimeFrame, 1, ParabolicGrowthLength,").Count == 2, "RB-43/MBB Parabolic guards Close[ParabolicGrowthLength] in both entries");
+
+		// ---- RB-43 follow-up (2026-12-02): AutoLELX 0-trade diagnosis, optional Data3, silent skips ----
+		// momentumClauses: yesterday's close must be > 1.3x the 21/63/126-day closing low; an unreadable lookback (low 0.0) is a false clause
+		int un;
+		Check(AutoLx.momentumClauses(130.1, 100, 100, 100, AutoLx.MOMENTUM_RATIO, out un) == 7 && un == 0, "RB-43 momentum: all three clauses pass above 1.3x");
+		Check(AutoLx.momentumClauses(130.0, 100, 100, 100, AutoLx.MOMENTUM_RATIO, out un) == 0 && un == 0, "RB-43 momentum: exactly 1.3x does not pass (strict >)");
+		Check(AutoLx.momentumClauses(150, 100, 0.0, 0.0, AutoLx.MOMENTUM_RATIO, out un) == 1 && un == 6, "RB-43 momentum: unreadable 63/126 lookbacks only drop their own clauses");
+		Check(AutoLx.momentumNames(6) == "63,126-day" && AutoLx.momentumNames(1) == "21-day", "RB-43 momentum names");
+
+		// synthetic AMD-like dailies, newest first (index = bars ago), read through the MC-like throwing reader with the strategy's own guards
+		Func<double, Func<int, double>> rally = slope => i => 100.0 + (299 - i) * slope;   // steady climb, 300 bars
+		Func<int, int, int, int, int> maskFor = (mbb, y, bars, dummy) =>
+		{
+			Func<int, double> close = rally(0.5);
+			Func<int, double> rd = k => { if (k > mbb) throw new InvalidOperationException("MBB " + k); if (k >= bars) throw new InvalidOperationException("history " + k); return close(k); };
+			int unavail;
+			return AutoLx.momentumClauses(rd(y), Cs.lowestWithin(rd, bars, mbb, 21, y), Cs.lowestWithin(rd, bars, mbb, 63, y), Cs.lowestWithin(rd, bars, mbb, 126, y), AutoLx.MOMENTUM_RATIO, out unavail);
+		};
+		// 0.5/bar: only the 126-day clause (249 / 186.5 = 1.335) clears 1.3x; 63-day is 1.14, 21-day is 1.04
+		Check(maskFor(200, 1, 300, 0) == 4, "RB-43 synthetic climb, MBB 200: only the 126-day clause passes (entries possible)");
+		Check(maskFor(100, 1, 300, 0) == 0 && maskFor(49, 1, 300, 0) == 0, "RB-43 same climb at MBB 100/49: the 126-day clause is not readable, so NO clause passes -> 0 entries is expected there");
+		// a sharp last-month rally: the 21-day clause passes at every MBB (guards must not change a clause that fits)
+		Func<int, double> spike = i => i < 15 ? 160.0 - i : 100.0;
+		foreach (int mbb in new[] { 49, 100, 200 })
+		{
+			Func<int, double> rd2 = k => { if (k > mbb) throw new InvalidOperationException("MBB " + k); return spike(k); };
+			int ua;
+			int m = AutoLx.momentumClauses(rd2(1), Cs.lowestWithin(rd2, 300, mbb, 21, 1), Cs.lowestWithin(rd2, 300, mbb, 63, 1), Cs.lowestWithin(rd2, 300, mbb, 126, 1), AutoLx.MOMENTUM_RATIO, out ua);
+			Check((m & 1) == 1, "RB-43 21-day clause passes at MBB " + mbb + " (guards do not touch a lookback that fits)");
+			Check(mbb >= 130 ? (m == 7 && ua == 0) : (mbb >= 64 ? ua == 4 : ua == 6), "RB-43 unavailable-lookback bits at MBB " + mbb);
+		}
+
+		// optional market data: marketTrend mirrors the old series test, now over hand-tracked current/previous Data3 values
+		Check(AutoBb.marketTrend(11, 10, 9, 8) == 1 && AutoBb.marketTrend(9, 10, 11, 12) == -1 && AutoBb.marketTrend(11, 10, 9, 9) == 0 && AutoBb.marketTrend(11, 11, 9, 8) == 0 && AutoBb.marketTrend(10, 9, 10, 9) == 0,
+			"RB-43 marketTrend bullish / bearish / consolidating");
+		string autoBaseSrc = Src("_BreakoutAutoBase.Strategy.CS");
+		Check(!Regex.IsMatch(autoBaseSrc, @"VariableSeries<double>\s*\([^)]*,\s*3\s*\)") && !autoBaseSrc.Contains("m_marketFastMASeries") && !autoBaseSrc.Contains("m_marketSlowMASeries"),
+			"RB-43 no VariableSeries bound to data stream 3 (MC then demands Data3: 'Study is missing Data 3')");
+		Check(Regex.Matches(autoBaseSrc, @"BarsOfData\(3\)").Count == 1 && Regex.Matches(autoBaseSrc, @"IsExist\(3\)").Count == 1 && (Body(autoBaseSrc, "override void StartCalc()") ?? "").Contains("IsExist(3)"),
+			"RB-43 Data3 is only touched in StartCalc, behind IsExist(3)");
+		Check((Body(autoBaseSrc, "override void StartCalc()") ?? "").Contains("market filter OFF"), "RB-43 StartCalc traces an Info line when Data3 is absent");
+		foreach (string f in new[] { "_BreakoutAutoLELX.Strategy.CS", "_BreakoutLELX.Strategy.CS", "_BreakoutSESX.Strategy.CS" })
+		{
+			string se = Body(Src(f), "override void sendEntry()") ?? "";
+			Check(se.Contains("filterTally(\"ENTRY\")") && se.Contains("filterTally(\"positionSize=0\")") && se.Contains("averageRangeUnavailable"), "RB-43 " + f + " tallies entries and the silent skips");
+		}
+		string autoSe = Body(Src("_BreakoutAutoLELX.Strategy.CS"), "override void sendEntry()") ?? "";
+		foreach (string key in new[] { "\"marketMode=\"", "noPreviousDailyBar", "avgVolume<=AvgVolumeFilter", "momentum: no 21/63/126-day low", "dayNotBullish", "noRangeExpansion" })
+			Check(autoSe.Contains(key), "RB-43 AutoLELX tallies " + key);
+		Check(autoSe.IndexOf("TimeOfDay < m_startTime") < autoSe.IndexOf("filterTally(\"marketMode="), "RB-43 AutoLELX: the entry window is tested before any filter is counted");
+
+		// RejectTally: one summary per day, run totals, nothing per bar
+		var tally = new Cs.RejectTally();
+		DateTime d1 = new DateTime(2024, 3, 4), d2x = new DateTime(2024, 3, 5);
+		Check(tally.Add(d1, "momentum") == null && tally.Add(d1, "momentum") == null && tally.Add(d1, "ENTRY") == null, "RB-43 tally: no line while the day is open");
+		string prevLine = tally.Add(d2x, "marketMode=Consolidating");
+		Check(prevLine == "filter summary 2024-03-04: ENTRY=1, momentum=2", "RB-43 tally: previous day's summary on day change: " + prevLine);
+		Check(tally.FlushDay() == "filter summary 2024-03-05: marketMode=Consolidating=1", "RB-43 tally: FlushDay writes the open day");
+		Check(tally.RunLine() == "filter summary (run): ENTRY=1, marketMode=Consolidating=1, momentum=2", "RB-43 tally: run totals");
+		Check(tally.FlushDay() == null, "RB-43 tally: an empty day writes nothing");
+		tally.Reset();
+		Check(tally.RunLine() == null, "RB-43 tally: Reset clears the run");
+		string csSrc = Src("_CustomSignal.Strategy.CS");
+		Check((Body(csSrc, "override void StopCalc()") ?? "").Contains("flushFilterTally();") && csSrc.Contains("m_filterTally.Reset();"), "RB-43 tally flushed at StopCalc and reset in StartCalc");
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;

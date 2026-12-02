@@ -77,9 +77,14 @@ namespace PowerLanguage.Strategy
 		//methods
 		protected override void sendEntry()
 		{
-			if (MarketMode != EMarketMode.Unknown && MarketMode != EMarketMode.Bullish)
+			//entry window first (cheap; the filters below are only evaluated, and counted, on the bars that could enter)
+			if (m_tradingTimeframe.Time[0].TimeOfDay < m_startTime.TimeOfDay || m_tradingTimeframe.Time[0].TimeOfDay > m_endTime.TimeOfDay) return;
+
+			EMarketMode mode = MarketMode;
+			if (mode != EMarketMode.Unknown && mode != EMarketMode.Bullish)
 			{
-				trace(ETraceLevel.Debug, $"sendEntry - market mode {MarketMode} is not bullish");
+				filterTally("marketMode=" + mode);
+				trace(ETraceLevel.Debug, $"sendEntry - market mode {mode} is not bullish");
 				return;
 			}
 
@@ -90,41 +95,89 @@ namespace PowerLanguage.Strategy
 			DateTime yesterday = previousTradingDate(m_dailyTimeframe, m_tradingTimeframe.Time[0]);
 			if (yesterday == DateTime.MinValue || !dailyBarForDate(m_dailyTimeframe, yesterday, out y))
 			{
+				filterTally("noPreviousDailyBar");
 				trace(ETraceLevel.Debug, $"sendEntry - no previous trading day bar on the daily feed before {m_tradingTimeframe.Time[0]:yyyy-MM-dd}");
 				return;
 			}
 			//RB-43/MBB: Lowest(63/126, y) reads 63/126 + y - 1 daily bars back; evaluating it unguarded threw "Tried to reference back more bars
-			//(MaxBarsBack + 1) than allowed by MaxBarsBack" on every bar when MaxBarsBack < 126 + y - 1 (the CurrentBar tests below only guard the
-			//result, not the read). A lookback that does not fit yields 0.0, which the `low != 0.0` tests below treat as "filter not available".
+			//(MaxBarsBack + 1) than allowed by MaxBarsBack" on every bar when MaxBarsBack < 126 + y - 1 (the CurrentBar tests only guarded the
+			//result, not the read). A lookback that does not fit yields 0.0 = "clause not available" (see momentumClauses).
 			if (!hasBarsBack(m_dailyTimeframe, 3, y, "sendEntry avgVolume(3)"))
+			{
+				filterTally("avgVolumeUnreadable (history/MaxBarsBack)");
 				return;
+			}
 			double avgVolume = m_dailyTimeframe.Volume.Average(3, y);
+			if (!(avgVolume > AvgVolumeFilter))
+			{
+				filterTally("avgVolume<=AvgVolumeFilter");
+				return;
+			}
 			double low21 = hasBarsBack(m_dailyTimeframe, 21, y, "sendEntry low21") ? m_dailyTimeframe.Close.Lowest(21, y) : 0.0;
 			double low63 = hasBarsBack(m_dailyTimeframe, 63, y, "sendEntry low63") ? m_dailyTimeframe.Close.Lowest(63, y) : 0.0;
 			double low126 = hasBarsBack(m_dailyTimeframe, 126, y, "sendEntry low126") ? m_dailyTimeframe.Close.Lowest(126, y) : 0.0;
 			double closeY = m_dailyTimeframe.Close[y];
-			trace(ETraceLevel.Debug, $"sendEntry - momentum filter yesterday({yesterday:yyyy-MM-dd}) ago({y}) close({closeY}) avgVolume({avgVolume}) low21({low21}) low63({low63}) low126({low126})");
-			if (avgVolume > AvgVolumeFilter &&
-			    ((m_dailyTimeframe.CurrentBar > 20 + y && low21 != 0.0 && closeY / low21 > 1.3) ||
-					 (m_dailyTimeframe.CurrentBar > 62 + y && low63 != 0.0 && closeY / low63 > 1.3) ||
-					 (m_dailyTimeframe.CurrentBar > 125 + y && low126 != 0.0 && closeY / low126 > 1.3)))
+			int unavailable;
+			int clauses = momentumClauses(closeY, low21, low63, low126, MOMENTUM_RATIO, out unavailable);
+			trace(ETraceLevel.Debug, $"sendEntry - momentum filter yesterday({yesterday:yyyy-MM-dd}) ago({y}) close({closeY}) avgVolume({avgVolume}) low21({low21}) low63({low63}) low126({low126}) clauses({clauses}) unavailable({unavailable})");
+			if (clauses == 0)
 			{
-				if (m_tradingTimeframe.Time[0].TimeOfDay >= m_startTime.TimeOfDay &&
-						m_tradingTimeframe.Time[0].TimeOfDay <= m_endTime.TimeOfDay)
-				{
-					double range = IntradayClose - IntradayOpen;  //bar must be bullish to yield a positive range expansion
-					double rangePct = (IntradayOpen != 0.0) ? range / IntradayOpen : 0.0;
-
-					if (m_averageRange.Value != double.MaxValue) // trace test if we have a valid average range
-						trace(ETraceLevel.Debug, $"sendEntry - testing for bullish range - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value}) DailyRange({IntradayClose - IntradayOpen}) IC({IntradayClose}) IO({IntradayOpen}) DC({m_dailyTimeframe.Close[0]}) DO({m_dailyTimeframe.Open[0]})");
-
-					if (range > 0.0 && m_averageRange.Value < rangePct)
-					{
-						trace(ETraceLevel.Info, $"sendEntry - bullish range expansion detected - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value})");
-						m_entry.Send(positionSize());
-					}
-				}
+				filterTally("momentum: no 21/63/126-day low is " + MOMENTUM_RATIO.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) + "x below yesterday's close" + (unavailable != 0 ? " [lookbacks not readable: " + momentumNames(unavailable) + "]" : ""));
+				return;
 			}
+
+			double range = IntradayClose - IntradayOpen;  //bar must be bullish to yield a positive range expansion
+			double rangePct = (IntradayOpen != 0.0) ? range / IntradayOpen : 0.0;
+			if (m_averageRange.Value == double.MaxValue)
+			{
+				filterTally("averageRangeUnavailable (LookBack needs history/MaxBarsBack)");
+				return;
+			}
+
+			trace(ETraceLevel.Debug, $"sendEntry - testing for bullish range - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value}) DailyRange({IntradayClose - IntradayOpen}) IC({IntradayClose}) IO({IntradayOpen}) DC({m_dailyTimeframe.Close[0]}) DO({m_dailyTimeframe.Open[0]})");
+			if (!(range > 0.0))
+			{
+				filterTally("dayNotBullish");
+				return;
+			}
+			if (!(m_averageRange.Value < rangePct))
+			{
+				filterTally("noRangeExpansion");
+				return;
+			}
+
+			trace(ETraceLevel.Info, $"sendEntry - bullish range expansion detected - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value})");
+			int size = positionSize();
+			if (size > 0) { m_entry.Send(size); filterTally("ENTRY"); }
+			else filterTally("positionSize=0");
 		}
+
+		// <rb-pure> RB-43/diag
+		/// <summary>yesterday's close must be this many times the 21/63/126-day closing low for the momentum filter (hard-coded, not an input).</summary>
+		public const double MOMENTUM_RATIO = 1.3;
+
+		/// <summary>
+		/// Which of the 21/63/126-day momentum clauses pass (bit 1 / 2 / 4): closeY / lowN &gt; ratio. A low of 0.0 means the lookback was not
+		/// readable (history or MaxBarsBack, see hasBarsBack) and the clause is false; <paramref name="unavailable"/> holds those bits.
+		/// </summary>
+		public static int momentumClauses(double closeY, double low21, double low63, double low126, double ratio, out int unavailable)
+		{
+			unavailable = (low21 == 0.0 ? 1 : 0) | (low63 == 0.0 ? 2 : 0) | (low126 == 0.0 ? 4 : 0);
+			int mask = 0;
+			if (low21 != 0.0 && closeY / low21 > ratio) mask |= 1;
+			if (low63 != 0.0 && closeY / low63 > ratio) mask |= 2;
+			if (low126 != 0.0 && closeY / low126 > ratio) mask |= 4;
+			return mask;
+		}
+
+		public static string momentumNames(int mask)
+		{
+			string s = "";
+			if ((mask & 1) != 0) s += "21";
+			if ((mask & 2) != 0) s += (s.Length > 0 ? "," : "") + "63";
+			if ((mask & 4) != 0) s += (s.Length > 0 ? "," : "") + "126";
+			return s + "-day";
+		}
+		// </rb-pure>
 	}
 }

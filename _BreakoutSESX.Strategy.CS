@@ -81,10 +81,16 @@ namespace PowerLanguage.Strategy
 				if (m_averageRange.Value != double.MaxValue) // trace test if we have a valid average range
 					trace(ETraceLevel.Debug, $"sendEntry - testing for bearish range expansion - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value})");
 
-				if (bearishExpansion(IntradayOpen, IntradayClose, m_averageRange.Value))   //RB-01: was range < 0.0, which can never pass with a positive average
+				if (m_averageRange.Value == double.MaxValue)
+					filterTally("averageRangeUnavailable (LookBack needs history/MaxBarsBack)");
+				else if (!bearishExpansion(IntradayOpen, IntradayClose, m_averageRange.Value))   //RB-01: was range < 0.0, which can never pass with a positive average
+					filterTally("noBearishRangeExpansion");
+				else
 				{
 					trace(ETraceLevel.Info, $"sendEntry - bearish range expansion detected - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value})");
-					m_entry.Send(positionSize());
+					int size = positionSize();
+					if (size > 0) { m_entry.Send(size); filterTally("ENTRY"); }
+					else filterTally("positionSize=0");
 				}
 			}
 		}
