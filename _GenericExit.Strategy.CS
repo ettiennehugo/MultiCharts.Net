@@ -1071,6 +1071,14 @@ namespace PowerLanguage.Function
 			return new FlatCutoff { At = FlatByDeadline(entry, flatByHHMM) };
 		}
 
+		/// <summary>T-SR1 SR-9: the reason text _CustomSignal.flatByDue returns, matching EXIT CLOSE's flat-by wording.
+		/// Regular cutoff: "FLATBY". Early close / holiday halt: "flat-by early close: " plus the same EarlyReason EXIT CLOSE appends as FlatNote.</summary>
+		public static string FlatByDueReason(FlatCutoff c)
+		{
+			if (!string.IsNullOrEmpty(c.EarlyReason)) return "flat-by early close: " + c.EarlyReason;
+			return "FLATBY";
+		}
+
 		/// <summary>Five minutes before a regular-session end. The carry-over rule stays in FlatByDeadline.</summary>
 		public static int FlatByFromSessionEnd(int endHhmm) { return MinusMinutes(endHhmm, 5); }
 

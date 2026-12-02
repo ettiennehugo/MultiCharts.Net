@@ -50,6 +50,7 @@ namespace PowerLanguage.Strategy
 		}
 
 		/// <summary>A positive override is an Eastern catalogue clock. Zero is five minutes before the regular close, in the exchange zone.</summary>
+		[Obsolete("use GxConfig.FlatByHHMM = -1 and gxPastFlatCutoff(-1) (or etToExchangeHhmm for an explicit ET clock)")]
 		public static int FlatBy(int etOverrideHhmm, string exchange, string symbol, TimeSpan listedSessionEnd)
 		{
 			if (etOverrideHhmm > 0) return EtToExchangeHhmm(etOverrideHhmm, exchange);
@@ -58,17 +59,20 @@ namespace PowerLanguage.Strategy
 			return EtToExchangeHhmm(flat.Hours * 100 + flat.Minutes, exchange);
 		}
 
+		[Obsolete("use GxConfig.FlatByHHMM = -1 and gxPastFlatCutoff(-1)")]
 		public static int FlatBy(int etOverrideHhmm, string exchange)
 		{
 			return FlatBy(etOverrideHhmm, exchange, "", TimeSpan.Zero);
 		}
 
+		[Obsolete("use _CustomSignal.etToExchangeHhmm")]
 		public static int EtToExchangeHhmm(int etHhmm, string exchange)
 		{
 			return Shift(etHhmm, -LagMinutes(exchange));
 		}
 
 		/// <summary>sessionClock is Eastern. True once that clock is within five minutes of the regular close, and before 18:00 ET.</summary>
+		[Obsolete("use gxPastFlatCutoff / flatByDue")]
 		public static bool PastFlat(TimeSpan etTod, string symbol, TimeSpan listedSessionEnd)
 		{
 			TimeSpan flat = RegularCloseEt(symbol, listedSessionEnd) - TimeSpan.FromMinutes(5);
@@ -78,6 +82,7 @@ namespace PowerLanguage.Strategy
 			return now >= limit && now < 1800;
 		}
 
+		[Obsolete("use gxPastFlatCutoff / flatByDue")]
 		public static bool PastFlat(TimeSpan etTod, string exchange)
 		{
 			return PastFlat(etTod, "", TimeSpan.Zero);
@@ -86,6 +91,7 @@ namespace PowerLanguage.Strategy
 		/// <summary>Analyst MC17 (A2-35 held over Good Friday 2023): the session end on this bar's Globex trading date, in ET. The regular
 		/// close, or the CME calendar's earlier Globex halt (holiday 13:00, Good Friday / mourning 09:15 / 09:30) or early RTH close (13:15),
 		/// from _CmeHolidays.Rules (the M8 / VPF-6 table, keyed on the Globex trade date).</summary>
+		[Obsolete("use gxFlatDay / flatByDue")]
 		public static TimeSpan SessionEndEt(DateTime globexDate, string symbol, TimeSpan listedSessionEnd)
 		{
 			TimeSpan end = RegularCloseEt(symbol, listedSessionEnd);
@@ -97,6 +103,7 @@ namespace PowerLanguage.Strategy
 
 		/// <summary>The flat-by cutoff for this ET bar time: that day's session end minus five minutes. False on the evening part of a
 		/// Globex date (at or after 18:00 ET the bar belongs to the next date) and on weekend bars.</summary>
+		[Obsolete("use gxPastFlatCutoff / flatByDue")]
 		public static bool PastFlat(DateTime barEt, string symbol, TimeSpan listedSessionEnd)
 		{
 			DateTime gx = PowerLanguage.Function._CmeSessionClock.GlobexTradingDayEt(barEt);
@@ -111,6 +118,7 @@ namespace PowerLanguage.Strategy
 		/// <summary>True on a day whose session ends before the regular close (early close, holiday halt, abbreviated session) once the
 		/// bar is at or past that day's end minus five minutes. The studies' own mustFlatten() exits use this; GX-managed positions get
 		/// the early close from GX itself (PR #146). On a regular day this is false.</summary>
+		[Obsolete("use flatByDue")]
 		public static bool EarlyFlatDue(DateTime barEt, string symbol, TimeSpan listedSessionEnd, out string why)
 		{
 			why = null;
@@ -125,6 +133,7 @@ namespace PowerLanguage.Strategy
 		/// <summary>The reason a sandbox study that flattens with its own orders (YV-11) journals: that Globex date's session end in ET,
 		/// named by the CME calendar on an early close or holiday halt, otherwise "regular". GX-managed studies journal FLATBY in GX's
 		/// EXIT CLOSE line instead.</summary>
+		[Obsolete("use flatByDue (reason text matches GX EXIT CLOSE)")]
 		public static string FlatByReason(DateTime barEt, string symbol, TimeSpan listedSessionEnd)
 		{
 			DateTime gx = PowerLanguage.Function._CmeSessionClock.GlobexTradingDayEt(barEt);
@@ -133,6 +142,7 @@ namespace PowerLanguage.Strategy
 			return name + " session ends " + end.ToString(@"hh\:mm") + " ET";
 		}
 
+		[Obsolete("use flatByDue")]
 		public static bool EarlyFlatDue(DateTime barEt, string symbol, TimeSpan listedSessionEnd)
 		{
 			string why;

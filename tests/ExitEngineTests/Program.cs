@@ -64,6 +64,7 @@ static class Program
 		GxFillBarUnarmed();
 		ReconfigurePerTrade();
 		T1MidToTarget();
+		FlatByDueReasonText();
 		Console.WriteLine("ExitEngineTests: " + s_pass.ToString(CultureInfo.InvariantCulture) + " passed, " + s_fail.ToString(CultureInfo.InvariantCulture) + " failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}
@@ -1696,6 +1697,19 @@ static class Program
 		var p1 = new ExitPosition();
 		single.Open(p1, true, 5000, 4996, 5000, 4996, 2, 0.25, 50, 100000, "LE", when, 0);
 		Check(!single.T1On && double.IsNaN(p1.T1Level) && Near(p1.FinalLevel, 5010), "SingleTarget ignores T1Mode");
+	}
+
+	// T-SR1 SR-9: flatByDue's reason text is ExitSession.FlatByDueReason, the flat-by wording of EXIT CLOSE.
+	static void FlatByDueReasonText()
+	{
+		Check(ExitSession.FlatByDueReason(new ExitSession.FlatCutoff()) == "FLATBY", "a regular cutoff reasons FLATBY (EXIT CLOSE has no early-close suffix)");
+		Check(ExitSession.FlatByDueReason(new ExitSession.FlatCutoff { EarlyReason = null }) == "FLATBY", "a null EarlyReason is a regular FLATBY");
+		Check(ExitSession.FlatByDueReason(new ExitSession.FlatCutoff { EarlyReason = "" }) == "FLATBY", "an empty EarlyReason is a regular FLATBY");
+		string gf = "Good Friday (abbreviated), session ends 08:15 CT";
+		Check(ExitSession.FlatByDueReason(new ExitSession.FlatCutoff { EarlyReason = gf }) == "flat-by early close: " + gf,
+			"an early close uses the same 'flat-by early close: ' + EarlyReason suffix EXIT CLOSE appends");
+		Check((" - " + ExitSession.FlatByDueReason(new ExitSession.FlatCutoff { EarlyReason = gf })) == " - flat-by early close: Good Friday (abbreviated), session ends 08:15 CT",
+			"EXIT CLOSE's flat-by suffix is ' - ' + FlatByDueReason");
 	}
 
 }

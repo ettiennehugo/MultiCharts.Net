@@ -2936,6 +2936,141 @@ namespace PowerLanguage.Strategy
 				rollMixed = ago == 0 && rollResetOn(ds) && rollMixedOn(ds) };
 		}
 
+		/// <summary>T-SR1 SR-6: the closed bar `ago` of stream ds from the engine ring (0 = the latest), or NaNBar when the ring is
+		/// missing or still shorter than ago. Never throws, unlike Bars.X[ago] past MaxBarsBack. Call requireRing in StartCalc first.</summary>
+		protected RingBar ringAgo(int ds, int ago)
+		{
+			_BarRing r = Ring(ds);
+			return r == null ? _BarRing.NaNBar : r.AgoOrNaN(ago);
+		}
+
+		/// <summary>T-SR1 SR-1: true when the side lets this entry through (Both allows either; Long only buys; Short only sells).</summary>
+		protected bool sideAllows(ETradeSide s, bool buy) { return _EntryGates.SideAllows(s, buy); }
+
+		/// <summary>
+		/// T-SR1 SR-2: one resting entry, one instance per setup. Step(anchor, windowOpen) reads StrategyInfo.MarketPosition and
+		/// TradesToday itself (the fill-bar re-entry fix: a rise in today's entry count is a fill even if the position opened and
+		/// closed inside one bar). Set On when the host sends the resting order. A new trading day: clear Filled and SeenEntries
+		/// (the same reset sandbox hosts do today).
+		/// </summary>
+		protected sealed class RestingEntry
+		{
+			readonly _CustomSignal m_host;
+			readonly RestingEntryState m_st = new RestingEntryState();
+			public RestingEntry(_CustomSignal host)
+			{
+				if (host == null) throw new ArgumentNullException("host");
+				m_host = host;
+			}
+			public int PrevPosition { get { return m_st.PrevPosition; } set { m_st.PrevPosition = value; } }
+			public int SeenEntries { get { return m_st.SeenEntries; } set { m_st.SeenEntries = value; } }
+			public bool Filled { get { return m_st.Filled; } set { m_st.Filled = value; } }
+			public int FillAnchor { get { return m_st.FillAnchor; } set { m_st.FillAnchor = value; } }
+			public bool On { get { return m_st.On; } set { m_st.On = value; } }
+
+			/// <summary>One step. windowOpen is typically !gxPastFlatCutoff(...).</summary>
+			public ERestStep Step(int anchor, bool windowOpen)
+			{
+				int pos = 0, entries = 0;
+				try { pos = m_host.StrategyInfo.MarketPosition; } catch (Exception) { }
+				try { entries = m_host.TradesToday; } catch (Exception) { }
+				return m_st.Step(pos, entries, anchor, windowOpen);
+			}
+		}
+
+		// T-SR1 SR-3: entryGateNeeds / entryGateAllows. The gate is passed in (it is a per-strategy Input, not a base Input).
+		// Own RTH (DevelopingSource / OwnProfileWindow) lives on the futures base, so force/restore is a virtual hook.
+		private bool m_gateOwnForced, m_gateDailyForced, m_gateDvpForced;
+		private DateTime m_gateWarnDay = DateTime.MinValue, m_gateLogDay = DateTime.MinValue;
+		private int m_gateLogState;
+
+		/// <summary>True when Own RTH profiles are already on. The futures base reports DevelopingSource == Own and OwnProfileWindow == Rth.
+		/// A direct _CustomSignal host has no Own profile engine and returns false.</summary>
+		protected virtual bool entryGateHasOwnRth() { return false; }
+		/// <summary>Turn Own RTH profiles on, remembering the previous setting. No-op on a direct _CustomSignal host.</summary>
+		protected virtual void entryGateForceOwnRth() { }
+		/// <summary>Restore the Own RTH setting entryGateForceOwnRth saved. No-op on a direct _CustomSignal host.</summary>
+		protected virtual void entryGateRestoreOwnRth() { }
+
+		/// <summary>T-SR1 SR-3: turn on Own RTH / daily / DVP before base.StartCalc when the gate reads them (Off changes nothing).
+		/// Call at the top of StartCalc. Switching the gate back to Off restores what this method forced.</summary>
+		protected void entryGateNeeds(EEntryGate g, bool compressionUsesDaily)
+		{
+			if (m_gateOwnForced) { entryGateRestoreOwnRth(); m_gateOwnForced = false; }
+			if (m_gateDailyForced) { NeedsDaily = false; m_gateDailyForced = false; }
+			if (m_gateDvpForced) { DvpConfig.enabled = false; m_gateDvpForced = false; }
+			m_gateWarnDay = m_gateLogDay = DateTime.MinValue; m_gateLogState = 0;
+			bool own, daily, dvp;
+			_EntryGates.GateNeeds(g, compressionUsesDaily, out own, out daily, out dvp);
+			if (own && !entryGateHasOwnRth()) { entryGateForceOwnRth(); m_gateOwnForced = true; }
+			if (daily && !NeedsDaily) { NeedsDaily = true; m_gateDailyForced = true; }
+			if (dvp && !DvpConfig.enabled) { DvpConfig.enabled = true; m_gateDvpForced = true; }
+			if (g != EEntryGate.Off && traceOn(ETraceLevel.Info))
+				trace(ETraceLevel.Info, "gate " + g + " needs ownRth(" + own + ") daily(" + daily + ") dvp(" + dvp + ") forced(" + m_gateOwnForced + "," + m_gateDailyForced + "," + m_gateDvpForced + ")");
+		}
+
+		/// <summary>
+		/// T-SR1 SR-3: true when the gate lets this entry through. Gathers prior RTH POC, ATR(14), daily SMA200, prior close, session
+		/// high / low and DVP families (entryGateLevels, overridable; the futures base fills them from Session and PriorRthProfile).
+		/// Journals allowed / blocked when the decision changes within a trading day, and not-ready as a Warning once per day.
+		/// Off always allows and does not journal. Does not apply the flat-by entry cutoff (hosts still call that themselves).
+		/// </summary>
+		protected bool entryGateAllows(EEntryGate g, bool buy)
+		{
+			if (g == EEntryGate.Off) return true;
+			double poc = double.NaN, sma = double.NaN, prev = double.NaN, atr = double.NaN, hi = double.NaN, lo = double.NaN;
+			int fam = 0;
+			string notReady;
+			try
+			{
+				entryGateLevels(out hi, out lo, out prev, out poc);
+				atr = averageTrueRange(Bars, 14);
+				if (_EntryGates.GateReadsDaily(g) && NeedsDaily)
+				{
+					_DailyContext d = DailyContext;
+					if (d != null) sma = d.Sma200;
+				}
+				int ranges;
+				if (g == EEntryGate.ThreeFamily && DvpConfig.enabled) dvpFamiliesAt(1, Bars.Close[0], 0.3, out fam, out ranges);
+				notReady = _EntryGates.GateNotReady(g, poc, sma, prev, atr, DvpConfig.enabled);
+			}
+			catch (Exception ex) { notReady = ex.GetType().Name; }
+			if (notReady != null) { entryGateWarn(g, notReady); return false; }
+			bool ok = _EntryGates.GateAllows(g, buy, Bars.Close[0], poc, hi, lo, atr, sma, prev, fam);
+			entryGateLog(g, ok, buy);
+			return ok;
+		}
+
+		/// <summary>Session high, low, prior close and prior RTH POC for entryGateAllows. Default: this bar's high / low, unknown priors.
+		/// The futures base fills them from Session and PriorRthProfile, the same sources sandbox hostGate uses today.</summary>
+		protected virtual void entryGateLevels(out double sessionHigh, out double sessionLow, out double priorClose, out double priorPoc)
+		{
+			sessionHigh = Bars.High[0]; sessionLow = Bars.Low[0]; priorClose = double.NaN; priorPoc = double.NaN;
+		}
+
+		void entryGateLog(EEntryGate g, bool ok, bool buy)
+		{
+			int st = (ok ? 1 : 2) + (buy ? 0 : 2);
+			DateTime day = entryGateJournalDay();
+			if (day == m_gateLogDay && st == m_gateLogState) return;
+			m_gateLogDay = day; m_gateLogState = st;
+			if (journalOn()) trace(ETraceLevel.Journal, "gate " + g + (ok ? " allowed " : " blocked ") + (buy ? "buy" : "sell"));
+		}
+
+		void entryGateWarn(EEntryGate g, string why)
+		{
+			DateTime day = entryGateJournalDay();
+			if (day == m_gateWarnDay) return;
+			m_gateWarnDay = day;
+			if (traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, "gate " + g + " not ready (" + why + "): blocked");
+		}
+
+		DateTime entryGateJournalDay()
+		{
+			try { return tradingDayKey(Bars.Time[0]); }
+			catch (Exception) { return DateTime.MinValue; }
+		}
+
 		private void startVpHelpers()
 		{
 			m_ringNeed.Clear(); m_ringConsumers.Clear(); m_rings.Clear(); m_ringLastBar.Clear(); m_ringsLogged = false;
@@ -4815,6 +4950,42 @@ namespace PowerLanguage.Strategy
 			return exchangeZoneIdOf(exchange);
 		}
 
+		/// <summary>T-SR1 SR-8: an Eastern catalogue clock (HHMM) expressed in the exchange zone, via exchangeTimeZoneId.
+		/// Replaces the sandbox hard-coded 60-minute ET→CT lag. An unknown exchange, or a clock that does not resolve, is returned unchanged.</summary>
+		protected int etToExchangeHhmm(int etHhmm)
+		{
+			string exchange = null;
+			try { exchange = Bars.Info.Exchange; } catch (Exception) { return etHhmm; }
+			DateTime etDate = new DateTime(2024, 6, 3);
+			try
+			{
+				DateTime bar = Bars.Time[0];
+				if (bar != DateTime.MinValue)
+				{
+					TimeZoneInfo eastern = findTz("Eastern Standard Time");
+					TimeZoneInfo barZone = null;
+					try { barZone = resolveBarTimeZone(Bars.Info); } catch (Exception) { }
+					if (barZone != null && eastern != null) etDate = TimeZoneInfo.ConvertTime(bar, barZone, eastern).Date;
+					else etDate = bar.Date;
+				}
+			}
+			catch (Exception) { }
+			return EtToExchangeHhmm(etHhmm, exchange, etDate);
+		}
+
+		/// <summary>ET HHMM in the named exchange's zone on etDate (the date is only used for DST rules). Used by etToExchangeHhmm
+		/// and by tests. Unknown or unresolved exchanges leave the clock unchanged.</summary>
+		public static int EtToExchangeHhmm(int etHhmm, string exchange, DateTime etDate)
+		{
+			string id = exchangeZoneIdOf(exchange);
+			if (id == null) return etHhmm;
+			TimeZoneInfo eastern = findTz("Eastern Standard Time");
+			TimeZoneInfo ex = findTzStrict(id);
+			if (eastern == null || ex == null || eastern.Id == ex.Id) return etHhmm;
+			DateTime day = etDate == DateTime.MinValue ? new DateTime(2024, 6, 3) : etDate.Date;
+			return ExitSession.ExchangeHhmm(day, etHhmm, eastern, ex);
+		}
+
 		/// <summary>PR-M4 (D2, §6.1): the profile's bar zone, strict: Local → Local, GMT → UTC, Exchange → the exchange zone; null when
 		/// unresolved (an exchange outside exchangeTimeZoneId, an id that does not resolve, or an unknown RequestTimeZone). No Local /
 		/// New York fallback (resolveBarTimeZone / findTz keep theirs for the existing ET-anchored callers).</summary>
@@ -6224,8 +6395,22 @@ namespace PowerLanguage.Strategy
 		/// from the instrument calendar) until the next trading date opens (gxTradingDate rollover, 17:00 CT on CME). Closed dates have
 		/// no cutoff. The sandbox entry guards (hostGate entryCutoff, entryOpen) use this, so an entry is never sent on a bar whose
 		/// NEXT bar (where it fills) is at or after the cutoff GX itself flattens at (Coder 2026-11-22, Analyst Set3). flatByHHMM is in the exchange zone.</summary>
+		/// <summary>T-SR1 SR-8: a FlatByHHMM of -1 (or any value outside 0..2359) is resolved from the regular session, the same
+		/// path gxResolveFlatBy uses. A concrete clock is returned unchanged, so every existing host call keeps its behaviour.</summary>
+		int gxResolvedFlatByHhmm(int flatByHHMM)
+		{
+			if (flatByHHMM >= 0 && flatByHHMM <= 2359) return flatByHHMM;
+			if (!m_gxFlatResolved)
+			{
+				ExitConfig cfg = m_gx != null ? m_gx.Config : m_gxCfg;
+				gxResolveFlatBy(cfg, flatByHHMM);
+			}
+			return m_gxFlatResolved ? m_gxFlatHhmm : flatByHHMM;
+		}
+
 		protected bool gxPastFlatCutoff(int flatByHHMM)
 		{
+			flatByHHMM = gxResolvedFlatByHhmm(flatByHHMM);
 			DateTime ex;
 			try { ex = gxExchangeTime(Bars.Time[0]); } catch (Exception) { return false; }
 			if (gxTradingDate(ex) != ex.Date) return false;   // the evening session belongs to the next trading date
@@ -6238,6 +6423,7 @@ namespace PowerLanguage.Strategy
 		/// ahead of the date-aware flat-by cutoff (early closes included) until 18:00 ET. minutesBefore 0 is gxPastFlatCutoff.</summary>
 		protected bool gxPastFlatCutoff(int flatByHHMM, int minutesBefore)
 		{
+			flatByHHMM = gxResolvedFlatByHhmm(flatByHHMM);
 			DateTime ex;
 			try { ex = gxExchangeTime(Bars.Time[0]); } catch (Exception) { return false; }
 			if (gxTradingDate(ex) != ex.Date) return false;   // the evening session belongs to the next trading date
@@ -6250,6 +6436,7 @@ namespace PowerLanguage.Strategy
 		/// times for this bar's trading date: "no new entries from HH:mm exchange time (flat-by cutoff HH:mm[, early close] minus N min)".</summary>
 		protected string gxEntryCutoffNote(int flatByHHMM, int minutesBefore)
 		{
+			flatByHHMM = gxResolvedFlatByHhmm(flatByHHMM);
 			DateTime ex;
 			try { ex = gxExchangeTime(Bars.Time[0]); } catch (Exception) { return "at or after the flat-by cutoff"; }
 			DateTime d = gxTradingDate(ex);
@@ -6258,6 +6445,30 @@ namespace PowerLanguage.Strategy
 			return "no new entries from " + c.At.AddMinutes(-m).ToString("HH:mm", CultureInfo.InvariantCulture) + " exchange time (flat-by cutoff "
 				+ c.At.ToString("HH:mm", CultureInfo.InvariantCulture) + (string.IsNullOrEmpty(c.EarlyReason) ? "" : ", " + c.EarlyReason) + " minus " + m
 				+ " min; an order fills on the next bar, so the last sending bar is one bar earlier)";
+		}
+
+		/// <summary>
+		/// T-SR1 SR-9: true when an own-exit host should flatten on this bar, on the same gxFlatDay calendar and cutoff GX uses
+		/// (the first bar at or after CutoffFor, not the entry-side next-bar block). The evening session (after the trading-date
+		/// rollover) is not due. reason matches GX's EXIT CLOSE wording: "FLATBY" on a regular cutoff, or "flat-by early close: "
+		/// plus the FlatNote (EarlyReason) when that day's early close or holiday halt moved the cutoff. false and a null reason
+		/// when the clock is not ready, the date is closed, or the cutoff has not arrived.
+		/// A FlatByHHMM of -1 resolves from the regular session (SR-8); a concrete GxConfig.FlatByHHMM is used as-is.
+		/// </summary>
+		protected bool flatByDue(out string reason)
+		{
+			reason = null;
+			DateTime ex;
+			try { ex = gxExchangeTime(Bars.Time[0]); } catch (Exception) { return false; }
+			DateTime d = gxTradingDate(ex);
+			if (d != ex.Date) return false;   // the evening session belongs to the next trading date
+			int hhmm = gxResolvedFlatByHhmm(m_gxFlatResolved ? m_gxFlatHhmm : m_gxCfg.FlatByHHMM);
+			ExitSession.FlatDay f = gxFlatDay(d);
+			if (f.Closed) return false;
+			ExitSession.FlatCutoff c = ExitSession.CutoffFor(d, hhmm, f);
+			if (c.At == DateTime.MaxValue || ex < c.At) return false;
+			reason = ExitSession.FlatByDueReason(c);
+			return true;
 		}
 
 		/// <summary>Data1 bar size for the entry cutoff: intraday time bars only (zero for tick, volume, daily and longer bars).</summary>

@@ -20,6 +20,7 @@
     <Compile Include="..\..\_SignalJournal.Function.CS" Link="Linked\_SignalJournal.cs" />
     <Compile Include="..\..\_MtfMath.Function.CS" Link="Linked\_MtfMath.cs" />
     <Compile Include="..\..\_BarRing.Function.CS" Link="Linked\_BarRing.cs" />
+    <Compile Include="..\..\_EntryGates.Function.CS" Link="Linked\_EntryGates.cs" />
     <Compile Include="..\..\_LevelRef.Function.CS" Link="Linked\_LevelRef.cs" />
     <Compile Include="..\..\_LevelStudy.Function.CS" Link="Linked\_LevelStudy.cs" />
     <Compile Include="..\..\_Holidays.Function.CS" Link="Linked\_Holidays.cs" />
