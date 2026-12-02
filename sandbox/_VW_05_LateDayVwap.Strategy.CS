@@ -203,8 +203,8 @@ namespace PowerLanguage.Strategy
 			m_sxStp = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "VW05SS", EOrderAction.BuyToCover, OrderExit.FromAll));
 		}
 
-		/// <summary>Owner 2026-11-16: the 5-minute ATR reads AtrLength * 5 + 5 Data1 bars back (75 at 14), past MaxBarsBack 49, so it reads the engine ring (see _SandboxRules.RingAgo).</summary>
-		private RingBar lbBar(int ago) { return _SandboxRules.RingAgo(Ring(1), ago); }
+		/// <summary>Owner 2026-11-16: the 5-minute ATR reads AtrLength * 5 + 5 Data1 bars back (75 at 14), past MaxBarsBack 49, so it reads the engine ring (see ringAgo).</summary>
+		private RingBar lbBar(int ago) { return ringAgo(1, ago); }
 
 		protected override void StartCalc()
 		{
@@ -221,7 +221,7 @@ namespace PowerLanguage.Strategy
 
 		// Coder 2026-11-22 (Analyst native retest of #152: entries filled after the flat-by cutoff): no entry order is sent on or after
 		// the cutoff bar (session end minus 5 minutes, early-close aware) until 18:00 ET; an order sent on that bar would fill after the cutoff.
-		private bool entryOpen() { return !gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd)); }   // #146 date-aware cutoff
+		private bool entryOpen() { return !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd))); }   // #146 date-aware cutoff
 		protected override void CalcBar()
 		{
 			base.CalcBar();

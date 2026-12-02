@@ -64,6 +64,7 @@ static class Program
 		GxFillBarUnarmed();
 		ReconfigurePerTrade();
 		T1MidToTarget();
+		FlatByDueReasonText();
 		Console.WriteLine("ExitEngineTests: " + s_pass.ToString(CultureInfo.InvariantCulture) + " passed, " + s_fail.ToString(CultureInfo.InvariantCulture) + " failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}
@@ -1520,7 +1521,7 @@ static class Program
 		Check(apply >= 0 && src.IndexOf("gxAttachFlatCalendar(m_gx);", apply, StringComparison.Ordinal) > apply, "embedded GX attaches the flat-by calendar after resolving");
 		Check(src.IndexOf("if (s.TradingDate == null) s.TradingDate = gxTradingDate;", StringComparison.Ordinal) >= 0 && src.IndexOf("ExitSession.RolloverTradingDate(exchangeTime, roll)", StringComparison.Ordinal) >= 0, "the host attaches the Globex trading-date rule for MaxHoldDays sessions");
 		Check(gx.IndexOf("gxResolveFlatBy(m_wrap.Config, FlatByHHMM); gxAttachFlatCalendar(m_wrap);", StringComparison.Ordinal) >= 0, "the wrapper attaches the flat-by calendar after resolving");
-		Check(src.IndexOf("InstrumentFlatCalendar.Of(p.calendar, day)", StringComparison.Ordinal) >= 0 && src.IndexOf("ExitSession.ExchangeHhmm(day, et, findTz(\"Eastern Standard Time\"), p.exchangeZone)", StringComparison.Ordinal) >= 0, "the host reads the profile calendar and moves its ET end into the exchange zone");
+		Check(src.IndexOf("FlatDayFor(p.calendar, p.exchangeZone, day)", StringComparison.Ordinal) >= 0 && src.IndexOf("InstrumentFlatCalendar.Of(calendar, day)", StringComparison.Ordinal) >= 0 && src.IndexOf("ExitSession.ExchangeHhmm(day, et, findTz(\"Eastern Standard Time\"), exchangeZone)", StringComparison.Ordinal) >= 0, "the host reads the profile calendar and moves its ET end into the exchange zone");
 		Check(gx.IndexOf("PortfolioPublish { get { return false; } }", StringComparison.Ordinal) >= 0, "wrapper does not publish pm.ver");
 		Check(gx.IndexOf("EOrderAction.Buy,", StringComparison.Ordinal) < 0 && gx.IndexOf("EOrderAction.SellShort", StringComparison.Ordinal) < 0, "wrapper has no entry order");
 		Check(csproj.IndexOf("_GX_00_TestHost", StringComparison.Ordinal) < 0 && csproj.IndexOf("sandbox\\", StringComparison.Ordinal) < 0 && csproj.IndexOf("sandbox/", StringComparison.Ordinal) < 0, "test host is not in PLStudies.csproj");
@@ -1594,7 +1595,7 @@ static class Program
 		string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
 		string src = File.ReadAllText(Path.Combine(root, "_CustomSignal.Strategy.CS"));
 		string dv11 = File.ReadAllText(Path.Combine(root, "sandbox", "_DV_11_VWAPTrendFailure.Strategy.CS"));
-		string rules = File.ReadAllText(Path.Combine(root, "sandbox", "_SandboxRules.Function.CS"));
+		string rules = File.ReadAllText(Path.Combine(root, "_EntryGates.Function.CS"));
 
 		Check(src.IndexOf("protected bool GxArmed { get { return m_gxArmed; } }", StringComparison.Ordinal) >= 0, "GxArmed is a protected read-only property");
 		Check(src.IndexOf("protected bool GxFillBarStopped { get { return m_gxFillStopLogged; } }", StringComparison.Ordinal) >= 0, "GxFillBarStopped is a protected read-only property");
@@ -1648,8 +1649,8 @@ static class Program
 		string loop = sendLoop >= 0 ? calc.Substring(sendLoop) : "";
 		Check(loop.IndexOf("exitDisarm();", StringComparison.Ordinal) >= 0, "DV-11 disarms GX when the resting limit expires unfilled");
 
-		// Other resting GX strategies already go through Rest(TradesToday), which sees a same-bar fill-and-stop.
-		Check(rules.IndexOf("entriesToday is the strategy's entry count", StringComparison.Ordinal) >= 0 && rules.IndexOf("public static ERest Rest(int position, int entriesToday, ref int seenEntries", StringComparison.Ordinal) >= 0, "Rest(TradesToday) already treats a fill-bar stop as a fill");
+		// Other resting GX strategies already go through RestingEntry.Step, which reads TradesToday and sees a same-bar fill-and-stop.
+		Check(rules.IndexOf("a rise in today's entry count is a fill on this anchor", StringComparison.Ordinal) >= 0 && rules.IndexOf("public ERestStep Step(int position, int entriesToday, int anchor, bool windowOpen)", StringComparison.Ordinal) >= 0, "RestingEntryState.Step(TradesToday) already treats a fill-bar stop as a fill");
 	}
 	// T-SR1 SR-10 (toolkit spec, decision E7): ExitConfig.T1Mode = MidToTarget plans T1 at the tick-rounded midpoint of the planned
 	// entry and the final target level, the A2-28 rule (sandbox MidT1Points). The default (Trigger) leaves every package unchanged.
@@ -1696,6 +1697,19 @@ static class Program
 		var p1 = new ExitPosition();
 		single.Open(p1, true, 5000, 4996, 5000, 4996, 2, 0.25, 50, 100000, "LE", when, 0);
 		Check(!single.T1On && double.IsNaN(p1.T1Level) && Near(p1.FinalLevel, 5010), "SingleTarget ignores T1Mode");
+	}
+
+	// T-SR1 SR-9: flatByDue's reason text is ExitSession.FlatByDueReason, the flat-by wording of EXIT CLOSE.
+	static void FlatByDueReasonText()
+	{
+		Check(ExitSession.FlatByDueReason(new ExitSession.FlatCutoff()) == "FLATBY", "a regular cutoff reasons FLATBY (EXIT CLOSE has no early-close suffix)");
+		Check(ExitSession.FlatByDueReason(new ExitSession.FlatCutoff { EarlyReason = null }) == "FLATBY", "a null EarlyReason is a regular FLATBY");
+		Check(ExitSession.FlatByDueReason(new ExitSession.FlatCutoff { EarlyReason = "" }) == "FLATBY", "an empty EarlyReason is a regular FLATBY");
+		string gf = "Good Friday (abbreviated), session ends 08:15 CT";
+		Check(ExitSession.FlatByDueReason(new ExitSession.FlatCutoff { EarlyReason = gf }) == "flat-by early close: " + gf,
+			"an early close uses the same 'flat-by early close: ' + EarlyReason suffix EXIT CLOSE appends");
+		Check((" - " + ExitSession.FlatByDueReason(new ExitSession.FlatCutoff { EarlyReason = gf })) == " - flat-by early close: Good Friday (abbreviated), session ends 08:15 CT",
+			"EXIT CLOSE's flat-by suffix is ' - ' + FlatByDueReason");
 	}
 
 }

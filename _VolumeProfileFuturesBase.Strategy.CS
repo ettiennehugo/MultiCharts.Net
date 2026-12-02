@@ -548,6 +548,23 @@ namespace PowerLanguage.Strategy
 			return done.Count > 0 ? done[0] : null;
 		}
 
+		/// <summary>T-SR1 SR-3: Own RTH force/restore for entryGateNeeds (DevelopingSource and OwnProfileWindow live here).</summary>
+		private EDevelopingSource m_gateSrcWas;
+		private EOwnProfileWindow m_gateWinWas;
+		protected override bool entryGateHasOwnRth() { return DevelopingSource == EDevelopingSource.Own && OwnProfileWindow == EOwnProfileWindow.Rth; }
+		protected override void entryGateForceOwnRth() { m_gateSrcWas = DevelopingSource; m_gateWinWas = OwnProfileWindow; DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth; }
+		protected override void entryGateRestoreOwnRth() { DevelopingSource = m_gateSrcWas; OwnProfileWindow = m_gateWinWas; }
+
+		/// <summary>T-SR1 SR-3: entryGateAllows reads the same Session / PriorRthProfile values sandbox hostGate uses today.</summary>
+		protected override void entryGateLevels(out double sessionHigh, out double sessionLow, out double priorClose, out double priorPoc)
+		{
+			sessionHigh = Bars.High[0]; sessionLow = Bars.Low[0]; priorClose = double.NaN; priorPoc = double.NaN;
+			SessionStats s = Session;
+			if (s != null) { sessionHigh = s.rthHigh; sessionLow = s.rthLow; priorClose = s.priorRthClose; }
+			VpExtra prior = PriorRthProfile();
+			if (prior != null) priorPoc = prior.poc;
+		}
+
 		// ---- VPF-4: roll-splice flag for datafeed continuous futures (Q3) ----
 
 		// VPF-4 settings (RollDetection, RollGapTicks, RollDates, RollBars) and the detector moved to _CustomSignal (Phase 3 S4);

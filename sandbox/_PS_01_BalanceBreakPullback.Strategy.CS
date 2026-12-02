@@ -174,10 +174,10 @@ namespace PowerLanguage.Strategy
 		[Input] public ESandboxGate Gate { get; set; }
 		[Input] public ESandboxExit ExitMode { get; set; }
 		[Input] public ESandboxSide Side { get; set; }
-		private double m_restPx; private bool m_restBuy, m_restOn, m_filledSetup; private int m_bookEntries; private int m_prevPos, m_fillAnchor, m_restQty = 1;
+		private readonly RestingEntry m_resting; private double m_restPx; private bool m_restBuy; private int m_restQty = 1;
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _PS_01_BalanceBreakPullback(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; Gate = ESandboxGate.Off; ExitMode = ESandboxExit.Off;  Side = ESandboxSide.Both; }
+		public _PS_01_BalanceBreakPullback(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; Gate = ESandboxGate.Off; ExitMode = ESandboxExit.Off;  Side = ESandboxSide.Both; }
 
 		protected override void Create()
 		{
@@ -230,7 +230,7 @@ namespace PowerLanguage.Strategy
 			{
 				m_done = true;
 				bool nativeInv = IsExist(2) && BarsOfData(2).Status == EBarState.Close && (pos > 0 ? BarsOfData(2).Close[0] < m_vah - d : BarsOfData(2).Close[0] > m_val + d);
-				if ((mustFlatten() || _SandboxRules.EarlyFlatDue(ToEastern(Bars.Time[0]), Bars.Info.Name, TimeSpan.Zero)) || nativeInv) { if (pos > 0) m_lx.Send(); else m_sx.Send(); return true; }  // hard invalidation is a closed 5-minute bar
+				if ((mustFlatten() || flatByEarlyCloseDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, TimeSpan.Zero)))) || nativeInv) { if (pos > 0) m_lx.Send(); else m_sx.Send(); return true; }  // hard invalidation is a closed 5-minute bar
 				double e = StrategyInfo.AvgEntryPrice;
 				if (pos > 0 ? Bars.High[0] >= e + m_entryRisk : Bars.Low[0] <= e - m_entryRisk) m_stop = pos > 0 ? Math.Max(m_stop, e) : Math.Min(m_stop, e);   // BE at +1R
 				if (pos > 0) { m_lxStp.Send(m_stop); m_lxLmt.Send(m_target); } else { m_sxStp.Send(m_stop); m_sxLmt.Send(m_target); }
@@ -288,9 +288,9 @@ namespace PowerLanguage.Strategy
 		// Coder 2026-11-22 (owner 22:50 CT): catalogue 2.1 "no new entries after 15:30" as the NoEntryMinutesBeforeFlat input (default 25; 0 = off).
 		private bool entryCutoff()
 		{
-			if (GxConfig.SessionExit == ESessionExit.HoldOvernight || !gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd), NoEntryMinutesBeforeFlat)) return false;   // #146 date-aware cutoff
+			if (GxConfig.SessionExit == ESessionExit.HoldOvernight || !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)) return false;   // #146 date-aware cutoff
 			DateTime day = GlobexDate(Bars.Time[0]);
-			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd), NoEntryMinutesBeforeFlat)); }
+			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)); }
 			return true;
 		}
 		private bool hostGate(bool buy)
@@ -327,11 +327,11 @@ namespace PowerLanguage.Strategy
 				}
 				else
 				{
-					double sma = d != null && _SandboxRules.GateReadsDaily(Gate) ? d.Sma200 : double.NaN;
+					double sma = d != null && _EntryGates.GateReadsDaily((EEntryGate)(int)Gate) ? d.Sma200 : double.NaN;
 					int fam = 0, ranges = 0;
 					if (Gate == ESandboxGate.ThreeFamily && DvpConfig.enabled) dvpFamiliesAt(1, Bars.Close[0], 0.3, out fam, out ranges);
-					notReady = _SandboxRules.GateNotReady(Gate, double.NaN, sma, s.priorRthClose, atr, DvpConfig.enabled);
-					if (notReady == null) ok = _SandboxRules.GateAllows(Gate, buy, Bars.Close[0], double.NaN, s.rthHigh, s.rthLow, atr, sma, s.priorRthClose, fam);
+					notReady = _EntryGates.GateNotReady((EEntryGate)(int)Gate, double.NaN, sma, s.priorRthClose, atr, DvpConfig.enabled);
+					if (notReady == null) ok = _EntryGates.GateAllows((EEntryGate)(int)Gate, buy, Bars.Close[0], double.NaN, s.rthHigh, s.rthLow, atr, sma, s.priorRthClose, fam);
 				}
 			}
 			catch (Exception ex) { notReady = ex.GetType().Name; }
@@ -352,7 +352,7 @@ namespace PowerLanguage.Strategy
 			if (m_gateDvpForced) { DvpConfig.enabled = false; m_gateDvpForced = false; }
 			m_gateWarnDay = m_gateLogDay = DateTime.MinValue;
 			bool own, daily, dvp;
-			_SandboxRules.GateNeeds(Gate, true, out own, out daily, out dvp);
+			_EntryGates.GateNeeds((EEntryGate)(int)Gate, true, out own, out daily, out dvp);
 			if (own && !(DevelopingSource == EDevelopingSource.Own && OwnProfileWindow == EOwnProfileWindow.Rth))
 			{ m_gateSrcWas = DevelopingSource; m_gateWinWas = OwnProfileWindow; DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth; m_gateOwnForced = true; }
 			if (daily && !NeedsDaily) { NeedsDaily = true; m_gateDailyForced = true; }
@@ -382,7 +382,7 @@ namespace PowerLanguage.Strategy
 		}
 		private void newDay(DateTime day)
 		{
-			m_day = day; m_done = false; m_filledSetup = false; m_restOn = false; m_up = m_dn = m_side = 0; m_trigger = double.NaN; m_acceptTime = DateTime.MinValue;
+			m_day = day; m_done = false; m_resting.Filled = false; m_resting.On = false; m_up = m_dn = m_side = 0; m_trigger = double.NaN; m_acceptTime = DateTime.MinValue;
 			VpExtra comp = Composite(1, Cfg.n);                       // the n completed RTH profiles before today
 			m_balanced = comp != null && IsBalanced(1, Cfg.n, Cfg.balanceOverlap);
 			int? v = ValueMigrationScore(1, Cfg.n, 0.10, 20, false);  // completed sessions only (as of the prior close)
@@ -399,12 +399,12 @@ namespace PowerLanguage.Strategy
 		private bool sandboxBook()
 		{
 			DateTime bookDay = tradingDayKey(Bars.Time[0]);   // Analyst MC17 (A2-32/A2-35): one trade per anchor per day, so a fill on an earlier
-			if (bookDay != m_bookDay) { m_bookDay = bookDay; m_filledSetup = false; m_bookEntries = 0; }   // trading day never blocks today (Rest returned Done forever)
+			if (bookDay != m_bookDay) { m_bookDay = bookDay; m_resting.Filled = false; m_resting.SeenEntries = 0; }   // trading day never blocks today (Rest returned Done forever)
 			int anchor = 0;
-			bool window = !gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd));
-			ERest step = _SandboxRules.Rest(StrategyInfo.MarketPosition, TradesToday, ref m_bookEntries, ref m_prevPos, ref m_filledSetup, ref m_fillAnchor, anchor, ref m_restOn, window);
-			if (step == ERest.Done) { m_done = true; return true; }
-			if (step != ERest.Resend) return false;
+			bool window = !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)));
+			ERestStep step = m_resting.Step(anchor, window);
+			if (step == ERestStep.Done) { m_done = true; return true; }
+			if (step != ERestStep.Resend) return false;
 			if (m_restBuy)
 			{
 				{ if (hostGate(true)) m_leStp.Send(m_restPx, m_restQty); }

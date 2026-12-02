@@ -29,10 +29,10 @@ namespace PowerLanguage.Function
 
 	/// <summary>
 	/// T-SR1 SR-2: the MC-free state of one resting entry (one instance per setup). It replaces the five ref fields each sandbox host
-	/// carries for _SandboxRules.Rest: previous position, entries seen today, filled, fill anchor, and On (the host sets On when it
+	/// carried for the removed _SandboxRules.Rest: previous position, entries seen today, filled, fill anchor, and On (the host sets On when it
 	/// sends the resting order). The rules are the sandbox Rest overloads, unchanged, including the fill-bar re-entry fix (432837a):
 	/// a rise in today's entry count is a fill on this anchor even if the position opened and closed inside one bar.
-	/// The _CustomSignal wrapper that reads StrategyInfo.MarketPosition and TradesToday itself lands with the SR-3 host helpers.
+	/// Sandbox hosts now use the _CustomSignal RestingEntry wrapper, which reads StrategyInfo.MarketPosition and TradesToday itself.
 	/// </summary>
 	public sealed class RestingEntryState
 	{

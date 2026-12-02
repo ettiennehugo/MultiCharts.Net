@@ -169,10 +169,10 @@ namespace PowerLanguage.Strategy
 		private double m_vah, m_w, m_spv, m_sp2v, m_sv, m_trigger = double.NaN, m_stop, m_target;
 
 		[Input] public ESandboxSide Side { get; set; }
-		private double m_restPx; private bool m_restBuy, m_restOn, m_filledSetup; private int m_bookEntries; private int m_prevPos, m_fillAnchor, m_restQty = 1;
+		private readonly RestingEntry m_resting; private double m_restPx; private bool m_restBuy; private int m_restQty = 1;
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _AV_11_BreakAvwapPullback(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; Side = ESandboxSide.Both; }
+		public _AV_11_BreakAvwapPullback(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; Side = ESandboxSide.Both; }
 
 		protected override void Create()
 		{
@@ -211,7 +211,7 @@ namespace PowerLanguage.Strategy
 		// Coder 2026-11-22 (Analyst native retest of #152: entries filled after the flat-by cutoff): no entry order is sent on or after
 		// the cutoff bar (session end minus 5 minutes, early-close aware) until 18:00 ET; an order sent on that bar would fill after the cutoff.
 		// Coder 2026-11-22 (owner 22:50 CT): catalogue 2.1 "no new entries after 15:30" as the NoEntryMinutesBeforeFlat input (default 25; 0 = off).
-		private bool entryOpen() { return !gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
+		private bool entryOpen() { return !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
 		protected override void CalcBar()
 		{
 			base.CalcBar();
@@ -225,7 +225,7 @@ namespace PowerLanguage.Strategy
 			{
 				m_done = true;
 				bool invalid = m_longBreak ? c < m_vah - d : c > m_val + d;
-				if ((mustFlatten() || _SandboxRules.EarlyFlatDue(ToEastern(Bars.Time[0]), Bars.Info.Name, TimeSpan.Zero)) || invalid)
+				if ((mustFlatten() || flatByEarlyCloseDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, TimeSpan.Zero)))) || invalid)
 				{
 					if (StrategyInfo.MarketPosition > 0) m_lx.Send(); else m_sx.Send();
 					return true;
@@ -241,15 +241,15 @@ namespace PowerLanguage.Strategy
 			if (m_done || !m_ok || !IsRth()) return;
 			if (!double.IsNaN(m_trigger))
 			{
-				m_restPx = m_trigger; m_restBuy = m_longBreak; m_restOn = true; m_restQty = Cfg.contracts;
+				m_restPx = m_trigger; m_restBuy = m_longBreak; m_resting.On = true; m_restQty = Cfg.contracts;
 				if (m_longBreak) { (entryOpen() ? m_leStp : null)?.Send(m_trigger, Cfg.contracts); m_lxStp.Send(m_stop); }
 				else { (entryOpen() ? m_seStp : null)?.Send(m_trigger, Cfg.contracts); m_sxStp.Send(m_stop); }
 				return;
 			}
 			if (!takeNative()) return;
 			c = BarsOfData(2).Close[0];
-			bool wantLong = _SandboxRules.Allows(Side, true);
-			bool wantShort = _SandboxRules.Allows(Side, false);
+			bool wantLong = sideAllows((ETradeSide)(int)Side, true);
+			bool wantShort = sideAllows((ETradeSide)(int)Side, false);
 			if (!m_anchored)
 			{
 				if (tod < Cfg.from || tod > Cfg.to) return;
@@ -282,7 +282,7 @@ namespace PowerLanguage.Strategy
 			}
 			if (!double.IsNaN(m_trigger))
 			{
-				m_restPx = m_trigger; m_restBuy = m_longBreak; m_restOn = true; m_restQty = Cfg.contracts;
+				m_restPx = m_trigger; m_restBuy = m_longBreak; m_resting.On = true; m_restQty = Cfg.contracts;
 				if (m_longBreak) { (entryOpen() ? m_leStp : null)?.Send(m_trigger, Cfg.contracts); m_lxStp.Send(m_stop); }
 				else { (entryOpen() ? m_seStp : null)?.Send(m_trigger, Cfg.contracts); m_sxStp.Send(m_stop); }
 			}
@@ -300,12 +300,12 @@ namespace PowerLanguage.Strategy
 		private bool sandboxBook()
 		{
 			DateTime bookDay = tradingDayKey(Bars.Time[0]);   // Analyst MC17 (A2-32/A2-35): one trade per anchor per day, so a fill on an earlier
-			if (bookDay != m_bookDay) { m_bookDay = bookDay; m_filledSetup = false; m_bookEntries = 0; }   // trading day never blocks today (Rest returned Done forever)
+			if (bookDay != m_bookDay) { m_bookDay = bookDay; m_resting.Filled = false; m_resting.SeenEntries = 0; }   // trading day never blocks today (Rest returned Done forever)
 			int anchor = 0;
-			bool window = !gxPastFlatCutoff(_SandboxRules.FlatBy(0, Bars.Info.Exchange, Bars.Info.Name, m_rthValueEnd));
-			ERest step = _SandboxRules.Rest(StrategyInfo.MarketPosition, TradesToday, ref m_bookEntries, ref m_prevPos, ref m_filledSetup, ref m_fillAnchor, anchor, ref m_restOn, window);
-			if (step == ERest.Done) { m_done = true; return true; }
-			if (step != ERest.Resend) return false;
+			bool window = !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)));
+			ERestStep step = m_resting.Step(anchor, window);
+			if (step == ERestStep.Done) { m_done = true; return true; }
+			if (step != ERestStep.Resend) return false;
 			// Coder 2026-11-22: the resend carries the protective stop sent with the entry, and the short side is resent too
 			// (its branch was empty, so the short stop entry was cancelled after its first bar).
 			if (m_restBuy)
