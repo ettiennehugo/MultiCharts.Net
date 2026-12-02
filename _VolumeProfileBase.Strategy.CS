@@ -1422,20 +1422,7 @@ namespace PowerLanguage.Strategy
 			base.Destroy();
 		}
 
-		/// <summary>The chart's Build Volume On, read each StartCalc from the typed Bars.Info.BVO.</summary>
-		protected _OrderFlow.VolumeBasis ChartVolumeBasis { get; private set; } = _OrderFlow.VolumeBasis.Unknown;
-
-		/// <summary>Typed map of MC's BuildVolumeOn (Format Instrument > Settings > Build Volume On; _McApiDump4 on @ES 2026-11-01:
-		/// Trade Volume = BuildVolumeOn.Volume (249), Tick Count = BuildVolumeOn.TickCount (324)). Any other value is Unknown.</summary>
-		protected static _OrderFlow.VolumeBasis volumeBasisOf(BuildVolumeOn bvo)
-		{
-			switch (bvo)
-			{
-				case BuildVolumeOn.Volume: return _OrderFlow.VolumeBasis.TradeVolume;
-				case BuildVolumeOn.TickCount: return _OrderFlow.VolumeBasis.TickCount;
-				default: return _OrderFlow.VolumeBasis.Unknown;
-			}
-		}
+		// ChartVolumeBasis and volumeBasisOf (the typed Bars.Info.BVO map) moved to _CustomSignal with the F-OF host (T-OF1).
 
 		// isFuturesCategory (Future or FutureRolover) moved to _CustomSignal (M-INSTR F2) so the host's roll / DAILY checks share it.
 
@@ -1496,10 +1483,10 @@ namespace PowerLanguage.Strategy
 		protected override void StartCalc()
 		{
 			// Build Volume On (Ettienne 2026-11-01): first, before base.StartCalc, so a refused chart starts no engine, level study or
-			// portfolio row (Bars.Info is readable at StartCalc). VPFB.startOrderFlow copies ChartVolumeBasis into FlowCfg later.
+			// portfolio row (Bars.Info is readable at StartCalc). startOrderFlow (F-OF host) copies ChartVolumeBasis into FlowCfg later.
 			// issueRunId: the Error line carries this run's id; _CustomSignal.StartCalc keeps it.
 			issueRunId();
-			ChartVolumeBasis = volumeBasisOf(Bars.Info.BVO);
+			readChartVolumeBasis();
 			refuseTickCountFutures();
 			// PR #47 review: Atr20d reaches the confluence split only through M-DAILY, so enable it (lazily) when the split uses ATR
 			// and a confluence slot is on. Hosts that already set NeedsDaily are unaffected.
@@ -3232,10 +3219,11 @@ namespace PowerLanguage.Strategy
 
 		/// <summary>VP-1 coverage: is the session clock open in the slot starting at slotStart (chart time)? Base: always; the futures base uses the Globex clock.</summary>
 		protected virtual bool sessionOpenAt(DateTime slotStart) { return true; }
-		/// <summary>VP-3: footprint of a Data1 bar (1-based bar number) for the ladder. Base: none (BarUpDown only); the futures base reads its flow engine.</summary>
-		protected virtual _OrderFlow.FootprintBar footprintForLadder(int barNumber) { return null; }
-		/// <summary>VP-3: true when footprintForLadder can return order-flow ladders.</summary>
-		protected virtual bool ladderHasFlow { get { return false; } }
+		/// <summary>VP-3: footprint of a Data1 bar (1-based bar number) for the ladder, from the F-OF engine (T-OF1: on _CustomSignal; null
+		/// while OrderFlowEnabled is false, i.e. BarUpDown only). The futures base turns OrderFlowEnabled on when BarLadders.enabled.</summary>
+		protected virtual _OrderFlow.FootprintBar footprintForLadder(int barNumber) { return flowByNumber(barNumber); }
+		/// <summary>VP-3: true when footprintForLadder can return order-flow ladders (the F-OF engine exists).</summary>
+		protected virtual bool ladderHasFlow { get { return Flow != null; } }
 
 		private void startVpbHelpers()
 		{

@@ -25,13 +25,38 @@ namespace PowerLanguage
 	public enum OrderExit { FromAll, Total }
 	public enum ESpecOrdersMode { PerPosition, PerContract }
 
-	public struct Resolution
+	public class Resolution
 	{
 		public EResolution Type;
 		public uint Size;
-		public string ChartType;
-		public Resolution(EResolution type, int size) { Type = type; Size = (uint)size; ChartType = ""; }
+		public ChartType ChartType;
+		public bool HaveDelta;
+		public Resolution(EResolution type, int size) { Type = type; Size = (uint)size; ChartType = ChartType.Regular; HaveDelta = false; }
 		public TimeSpan Duration() { return TimeSpan.FromMinutes(Size); }
+		// T-OF1 (F-OF host in _CustomSignal): same shapes as tests/SandboxCompile/McStubs.cs (MC forum t=52737).
+		public static Resolution CreateFootPrint(EResolution type, uint size, CumulativeDeltaChartType delta, FootPrintChartType footprint, bool percent)
+		{
+			var r = new Resolution(type, (int)size);
+			r.HaveDelta = true;
+			return r;
+		}
+	}
+
+	// T-OF1: the F-OF host's MC shapes (copied from tests/SandboxCompile/McStubs.cs).
+	public enum ChartType { Regular, FootPrint }
+	public enum CumulativeDeltaChartType { ASK_TRADE_BID_TRADE }
+	public enum FootPrintChartType { BID_ASK_VOL }
+	public enum BuildVolumeOn { Volume = 249, TickCount = 324 }
+	public struct PriceLevel
+	{
+		public double Price;
+		public double UpVolume;
+		public double DownVolume;
+	}
+	public struct BarPriceLevels
+	{
+		public DateTime Time;
+		public PriceLevel[] Levels;
 	}
 
 	public class SOrderParameters
@@ -83,7 +108,7 @@ namespace PowerLanguage
 		public ESymbolCategory Category { get; set; }
 		public RequestTimeZone TimeZone { get; set; }
 		public string DataFeed { get; set; }
-		public string BVO { get; set; }
+		public BuildVolumeOn BVO { get; set; }
 		public ASymbolInfo2 ASymbolInfo2 { get; set; }
 		public InstrumentSettings() { ASymbolInfo2 = new ASymbolInfo2(); Resolution = new Resolution(EResolution.Minute, 1); }
 	}
@@ -100,6 +125,9 @@ namespace PowerLanguage
 		public Series Volume { get; set; }
 		public Series UpTicks { get; set; }
 		public Series DownTicks { get; set; }
+		public Series Ticks { get; set; }
+		public double CloseValue { get; set; }
+		public double VolumeValue { get; set; }
 		public TimeSeries Time { get; set; }
 		public InstrumentSettings Info { get; set; }
 		public FullSymbolData FullSymbolData { get; set; }
@@ -109,7 +137,7 @@ namespace PowerLanguage
 		public BarsStub()
 		{
 			High = new Series(); Low = new Series(); Close = new Series(); Open = new Series(); Volume = new Series();
-			UpTicks = new Series(); DownTicks = new Series();
+			UpTicks = new Series(); DownTicks = new Series(); Ticks = new Series();
 			Time = new TimeSeries(); Info = new InstrumentSettings(); FullSymbolData = new FullSymbolData();
 			Request = new InstrumentDataRequest(); Sessions = new IROList<SessionObject>();
 		}
@@ -144,6 +172,7 @@ namespace PowerLanguage
 		public EApplicationCode ApplicationCode;
 		public bool IsRealTimeCalc;
 		public bool IsAutoTradingMode;
+		public bool IOGEnabled;
 		public CalculationReason CalcReason;
 	}
 
@@ -152,7 +181,7 @@ namespace PowerLanguage
 	public enum ETM_OrderState { eTM_OS_Filled }
 	public enum ETM_OrderAction { eTM_OA_Buy, eTM_OA_Sell }
 	public enum DataLoadedEvent { History, RTNewBar }
-	public enum RequestQuoteField { Trade }
+	public enum RequestQuoteField { Trade, Bid, Ask }
 	public enum DataRequestType { BarsBack, DaysBack, FromTo }
 
 	public struct DataRequest
@@ -215,7 +244,7 @@ namespace PowerLanguage
 
 	public class OutputStub : IOutput { public void WriteLine(string s) { } }
 	public class ExecInfoStub { public int MaxBarsBack { get; set; } }
-	public class ExecControlStub { public void RecalcLastBarAfter(TimeSpan delay) { } }
+	public class ExecControlStub { public void RecalcLastBarAfter(TimeSpan delay) { } public void Recalculate() { } }
 	public class PortfolioStub { public double MaxRiskEquityPerPosPercent { get; set; } public double NetProfit { get; set; } }
 	public class AccountItem { public string Name { get; set; } public double? Equity { get; set; } }
 	public class AccountBook { public AccountItem[] Items { get; set; } public AccountBook() { Items = new AccountItem[0]; } }
@@ -255,6 +284,8 @@ namespace PowerLanguage
 	{
 		System.Collections.Generic.IEnumerable<Bar> Data { get; }
 		DataLoadedEvent Event { get; }
+		BarPriceLevels[] Data2 { get; }
+		BarPriceLevels? RTData2 { get; }
 		bool IsCompleted { get; }
 		Bar? RTData { get; }
 		object State { get; }
@@ -321,7 +352,7 @@ namespace PowerLanguage
 		double PriceScale { get; }
 		RequestTimeZone TimeZone { get; }
 		string DataFeed { get; }
-		string BVO { get; }
+		BuildVolumeOn BVO { get; }
 		ASymbolInfo2 ASymbolInfo2 { get; }
 	}
 
@@ -422,6 +453,8 @@ namespace PowerLanguage.Strategy
 		protected virtual void CalcBar() { }
 		protected virtual void StopCalc() { }
 		protected virtual void Destroy() { }
+		// Forum t=43339: MC calls this after ExecControl.RecalcLastBarAfter. It does not recalculate by itself (T-OF1: F-OF host).
+		protected virtual void OnRecalcLastBarAfterEvent() { }
 		public void trace(ETraceLevel level, string message) { }
 		protected bool traceOn(ETraceLevel level) { return false; }
 		protected double tickSize() { return 0.25; }

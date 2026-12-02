@@ -243,6 +243,38 @@ static class Program
 		var gap = new List<DateTime> { new DateTime(2024, 12, 2, 9, 0, 0), new DateTime(2024, 12, 2, 9, 30, 0), new DateTime(2024, 12, 2, 10, 1, 0) };
 		Check(TickChunkFeed.PlanSessions(gap, gap[0].AddDays(-1), TimeSpan.FromMinutes(30)).Count == 2, "a gap over 30 min starts a new window; exactly 30 min does not");
 
+		// ---- T-OF1 (toolkit spec §A.2 item 3): the generic F-OF host plans session-gap windows (PlanSessions), the futures base Globex
+		// days (PlanGlobexDays). On a CME chart in ET both cut the same sessions; on a stock chart PlanSessions gives one window per day.
+		{
+			var cme = new List<DateTime>();
+			var gxDays = new[] { new DateTime(2024, 12, 2), new DateTime(2024, 12, 3), new DateTime(2024, 12, 5), new DateTime(2024, 12, 6) };   // Wed 12-04 closed
+			foreach (var gd in gxDays) for (var t = gd.AddDays(-1).AddHours(18).AddMinutes(1); t <= gd.AddHours(17); t = t.AddMinutes(1)) cme.Add(t);
+			var closed = new List<DateTime>();
+			var gx = _OrderFlow.PlanGlobexDays(gxDays[0], gxDays[gxDays.Length - 1], d => d == new DateTime(2024, 12, 4), new TimeSpan(17, 0, 0), closed);
+			var sp = TickChunkFeed.PlanSessions(cme, cme[0].AddDays(-1), TimeSpan.FromMinutes(30));
+			int inGx = 0, inSp = 0, sameDay = 0;
+			foreach (var c in cme)
+			{
+				var mid = c.AddSeconds(-30);
+				var g = gx.Where(w => mid >= w.FromEt && mid < w.ToEt).ToList();
+				var sw = sp.Where(w => mid > w.FromEt && mid <= w.ToEt).ToList();
+				if (g.Count == 1) inGx++;
+				if (sw.Count == 1) inSp++;
+				if (g.Count == 1 && sw.Count == 1 && g[0].GlobexDate == sw[0].GlobexDate) sameDay++;
+			}
+			Check(gx.Count == 4 && closed.Count == 1 && sp.Count == 4 && inGx == cme.Count && inSp == cme.Count && sameDay == cme.Count,
+				$"T-OF1 CME ET minute bars: Globex days and session-gap windows put every bar in exactly one window, same session label (closed Wed skipped) [{sameDay}/{cme.Count}]");
+			var stk = new List<DateTime>();
+			for (var d = new DateTime(2024, 12, 2); d <= new DateTime(2024, 12, 6); d = d.AddDays(1)) for (var t = d.AddHours(9).AddMinutes(35); t <= d.AddHours(16); t = t.AddMinutes(5)) stk.Add(t);
+			var spS = TickChunkFeed.PlanSessions(stk, stk[0].AddDays(-1), TimeSpan.FromMinutes(30));
+			int oneS = stk.Count(c => spS.Count(w => c.AddSeconds(-30) > w.FromEt && c.AddSeconds(-30) <= w.ToEt) == 1);
+			Check(spS.Count == 5 && oneS == stk.Count && spS.Select(w => w.GlobexDate).SequenceEqual(Enumerable.Range(0, 5).Select(i => new DateTime(2024, 12, 2).AddDays(i))),
+				"T-OF1 stock RTH bars: one session window per trading day, labelled with the day, every bar in exactly one window");
+			var schG = new _OrderFlow.TickChunkScheduler(gx, new[] { 0, 1, 2 }, 2, 1, 1000);
+			var schS = new _OrderFlow.TickChunkScheduler(spS, new[] { 0, 1, 2 }, 2, 1, 1000);
+			Check(schG.Days == 4 && schS.Days == 5, "T-OF1 the chunk scheduler takes either plan unchanged");
+		}
+
 		// ---- empty sessions: idempotent completion, per-session Warnings, empty(n) in the summary ----
 		var daysE = new List<_OrderFlow.DayChunk>();
 		DateTime ePrev = new DateTime(2024, 6, 1, 17, 1, 0);
