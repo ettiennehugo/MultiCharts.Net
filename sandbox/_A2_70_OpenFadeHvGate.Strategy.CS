@@ -311,7 +311,7 @@ namespace PowerLanguage.Strategy
 			if (was != m_gateOff && journalOn()) trace(ETraceLevel.Journal, $"A2-70 {d.PrevDate:yyyy-MM-dd} HV20 {m_hv:P1} gate {(m_gateOff ? "OFF" : "ON")}");
 		}
 
-		private bool overRiskBudget(double stopDist) { return Cfg.contracts * stopDist * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction); }
+		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 
 		private TimeSpan flatAt(DateTime day)
 		{

@@ -183,7 +183,7 @@ namespace PowerLanguage.Strategy
 		}
 		protected override void CalcBar()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			base.CalcBar(); if (Bars.Status != EBarState.Close) return; exitBar(); if (!IsRth() || Bars.CurrentBar < 40) return;
 			// Coder 2026-11-22: r1 / r2 are the ranges of the last two closed Data2 5-minute bars and the baseline is the mean range and
 			// volume of the 14 closed 5-minute bars before them (it used 1-minute ranges as if they were 5-minute bars).
@@ -208,7 +208,7 @@ namespace PowerLanguage.Strategy
 			if (!buy && stop - entry < floor) return entry + floor;
 			return stop;
 		}
-		private bool budget(double a, double b) { return Math.Abs(a - b) > 0 && Math.Abs(a - b) * Bars.Info.BigPointValue <= equityAvailable(0.01); }
+		private bool budget(double a, double b) { return riskBudgetOk(a, b); }
 		private void arm(bool buy, double entry, double stop, double target, string name, bool hold)
 		{
 			GxConfig.InitialStop = EInitialStop.EntryProvided;

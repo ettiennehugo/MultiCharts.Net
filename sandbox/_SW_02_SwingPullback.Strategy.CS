@@ -194,7 +194,7 @@ namespace PowerLanguage.Strategy
 		private int m_nativeSeen = -1;
 		private bool takeNative()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "SW-02 Data2 missing"); return false; }
+			if (!IsExist(2)) { logMissingData("Data2"); return false; }
 			if (BarsOfData(2).Status != EBarState.Close) return false;
 			int bar = BarsOfData(2).CurrentBar;
 			if (bar == m_nativeSeen) return false;
@@ -259,6 +259,6 @@ namespace PowerLanguage.Strategy
 			return up + dn == 0 ? 50.0 : 100.0 * up / (up + dn);
 		}
 
-		private bool overRiskBudget(double stopDist) { return Cfg.contracts * stopDist * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction); }
+		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 	}
 }

@@ -253,8 +253,7 @@ namespace PowerLanguage.Strategy
 		}
 		private bool budget(double entry, double stop)
 		{
-			double risk = Math.Abs(entry - stop);
-			return risk > 0 && risk * Bars.Info.BigPointValue <= equityAvailable(0.01);
+			return riskBudgetOk(entry, stop);
 		}
 	}
 }

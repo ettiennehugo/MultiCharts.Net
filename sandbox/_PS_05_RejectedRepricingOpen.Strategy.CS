@@ -197,7 +197,7 @@ namespace PowerLanguage.Strategy
 		private int m_nativeSeen = -1;
 		private bool takeNative()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "PS-05 Data2 missing"); return false; }
+			if (!IsExist(2)) { logMissingData("Data2"); return false; }
 			if (BarsOfData(2).Status != EBarState.Close) return false;
 			int bar = BarsOfData(2).CurrentBar;
 			if (bar == m_nativeSeen) return false;
@@ -215,7 +215,7 @@ namespace PowerLanguage.Strategy
 			if (Bars.Status != EBarState.Close) return;
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) { m_day = day; m_opened = m_done = false; m_resting.Filled = false; m_resting.On = false; m_side = m_inside = 0; m_trigger = double.NaN; }
-			if (rollOn(1)) m_done = true;
+			if (rollOn(1)) { logSkip("roll day", "Data1 is on a roll: no entry today"); m_done = true; }
 			int pos = StrategyInfo.MarketPosition;
 						// Exits. The only place this bar sends an exit order. A later GX exitPlan replaces this local function.
 			bool sendExits()
@@ -236,16 +236,16 @@ namespace PowerLanguage.Strategy
 				m_opened = true;                                   // first closed RTH bar: classify the open once
 				VpExtra prior = PriorRthProfile();
 				double atr = DailyContext != null ? DailyContext.Atr20d : double.NaN;
-				if (prior == null || prior.crossesRoll || !(atr > 0) || s == null || !(s.rthOpen > 0)) { m_done = true; return; }
+				if (prior == null || prior.crossesRoll || !(atr > 0) || s == null || !(s.rthOpen > 0)) { logSkip("prior profile or session not ready", "prior(" + (prior == null ? "null" : "crossesRoll " + prior.crossesRoll) + ") atr(" + atr + ") rthOpen(" + (s == null ? "no session" : s.rthOpen.ToString()) + ")"); m_done = true; return; }
 				m_vah = prior.vah; m_val = prior.val; m_poc = prior.poc;
 				double o = s.rthOpen, gap = Math.Abs(o - s.priorRthClose);
-				if (gap > Cfg.maxGapAtr * atr) { m_done = true; return; }
+				if (gap > Cfg.maxGapAtr * atr) { logSkip("gap too large", "gap(" + gap + ") > maxGapAtr(" + Cfg.maxGapAtr + ") x atr(" + atr + ")"); m_done = true; return; }
 				m_side = o >= m_vah + Cfg.minOutsideAtr * atr ? -1 : o <= m_val - Cfg.minOutsideAtr * atr ? +1 : 0;   // fade side
-				if (m_side == 0) { m_done = true; return; }
+				if (m_side == 0) { logSkip("setup not met", "the open(" + o + ") is not outside the value area: vah(" + m_vah + ") val(" + m_val + ")"); m_done = true; return; }
 			}
 			if (double.IsNaN(m_trigger))
 			{
-				if (ToEastern(Bars.Time[0]).TimeOfDay > Cfg.signalBy) { m_done = true; return; }
+				if (ToEastern(Bars.Time[0]).TimeOfDay > Cfg.signalBy) { logSkip("entry window", "no trigger by " + Cfg.signalBy); m_done = true; return; }
 				if (!takeNative()) return;
 				c = BarsOfData(2).Close[0];
 				bool inside = m_side < 0 ? c <= m_vah : c >= m_val;

@@ -190,7 +190,7 @@ namespace PowerLanguage.Strategy
 			if (day != m_day) { m_day = day; m_logged = false; m_open = double.NaN; m_fives.Clear(); }
 			TimeSpan tod = sessionClock(Bars.Time[0]);
 			if (double.IsNaN(m_open) && tod >= m_rthStart) m_open = Bars.Open[0];
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			if (newNativeBar() && ((int)tod.TotalMinutes) % 5 == 0) { double o, h, l, c, v; nativeBar(0, out o, out h, out l, out c, out v); m_fives.Add(c); }   // Coder 2026-11-22: the closed Data2 5-minute closes of this RTH session
 			TimeSpan mark = m_rthStart.Add(TimeSpan.FromMinutes(90));
 			if (m_logged || tod < mark || tod > mark.Add(TimeSpan.FromMinutes(1)) || m_fives.Count < 18 || !(m_open > 0)) return;

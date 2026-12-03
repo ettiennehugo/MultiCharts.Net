@@ -345,6 +345,25 @@ static class Program
 		Check(dl.ShouldLog(d1.AddDays(1), "at/after FlatBy(15:55:00)"), "new trading day: logged again");
 		Check(DailyOnceLog.RuleOf("at/after FlatBy(15:55:00)") == "at/after FlatBy" && DailyOnceLog.RuleOf("plain") == "plain", "RuleOf");
 
+		// ---- Skip log tally (_CustomSignal.logSkip): first of each reason per day, day summary on the day change, run total at the end ----
+		var skSt = new SkipTally(); string skDay; int skFirsts = 0;
+		for (int i = 0; i < 500; i++) if (skSt.Add(d1, "risk budget", out skDay)) skFirsts++;
+		Check(skFirsts == 1 && skSt.Total == 500 && skSt.Dirty, "SkipTally: 500 skips, one reason, one day: one first-of-day, all counted");
+		Check(skSt.Add(d1, "gate ValueMigration blocked", out skDay) && skDay == null, "SkipTally: a second reason is its own first-of-day");
+		bool skF2 = skSt.Add(d1.AddDays(1), "risk budget", out skDay);
+		Check(skF2 && skDay == "skip summary 2024-03-13: gate ValueMigration blocked=1, risk budget=500", "SkipTally: a new day hands back the finished day's summary and opens the reason again: " + skDay);
+		var skFl = skSt.Flush();
+		Check(skFl.Count == 2 && skFl[0] == "skip summary 2024-03-14: risk budget=1" && skFl[1] == "skip summary (run): gate ValueMigration blocked=1, risk budget=501, total=502" && !skSt.Dirty, "SkipTally: Flush writes the last day and the run total");
+		Check(skSt.Flush().Count == 0, "SkipTally: a second Flush with nothing new writes nothing");
+		skSt.Reset(); Check(skSt.Total == 0 && skSt.RunLine() == null && skSt.FlushDay() == null, "SkipTally: Reset clears the run");
+		var skDayFlush = new SkipTally(); string skUnused;
+		skDayFlush.Add(d1, "risk budget", out skUnused);
+		Check(skDayFlush.OnDay(d1) == null, "SkipTally.OnDay same day: no line");
+		Check(skDayFlush.OnDay(d1.AddDays(1)) == "skip summary 2024-03-13: risk budget=1", "SkipTally.OnDay a new day writes the previous day's summary without a new skip");
+		Check(skDayFlush.OnDay(d1.AddDays(2)) == null, "SkipTally.OnDay a quiet day writes nothing");
+		var skAfter = skDayFlush.Flush();
+		Check(skAfter.Count == 1 && skAfter[0] == "skip summary (run): risk budget=1, total=1", "SkipTally: after OnDay, Flush writes only the run total (the last quiet day has no counts)");
+
 		// Reset clears everything
 		s.Reset(); Check(!s.HistoryComplete && !s.Last.valid, "Reset");
 

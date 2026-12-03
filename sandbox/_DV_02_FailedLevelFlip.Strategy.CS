@@ -202,7 +202,7 @@ namespace PowerLanguage.Strategy
 		private int m_nativeSeen = -1;
 		private bool takeNative()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "DV-02 Data2 missing"); return false; }
+			if (!IsExist(2)) { logMissingData("Data2"); return false; }
 			if (BarsOfData(2).Status != EBarState.Close) return false;
 			int bar = BarsOfData(2).CurrentBar;
 			if (bar == m_nativeSeen) return false;
@@ -220,7 +220,7 @@ namespace PowerLanguage.Strategy
 			if (Bars.Status != EBarState.Close) return;
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) newDay(day);
-			if (rollOn(1)) m_done = true;
+			if (rollOn(1)) { logSkip("roll day", "Data1 is on a roll: no entry today"); m_done = true; }
 			int pos = StrategyInfo.MarketPosition, bar = Bars.FullSymbolData.Current;
 						// Exits. The only place this bar sends an exit order. A later GX exitPlan replaces this local function.
 			bool sendExits()
@@ -250,7 +250,7 @@ namespace PowerLanguage.Strategy
 				return;
 			}
 			m_hiSince = Math.Max(m_hiSince, h); m_loSince = Math.Min(m_loSince, l);
-			if (bar - m_touchBar > Cfg.breakWithinBars) { m_done = true; return; }    // no failure within M bars: level held
+			if (bar - m_touchBar > Cfg.breakWithinBars) { logSkip("setup failed", "no failure within " + Cfg.breakWithinBars + " bars of the touch (bar " + bar + ", touch " + m_touchBar + ")"); m_done = true; return; }    // no failure within M bars: level held
 			int side = c >= m_level + Cfg.s * m_br ? +1 : c <= m_level - Cfg.s * m_br ? -1 : 0;
 			if (side == 0) return;
 			double mae = side > 0 ? m_level - m_loSince : m_hiSince - m_level;
@@ -258,7 +258,7 @@ namespace PowerLanguage.Strategy
 			bool budget = Cfg.contracts * m_sd * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction);
 			bool taken = !reaction && !budget;
 			logSignal("DV02", side, m_level, m_level - side * m_sd, new Dictionary<string, string> { { "mae", mae.ToString("F2") }, { "control", ControlMode.ToString() } }, taken);
-			if (!taken) { m_done = true; return; }
+			if (!taken) { logSkip(budget ? "risk budget" : "setup not met", "mae(" + mae.ToString("F2") + ") noReaction x br(" + (Cfg.noReaction * m_br).ToString("F2") + ") reaction(" + reaction + ") budgetBreached(" + budget + ")"); m_done = true; return; }
 			m_side = side; m_armBar = bar;
 			if (journalOn()) journalArm(side > 0 ? "DV02LE" : "DV02SE", m_level, m_level - side * m_sd, m_level + side * m_br, null);
 		}
@@ -272,7 +272,7 @@ namespace PowerLanguage.Strategy
 			VpExtra prior = PriorRthProfile();
 			double atr = DailyContext != null ? DailyContext.Atr20d : double.NaN;
 			m_br = atr > 0 ? Cfg.f * atr : double.NaN;
-			if (prior == null || prior.crossesRoll || !(prior.poc > 0)) { m_done = true; return; }
+			if (prior == null || prior.crossesRoll || !(prior.poc > 0)) { logSkip("prior profile not usable", prior == null ? "no prior RTH profile" : "crossesRoll(" + prior.crossesRoll + ") poc(" + prior.poc + ")"); m_done = true; return; }
 			m_level = controlAdjustLevel(prior.poc);
 			string gw;
 			if (!pocGate(day, prior.poc, ref m_br, out gw)) { if (journalOn()) trace(ETraceLevel.Journal, $"DV-02 {day:yyyy-MM-dd} gate: {gw}"); m_done = true; return; }

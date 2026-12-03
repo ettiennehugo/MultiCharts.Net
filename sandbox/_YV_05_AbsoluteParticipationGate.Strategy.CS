@@ -161,7 +161,7 @@ namespace PowerLanguage.Strategy
 		protected override void CalcBar()
 		{
 			base.CalcBar(); if (Bars.Status != EBarState.Close) return; exitBar();
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			TimeSpan tod = sessionClock(Bars.Time[0]); if (!IsRth() || ((int)tod.TotalMinutes) % 5 != 0 || Bars.CurrentBar < 100) return; var vols = new List<double>(); for (int k = 1; k <= 20; k++) { double v = 0; for (int i = 0; i < 5; i++) v += lbBar(k * 5 + i).v; vols.Add(v); } vols.Sort(); double bar = 0; for (int i = 0; i < 5; i++) bar += lbBar(i).v; bool pass = bar >= vols[10]; int st = pass ? 1 : 2; if (st != m_logState) { m_logState = st; if (journalOn()) trace(ETraceLevel.Journal, "YV-05 5m volume gate " + pass + ". No order."); }   /* Coder 2026-11-22 (Analyst #152 retest, log volume): journalled on change, not every 5 minutes */
 		}
 
@@ -176,7 +176,7 @@ namespace PowerLanguage.Strategy
 		}
 		private int m_timeStop, m_flatOverride;
 		private bool m_atrTrail;
-		private bool budget(double a, double b) { double r = Math.Abs(a - b); return r > 0 && r * Bars.Info.BigPointValue <= equityAvailable(0.01); }
+		private bool budget(double a, double b) { return riskBudgetOk(a, b); }
 		private void arm(bool buy, double entry, double stop, double target, string name, int holdDays)
 		{
 			GxConfig.InitialStop = EInitialStop.EntryProvided;

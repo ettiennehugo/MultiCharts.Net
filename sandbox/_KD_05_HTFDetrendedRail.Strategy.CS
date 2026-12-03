@@ -144,13 +144,11 @@ namespace PowerLanguage.Strategy
 	[IOGMode(IOGMode.Disabled)]
 	public class _KD_05_HTFDetrendedRail : _MT_07_HtfDetrendedRail
 	{
-		private bool m_missingLogged;
 		public _KD_05_HTFDetrendedRail(object _ctx) : base(_ctx) { }
 		protected override void CalcBar()
 		{
 			// Coder 2026-11-22 (Analyst follow-up): the MT-07 chart, Data2 = 15m and Data3 = 60m; one Error when either is missing.
-			if (Bars.CurrentBar <= 1) m_missingLogged = false;   // a recalc logs again
-			if (!IsExist(2) || !IsExist(3)) { if (!m_missingLogged) { m_missingLogged = true; if (journalOn()) trace(ETraceLevel.Error, (!IsExist(2) ? "Data2 (15m)" : "Data3 (60m)") + " missing"); } return; }
+			if (!IsExist(2) || !IsExist(3)) { logMissingData(!IsExist(2) ? "Data2 (15m)" : "Data3 (60m)"); return; }
 			base.CalcBar();
 		}
 	}

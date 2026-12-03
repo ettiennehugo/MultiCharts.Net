@@ -201,7 +201,7 @@ namespace PowerLanguage.Strategy
 		private int m_nativeSeen = -1;
 		private bool takeNative()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "PS-07 Data2 missing"); return false; }
+			if (!IsExist(2)) { logMissingData("Data2"); return false; }
 			if (BarsOfData(2).Status != EBarState.Close) return false;
 			int bar = BarsOfData(2).CurrentBar;
 			if (bar == m_nativeSeen) return false;
@@ -219,7 +219,7 @@ namespace PowerLanguage.Strategy
 			if (Bars.Status != EBarState.Close) return;
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) { m_day = day; m_hi = double.MinValue; m_lo = double.MaxValue; m_medSum = 0; m_slots = 0; m_side = 0; m_done = false; m_resting.Filled = false; m_resting.On = false; m_trigger = double.NaN; }
-			if (rollOn(1)) m_done = true;
+			if (rollOn(1)) { logSkip("roll day", "Data1 is on a roll: no entry today"); m_done = true; }
 			TimeSpan tod = ToEastern(Bars.Time[0]).TimeOfDay;
 			int pos = StrategyInfo.MarketPosition;
 			double tick = tickSize();
@@ -272,7 +272,7 @@ namespace PowerLanguage.Strategy
 			if (m_side != 0 && journalOn()) trace(ETraceLevel.Journal, $"PS-07 {m_day:yyyy-MM-dd} drive {(m_side > 0 ? "up" : "down")} range {range:F2} vs sum-median {m_medSum:F2}");
 		}
 
-		private bool overRiskBudget(double stopDist) { return Cfg.contracts * stopDist * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction); }
+		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 
 		private DateTime m_bookDay = DateTime.MinValue;
 		private bool sandboxBook()

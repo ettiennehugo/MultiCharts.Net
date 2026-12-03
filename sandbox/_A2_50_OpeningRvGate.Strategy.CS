@@ -215,7 +215,7 @@ namespace PowerLanguage.Strategy
 			if (Bars.Status != EBarState.Close) return;
 			DateTime t = Bars.Time[0], day = tradingDayKey(t);
 			if (day != m_day) { m_day = day; Rv30State = ERvState.Unknown; Rv30 = double.NaN; }
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "A2-50 Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			if (BarsOfData(2).Status != EBarState.Close) return;
 			if (BarsOfData(2).Info.Resolution.Size != 30) throw new ArgumentException("_A2_50_OpeningRvGate: Data2 must be 30-minute bars");
 			if (Clock.ToEastern(BarsOfData(2).Time[0]).TimeOfDay != Cfg.slotEnd) return;

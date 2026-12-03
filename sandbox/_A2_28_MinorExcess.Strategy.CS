@@ -185,7 +185,7 @@ namespace PowerLanguage.Strategy
 			base.CalcBar();
 			if (Bars.Status != EBarState.Close) return;
 			if (sandboxBook()) return;
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			exitBar();
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) { m_day = day; m_done = m_inMinor = false; m_side = m_back = 0; m_extreme = double.NaN; m_trig = double.NaN; loadPrior(day); }
@@ -243,7 +243,7 @@ namespace PowerLanguage.Strategy
 		{
 			double tick = tickSize();
 			double atr = averageTrueRange(Bars, 14);
-			if (!(atr > 0) || double.IsNaN(m_extreme)) { m_done = true; return; }
+			if (!(atr > 0) || double.IsNaN(m_extreme)) { logSkip("warm-up", "atr(" + atr + ") extreme(" + m_extreme + ")"); m_done = true; return; }
 			double entry = Bars.Close[0];
 			double structural = m_side > 0 ? m_extreme - tick : m_extreme + tick;
 			double cap = entry - m_side * 1.2 * atr;
@@ -289,7 +289,7 @@ namespace PowerLanguage.Strategy
 		{   // Coder 2026-11-22: the entry is 2 contracts (coding-plan decision 10), so the 1 percent budget is on 2 contracts (it tested 1)
 			double risk = Math.Abs(entry - stop);
 			if (journalOn()) trace(ETraceLevel.Warning, "A2-28 multi-contract size 2");
-			bool ok = risk > 0 && 2 * risk * Bars.Info.BigPointValue <= equityAvailable(0.01);
+			bool ok = riskBudgetOk(entry, stop, 2);
 			if (!ok && journalOn()) trace(ETraceLevel.Error, "A2-28 skipped: multi-contract risk exceeds 1 percent");
 			return ok;
 		}
@@ -342,6 +342,7 @@ namespace PowerLanguage.Strategy
 			if (GxConfig.SessionExit == ESessionExit.HoldOvernight || !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)) return false;   // #146 date-aware cutoff
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)); }
+			noteSkip("entry window (flat-by)");
 			return true;
 		}
 		private bool hostGate(bool buy)
@@ -362,9 +363,9 @@ namespace PowerLanguage.Strategy
 				notReady = _EntryGates.GateNotReady((EEntryGate)(int)Gate, poc, sma, prev, atr, DvpConfig.enabled);
 			}
 			catch (Exception ex) { notReady = ex.GetType().Name; }
-			if (notReady != null) { gateWarn(notReady); return false; }
+			if (notReady != null) { gateWarn(notReady); logGateSkip((EEntryGate)(int)Gate, buy, notReady, poc, hi, lo, atr, sma, prev, fam); return false; }
 			bool ok = _EntryGates.GateAllows((EEntryGate)(int)Gate, buy, Bars.Close[0], poc, hi, lo, atr, sma, prev, fam);
-			gateLog(ok, buy);
+			gateLog(ok, buy); if (!ok) logGateSkip((EEntryGate)(int)Gate, buy, null, poc, hi, lo, atr, sma, prev, fam);
 			return ok;
 		}
 
@@ -416,7 +417,7 @@ namespace PowerLanguage.Strategy
 			if (qty > 1 && journalOn()) trace(ETraceLevel.Warning, "multi-contract size " + qty);
 			if (qty > 1 && risk > 0 && qty * risk * Bars.Info.BigPointValue > equityAvailable(0.01))
 			{
-				if (journalOn()) trace(ETraceLevel.Error, "skipped: multi-contract risk exceeds 1 percent");
+				if (journalOn()) trace(ETraceLevel.Error, "skipped: multi-contract risk exceeds 1 percent"); logRiskSkip(risk, qty);
 				m_done = true; m_resting.On = false; return;
 			}
 			GxConfig.TargetMode = pct > 0 ? ETargetMode.ScaleOutThenRunner : ETargetMode.SingleTarget;

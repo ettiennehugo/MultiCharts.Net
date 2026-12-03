@@ -194,7 +194,7 @@ namespace PowerLanguage.Strategy
 		private int m_nativeSeen = -1;
 		private bool takeNative()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "PS-12 Data2 missing"); return false; }
+			if (!IsExist(2)) { logMissingData("Data2"); return false; }
 			if (BarsOfData(2).Status != EBarState.Close) return false;
 			int bar = BarsOfData(2).CurrentBar;
 			if (bar == m_nativeSeen) return false;
@@ -211,7 +211,7 @@ namespace PowerLanguage.Strategy
 			base.CalcBar();
 			if (Bars.Status != EBarState.Close) return;
 			if (sandboxBook()) return;
-			if (!IsExist(2) || !IsExist(3)) { if (journalOn()) trace(ETraceLevel.Error, "PS-12 Data2 or Data3 missing"); return; }
+			if (!IsExist(2) || !IsExist(3)) { logMissingData("Data2 or Data3"); return; }
 			if (rollOn(1)) m_cluster = double.NaN;
 						// Exits. The only place this bar sends an exit order. A later GX exitPlan replaces this local function.
 			bool sendExits()

@@ -221,12 +221,12 @@ namespace PowerLanguage.Strategy
 		{
 			base.CalcBar();
 			if (Bars.Status != EBarState.Close) return;
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "Data2 missing"); return; }
+			if (!IsExist(2)) { logMissingData("Data2"); return; }
 			DateTime et = ToEastern(Bars.Time[0]);
 			TimeSpan tod = et.TimeOfDay;
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) { m_day = day; m_done = m_latched = false; m_onNum = m_onDen = m_rthNum = m_rthDen = 0; m_oVwap = m_onClose = double.NaN; m_open5Low = double.NaN; }
-			if (rollOn(1)) m_done = true;
+			if (rollOn(1)) { logSkip("roll day", "Data1 is on a roll: no entry today"); m_done = true; }
 			bool eth = tod >= new TimeSpan(18, 0, 0) || tod < new TimeSpan(9, 30, 0);
 			double typ = (Bars.High[0] + Bars.Low[0] + Bars.Close[0]) / 3.0;
 			double vol = Bars.Volume[0] > 0 ? Bars.Volume[0] : 1;
@@ -246,9 +246,9 @@ namespace PowerLanguage.Strategy
 			}
 			if (pos != 0 && sendExits()) return;
 			if (m_done || pos != 0 || tod != new TimeSpan(9, 40, 0)) return;
-			if (m_atrCount < 14 || !(m_atr > 0) || !(m_onDen > 0)) { m_done = true; return; }
+			if (m_atrCount < 14 || !(m_atr > 0) || !(m_onDen > 0)) { logSkip("warm-up", "atrCount(" + m_atrCount + ") atr(" + m_atr + ") onDen(" + m_onDen + ")"); m_done = true; return; }
 			SessionStats s = Session;
-			if (s == null || !(s.rthOpen > 0) || !(s.ethHigh > 0)) { m_done = true; return; }
+			if (s == null || !(s.rthOpen > 0) || !(s.ethHigh > 0)) { logSkip("session stats not ready", s == null ? "Session is null" : "rthOpen(" + s.rthOpen + ") ethHigh(" + s.ethHigh + ")"); m_done = true; return; }
 			double thr = InventoryAtr == EInventoryAtr.A075 ? 0.75 : 0.5;
 			double ov = m_onNum / m_onDen;
 			bool inventory = m_onClose - ov > thr * m_atr;
@@ -259,7 +259,7 @@ namespace PowerLanguage.Strategy
 			double prevLow = Math.Min(Math.Min(Math.Min(Bars.Low[5], Bars.Low[6]), Math.Min(Bars.Low[7], Bars.Low[8])), Bars.Low[9]);
 			double prevClose = Bars.Close[5];
 			bool twoAbove = Bars.Close[0] > ov && prevClose > ov && lowB >= prevLow;
-			if (!(inventory && openDrive && twoAbove)) { m_done = true; return; }
+			if (!(inventory && openDrive && twoAbove)) { logSkip("setup not met", "inventory(" + inventory + ") openDrive(" + openDrive + ") twoAbove(" + twoAbove + ")"); m_done = true; return; }
 			double tick = tickSize();
 			double structural = Math.Min(lowB, prevLow) - tick;
 			double cap = Bars.Close[0] - 0.6 * m_atr;
@@ -267,7 +267,7 @@ namespace PowerLanguage.Strategy
 			double floor = 14 * tick;
 			if (Bars.Close[0] - stop < floor) stop = Bars.Close[0] - floor;
 			double risk = Bars.Close[0] - stop;
-			if (!(risk > 0) || 2 * risk * Bars.Info.BigPointValue > equityAvailable(0.01))
+			if (!(risk > 0) || riskOverBudget(2, risk, 0.01))
 			{ if (journalOn()) trace(ETraceLevel.Error, "A2-04 skipped: multi-contract risk exceeds 1 percent"); m_done = true; return; }
 			if (journalOn()) trace(ETraceLevel.Warning, "multi-contract size 2");
 			m_stop = stop; m_target = Bars.Close[0] + risk; m_done = true;

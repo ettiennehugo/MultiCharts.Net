@@ -200,7 +200,7 @@ namespace PowerLanguage.Strategy
 		private int m_nativeSeen = -1;
 		private bool takeNative()
 		{
-			if (!IsExist(2)) { if (journalOn()) trace(ETraceLevel.Error, "AV-11 Data2 missing"); return false; }
+			if (!IsExist(2)) { logMissingData("Data2"); return false; }
 			if (BarsOfData(2).Status != EBarState.Close) return false;
 			int bar = BarsOfData(2).CurrentBar;
 			if (bar == m_nativeSeen) return false;
@@ -218,7 +218,7 @@ namespace PowerLanguage.Strategy
 			if (Bars.Status != EBarState.Close) return;
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) newDay(day);
-			if (rollOn(1)) m_done = true;
+			if (rollOn(1)) { logSkip("roll day", "Data1 is on a roll: no entry today"); m_done = true; }
 			double tick = tickSize(), c = Bars.Close[0], d = Cfg.deltaTicks * tick;
 						// Exits. The only place this bar sends an exit order. A later GX exitPlan replaces this local function.
 			bool sendExits()
@@ -262,7 +262,7 @@ namespace PowerLanguage.Strategy
 			m_spv += tp * v; m_sp2v += tp * tp * v; m_sv += v;
 			if (!(m_sv > 0)) return;
 			double av = m_spv / m_sv, sig = Math.Sqrt(Math.Max(0, m_sp2v / m_sv - av * av));
-			if (m_longBreak ? c < m_vah - d : c > m_val + d) { m_done = true; return; }
+			if (m_longBreak ? c < m_vah - d : c > m_val + d) { logSkip("setup failed", "close(" + c + ") re-entered the value area: vah(" + m_vah + ") val(" + m_val + ") d(" + d + ")"); m_done = true; return; }
 			if (BarsOfData(2).Low[0] <= av + Cfg.zoneSigma * sig && BarsOfData(2).High[0] >= av - Cfg.zoneSigma * sig) m_touched = true;
 			_PriceActionEngine pa = PriceActionEngine;
 			bool pivot = m_longBreak ? pa != null && pa.IsWarm && pa.NewPivotLow : pa != null && pa.IsWarm && pa.NewPivotHigh;

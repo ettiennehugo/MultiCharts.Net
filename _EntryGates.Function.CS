@@ -92,6 +92,69 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>
+		/// Skip log: the sandbox 1 percent risk budget, one rule for every host (was a private budget() copy in each). True when the entry fits:
+		/// the stop distance is above 0 (when requirePositiveRisk) and qty x distance x bigPointValue is at most equityAt(fraction), which is read
+		/// only when the distance is usable (so a flat stop never asks for equity). When it does not fit, reason is "stop distance zero" or
+		/// "risk budget" (a fixed key, no numbers) and detail carries the values: entry, stop, distance in points, bigPointValue, qty, the risk in
+		/// dollars and the limit with its fraction. Logging is the caller's job (_CustomSignal.riskBudgetOk), so this stays MC-free and testable.
+		/// </summary>
+		public static bool RiskBudgetOk(double entry, double stop, int qty, double bigPointValue, double fraction, Func<double, double> equityAt, bool requirePositiveRisk, out string reason, out string detail)
+		{
+			reason = null; detail = null;
+			double r = Math.Abs(entry - stop);
+			if (requirePositiveRisk && !(r > 0))
+			{
+				reason = "stop distance zero";
+				detail = "entry(" + Num(entry) + ") stop(" + Num(stop) + ") distance(" + Num(r) + ")";
+				return false;
+			}
+			double risk = qty * r * bigPointValue;
+			double limit = equityAt(fraction);
+			if (risk <= limit) return true;
+			reason = "risk budget";
+			detail = "entry(" + Num(entry) + ") stop(" + Num(stop) + ") distance(" + Num(r) + " pts) x bpv(" + Num(bigPointValue) + ") x qty(" + qty.ToString(System.Globalization.CultureInfo.InvariantCulture)
+				+ ") = risk $" + risk.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " > limit $" + limit.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+				+ " (" + Num(fraction * 100.0) + "% of equity)";
+			return false;
+		}
+
+		/// <summary>
+		/// Skip log: the over-budget test of the hosts that size by Cfg.contracts (their private overRiskBudget): true when contracts x stopDist x
+		/// bigPointValue is above equityAt(fraction) (a NaN distance is not over, as before). detail names the values when it is over.
+		/// </summary>
+		public static bool RiskOver(double stopDist, int contracts, double bigPointValue, double fraction, Func<double, double> equityAt, out string detail)
+		{
+			detail = null;
+			double risk = contracts * stopDist * bigPointValue;
+			double limit = equityAt(fraction);
+			if (!(risk > limit)) return false;
+			detail = RiskBudgetDetail(stopDist, contracts, bigPointValue, limit, fraction);
+			return true;
+		}
+
+		/// <summary>Skip log: the detail text of a multi-contract risk skip a host decided itself (risk = widened stop distance in points).</summary>
+		public static string RiskBudgetDetail(double risk, int qty, double bigPointValue, double limit, double fraction)
+		{
+			return "distance(" + Num(risk) + " pts) x bpv(" + Num(bigPointValue) + ") x qty(" + qty.ToString(System.Globalization.CultureInfo.InvariantCulture)
+				+ ") = risk $" + (qty * risk * bigPointValue).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " > limit $" + limit.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+				+ " (" + Num(fraction * 100.0) + "% of equity)";
+		}
+
+		/// <summary>Skip log: the values a gate decision read, for the SKIP line (gate, side, close and the six inputs; NaN prints as NaN).</summary>
+		public static string GateDetail(EEntryGate gate, bool buy, double close, double priorPoc, double sessionHigh, double sessionLow, double atr, double sma, double priorClose, int families)
+		{
+			return (buy ? "buy" : "sell") + " close(" + Num(close) + ") priorPoc(" + Num(priorPoc) + ") sessionHigh(" + Num(sessionHigh) + ") sessionLow(" + Num(sessionLow)
+				+ ") atr14(" + Num(atr) + ") sma200(" + Num(sma) + ") priorClose(" + Num(priorClose) + ") families(" + families.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+		}
+
+		static string Num(double v)
+		{
+			if (double.IsNaN(v)) return "NaN";
+			if (double.IsInfinity(v)) return v > 0 ? "Inf" : "-Inf";
+			return v.ToString("0.########", System.Globalization.CultureInfo.InvariantCulture);
+		}
+
+		/// <summary>
 		/// What a gate reads, so StartCalc can turn exactly that on when the gate is not Off (Off needs nothing).
 		/// ValueMigration reads the prior RTH profile (Own RTH profiles). Trend and FitRegime read the daily SMA200
 		/// (NeedsDaily); compressionUsesDaily is for hosts whose Compression arm reads the daily ATR20 (PS-01). ThreeFamily

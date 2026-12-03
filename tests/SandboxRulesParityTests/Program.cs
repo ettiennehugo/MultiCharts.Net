@@ -277,7 +277,24 @@ static class Program
 		if (want.Count > 0) want.RemoveAt(0);
 		Compare("_EntryGates vs golden (pre-T-SR1 _SandboxRules)", Table(new NewHome()), want);
 		EnumIdentity();
+		SkipLogDetails();
 		Console.WriteLine("SandboxRulesParityTests: " + pass + " passed, " + fail + " failed");
 		return fail == 0 ? 0 : 1;
+	}
+
+	// Skip log: the pure decisions and the values written for them (the PS-23 IC 25,000 case: limit $250, a 10-point ES stop = $500).
+	static void SkipLogDetails()
+	{
+		string reason, detail;
+		Check(!_EntryGates.RiskBudgetOk(5000.25, 4990.25, 1, 50, 0.01, f => 25000 * f, true, out reason, out detail) && reason == "risk budget"
+			&& detail == "entry(5000.25) stop(4990.25) distance(10 pts) x bpv(50) x qty(1) = risk $500.00 > limit $250.00 (1% of equity)", "RiskBudgetOk detail: " + detail);
+		Check(_EntryGates.RiskBudgetOk(5000.25, 4990.25, 1, 50, 0.01, f => 10000000 * f, true, out reason, out detail) && reason == null && detail == null, "RiskBudgetOk fits at IC 10M with no reason");
+		Check(!_EntryGates.RiskBudgetOk(100, 100, 1, 50, 0.01, f => { throw new InvalidOperationException(); }, true, out reason, out detail) && reason == "stop distance zero", "RiskBudgetOk: zero distance, no equity read");
+		string d;
+		Check(_EntryGates.RiskOver(10, 1, 50, 0.01, f => 25000 * f, out d) && d.Contains("risk $500.00 > limit $250.00"), "RiskOver reports over budget with the values");
+		Check(!_EntryGates.RiskOver(double.NaN, 1, 50, 0.01, f => 25000 * f, out d) && d == null, "RiskOver: a NaN distance is not over (as the removed overRiskBudget)");
+		Check(!_EntryGates.RiskOver(4, 1, 50, 0.01, f => 25000 * f, out d) && d == null, "RiskOver: 4 points ($200) fits the $250 limit");
+		string g = _EntryGates.GateDetail(EEntryGate.ValueMigration, true, 5001.5, double.NaN, 5002, 4999, 12.5, double.NaN, 4998, 0);
+		Check(g == "buy close(5001.5) priorPoc(NaN) sessionHigh(5002) sessionLow(4999) atr14(12.5) sma200(NaN) priorClose(4998) families(0)", "GateDetail: " + g);
 	}
 }

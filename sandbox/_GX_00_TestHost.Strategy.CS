@@ -225,6 +225,7 @@ namespace PowerLanguage.Strategy
 			if (pos != 0) return;
 			if (EntryFlatByHHMM > 0 && gxPastFlatCutoff(EntryFlatByHHMM, NoEntryMinutesBeforeFlat))
 			{   // Coder 2026-11-22 (Analyst Set2: no study enters in the evening session): the same cutoff the sandbox entries use
+				noteSkip("entry window (flat-by)");   // skip log: counted in the summaries; the line below is its first-of-day line
 				DateTime day = Bars.Time[0].Date;
 				if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (traceOn(ETraceLevel.Journal)) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(EntryFlatByHHMM, NoEntryMinutesBeforeFlat)); }
 				return;
