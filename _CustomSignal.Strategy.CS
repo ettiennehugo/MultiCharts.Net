@@ -4059,7 +4059,10 @@ namespace PowerLanguage.Strategy
 			flushFilterTally();   // RB-43/diag: last day + run totals
 			if (flowStepsInCustomSignal) flowStopCalc();   // T-OF1: F-OF flush / end loads first (the futures base calls it in its own StopCalc)
 			stopEngines();   // §0.1 rule 6: re-calc starts clean
-			flushSkipLog();   // skip log: written only when something was counted since the RUN-END flush
+			// skip log: the RUN-END flush already wrote the day and run lines. A derived class that skips after base.CalcBar() on the last bar (the
+			// DeltaDiv LELX Data2 check) re-dirties the tally, and a second flush here printed "skip summary (run)" twice. Flush only when the run
+			// never reached RUN-END (stopped early).
+			if (!m_runEndLogged) flushSkipLog();
 			m_levelStudy = null;
 			m_portOn = false;
 			m_instr = null;   // M-INSTR PR-M4: no stale Data1 profile tick before the next pass builds profiles

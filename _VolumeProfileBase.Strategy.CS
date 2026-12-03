@@ -1495,6 +1495,7 @@ namespace PowerLanguage.Strategy
 			base.StartCalc();
 			validateInputs();
 			m_hookRetried = false; m_zeroVolumeWarned = false; m_zeroVolumeBars = 0; m_vpDiagSummaryDone = false;
+			m_hookBarSeen = false; m_hookLines.Clear();
 			unhookStreams();
 			hookStreams();
 			m_vwap1 = configureVwap(m_vwap1, "VWAP1", Vwap1Type, Vwap1Length, Vwap1FromDate, Vwap1DataStream, "VwapFromDate", "VwapDataStream");
@@ -2611,16 +2612,16 @@ namespace PowerLanguage.Strategy
 					// VP not enabled on this stream
 					string why = pack == null ? "no profile" : "hidden";
 					if (s == 1)
-						trace(ETraceLevel.Warning, $"VP hook Data1 not connected ({why}): no visible MultiCharts volume profile on Data1; completed-profile targets disabled");
+						hookLog(ETraceLevel.Warning, $"VP hook Data1 not connected ({why}): no visible MultiCharts volume profile on Data1; completed-profile targets disabled");
 					else if (traceOn(ETraceLevel.Info))
-						trace(ETraceLevel.Info, $"VP hook Data{s} not connected ({why})");
+						hookLog(ETraceLevel.Info, $"VP hook Data{s} not connected ({why})");
 					continue;
 				}
 				if (traceOn(ETraceLevel.Info))
 				{
 					int count = -1;
 					try { count = pack.Items == null ? 0 : pack.Items.Count; } catch { count = -1; }
-					trace(ETraceLevel.Info, $"VP hook Data{s} connected profiles({count})");
+					hookLog(ETraceLevel.Info, $"VP hook Data{s} connected profiles({count})");
 				}
 				StreamPack sp = new StreamPack(s);
 				sp.pack = pack;
@@ -2628,6 +2629,24 @@ namespace PowerLanguage.Strategy
 				pack.EChanged += sp.handler;
 				m_streams.Add(s, sp);
 			}
+		}
+
+		// Hook outcome lines are produced at StartCalc, where no bar exists yet (the line would be stamped 0001-01-01 with a blank symbol).
+		// They are held until the first CalcBar (same fix as the AutoLELX market-filter line) and then written in order.
+		private readonly List<KeyValuePair<ETraceLevel, string>> m_hookLines = new List<KeyValuePair<ETraceLevel, string>>();
+		private bool m_hookBarSeen;
+
+		private void hookLog(ETraceLevel level, string message)
+		{
+			if (m_hookBarSeen) trace(level, message);
+			else m_hookLines.Add(new KeyValuePair<ETraceLevel, string>(level, message));
+		}
+
+		private void flushHookLines()
+		{
+			m_hookBarSeen = true;
+			foreach (KeyValuePair<ETraceLevel, string> line in m_hookLines) trace(line.Key, line.Value);
+			m_hookLines.Clear();
 		}
 
 		private bool m_hookRetried;
@@ -2639,6 +2658,7 @@ namespace PowerLanguage.Strategy
 		// volume are counted (Warning on the first); on the last bar one Info line reports empty profiles skipped and the count.
 		private void vpConnectionDiagnostics()
 		{
+			if (!m_hookBarSeen) flushHookLines();   // the StartCalc hook lines, now with a real bar stamp
 			if (!m_hookRetried)
 			{
 				m_hookRetried = true;
@@ -2681,6 +2701,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StopCalc()
 		{
+			try { if (!m_hookBarSeen) flushHookLines(); } catch { }   // the run stopped before its first bar: still report the hook outcome
 			try { emitVpRunSummary("stopCalc"); } catch { }
 			base.StopCalc();
 		}
