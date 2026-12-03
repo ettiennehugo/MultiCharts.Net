@@ -186,7 +186,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 89, "gate hosts found: " + hosts);
+		Check(hosts >= 88, "gate hosts found: " + hosts);   // 88: PS-02 is the full-spec rebuild (spec 01 has no Gate input, Prog 7.9 item 12)
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -1009,7 +1009,8 @@ static class Program
 			if (c.Contains("private bool hostGate(bool buy)"))
 			{
 				gateHosts++;
-				if (!c.Contains("logGateSkip((EEntryGate)(int)Gate, buy, notReady") || !c.Contains("if (!ok) logGateSkip(")) bad.Add(name + " hostGate does not log a not-ready / blocked gate");
+				bool hasGate = Regex.IsMatch(c, @"\[Input\]\s*public\s+ESandboxGate\s+Gate\b");   // a full-spec rebuild (PS-02) has no Gate input: its hostGate is the flat-by cutoff only
+				if (hasGate && (!c.Contains("logGateSkip((EEntryGate)(int)Gate, buy, notReady") || !c.Contains("if (!ok) logGateSkip("))) bad.Add(name + " hostGate does not log a not-ready / blocked gate");
 			}
 			if (c.Contains("private bool entryCutoff()")) { cutHosts++; if (!c.Contains("noteSkip(\"entry window (flat-by)\")")) bad.Add(name + " entryCutoff does not count its skips"); }
 			if (Regex.IsMatch(c, @"private bool overRiskBudget\(")) { ovHosts++; if (!c.Contains("riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction)")) bad.Add(name + " overRiskBudget does not use riskOverBudget"); }
@@ -1035,9 +1036,20 @@ static class Program
 			else sideBad.Add(name);
 		}
 		foreach (string b in sideBad) Console.WriteLine("FAIL " + b + " declares Side and sends an entry but never calls sideAllows");
-		Check(sideBad.Count == 0 && sideWired >= 15 && sideHosts >= 17, "Side input honoured via sideAllows: " + sideWired + " entry hosts, " + sideHosts + " declarations (" + sideBad.Count + " omissions)");
+		Check(sideBad.Count == 0 && sideWired >= 14 && sideHosts >= 16,   /* PS-02 full spec: a nested ESide input, checked below */ "Side input honoured via sideAllows: " + sideWired + " entry hosts, " + sideHosts + " declarations (" + sideBad.Count + " omissions)");
 		string a213src = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_A2_13_", StringComparison.Ordinal)));
 		Check(Regex.Matches(a213src, @"if \(!sideAllows\(\(ETradeSide\)\(int\)Side, side > 0\)\) return;").Count == 2, "A2_13 hold() and fail() both honour Side via sideAllows");
+		// PS-02 full-spec rebuild (spec 01 Rev 1.6, batch-1 plan): typed nested inputs instead of the sandbox enums, Side honoured
+		// with a SKIP side-off line, GX failed-break / EX-05 hooks, the cost floor that fails loudly, and no position-size cap.
+		string ps02 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_02_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(!Regex.IsMatch(ps02, @"\[Input\]\s*public\s+ESandbox(Gate|Exit|Side)\b") && Regex.IsMatch(ps02, @"\[Input\]\s*public\s+ESide\s+Side\b") && Regex.IsMatch(ps02, @"\[Input\]\s*public\s+EVariant\s+Variant\b")
+			&& Regex.IsMatch(ps02, @"\[Input\]\s*public\s+ESingleLotMode\s+SingleLotMode\b") && ps02.Contains("public enum ESide { Both, LongOnly, ShortOnly }"), "PS_02 uses the spec's typed nested inputs (no ESandbox* inputs)");
+		Check(ps02.Contains("if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { skip(\"side-off\""), "PS_02 honours Side with a SKIP side-off line");
+		Check(ps02.Contains("GxInvalidate = true") && ps02.Contains("GxTrailLow = level") && ps02.Contains("GxConfig.TrailMode = ETrailMode.BarExtreme") && ps02.Contains("GxConfig.TargetMode = ETargetMode.ScaleOutThenRunner") && ps02.Contains("GxConfig.T1ScalePct = 50"),
+			"PS_02 exits: GX ScaleOutThenRunner 50%, failed break through GxInvalidate, EX-05 trail through GxTrailLow / GxTrailHigh");
+		Check(ps02.Contains("p.cost.known && p.costFloorTicks > 0") && ps02.Contains("Error: unknown-field:cost") && !Regex.IsMatch(ps02, @"costFloorTicks\s*=\s*14"), "PS_02 reads the profile cost floor and fails loudly without one (no 14-tick fallback)");
+		Check(!Regex.IsMatch(ps02, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts|q\s*=\s*Math\.Min"), "PS_02 has no arbitrary position-size cap (owner rule)");
+		Check(ps02.Contains("PriceActionConfig.dataStream = m_sig;") && ps02.IndexOf("PriceActionConfig.dataStream = m_sig;", StringComparison.Ordinal) < ps02.IndexOf("base.StartCalc();", StringComparison.Ordinal), "PS_02 points PRICEACTION at the 5m signal stream before base.StartCalc");
 	}
 
 	// Runs the compiled skip-log pieces: the budget decision and its detail (the PS-23 IC 25,000 case), and the tally's rate limit, day summary and run total.

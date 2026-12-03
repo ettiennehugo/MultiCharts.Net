@@ -1,118 +1,343 @@
 // ## 1. Identity
 // Catalogue ID: PS-02
 // ID mapping: PS-02 -> _PS_02_BalanceBreakClose.Strategy.CS (class _PS_02_BalanceBreakClose).
-// Name: PS-02 balance break, market entry after acceptance
+// Name: PS-02 balance break at acceptance close (full spec)
 // Header version: 1
-// Rules version: catalogue entry as implemented by the engines-manual worked example. Ported 2026-11-15. The ten sandbox files from PR 124 are not edited.
+// Rules version: specs/strategies/01-ps-02-balance-break-close.md Rev 1.6 (full-spec rebuild, GX-5, batch-1 plan section PS-02). Rewritten in place 2026-12-03; the engines-manual port stays at commit 621df46 as the check-D (D2) comparison target.
 // Study class: _PS_02_BalanceBreakClose
 // File: sandbox/_PS_02_BalanceBreakClose.Strategy.CS
 // Stage: sandbox
 // Owner approval: Not yet verified
 //
 // ## 2. Provenance
-// Source: specs/trading-idea-catalogue.md heading for PS-02. The code is the engines-manual worked example, renamed to the catalogue file stem.
-// Taken from the source: the example's core arm, including its labelled assumptions.
-// Research assumption: where the example labels an assumption, that label still applies. GX is not built, so the example's own exit orders remain. The control-arm exit is pending _GenericExit.
+// Source: specs/strategies/01-ps-02-balance-break-close.md (spec 01); shared rules specs/strategies/00-programme-overview.md (Prog); catalogue PS-02 and A2-41.
+// Taken from the source: spec 01 sections 4 (entry), 5 (exits), 5a (short side), 6 (sizing), 8 / 8.1 / 8.2 (inputs) and 9 (logging).
+// Research assumption: the PROPOSED spec values stay PROPOSED (AcceptCloses 2, delta, FailCloses 2, the flow-check thresholds, the 2-tick runner offset, the early-close 60-minute entry cut-off).
 //
 // ## 3. Hypothesis
-// Mechanism: the catalogue entry. This file does not add a claim beyond that entry and the example.
+// Mechanism: after a 3-session RTH balance, a break accepted outside composite value traps the responsive side; their covering carries price about one balance width (spec 01 section 1).
 // Link: specs/trading-idea-catalogue.md, the PS-02 heading. Do not paste the entry.
 //
 // ## 4. Trade walkthrough
-// Trigger: the worked example's entry, on a closed bar.
-// Management: the example's stop, if it has one, re-sent while the position is open. Size stays 1 contract.
-// Exit: the example's target, stop or time exit. Not the GX wrapper. GX is specified and not yet in the build.
-// Exit orders go through exitPlan and exitBar.
+// Trigger: two 5m closes beyond the 3-session balanced composite edge + delta, V aligned, 09:45-14:30 ET -> buy (sell short) next bar open.
+// Management: stop 0.25 W inside the composite (cost-floored); half off at 1.0 W beyond the edge (PS02LT1 / PS02ST1); runner trailed under each new confirmed 5m HL (over each LH for a short).
+// Exit: stop, T1 / trail, 2 closes back inside the old value (failed break, INVALIDATION), news exit when NewsExitMinutes > 0, or flat 15:55 ET (early close: RTH close - 5 min).
+// Exit orders go through GX exitPlan and exitBar (embedded, ScaleOutThenRunner).
 //
 // ## 5. Timing
-// Signal evaluated: closed bar only. CalcBar returns unless Bars.Status is EBarState.Close, after base.CalcBar.
-// Order sent: the example's order type (market next bar, stop or limit).
-// Can fill: the next bar after the signal bar, or a later bar for a resting stop or limit. IOG is disabled.
+// Signal evaluated: closed 5m bars only: Data1 when Data1 is 5-minute, else Data2 (5-minute). CalcBar returns unless Bars.Status is EBarState.Close, after base.CalcBar.
+// Order sent: MarketNextBar entry PS02LE / PS02SE; GX stop PS02LS / PS02SS, T1 limit PS02LT1 / PS02ST1, optional runner limit PS02LT / PS02ST, market exit PS02LX / PS02SX.
+// Can fill: the next Data1 bar after the signal bar; a resting stop or limit on a later bar. IOG is disabled.
 //
 // ## 6. Position and re-entry
-// Position: the example's position rule, flat or one unless the example says otherwise.
-// Re-entry: as the example codes it.
-// Same session after a stop: as the example codes it.
+// Position: flat or one position; no adds (spec 01 section 5, Prog 7.7).
+// Re-entry: not allowed: one attempt per instrument per Globex day for both sides together.
+// Same session after a stop: no.
 //
 // ## 7. Instruments
 // Market tag: futures-only
-// Typical: @ES, the example's chart. Other roots are Not yet verified.
+// Typical: @ES, then @NQ (separate runs). NQ / CL / 6E need their M-INSTR cost rows (T-C1); a missing row stops the study with an Error.
 // Validated: Not yet verified
 //
 // ## 8. Data
-// Chart: Data1 = 1-minute. Data2 = 5-minute.
-// Data1: the example's chart, dxFeed continuous unadjusted. Tests use data through 2024-12-31 only.
-// Data2: the example's second series, or Not applicable when the example has none.
-// Further series: Not applicable unless the example names one.
-// Warmup: the example's indicator warmup.
+// Chart: Data1 = 1-minute with Data2 = 5-minute (validation on 1-minute bars, the D2 chart), or Data1 = 5-minute alone (spec 01 section 2).
+// Data1: @ES dxFeed continuous unadjusted, 24h CME Globex template, exchange time zone. Composite and V-score use the Own RTH profile. Tests use data through 2024-12-31 only.
+// Data2: the same instrument on 5-minute bars when Data1 is 1-minute: the 5m signal, ATR5 and PRICEACTION stream. Not used when Data1 is 5-minute.
+// Further series: Not applicable
+// Warmup: n + 20 sessions (composite + 20-day ATR); 250 composites before the Q1 stratifier is defined. A composite spanning a roll splice is not traded (SKIP roll-warmup).
 //
 // ## 9. Entry and filters
-// All of these must be true: the example's entry conditions, and the 1 percent risk-budget check when the example has one.
-// Skip when: the example journals a skip, a roll day when the example skips rolls, or the risk budget fails.
-// Entry cutoff: no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25) minutes of the date-aware flat-by cutoff, or after it (catalogue 2.1, early closes included); evening-session entries are allowed.
+// All of these must be true: Composite(1, n) exists, IsBalanced(1, n, BalanceOverlapPct), W > 0, Hnorm <= MaxEntropy when EntropyFilter is on, AcceptCloses consecutive RTH 5m closes beyond the edge +/- delta (delta = max(DeltaMinTicks, 0.10 x ATR5)), V >= +1 long / <= -1 short, the signal bar closes in [EntryStartHHMM, EntryEndHHMM] ET, not a roll-window day, EventBlackout false, widened-stop risk within MaxRiskPct of equity.
+// Skip when: no-composite, no-balance, entropy, v-against, outside-window, event-blackout, news-window, roll-window, roll-warmup, risk-budget, noise and too-wide (BookSpec), accept-flow (when on), side-off, early-close, no-cost-floor, mm-denied (PT, inferred). Each is a "PS-02 SKIP <reason>: <detail>" journal line, at most once per reason per day, plus the base skip tally (noteSkip).
+// Entry cutoff: no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25) minutes of the date-aware flat-by cutoff, or after it; on a CME early-close day no entry after the RTH close - 60 minutes.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract where the example fixes size. journalArm records the planned entry.
-// Risk limit: skip when 1 contract times the widened stop times BigPointValue exceeds 1 percent of equity, when the example codes that check.
-// Size is never shrunk to fit a stop: yes.
+// Size: chart Contracts (default 2, spec 01 section 6). Portfolio Trader: sizeForRisk(Bars, entry, structural stop, RiskFractionPct / 100, limits, widened stop); the MM may resize or deny.
+// Risk limit: skip, never resize, when Contracts x |entry - widened stop| x BigPointValue > MaxRiskPct percent of equityAvailable (chart).
+// Size is never shrunk to fit a stop: yes. No other size cap.
 //
 // ## 11. Orders, execution, and costs
-// Entry order: the example's entry order name.
-// Exit orders: the example's exit order names.
-// Fill assumption: next bar for a market order. A stop or limit rests until filled. IOG is off.
-// Costs: MultiCharts commission and slippage. This file does not set a fee or a slippage number. Not yet verified
+// Entry order: MarketNextBar PS02LE (Buy) / PS02SE (SellShort), PowerLanguage.Contracts.UserSpecified (qualified: the Contracts input hides the enum name).
+// Exit orders: GX PS02LS / PS02SS (stop), PS02LT1 / PS02ST1 (T1, floor(q / 2)), PS02LT / PS02ST (runner destination, NearestDestination only), PS02LX / PS02SX (failed break, news, flat-by).
+// Fill assumption: next bar for a market order; limits on trade-through; Bar Magnifier off (Prog 4). IOG is off.
+// Costs: MultiCharts commission and slippage (Prog 4: $17.00 ES round turn). Stop floor: the M-INSTR profile floor (ES 14 ticks), InstrumentConfig.applyCostFloor = true.
 //
 // ## 12. Trade management
-// While open: the example re-sends its stop or target. Nothing else is added.
+// While open: GX re-sends the stop and T1 every closed bar. After T1 fills (or T1-SKIPPED), the EX-05 trail: each new confirmed layer-0 PRICEACTION HL whose extreme is after the entry bar moves the stop to pivot - 1 tick (LH + 1 tick short), one way, capped one tick inside the last close. BookSpec: highest 30m close since entry - 0.5 W, break-even after T1, hard exit on a 30m close back inside the composite VA.
 //
 // ## 13. Exits
-// Hard stop: the example's stop, or Not applicable when the example has none.
-// Target: the example's target, or Not applicable.
-// Time exit: the example's flat time, or Not applicable.
-// Invalidation: the example's skip rules.
+// Hard stop: Primary comp.vah - StopWidthWLong x W (short comp.val + StopWidthWShort x W); BookSpec 0.30 W; widened to the cost floor from the signal close.
+// Target: T1 at comp.vah + TargetWLong x W (short comp.val - TargetWShort x W) for half; runner by trail, optional NearestDestination limit.
+// Time exit: FlatHHMM ET (15:55), early close RTH close - 5 minutes (GX date-aware flat-by). No overnight.
+// Invalidation: FailedBreakExit: FailClosesLong consecutive 5m closes < comp.vah - delta (short > comp.val + delta) -> market exit, reason INVALIDATION, before or after T1.
 //
 // ## 14. Regimes
-// Suitable: the example's session window.
-// Unsuitable: outside that window, and where the example stands aside.
+// Suitable: balanced 3-session RTH composites with value migration aligned to the break.
+// Unsuitable: unbalanced or high-entropy composites, roll-window days, news blackouts.
 //
 // ## 15. Dependencies
 // Base class: _VolumeProfileFuturesBase
-// Engines enabled: those the example turns on in Create or StartCalc.
-// Engine settings enabled: RollDetection = Table (the CME roll-date table from the Data1 profile, contract years 2000-2035, RollTableFromProfile; Off on a non-futures symbol), with the other protected settings the example sets. They are not strategy inputs.
+// Engines enabled: F-COMP / F-VP (Own RTH profile), F-PSTAT (ProfileStats.enabled, entropy), PRICEACTION on the 5m stream, M-DAILY (NeedsDaily, Atr20d for BookSpec), M-EVENT (tier-1 blackout -2/+10), M-INSTR M7 cost floor, GX embedded exits.
+// Engine settings enabled: RollDetection = Table (the CME roll-date table from the Data1 profile, RollTableFromProfile; Off on a non-futures symbol), TrackNakedPoc. They are not strategy inputs.
 //
 // ## 16. Pitfalls
-// Lookahead: orders are sent from a closed bar for a later bar. HTF reads use HtfClosedBar when the example does.
-// Repaint: Not applicable when the example uses closed bars only.
+// Lookahead: orders are sent from a closed bar for a later bar; the composite uses completed RTH sessions only; pivots are confirmed pivots.
+// Repaint: Not applicable (closed bars only).
 // Survivorship: Not applicable
-// Rolls: as the example sets RollDetection.
+// Rolls: continuous unadjusted; no entry on a roll-window day; a composite spanning the splice is not traded (roll-warmup). Intraday, never held over a splice.
 // Data quality: Not yet verified on a chart.
-// Other: this is a port of the worked example, not a new rule set. ASSUMPTION: the example's labelled choices stand until an owner changes them.
+// Other: EventConfig.allowPartialCoverage keeps the engine default (false, strict) until Ettienne confirms Prog 7.6's PROPOSED true; the CFG line prints evtCoverage(strict).
 //
 // ## 17. Parameters
-// Strategy inputs besides the inherited TraceLevel are listed below.
-// Fixed or research-tuned: Not applicable
+// Strategy inputs besides the inherited TraceLevel are listed below (spec 01 sections 8, 8.1 and 8.2). Enums are nested typed enums except ESingleLotMode (GX). An invalid input logs Error and the run takes no trades.
+// Fixed or research-tuned: AcceptCloses*, StopWidthW* and EntropyFilter are research-tuned (the catalogue 8-config sweep, per side); the rest is fixed.
+//
+// Input: Variant
+// Purpose: Primary (PS-02) or BookSpec (A2-41: 0.30 W stop, noise / too-wide skips, 30m trail, break-even after T1)
+// Default: Primary
+// Units: EVariant
+// Range: Primary, BookSpec
+// Effect: BookSpec replaces the stop width and the runner management
+// Interactions: StopWidthW* are ignored in BookSpec
+// Fixed or research-tuned: fixed per run
+//
+// Input: Side
+// Purpose: restrict the direction
+// Default: Both
+// Units: ESide
+// Range: Both, LongOnly, ShortOnly
+// Effect: a switched-off side logs SKIP side-off and logSignal(taken = false)
+// Interactions: one attempt per day for both sides
+// Fixed or research-tuned: fixed
+//
+// Input: CompositeSessions
+// Purpose: n completed RTH sessions in the composite, the balance test and the V-score
+// Default: 3
+// Units: sessions
+// Range: 3-5
+// Effect: a longer composite needs a longer balance
+// Interactions: BalanceOverlapPct
+// Fixed or research-tuned: fixed
+//
+// Input: BalanceOverlapPct
+// Purpose: value-area overlap needed for a balance
+// Default: 60
+// Units: percent
+// Range: 50-80
+// Effect: higher is stricter
+// Interactions: CompositeSessions
+// Fixed or research-tuned: fixed
+//
+// Input: AcceptClosesLong / AcceptClosesShort
+// Purpose: consecutive RTH 5m closes beyond the edge + delta before entry
+// Default: 2 / 2 (PROPOSED)
+// Units: 5m closes
+// Range: 1 or 2
+// Effect: 1 enters on the first close beyond
+// Interactions: DeltaMinTicks*
+// Fixed or research-tuned: research-tuned
+//
+// Input: StopWidthWLong / StopWidthWShort
+// Purpose: stop distance back inside the composite, in W
+// Default: 0.25 / 0.25
+// Units: x W
+// Range: 0.25 or 0.50 (BookSpec uses 0.30)
+// Effect: wider stop, larger R
+// Interactions: cost floor, MaxRiskPct
+// Fixed or research-tuned: research-tuned
+//
+// Input: EntropyFilter
+// Purpose: skip composites with Hnorm > MaxEntropy
+// Default: true
+// Units: bool
+// Range: on / off
+// Effect: off trades high-entropy composites
+// Interactions: MaxEntropy
+// Fixed or research-tuned: research-tuned
+//
+// Input: MaxEntropy
+// Purpose: entropy veto threshold
+// Default: 0.93
+// Units: normalised entropy
+// Range: 0.80-1.00
+// Effect: lower is stricter
+// Interactions: EntropyFilter
+// Fixed or research-tuned: fixed
+//
+// Input: DeltaMinTicksLong / DeltaMinTicksShort
+// Purpose: floor of delta = max(ticks, 0.10 x ATR5)
+// Default: 2 / 2
+// Units: ticks
+// Range: 1-8
+// Effect: a larger delta needs closes further beyond the edge
+// Interactions: AcceptCloses*, FailCloses*
+// Fixed or research-tuned: fixed
+//
+// Input: TargetWLong / TargetWShort
+// Purpose: T1 distance beyond the broken edge, in W
+// Default: 1.0 / 1.0
+// Units: x W
+// Range: fixed 1.0
+// Effect: T1 level
+// Interactions: RunnerTarget
+// Fixed or research-tuned: fixed
+//
+// Input: FailedBreakExit
+// Purpose: exit when the break is accepted back inside value (EX-10)
+// Default: true
+// Units: bool
+// Range: on / off
+// Effect: off keeps the trade until stop, target, trail or flat-by
+// Interactions: FailCloses*
+// Fixed or research-tuned: fixed
+//
+// Input: FailClosesLong / FailClosesShort
+// Purpose: consecutive 5m closes back inside the edge -/+ delta for the failed-break exit
+// Default: 2 / 2 (PROPOSED)
+// Units: 5m closes
+// Range: 1-3
+// Effect: fewer closes exit sooner
+// Interactions: FailedBreakExit
+// Fixed or research-tuned: fixed
+//
+// Input: AcceptFlowCheck
+// Purpose: Keller 3.3 acceptance flow check (developing POC vs composite POC, volume beyond the edge)
+// Default: false
+// Units: bool
+// Range: on / off
+// Effect: on adds SKIP accept-flow
+// Interactions: VolBeyondPct*
+// Fixed or research-tuned: fixed (pre-registered ablation)
+//
+// Input: VolBeyondPctLong / VolBeyondPctShort
+// Purpose: RTH volume beyond the edge since the open, as a share of RTH volume so far
+// Default: 25 / 25 (PROPOSED)
+// Units: percent
+// Range: 10-50
+// Effect: higher is stricter
+// Interactions: AcceptFlowCheck
+// Fixed or research-tuned: fixed
+//
+// Input: RunnerTarget
+// Purpose: runner exits by the trail only, or also at the nearest destination (next composite HVN edge or naked POC beyond T1, 2 ticks short)
+// Default: TrailOnly
+// Units: ERunnerTarget
+// Range: TrailOnly, NearestDestination
+// Effect: adds a runner limit PS02LT / PS02ST
+// Interactions: the trail still applies
+// Fixed or research-tuned: fixed (ablation)
+//
+// Input: SingleLotMode
+// Purpose: behaviour when the filled size is 1
+// Default: ExitAtT1
+// Units: ESingleLotMode (GX)
+// Range: ExitAtT1, RunnerOnly
+// Effect: RunnerOnly skips T1 and trails the single lot from the fill
+// Interactions: Contracts
+// Fixed or research-tuned: fixed
+//
+// Input: EntryStartHHMM / EntryEndHHMM / FlatHHMM
+// Purpose: entry window and flatten clock, ET
+// Default: 945 / 1430 / 1555
+// Units: HHMM ET
+// Range: valid HHMM with start < end < flat
+// Effect: the signal bar must close inside the window; GX flattens at FlatHHMM (earlier on an early close)
+// Interactions: NoEntryMinutesBeforeFlat
+// Fixed or research-tuned: fixed
+//
+// Input: Contracts
+// Purpose: chart size
+// Default: 2
+// Units: contracts
+// Range: 1-20
+// Effect: T1 = floor(q / 2), the runner the rest
+// Interactions: MaxRiskPct (skip); Portfolio Trader sizes instead
+// Fixed or research-tuned: fixed
+//
+// Input: NewsExitMinutes
+// Purpose: flatten and block entries N minutes before a tier-1 release
+// Default: 0 (disabled; PROPOSED)
+// Units: minutes
+// Range: 0-120; 0 or less is disabled
+// Effect: NEWS exit at the last bar before release - N; entries blocked until the -2/+10 blackout ends
+// Interactions: the event blackout
+// Fixed or research-tuned: fixed
+//
+// Input: RiskFractionPct
+// Purpose: sizeForRisk risk per trade in Portfolio Trader
+// Default: 1.0 (Prog 7.8.3: RiskFractionPct reads as RiskPct 1; open question)
+// Units: percent of equity
+// Range: (0, 1]
+// Effect: Portfolio Trader size
+// Interactions: the MM may resize or deny
+// Fixed or research-tuned: fixed
+//
+// Input: MaxRiskPct
+// Purpose: skip budget for the widened stop
+// Default: 1.0
+// Units: percent of equity
+// Range: (0, 1]
+// Effect: a trade whose widened risk exceeds it is skipped, never resized
+// Interactions: Contracts, cost floor
+// Fixed or research-tuned: fixed
+//
+// Input: ControlArm
+// Purpose: K-RT / K-FL controls, mapped to the base ControlMode
+// Default: None
+// Units: EControlArm
+// Range: None, RandomEntry, ShiftLevels, DelayEntryBars
+// Effect: a control run, not a trading variant
+// Interactions: the base ControlRandomProbability / ControlShiftTicks / ControlDelayBars defaults
+// Fixed or research-tuned: fixed per run
+//
+// Input: AcceptancePolicy
+// Purpose: logged on the CFG line for the offline evaluator
+// Default: CatalogueDefault
+// Units: EAcceptancePolicy
+// Range: CatalogueDefault, BigWinnerTrend
+// Effect: none on trading
+// Interactions: MaxSingleTradeNetProfitPct, OutlierRemovalPct
+// Fixed or research-tuned: fixed before any result
+//
+// Input: MaxSingleTradeNetProfitPct
+// Purpose: concentration cap, logged for the evaluator
+// Default: 10
+// Units: percent of net profit
+// Range: (0, 100]
+// Effect: none on trading
+// Interactions: AcceptancePolicy
+// Fixed or research-tuned: fixed
+//
+// Input: OutlierRemovalPct
+// Purpose: top-winner trim for the stress, logged for the evaluator
+// Default: 1
+// Units: percent of winners
+// Range: (0, 10]
+// Effect: none on trading
+// Interactions: AcceptancePolicy
+// Fixed or research-tuned: fixed
 //
 // Input: NoEntryMinutesBeforeFlat
 // Purpose: no new entry in the last N minutes before the date-aware flat-by cutoff (catalogue 2.1: no new entries after 15:30; flat by 15:55).
 // Default: 25 minutes (owner 2026-11-22 22:50 CT).
 // Units: minutes
 // Range: 0 or more. 0 disables the window (the flat-by cutoff itself still blocks). A negative value acts as 0.
-// Effect: an entry order is not sent when its fill bar (the next bar) would end at or after the cutoff minus N minutes. An early close moves it (ES 13:10 ET flat: none from 12:45 ET). Evening-session entries are not affected.
-// Interactions: the flat-by cutoff (FlatBy, early-close aware); entries GX holds overnight (SessionExit HoldOvernight) are not blocked.
+// Effect: an entry order is not sent when its fill bar (the next bar) would end at or after the cutoff minus N minutes.
+// Interactions: FlatHHMM, the early-close cutoff
 // Fixed or research-tuned: fixed
 //
 // ## 18. Acceptance policy
 // Policy: catalogue-default
-// Predeclared before any result was read: yes, 2026-11-15. No result for this file has been read.
-// catalogue-default: judge this file by its catalogue kill, catalogue section 2.3. The stricter stated rule decides. This header does not change the catalogue.
+// Predeclared before any result was read: yes, 2026-11-15 (spec 01 section 11). No result for this file has been read.
+// catalogue-default: judge this file by its catalogue kill, catalogue section 2.3, plus the A2-41 kill for BookSpec. The stricter stated rule decides. This header does not change the catalogue.
 // big-winner-trend: Not applied
 // When 1 percent of winning trades is not a whole number, remove K = max(1, ceil(0.01 times the number of winning trades)). If there are no winning trades, remove none.
 //
 // ## 19. Validation
 // Status: Not yet verified
 // Evidence: Not yet verified
-// Window used: a run, when one exists, uses data through 2024-12-31 only.
-// Holdout (W-M and W-D Jan 2025-Oct 2026; W-T last 125 sessions) stays unviewed. Do not put those results here.
+// Window used: validation 2023-01-01 to 2024-12-31 on 1-minute bars; development 2016-06 to 2022-12-31.
+// Holdout (2025-01-01 onward) stays unviewed. Do not put those results here.
 //
 // ## 20. Edge monitoring
 // A person reads this section. It does not place orders and it does not change parameters.
@@ -123,60 +348,325 @@
 // Warning: Not yet verified
 // Pause: Not yet verified
 // Review: Not yet verified
-// Uncertainty: no run yet; the example's assumptions; GX is not in the build; the holdout still sealed.
+// Uncertainty: no run yet; PROPOSED spec values; the holdout is sealed.
 // No automatic retune. No autonomous live trading. A later parameter change is a new set, written offline.
 //
 // ## 21. Log diagnostics
-// journalArm name: the example's entry order name, when it calls journalArm.
-// logSignal tag: PS-02
-// Skip / flatten lines: the example's trace strings.
+// journalArm name: PS02LE / PS02SE (planned entry, widened stop, T1, ctx with W / vah / val / V / Hnorm / delta / stratifiers).
+// logSignal tag: PS02 (every accepted break, traded or skipped)
+// Skip / flatten lines: "PS-02 CFG", "PS-02 DAY", "PS-02 SETUP", "PS-02 ARM", "PS-02 SKIP <reason>: <detail>", "PS-02 T1", "PS-02 BE", "PS-02 TRAIL", "PS-02 NEWS-EXIT", "PS-02 EXIT side() reason() px() R() mfe() mae()"; GX EXIT CLOSE / PARTIAL / T1-SKIPPED lines.
 // How to turn logging on: engines manual section 1.5 (TraceLevel Journal). Do not paste that section.
 //
 // ## 22. Notes
 // Slot copy: rename the public class, its constructor, and any ArgumentException text that names the class, to _TestNN. Order names stay.
-// The worked example class was _Ex27CompositeBreakMarket.
+// The pure rules (_Ps02Rules) compile off-MC under PS02_OFFMC for tests/Ps02Tests; the strategy class is behind #if !PS02_OFFMC.
+// Check D is D2: trade-by-trade against the port at 621df46 with the expected-difference list in specs/ps02-d2-check.md.
 // IOG is disabled. Exits go through exitPlan and exitBar.
-
-// Manual v4 example 27 - PS-02 balance break, market entry after acceptance (long side shown; short mirrors).
-// Filter: as PS-01 (IsBalanced(RTH, n = 3, 0.6)) + V-score aligned (>= +1 long, <= -1 short) + composite entropy Hnorm <= 0.93.
-// Entry: at market on the next bar after the 2nd consecutive closed 5m bar beyond composite VAH/VAL + delta, 09:45-14:30 ET.
-// Stop: composite VAH - 0.30 W (long) / VAL + 0.30 W (short), floored at 14 ticks from the signal close. Skip the setup (never resize)
-// if 0.30 W < ATR14(5m) + 2 ticks (noise) or 0.30 W > 1.5 x daily ATR (catalogue "daily ATR"; operationalised as M-DAILY Atr20d).
-// Target: 1.0 W beyond the broken edge. Chart: Data1 = 1-minute. Data2 = 5-minute. dxFeed continuous UNADJUSTED.
-// Features: F-COMP, F-VP (IsBalanced, ValueMigrationScore), F-PSTAT (ProfileStats.enabled, ProfileEntropy), M-DAILY (Atr20d), F-TM.
 using System;
-using PowerLanguage.Function;
+using System.Collections.Generic;
+using System.Globalization;
 
+namespace PowerLanguage.Function
+{
+	/// <summary>PS-02 rules that do not touch MultiCharts (spec 01 sections 4, 5, 5a). tests/Ps02Tests links this file with PS02_OFFMC.</summary>
+	internal static class _Ps02Rules
+	{
+		/// <summary>Spec 01 section 4 item 2: delta = max(minTicks x tick, 0.10 x ATR5). A missing ATR gives the tick floor.</summary>
+		public static double Delta(double tick, double atr5, int minTicks)
+		{
+			double floor = minTicks * tick;
+			double atrPart = atr5 > 0 ? 0.10 * atr5 : 0;
+			return Math.Max(floor, atrPart);
+		}
+
+		/// <summary>Section 4 item 4 / 5a acceptance counter: long counts closes &gt; vah + delta, short closes &lt; val - delta; any other close resets.</summary>
+		public static int AcceptStep(int count, int side, double close, double vah, double val, double delta)
+		{
+			bool beyond = side > 0 ? close > vah + delta : close < val - delta;
+			return beyond ? count + 1 : 0;
+		}
+
+		/// <summary>Section 5 / 5a failed-break counter: long counts closes &lt; vah - delta, short closes &gt; val + delta; any other close resets.</summary>
+		public static int FailStep(int count, int side, double close, double vah, double val, double delta)
+		{
+			bool back = side > 0 ? close < vah - delta : close > val + delta;
+			return back ? count + 1 : 0;
+		}
+
+		/// <summary>Structural stop inside the composite: long vah - stopW x W, short val + stopW x W.</summary>
+		public static double StructuralStop(int side, double vah, double val, double stopW)
+		{
+			double w = vah - val;
+			return side > 0 ? vah - stopW * w : val + stopW * w;
+		}
+
+		/// <summary>T1 from the broken edge: long vah + targetW x W, short val - targetW x W.</summary>
+		public static double T1Level(int side, double vah, double val, double targetW)
+		{
+			double w = vah - val;
+			return side > 0 ? vah + targetW * w : val - targetW * w;
+		}
+
+		/// <summary>The stop widened away from the planned entry to the cost floor (the GX ExitSession.Widen rule).</summary>
+		public static double Widen(double entry, double stop, double floorDistance)
+		{
+			double use = Math.Max(Math.Abs(entry - stop), floorDistance > 0 ? floorDistance : 0);
+			return stop < entry ? entry - use : entry + use;
+		}
+
+		/// <summary>Section 6: skip, never resize, when qty x |entry - widened stop| x BPV exceeds the budget.</summary>
+		public static bool OverBudget(int qty, double entry, double widenedStop, double bpv, double budget)
+		{
+			return qty * Math.Abs(entry - widenedStop) * bpv > budget;
+		}
+
+		/// <summary>BookSpec (A2-41) skips: too-wide when the daily ATR is not ready (the cap cannot be tested, as the port did) or
+		/// 0.30 W &gt; 1.5 x Atr20d; noise when 0.30 W &lt; ATR5 + 2 ticks. Null = trade.</summary>
+		public static string BookSpecSkip(double stopDistance, double atr5, double tick, double atr20d)
+		{
+			if (!(atr20d > 0)) return "too-wide";
+			if (stopDistance < atr5 + 2 * tick) return "noise";
+			if (stopDistance > 1.5 * atr20d) return "too-wide";
+			return null;
+		}
+
+		/// <summary>Section 5 runner destination: the nearest candidate beyond T1 (above for a long, below for a short), moved offsetTicks
+		/// back toward the entry. NaN when none lies beyond T1 or the offset brings it back to T1 or inside.</summary>
+		public static double NearestDestination(int side, double t1, IList<double> candidates, double tick, int offsetTicks)
+		{
+			double best = double.NaN;
+			if (candidates != null)
+				foreach (double c in candidates)
+				{
+					if (double.IsNaN(c) || c <= 0) continue;
+					if (side > 0 ? c <= t1 : c >= t1) continue;
+					if (double.IsNaN(best) || (side > 0 ? c < best : c > best)) best = c;
+				}
+			if (double.IsNaN(best)) return double.NaN;
+			double dest = side > 0 ? best - offsetTicks * tick : best + offsetTicks * tick;
+			return (side > 0 ? dest > t1 : dest < t1) ? dest : double.NaN;
+		}
+
+		/// <summary>EX-05: a new confirmed pivot moves the trail when it is a low labelled HL (long) or a high labelled LH (short)
+		/// and its extreme is after the entry bar.</summary>
+		public static bool Ex05Pivot(int side, bool isLowPivot, EPs02PivotLabel label, DateTime extremeTime, DateTime entryBarClose)
+		{
+			bool kind = side > 0 ? isLowPivot && label == EPs02PivotLabel.HL : !isLowPivot && label == EPs02PivotLabel.LH;
+			return kind && extremeTime > entryBarClose;
+		}
+
+		/// <summary>EX-05 stop candidate: pivot - 1 tick (long) or + 1 tick (short).</summary>
+		public static double Ex05Candidate(int side, double pivot, double tick) { return side > 0 ? pivot - tick : pivot + tick; }
+
+		/// <summary>One-way trail: the tighter of the current stop and the candidate, capped one tick inside the close. Returns the
+		/// current stop when the candidate is looser.</summary>
+		public static double Tighten(int side, double stop, double candidate, double close, double tick)
+		{
+			if (double.IsNaN(candidate) || double.IsInfinity(candidate)) return stop;
+			double c = side > 0 ? Math.Min(candidate, close - tick) : Math.Max(candidate, close + tick);
+			return side > 0 ? Math.Max(stop, c) : Math.Min(stop, c);
+		}
+
+		/// <summary>BookSpec runner trail candidate: long highest 30m close since entry - 0.5 W, short lowest 30m close + 0.5 W.</summary>
+		public static double BookSpecTrail(int side, double extreme30, double w)
+		{
+			return side > 0 ? extreme30 - 0.5 * w : extreme30 + 0.5 * w;
+		}
+
+		/// <summary>BookSpec hard exit: a 30m close back inside the composite VA (long below vah, short above val).</summary>
+		public static bool BookSpecBackInside(int side, double close30, double vah, double val)
+		{
+			return side > 0 ? close30 < vah : close30 > val;
+		}
+
+		/// <summary>A 5m bar closing on a 30-minute clock boundary closes a 30m bar.</summary>
+		public static bool ThirtyMinuteClose(DateTime barClose) { return barClose.Second == 0 && barClose.Minute % 30 == 0; }
+
+		/// <summary>GX 50% scale-out quantity (GX T1Qty): floor(q / 2); q = 1 exits 1 at T1 with ExitAtT1, none with RunnerOnly.</summary>
+		public static int T1Quantity(int q, bool exitAtT1) { return q < 1 ? 0 : q == 1 ? (exitAtT1 ? 1 : 0) : q / 2; }
+
+		public static bool ValidHhmm(int hhmm) { return hhmm >= 0 && hhmm <= 2359 && hhmm % 100 < 60; }
+
+		public static int Minutes(int hhmm) { return hhmm / 100 * 60 + hhmm % 100; }
+
+		/// <summary>Section 4 item 3: the signal bar's ET close inside [start, end].</summary>
+		public static bool InWindow(TimeSpan etClose, int startHhmm, int endHhmm)
+		{
+			int m = etClose.Hours * 60 + etClose.Minutes;
+			return m >= Minutes(startHhmm) && m <= Minutes(endHhmm);
+		}
+
+		/// <summary>Stratifier: a node peak within (edge, edge + 0.5 W] beyond the broken edge (below for a short).</summary>
+		public static bool NodeBeyond(int side, double edge, double w, IList<double> peaks)
+		{
+			if (peaks == null) return false;
+			foreach (double p in peaks)
+				if (side > 0 ? p > edge && p <= edge + 0.5 * w : p < edge && p >= edge - 0.5 * w) return true;
+			return false;
+		}
+
+		/// <summary>Acceptance flow check: developing POC at or beyond the composite POC and the RTH share beyond the edge at least volBeyondPct. NaN fails.</summary>
+		public static bool FlowOk(int side, double devPoc, double compPoc, double shareBeyondPct, double volBeyondPct)
+		{
+			bool poc = side > 0 ? devPoc >= compPoc : devPoc <= compPoc;
+			return poc && shareBeyondPct >= volBeyondPct;
+		}
+
+		/// <summary>Median (NaN when empty).</summary>
+		public static double Median(IList<double> v)
+		{
+			if (v == null || v.Count == 0) return double.NaN;
+			var s = new List<double>(v); s.Sort();
+			int n = s.Count;
+			return n % 2 == 1 ? s[n / 2] : 0.5 * (s[n / 2 - 1] + s[n / 2]);
+		}
+
+		/// <summary>Spec 01 section 8 / 8.2 ranges. Returns the invalid inputs (empty when all are valid).</summary>
+		public static List<string> Validate(int compositeSessions, double balanceOverlapPct, int acceptLong, int acceptShort,
+			double stopWLong, double stopWShort, double maxEntropy, int deltaLong, int deltaShort, double targetWLong, double targetWShort,
+			int failLong, int failShort, double volLong, double volShort, int startHhmm, int endHhmm, int flatHhmm, int contracts,
+			int newsExitMinutes, double riskFractionPct, double maxRiskPct, double maxTradePct, double outlierPct)
+		{
+			var e = new List<string>();
+			if (compositeSessions < 3 || compositeSessions > 5) e.Add("CompositeSessions(" + compositeSessions + ") not in 3-5");
+			if (!(balanceOverlapPct >= 50 && balanceOverlapPct <= 80)) e.Add("BalanceOverlapPct(" + Num(balanceOverlapPct) + ") not in 50-80");
+			if (acceptLong < 1 || acceptLong > 2) e.Add("AcceptClosesLong(" + acceptLong + ") not 1 or 2");
+			if (acceptShort < 1 || acceptShort > 2) e.Add("AcceptClosesShort(" + acceptShort + ") not 1 or 2");
+			if (!(Near(stopWLong, 0.25) || Near(stopWLong, 0.50))) e.Add("StopWidthWLong(" + Num(stopWLong) + ") not 0.25 or 0.50");
+			if (!(Near(stopWShort, 0.25) || Near(stopWShort, 0.50))) e.Add("StopWidthWShort(" + Num(stopWShort) + ") not 0.25 or 0.50");
+			if (!(maxEntropy >= 0.80 && maxEntropy <= 1.00)) e.Add("MaxEntropy(" + Num(maxEntropy) + ") not in 0.80-1.00");
+			if (deltaLong < 1 || deltaLong > 8) e.Add("DeltaMinTicksLong(" + deltaLong + ") not in 1-8");
+			if (deltaShort < 1 || deltaShort > 8) e.Add("DeltaMinTicksShort(" + deltaShort + ") not in 1-8");
+			if (!Near(targetWLong, 1.0)) e.Add("TargetWLong(" + Num(targetWLong) + ") is fixed at 1.0");
+			if (!Near(targetWShort, 1.0)) e.Add("TargetWShort(" + Num(targetWShort) + ") is fixed at 1.0");
+			if (failLong < 1 || failLong > 3) e.Add("FailClosesLong(" + failLong + ") not in 1-3");
+			if (failShort < 1 || failShort > 3) e.Add("FailClosesShort(" + failShort + ") not in 1-3");
+			if (!(volLong >= 10 && volLong <= 50)) e.Add("VolBeyondPctLong(" + Num(volLong) + ") not in 10-50");
+			if (!(volShort >= 10 && volShort <= 50)) e.Add("VolBeyondPctShort(" + Num(volShort) + ") not in 10-50");
+			if (!ValidHhmm(startHhmm) || !ValidHhmm(endHhmm) || !ValidHhmm(flatHhmm) || !(Minutes(startHhmm) < Minutes(endHhmm) && Minutes(endHhmm) < Minutes(flatHhmm)))
+				e.Add("EntryStartHHMM(" + startHhmm + ") / EntryEndHHMM(" + endHhmm + ") / FlatHHMM(" + flatHhmm + ") not valid with start < end < flat");
+			if (contracts < 1 || contracts > 20) e.Add("Contracts(" + contracts + ") not in 1-20");
+			if (newsExitMinutes > 120) e.Add("NewsExitMinutes(" + newsExitMinutes + ") above 120");
+			if (!(riskFractionPct > 0 && riskFractionPct <= 1)) e.Add("RiskFractionPct(" + Num(riskFractionPct) + ") not in (0, 1]");
+			if (!(maxRiskPct > 0 && maxRiskPct <= 1)) e.Add("MaxRiskPct(" + Num(maxRiskPct) + ") not in (0, 1]");
+			if (!(maxTradePct > 0 && maxTradePct <= 100)) e.Add("MaxSingleTradeNetProfitPct(" + Num(maxTradePct) + ") not in (0, 100]");
+			if (!(outlierPct > 0 && outlierPct <= 10)) e.Add("OutlierRemovalPct(" + Num(outlierPct) + ") not in (0, 10]");
+			return e;
+		}
+
+		static bool Near(double a, double b) { return Math.Abs(a - b) < 1e-9; }
+
+		public static string Num(double v) { return double.IsNaN(v) ? "NaN" : v.ToString("0.########", CultureInfo.InvariantCulture); }
+	}
+
+	/// <summary>The two PRICEACTION labels the EX-05 trail reads, without the engine type (off-MC tests).</summary>
+	internal enum EPs02PivotLabel { Other, HL, LH }
+}
+
+#if !PS02_OFFMC
 namespace PowerLanguage.Strategy
 {
+	using PowerLanguage.Function;
+
 	[IOGMode(IOGMode.Disabled)]
 	public class _PS_02_BalanceBreakClose : _VolumeProfileFuturesBase
 	{
-		protected sealed class Ps02Config
-		{
-			public int contracts = 1, n = 3, deltaTicks = 2, acceptCloses = 2, atrLength = 14, noiseTicks = 2;
-			public double stopW = 0.30, targetW = 1.0, maxEntropy = 0.93, maxDailyAtr = 1.5, balanceOverlap = 0.6;
-			public TimeSpan from = new TimeSpan(9, 45, 0), to = new TimeSpan(14, 30, 0), flat = new TimeSpan(15, 55, 0);
-			public int costFloorTicks = 14;
-			public double riskBudgetFraction = 0.01;
-		}
-		protected Ps02Config Cfg { get; } = new Ps02Config();
+		// Spec 01 section 8.1: nested typed enums; ESingleLotMode is the shared top-level GX enum (reused, not redeclared).
+		public enum EVariant { Primary, BookSpec }
+		public enum ESide { Both, LongOnly, ShortOnly }
+		public enum ERunnerTarget { TrailOnly, NearestDestination }
+		public enum EControlArm { None, RandomEntry, ShiftLevels, DelayEntryBars }
+		public enum EAcceptancePolicy { CatalogueDefault, BigWinnerTrend }
 
-		private IOrderMarket m_le, m_se, m_lx, m_sx;
-		private IOrderPriced m_lxStp, m_sxStp, m_lxLmt, m_sxLmt;
-		private DateTime m_day = DateTime.MinValue;
-		private bool m_ok, m_done;
-		private int m_vscore, m_up, m_dn;
-		private double m_vah, m_val, m_w, m_stop, m_target;
+		private const string ID = "PS-02";
+		private const string RulesVersion = "spec01-rev1.6";
+		private const double BookSpecStopW = 0.30;       // A2-41
+		private const int DestOffsetTicks = 2;           // spec 01 section 5 (PROPOSED)
+		private const int EarlyCloseEntryMinutes = 60;   // Prog 7.6 (PROPOSED)
 
-		[Input] public ESandboxGate Gate { get; set; }
-		[Input] public ESandboxExit ExitMode { get; set; }
-		[Input] public ESandboxSide Side { get; set; }
-		private double m_restPx; private bool m_restBuy, m_restOn, m_filledSetup; private int m_prevPos, m_fillAnchor, m_restQty = 1;
-
+		[Input] public EVariant Variant { get; set; }
+		[Input] public ESide Side { get; set; }
+		[Input] public int CompositeSessions { get; set; }
+		[Input] public double BalanceOverlapPct { get; set; }
+		[Input] public int AcceptClosesLong { get; set; }
+		[Input] public int AcceptClosesShort { get; set; }
+		[Input] public double StopWidthWLong { get; set; }
+		[Input] public double StopWidthWShort { get; set; }
+		[Input] public bool EntropyFilter { get; set; }
+		[Input] public double MaxEntropy { get; set; }
+		[Input] public int DeltaMinTicksLong { get; set; }
+		[Input] public int DeltaMinTicksShort { get; set; }
+		[Input] public double TargetWLong { get; set; }
+		[Input] public double TargetWShort { get; set; }
+		[Input] public bool FailedBreakExit { get; set; }
+		[Input] public int FailClosesLong { get; set; }
+		[Input] public int FailClosesShort { get; set; }
+		[Input] public bool AcceptFlowCheck { get; set; }
+		[Input] public double VolBeyondPctLong { get; set; }
+		[Input] public double VolBeyondPctShort { get; set; }
+		[Input] public ERunnerTarget RunnerTarget { get; set; }
+		[Input] public ESingleLotMode SingleLotMode { get; set; }
+		[Input] public int EntryStartHHMM { get; set; }
+		[Input] public int EntryEndHHMM { get; set; }
+		[Input] public int FlatHHMM { get; set; }
+		[Input] public int Contracts { get; set; }
+		[Input] public int NewsExitMinutes { get; set; }
+		[Input] public double RiskFractionPct { get; set; }
+		[Input] public double MaxRiskPct { get; set; }
+		[Input] public EControlArm ControlArm { get; set; }
+		[Input] public EAcceptancePolicy AcceptancePolicy { get; set; }
+		[Input] public double MaxSingleTradeNetProfitPct { get; set; }
+		[Input] public double OutlierRemovalPct { get; set; }
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _PS_02_BalanceBreakClose(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; Gate = ESandboxGate.Off; ExitMode = ESandboxExit.Off; Side = ESandboxSide.Both; }
+
+		public _PS_02_BalanceBreakClose(object _ctx) : base(_ctx)
+		{
+			NoEntryMinutesBeforeFlat = 25;
+			Variant = EVariant.Primary; Side = ESide.Both;
+			CompositeSessions = 3; BalanceOverlapPct = 60;
+			AcceptClosesLong = 2; AcceptClosesShort = 2;
+			StopWidthWLong = 0.25; StopWidthWShort = 0.25;
+			EntropyFilter = true; MaxEntropy = 0.93;
+			DeltaMinTicksLong = 2; DeltaMinTicksShort = 2;
+			TargetWLong = 1.0; TargetWShort = 1.0;
+			FailedBreakExit = true; FailClosesLong = 2; FailClosesShort = 2;
+			AcceptFlowCheck = false; VolBeyondPctLong = 25; VolBeyondPctShort = 25;
+			RunnerTarget = ERunnerTarget.TrailOnly; SingleLotMode = ESingleLotMode.ExitAtT1;
+			EntryStartHHMM = 945; EntryEndHHMM = 1430; FlatHHMM = 1555;
+			Contracts = 2; NewsExitMinutes = 0;
+			RiskFractionPct = 1.0; MaxRiskPct = 1.0;
+			ControlArm = EControlArm.None; AcceptancePolicy = EAcceptancePolicy.CatalogueDefault;
+			MaxSingleTradeNetProfitPct = 10; OutlierRemovalPct = 1;
+		}
+
+		private IOrderMarket m_le, m_se;
+
+		// Run state (reset in StartCalc: MultiCharts reuses the instance).
+		private bool m_invalid, m_cfgLogged;
+		private int m_sig = 1;            // the 5m signal stream
+		private int m_floorTicks;
+		private int m_sigSeen = -1;
+
+		// Daily setup (section 4 item 1).
+		private DateTime m_day = DateTime.MinValue;
+		private bool m_setupOk, m_done;
+		private double m_vah, m_val, m_poc, m_w, m_hnorm = double.NaN, m_q1 = double.NaN;
+		private int? m_v;
+		private int m_upCount, m_dnCount;
+		private bool m_vAgainstLongLogged, m_vAgainstShortLogged, m_blackoutLogged, m_newsLogged, m_earlyLogged;
+		private int m_delayLeft = -1, m_delaySide;
+		private readonly List<double> m_balanceVols = new List<double>();
+		private readonly List<double> m_hvnLow = new List<double>(), m_hvnHigh = new List<double>(), m_hvnPeaks = new List<double>(), m_lvnPeaks = new List<double>();
+
+		// Trade state.
+		private bool m_inTrade, m_armedEntry;
+		private int m_side, m_failCount, m_entrySentBar = -1, m_tradeQty;
+		private double m_delta, m_entryPlan, m_widened, m_t1, m_dest = double.NaN, m_fill, m_mfe, m_mae, m_netAtEntry;
+		private double m_trailLevel = double.NaN, m_extreme30 = double.NaN, m_lastStopLogged = double.NaN, m_oneR;
+		private bool m_t1Logged, m_beLogged, m_t1Filled, m_t1Skipped, m_runner;
+		private string m_trailBasis = "";
+		private DateTime m_sigTime = DateTime.MinValue, m_cutoffLogDay = DateTime.MinValue;
 
 		protected override void Create()
 		{
@@ -184,199 +674,558 @@ namespace PowerLanguage.Strategy
 			GxOrderPrefix = "PS02"; createGxOrders();
 			RollDetection = ERollDetection.Table; RollTableFromProfile = true;
 			DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;
-			ProfileStats.enabled = true;              // lazy: F-PSTAT helpers (entropy) only exist when enabled
-			FlatBy = Cfg.flat;
-			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "PS02LE", EOrderAction.Buy));
-			m_se = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "PS02SE", EOrderAction.SellShort));
-			m_lx = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "PS02LX", EOrderAction.Sell));
-			m_sx = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "PS02SX", EOrderAction.BuyToCover));
-			m_lxStp = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "PS02LS", EOrderAction.Sell, OrderExit.FromAll));
-			m_sxStp = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "PS02SS", EOrderAction.BuyToCover, OrderExit.FromAll));
-			m_lxLmt = OrderCreator.Limit(new SOrderParameters(Contracts.Default, "PS02LT", EOrderAction.Sell, OrderExit.FromAll));
-			m_sxLmt = OrderCreator.Limit(new SOrderParameters(Contracts.Default, "PS02ST", EOrderAction.BuyToCover, OrderExit.FromAll));
+			ProfileStats.enabled = true;              // F-PSTAT helpers (entropy) only exist when enabled
+			PriceActionConfig.enabled = true;         // EX-05 trail; dataStream set in StartCalc (the 5m stream)
+			EventConfig.enabled = true; EventConfig.blackoutTier = EEventTier.T1; EventConfig.blackoutPreMin = 2; EventConfig.blackoutPostMin = 10; EventConfig.blackoutFlatten = false;   // Prog 7.6
+			InstrumentConfig.applyCostFloor = true;   // M-INSTR M7 profile floor
+			TrackNakedPoc = true;                     // RunnerTarget = NearestDestination reads NakedPocs(1)
+			m_le = OrderCreator.MarketNextBar(new SOrderParameters(global::PowerLanguage.Contracts.UserSpecified, "PS02LE", EOrderAction.Buy));
+			m_se = OrderCreator.MarketNextBar(new SOrderParameters(global::PowerLanguage.Contracts.UserSpecified, "PS02SE", EOrderAction.SellShort));
 		}
 
-		protected override void StartCalc() {
-			applyGateNeeds();   // before base.StartCalc: the gate input decides which engines start
-			_SandboxRules.ApplyPit(Bars.Info.Name, ref m_rthStart, ref m_rthEnd, ref m_rthValueEnd, Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero);
-
-		if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
- NeedsDaily = true; DailyConfig.atrRestartOnRoll = false;   /* owner 2026-11-16: carry the 20-day ATR over the roll (PR #46) */ DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;   /* Analyst MC17 (A2-13): DevelopingSource is an [Input]; the chart's saved value replaces the Create() value, so re-apply it */ DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc(); m_day = DateTime.MinValue; }
-
-		private int m_nativeSeen = -1;
-		private bool takeNative()
+		protected override void StartCalc()
 		{
+			_SandboxRules.ApplyPit(Bars.Info.Name, ref m_rthStart, ref m_rthEnd, ref m_rthValueEnd, Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero);
+			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
+			NeedsDaily = true; DailyConfig.atrRestartOnRoll = false;   /* owner 2026-11-16: carry the 20-day ATR over the roll (PR #46); BookSpec reads Atr20d */
+			DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;   /* Analyst MC17 (A2-13): DevelopingSource is an [Input]; the chart's saved value replaces the Create() value, so re-apply it */
+			TrackNakedPoc = true;
+			m_sig = isFiveMinute(Bars) ? 1 : 2;
+			PriceActionConfig.dataStream = m_sig;
+			ControlMode = ControlArm == EControlArm.RandomEntry ? EControlMode.RandomEntry : ControlArm == EControlArm.ShiftLevels ? EControlMode.ShiftLevels
+				: ControlArm == EControlArm.DelayEntryBars ? EControlMode.DelayEntryBars : EControlMode.None;
+			DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);
+			base.StartCalc();
+			resetRun();
+			List<string> bad = _Ps02Rules.Validate(CompositeSessions, BalanceOverlapPct, AcceptClosesLong, AcceptClosesShort, StopWidthWLong, StopWidthWShort,
+				MaxEntropy, DeltaMinTicksLong, DeltaMinTicksShort, TargetWLong, TargetWShort, FailClosesLong, FailClosesShort, VolBeyondPctLong, VolBeyondPctShort,
+				EntryStartHHMM, EntryEndHHMM, FlatHHMM, Contracts, NewsExitMinutes, RiskFractionPct, MaxRiskPct, MaxSingleTradeNetProfitPct, OutlierRemovalPct);
+			if (m_sig == 2)
+			{
+				IInstrument d2 = null;
+				try { d2 = BarsOfData(2); } catch (Exception) { d2 = null; }
+				if (!isFiveMinute(d2)) bad.Add("Data1 is not 5-minute and Data2 is missing or not 5-minute (spec 01 section 2: the signal series is 5-minute)");
+			}
+			if (bad.Count > 0)
+			{
+				m_invalid = true;
+				trace(ETraceLevel.Error, ID + " Error: invalid inputs, no trades this run: " + string.Join("; ", bad.ToArray()));
+			}
+		}
+
+		private void resetRun()
+		{
+			m_invalid = false; m_cfgLogged = false; m_sigSeen = -1; m_floorTicks = 0;
+			m_day = DateTime.MinValue; m_setupOk = false; m_done = false; m_cutoffLogDay = DateTime.MinValue;
+			m_balanceVols.Clear();
+			m_entrySentBar = -1; m_armedEntry = false;
+			resetTrade();
+		}
+
+		private void resetTrade()
+		{
+			m_inTrade = false; m_side = 0; m_failCount = 0; m_tradeQty = 0;
+			m_trailLevel = double.NaN; m_extreme30 = double.NaN; m_dest = double.NaN; m_lastStopLogged = double.NaN; m_oneR = 0;
+			m_t1Logged = m_beLogged = m_t1Filled = m_t1Skipped = m_runner = false; m_trailBasis = "";
+			GxInvalidate = false; GxTrailLow = double.NaN; GxTrailHigh = double.NaN;
+		}
+
+		private static bool isFiveMinute(IInstrument b)
+		{
+			try { return b != null && b.Info.Resolution.Type == EResolution.Minute && b.Info.Resolution.Size == 5; }
+			catch (Exception) { return false; }
+		}
+
+		/// <summary>True once per closed bar of the 5m signal stream (Data1 when it is 5-minute, else Data2).</summary>
+		private bool takeSignal()
+		{
+			if (m_sig == 1) { int b1 = Bars.CurrentBar; if (b1 == m_sigSeen) return false; m_sigSeen = b1; return true; }
 			if (!IsExist(2)) { logMissingData("Data2"); return false; }
 			if (BarsOfData(2).Status != EBarState.Close) return false;
 			int bar = BarsOfData(2).CurrentBar;
-			if (bar == m_nativeSeen) return false;
-			m_nativeSeen = bar;
+			if (bar == m_sigSeen) return false;
+			m_sigSeen = bar;
 			return true;
 		}
 
+		private IInstrument Sig { get { return m_sig == 1 ? Bars : BarsOfData(2); } }
 
 		protected override void CalcBar()
 		{
 			base.CalcBar();
 			if (Bars.Status != EBarState.Close) return;
+			if (!m_cfgLogged) logCfg();
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) newDay(day);
-			if (rollOn(1)) { logSkip("roll day", "Data1 is on a roll: no entry today"); m_done = true; }
+			bool sig = takeSignal();
 			int pos = StrategyInfo.MarketPosition;
+			double tick = tickSize();
+			if (pos != 0 && !m_inTrade) onFill(pos);
+			if (pos == 0 && m_armedEntry && Bars.CurrentBar > m_entrySentBar) noteDenied();
+			if (pos != 0) manage(sig, tick);
+			GxMinutesToNews = minutesToNews();
 			exitBar();
-			if (pos != 0) return;
-			TimeSpan tod = ToEastern(Bars.Time[0]).TimeOfDay;
-			if (m_done || !m_ok || !IsRth() || tod < Cfg.from || tod > Cfg.to) return;
-			if (!takeNative()) return;
-			double tick = tickSize(), c = BarsOfData(2).Close[0], d = Cfg.deltaTicks * tick;
-			m_up = c > m_vah + d ? m_up + 1 : 0; m_dn = c < m_val - d ? m_dn + 1 : 0;
-			int side = m_up >= Cfg.acceptCloses && m_vscore >= 1 ? +1 : m_dn >= Cfg.acceptCloses && m_vscore <= -1 ? -1 : 0;
-			if (side == 0) return;
-			m_done = true;                                          // one attempt per day, whatever the skip outcome
-			double sw = Cfg.stopW * m_w, atr = averageTrueRange(Bars, Cfg.atrLength);
-			double atrD = DailyContext != null ? DailyContext.Atr20d : double.NaN;
-			string why = !(atrD > 0) ? "Atr20d NaN" : sw < atr + Cfg.noiseTicks * tick ? "0.30W inside 5m noise" : sw > Cfg.maxDailyAtr * atrD ? "0.30W > 1.5 daily ATR" : null;
-			double stop = side > 0 ? m_vah - sw : m_val + sw;
-			if (side * (c - stop) < Cfg.costFloorTicks * tick) stop = c - side * Cfg.costFloorTicks * tick;
-			if (why == null && Cfg.contracts * Math.Abs(c - stop) * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction)) why = "risk budget";
-			if (why != null) { if (journalOn()) trace(ETraceLevel.Journal, $"PS-02 {day:yyyy-MM-dd} skip: {why}"); return; }
-			if (!sideAllows((ETradeSide)(int)Side, side > 0)) return;
-			m_stop = stop; m_target = side > 0 ? m_vah + Cfg.targetW * m_w : m_val - Cfg.targetW * m_w;
-			if (journalOn()) journalArm(side > 0 ? "PS02LE" : "PS02SE", c, m_stop, m_target, null);
-			takeGx(side > 0, c, m_stop, m_target, side > 0 ? "PS02LE" : "PS02SE");
-			if (side > 0) { if (hostGate(true)) m_le.Send(Cfg.contracts); } else { if (hostGate(false)) m_se.Send(Cfg.contracts); }
+			if (pos != 0) { afterExitBar(); return; }
+			if (m_inTrade) onFlat();
+			if (m_invalid || !sig) return;
+			evaluateEntry(day, tick);
 		}
 
-		private void takeGx(bool longSide, double entry, double stop, double target, string name)
-		{
-			GxConfig.InitialStop = EInitialStop.EntryProvided;
-			GxConfig.TargetMode = ETargetMode.SingleTarget;
-			GxConfig.FinalTargetUnit = ETriggerUnit.Points;
-			GxConfig.FinalTargetValue = Math.Abs(target - entry);
-			GxConfig.BreakEven = EBreakEven.Off;
-			GxConfig.TrailMode = ETrailMode.None;
-			GxConfig.SessionExit = ESessionExit.FlatBy;
-			GxConfig.FlatByHHMM = etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd));
-			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize();
-			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
-			mkt.EntryStop = stop; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
-			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = 1;
-			exitPlan(longSide, entry, stop, 1, mkt, name);
-		}
+		// ---- daily setup (section 4 item 1) ----
 
 		private void newDay(DateTime day)
 		{
-			m_day = day; m_done = false; m_filledSetup = false; m_restOn = false; m_up = m_dn = 0;
-			VpExtra comp = Composite(1, Cfg.n);
-			m_ok = comp != null && IsBalanced(1, Cfg.n, Cfg.balanceOverlap);
-			if (m_ok)
+			m_day = day; m_done = false; m_upCount = m_dnCount = 0;
+			m_vAgainstLongLogged = m_vAgainstShortLogged = m_blackoutLogged = m_newsLogged = m_earlyLogged = false;
+			m_delayLeft = -1; m_delaySide = 0;
+			m_setupOk = false; m_v = null; m_hnorm = double.NaN; m_q1 = double.NaN;
+			m_hvnLow.Clear(); m_hvnHigh.Clear(); m_hvnPeaks.Clear(); m_lvnPeaks.Clear();
+			int n = CompositeSessions;
+			double balVol = balanceVolume(n);
+			if (!double.IsNaN(balVol))
 			{
-				EntropyResult h = ProfileEntropy(comp, comp.endBar - comp.startBar + 1);   // mmN = bars in the window (EMmN.Bars convention)
-				m_ok = h.Hnorm <= Cfg.maxEntropy;
-				m_vah = comp.vah; m_val = comp.val; m_w = comp.vah - comp.val;
-				m_ok &= m_w > 0;
+				if (m_balanceVols.Count >= 250) { double med = _Ps02Rules.Median(m_balanceVols); m_q1 = med > 0 ? balVol / med : double.NaN; }
+				m_balanceVols.Add(balVol); if (m_balanceVols.Count > 250) m_balanceVols.RemoveAt(0);
 			}
-			m_vscore = ValueMigrationScore(1, Cfg.n, 0.10, 20, false) ?? 0;
+			VpExtra comp = Composite(1, n);
+			if (comp == null) { daySkip("no-composite", "no completed RTH composite of " + n + " sessions"); return; }
+			m_vah = controlAdjustLevel(comp.vah); m_val = controlAdjustLevel(comp.val); m_poc = comp.poc; m_w = m_vah - m_val;
+			foreach (Node h in comp.hvns) { m_hvnLow.Add(h.low); m_hvnHigh.Add(h.high); m_hvnPeaks.Add(h.peak); }
+			foreach (Node l in comp.lvns) m_lvnPeaks.Add(l.peak);
+			m_v = ValueMigrationScore(1, n, 0.10, 20, false);
+			EntropyResult en = ProfileEntropy(comp, comp.endBar - comp.startBar + 1);   // mmN = bars in the window (EMmN.Bars convention)
+			m_hnorm = en.Hnorm;
+			string d = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+			if (IsRollWindow(day) || rollOn(1)) { daySkip("roll-window", "Globex day " + d + " is a roll-window day"); return; }
+			if (comp.crossesRoll) { daySkip("roll-warmup", "the " + n + "-session composite spans a roll splice"); return; }
+			if (!IsBalanced(1, n, BalanceOverlapPct / 100.0)) { daySkip("no-balance", "IsBalanced(1, " + n + ", " + _Ps02Rules.Num(BalanceOverlapPct / 100.0) + ") false"); return; }
+			if (!(m_w > 0)) { daySkip("no-balance", "W(" + _Ps02Rules.Num(m_w) + ") not positive"); return; }
+			if (EntropyFilter && !(m_hnorm <= MaxEntropy)) { daySkip("entropy", "Hnorm(" + _Ps02Rules.Num(m_hnorm) + ") > MaxEntropy(" + _Ps02Rules.Num(MaxEntropy) + ")"); return; }
+			m_setupOk = true;
+			if (journalOn()) trace(ETraceLevel.Journal, ID + " DAY " + d + " W(" + _Ps02Rules.Num(m_w) + ") vah(" + _Ps02Rules.Num(m_vah) + ") val(" + _Ps02Rules.Num(m_val)
+				+ ") poc(" + _Ps02Rules.Num(m_poc) + ") V(" + vText() + ") Hnorm(" + _Ps02Rules.Num(m_hnorm) + ") Q1(" + _Ps02Rules.Num(m_q1) + ")");
 		}
 
-		// Coder 2026-11-22 (Analyst native retest of #152: A2-11 / A2-32 entries filled after the 15:55 ET flat-by cutoff): a study whose
-		// position is flat by the session cutoff sends no entry on or after the cutoff bar (session end minus 5 minutes, early-close
-		// aware) until 18:00 ET. Entries that GX holds overnight (SessionExit HoldOvernight) are not blocked.
-		private DateTime m_cutoffLogDay = DateTime.MinValue;
-		// Coder 2026-11-22 (owner 22:50 CT): catalogue 2.1 "no new entries after 15:30" as the NoEntryMinutesBeforeFlat input (default 25; 0 = off).
+		private string vText() { return m_v.HasValue ? m_v.Value.ToString(CultureInfo.InvariantCulture) : "NaN"; }
+
+		/// <summary>A2-41 Q1 input: total volume of the n completed RTH sessions.</summary>
+		private double balanceVolume(int n)
+		{
+			List<VpExtra> s = OwnCompletedProfiles(n);
+			if (s == null || s.Count < n) return double.NaN;
+			double v = 0;
+			foreach (VpExtra e in s) foreach (LevelVol l in e.levels) v += l.total;
+			return v;
+		}
+
+		private void daySkip(string reason, string detail)
+		{
+			m_setupOk = false;
+			skip(reason, detail);
+		}
+
+		/// <summary>"PS-02 SKIP reason: detail" (Journal) plus the base skip tally. Callers log a reason at most once per day.</summary>
+		private void skip(string reason, string detail)
+		{
+			if (journalOn()) trace(ETraceLevel.Journal, ID + " SKIP " + reason + ": " + detail);
+			noteSkip(ID + " " + reason);
+		}
+
+		// ---- entry (sections 4 and 5a) ----
+
+		private void evaluateEntry(DateTime day, double tick)
+		{
+			if (m_done || !m_setupOk) return;
+			IInstrument s = Sig;
+			if (!isRthBar(s.Time[0])) { m_upCount = m_dnCount = 0; return; }   // RTH 5m closes only (Own RTH value)
+			double c = s.Close[0];
+			double atr5 = averageTrueRange(s, 14);
+			double dL = _Ps02Rules.Delta(tick, atr5, DeltaMinTicksLong), dS = _Ps02Rules.Delta(tick, atr5, DeltaMinTicksShort);
+			m_upCount = _Ps02Rules.AcceptStep(m_upCount, +1, c, m_vah, m_val, dL);
+			m_dnCount = _Ps02Rules.AcceptStep(m_dnCount, -1, c, m_vah, m_val, dS);
+			int side = 0;
+			if (ControlMode == EControlMode.RandomEntry) { if (controlRandomEntry() && m_v.HasValue && m_v.Value != 0) side = m_v.Value > 0 ? +1 : -1; }
+			else if (m_upCount >= AcceptClosesLong) side = +1;
+			else if (m_dnCount >= AcceptClosesShort) side = -1;
+			if (m_delayLeft > 0) { m_delayLeft--; if (m_delayLeft > 0) return; side = m_delaySide; }
+			if (side == 0) return;
+			TimeSpan et = ToEastern(s.Time[0]).TimeOfDay;
+			if ((int)et.TotalMinutes < _Ps02Rules.Minutes(EntryStartHHMM)) return;   // before the window: the counters keep running
+			double delta = side > 0 ? dL : dS;
+			int accept = side > 0 ? m_upCount : m_dnCount;
+			var ctx = setupContext(side, delta, accept, c);
+			// Direction filter (section 4 item 5): not an attempt; logged once per side per day.
+			bool aligned = m_v.HasValue && (side > 0 ? m_v.Value >= 1 : m_v.Value <= -1);
+			if (!aligned)
+			{
+				bool logged = side > 0 ? m_vAgainstLongLogged : m_vAgainstShortLogged;
+				if (!logged)
+				{
+					if (side > 0) m_vAgainstLongLogged = true; else m_vAgainstShortLogged = true;
+					skip("v-against", "side(" + side + ") V(" + vText() + ")");
+					signal(side, c, double.NaN, ctx, false);
+				}
+				return;
+			}
+			if (!_Ps02Rules.InWindow(et, EntryStartHHMM, EntryEndHHMM))
+			{
+				m_done = true;
+				skip("outside-window", "side(" + side + ") signal close " + et.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + " ET after EntryEndHHMM(" + EntryEndHHMM + ")");
+				signal(side, c, double.NaN, ctx, false);
+				return;
+			}
+			if (EventBlackout) { if (!m_blackoutLogged) { m_blackoutLogged = true; skip("event-blackout", "side(" + side + ") tier-1 blackout -2/+10 at the signal bar"); } return; }
+			if (newsWindow()) { if (!m_newsLogged) { m_newsLogged = true; skip("news-window", "side(" + side + ") minutesTo(" + _Ps02Rules.Num(minutesToNews()) + ") NewsExitMinutes(" + NewsExitMinutes + ")"); } return; }
+			if (earlyCloseBlocks(et)) { m_done = true; return; }
+			if (ControlMode == EControlMode.DelayEntryBars && m_delayLeft < 0 && controlAdjustDelayBars() > 0) { m_delayLeft = controlAdjustDelayBars(); m_delaySide = side; return; }
+			m_done = true;   // one attempt per day for both sides, whatever the outcome below
+			if (journalOn()) trace(ETraceLevel.Journal, ID + " SETUP " + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " side(" + side + ") " + ctxText(ctx));
+			bool book = Variant == EVariant.BookSpec;
+			double stopW = book ? BookSpecStopW : side > 0 ? StopWidthWLong : StopWidthWShort;
+			double structural = _Ps02Rules.StructuralStop(side, m_vah, m_val, stopW);
+			if (!ensureFloor()) { signal(side, c, structural, ctx, false); return; }
+			double widened = _Ps02Rules.Widen(c, structural, m_floorTicks * tick);
+			if (book)
+			{
+				double atrD = double.NaN;
+				try { if (DailyContext != null) atrD = DailyContext.Atr20d; } catch (Exception) { }
+				string why = _Ps02Rules.BookSpecSkip(stopW * m_w, atr5, tick, atrD);
+				if (why != null)
+				{
+					skip(why, "side(" + side + ") 0.30W(" + _Ps02Rules.Num(stopW * m_w) + ") ATR5(" + _Ps02Rules.Num(atr5) + ") Atr20d(" + _Ps02Rules.Num(atrD) + ")");
+					signal(side, c, widened, ctx, false);
+					return;
+				}
+			}
+			if (AcceptFlowCheck)
+			{
+				double devPoc, share; flowValues(side, out devPoc, out share);
+				if (!_Ps02Rules.FlowOk(side, devPoc, m_poc, share, side > 0 ? VolBeyondPctLong : VolBeyondPctShort))
+				{
+					skip("accept-flow", "side(" + side + ") devPoc(" + _Ps02Rules.Num(devPoc) + ") compPoc(" + _Ps02Rules.Num(m_poc) + ") volBeyondPct(" + _Ps02Rules.Num(share) + ")");
+					signal(side, c, widened, ctx, false);
+					return;
+				}
+			}
+			if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { skip("side-off", "Side(" + Side + ") side(" + side + ")"); signal(side, c, widened, ctx, false); return; }
+			bool pt = Environment.ApplicationCode == EApplicationCode.Portfolio;
+			int q = Contracts;
+			if (pt)
+			{
+				q = sizeForRisk(Bars, c, structural, RiskFractionPct / 100.0, new SizingLimits(), widened);
+				if (q < 1) { skip("risk-budget", "side(" + side + ") sizeForRisk gave 0 at RiskFractionPct(" + _Ps02Rules.Num(RiskFractionPct) + ")"); signal(side, c, widened, ctx, false); return; }
+			}
+			else
+			{
+				double bpv = Bars.Info.BigPointValue;
+				double budget = equityAvailable(MaxRiskPct / 100.0);
+				if (_Ps02Rules.OverBudget(q, c, widened, bpv, budget))
+				{
+					skip("risk-budget", "side(" + side + ") qty(" + q + ") x " + _Ps02Rules.Num(Math.Abs(c - widened) / tick) + " ticks = $" + _Ps02Rules.Num(q * Math.Abs(c - widened) * bpv)
+						+ " > $" + _Ps02Rules.Num(budget) + " (MaxRiskPct " + _Ps02Rules.Num(MaxRiskPct) + "% of equity)");
+					signal(side, c, widened, ctx, false);
+					return;
+				}
+			}
+			double t1 = _Ps02Rules.T1Level(side, m_vah, m_val, side > 0 ? TargetWLong : TargetWShort);
+			double dest = double.NaN;
+			if (RunnerTarget == ERunnerTarget.NearestDestination)
+			{
+				dest = _Ps02Rules.NearestDestination(side, t1, destinations(side), tick, DestOffsetTicks);
+				if (double.IsNaN(dest) && traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, ID + " Info: no runner destination beyond T1(" + _Ps02Rules.Num(t1) + "): trail only");
+			}
+			if (!hostGate(side > 0)) { signal(side, c, widened, ctx, false); return; }
+			configureGx(side, c, t1, dest, q);
+			ExitMarket mkt = new ExitMarket();
+			mkt.Tick = tick; mkt.FloorTicks = m_floorTicks;
+			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
+			mkt.EntryStop = structural; mkt.SignalLow = s.Low[0]; mkt.SignalHigh = s.High[0];
+			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes();
+			string name = side > 0 ? "PS02LE" : "PS02SE";
+			double gxStop = exitPlan(side > 0, c, structural, q, mkt, name);
+			if (double.IsNaN(gxStop)) { skip("risk-budget", "side(" + side + ") GX exitPlan rejected the plan"); signal(side, c, widened, ctx, false); return; }
+			ctx["t1"] = _Ps02Rules.Num(t1); ctx["dest"] = _Ps02Rules.Num(dest); ctx["variant"] = Variant.ToString();
+			if (journalOn()) journalArm(name, c, gxStop, t1, ctx);
+			signal(side, c, gxStop, ctx, true);
+			if (journalOn()) trace(ETraceLevel.Journal, ID + " ARM side(" + side + ") entry(" + _Ps02Rules.Num(c) + ") stop(" + _Ps02Rules.Num(structural) + ") widenedStop(" + _Ps02Rules.Num(gxStop)
+				+ ") target(" + _Ps02Rules.Num(t1) + ") dest(" + _Ps02Rules.Num(dest) + ") qty(" + q + ") t1Qty(" + _Ps02Rules.T1Quantity(q, SingleLotMode == ESingleLotMode.ExitAtT1) + ") R$(" + _Ps02Rules.Num(q * Math.Abs(c - gxStop) * Bars.Info.BigPointValue) + ")");
+			m_side = side; m_delta = delta; m_entryPlan = c; m_widened = gxStop; m_t1 = t1; m_dest = dest; m_tradeQty = q; m_sigTime = s.Time[0];
+			m_oneR = Math.Abs(c - gxStop);
+			GxTrailLow = double.NegativeInfinity; GxTrailHigh = double.PositiveInfinity;   // no BarExtreme move until a structural level exists
+			m_armedEntry = true; m_entrySentBar = Bars.CurrentBar;
+			if (side > 0) { if (hostGate(true)) m_le.Send(q); }
+			else { if (hostGate(false)) m_se.Send(q); }
+		}
+
+		/// <summary>GX for this trade (spec 01 section 5): ScaleOutThenRunner, T1 at 50% (points from the planned entry); the trail is
+		/// BarExtreme on host levels (EX-05 pivots, or the BookSpec 30m rule); break-even after T1 in BookSpec only; date-aware flat-by; news exit.</summary>
+		private void configureGx(int side, double entry, double t1, double dest, int q)
+		{
+			bool book = Variant == EVariant.BookSpec;
+			GxConfig.InitialStop = EInitialStop.EntryProvided;
+			GxConfig.TargetMode = ETargetMode.ScaleOutThenRunner;
+			GxConfig.T1Mode = ET1Mode.Trigger;
+			GxConfig.T1Unit = ETriggerUnit.Points;
+			GxConfig.T1Value = Math.Abs(t1 - entry);
+			GxConfig.T1ScalePct = 50;
+			GxConfig.FinalTargetUnit = ETriggerUnit.Points;
+			GxConfig.FinalTargetValue = double.IsNaN(dest) ? 0 : Math.Abs(dest - entry);
+			GxConfig.SingleLotMode = SingleLotMode;
+			GxConfig.BreakEven = book ? EBreakEven.AfterT1 : EBreakEven.Off;
+			GxConfig.BreakEvenOffsetTicks = 0;
+			GxConfig.TrailMode = ETrailMode.BarExtreme;
+			GxConfig.TrailStart = q == 1 && SingleLotMode == ESingleLotMode.RunnerOnly ? ETrailStart.Immediately : ETrailStart.AfterT1;
+			GxConfig.SessionExit = ESessionExit.FlatBy;
+			GxConfig.FlatByHHMM = etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(FlatHHMM, Bars.Info.Name, m_rthValueEnd));
+			GxConfig.MaxHoldDays = 0; GxConfig.TimeStopBars = 0; GxConfig.TimeStopMinutes = 0;
+			GxConfig.NewsExitMinutes = NewsExitMinutes > 0 ? NewsExitMinutes : 0;
+			GxConfig.ExitControl = EExitControl.None;
+		}
+
+		/// <summary>M-INSTR 9.1 / Prog 9 item 1: the profile cost floor, or Error and no trades (no fallback floor).</summary>
+		private bool ensureFloor()
+		{
+			if (m_floorTicks > 0) return true;
+			if (m_invalid) return false;
+			InstrumentProfile p = null;
+			try { p = InstrumentProfileOf(1); } catch (Exception) { p = null; }
+			if (p != null && p.cost.known && p.costFloorTicks > 0) { m_floorTicks = p.costFloorTicks; return true; }
+			m_invalid = true;
+			string root = p != null && !string.IsNullOrEmpty(p.root) ? p.root : Bars.Info.Name;
+			trace(ETraceLevel.Error, ID + " Error: unknown-field:cost - no M-INSTR cost floor for " + root + " (add its cost row, T-C1); no trades this run");
+			skip("no-cost-floor", "root(" + root + ")");
+			return false;
+		}
+
+		private List<double> destinations(int side)
+		{
+			var c = new List<double>(side > 0 ? m_hvnLow : m_hvnHigh);   // the near edge of the next composite HVN beyond T1
+			try { foreach (VpExtra e in NakedPocs(1)) if (e != null && e.poc > 0 && !e.crossesRoll) c.Add(e.poc); } catch (Exception) { }
+			return c;
+		}
+
+		private void flowValues(int side, out double devPoc, out double sharePct)
+		{
+			devPoc = double.NaN; sharePct = double.NaN;
+			VpExtra dev = null;
+			try { dev = DevelopingExtra(1); } catch (Exception) { }
+			if (dev == null) return;
+			devPoc = dev.poc;
+			double all = 0, beyond = 0;
+			foreach (LevelVol l in dev.levels) { all += l.total; if (side > 0 ? l.price > m_vah : l.price < m_val) beyond += l.total; }
+			sharePct = all > 0 ? 100.0 * beyond / all : double.NaN;
+		}
+
+		private Dictionary<string, string> setupContext(int side, double delta, int accept, double close)
+		{
+			double devPoc, share; flowValues(side, out devPoc, out share);
+			double edge = side > 0 ? m_vah : m_val;
+			var ctx = new Dictionary<string, string>();
+			ctx["W"] = _Ps02Rules.Num(m_w); ctx["vah"] = _Ps02Rules.Num(m_vah); ctx["val"] = _Ps02Rules.Num(m_val);
+			ctx["V"] = vText(); ctx["Hnorm"] = _Ps02Rules.Num(m_hnorm); ctx["delta"] = _Ps02Rules.Num(delta);
+			ctx["acceptCount"] = accept.ToString(CultureInfo.InvariantCulture);
+			ctx["lvnBeyond"] = _Ps02Rules.NodeBeyond(side, edge, m_w, m_lvnPeaks) ? "1" : "0";
+			ctx["hvnBeyond"] = _Ps02Rules.NodeBeyond(side, edge, m_w, m_hvnPeaks) ? "1" : "0";
+			ctx["devPocVsCompPoc"] = _Ps02Rules.Num(double.IsNaN(devPoc) ? double.NaN : devPoc - m_poc);
+			ctx["volBeyondPct"] = _Ps02Rules.Num(share);
+			ctx["Q1"] = _Ps02Rules.Num(m_q1);
+			ctx["close"] = _Ps02Rules.Num(close);
+			return ctx;
+		}
+
+		private static string ctxText(Dictionary<string, string> ctx)
+		{
+			var parts = new List<string>();
+			foreach (var kv in ctx) parts.Add(kv.Key + "(" + kv.Value + ")");
+			return string.Join(" ", parts.ToArray());
+		}
+
+		private void signal(int side, double price, double stop, Dictionary<string, string> ctx, bool taken)
+		{
+			logSignal("PS02", side, price, double.IsNaN(stop) ? price : stop, ctx, taken);
+		}
+
+		/// <summary>Prog 7.6 (PROPOSED): on a CME early-close day no entry in the last 60 minutes before the RTH close (or halt).</summary>
+		private bool earlyCloseBlocks(TimeSpan et)
+		{
+			_CmeHolidays.Rules.Day cme;
+			try { cme = _CmeHolidays.Rules.Get(m_day); } catch (Exception) { return false; }
+			TimeSpan? close = cme.RthCloseEt;
+			if (cme.HaltEt.HasValue && (!close.HasValue || cme.HaltEt.Value < close.Value)) close = cme.HaltEt;
+			if (!close.HasValue) return false;
+			TimeSpan cut = close.Value - TimeSpan.FromMinutes(EarlyCloseEntryMinutes);
+			if (et <= cut) return false;
+			if (!m_earlyLogged) { m_earlyLogged = true; skip("early-close", "close " + close.Value.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + " ET (" + cme.Name + "): no entries after " + cut.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + " ET"); }
+			return true;
+		}
+
+		private int barMinutes()
+		{
+			try { if (Bars.Info.Resolution.Type == EResolution.Minute && Bars.Info.Resolution.Size > 0) return (int)Bars.Info.Resolution.Size; } catch (Exception) { }
+			return 1;
+		}
+
+		private double minutesToNews()
+		{
+			if (NewsExitMinutes <= 0) return double.NaN;
+			try { var e = EventCalendar; return e != null ? e.MinutesTo(EEventTier.T1) : double.NaN; } catch (Exception) { return double.NaN; }
+		}
+
+		/// <summary>Prog 7.6: 0 &lt; MinutesTo(T1) &lt; NewsExitMinutes + bar minutes blocks new entries.</summary>
+		private bool newsWindow()
+		{
+			if (NewsExitMinutes <= 0) return false;
+			double m = minutesToNews();
+			return !double.IsNaN(m) && m > 0 && m < NewsExitMinutes + barMinutes();
+		}
+
+		// ---- position (section 5) ----
+
+		private void onFill(int pos)
+		{
+			m_inTrade = true; m_armedEntry = false;
+			if (m_side == 0) m_side = pos > 0 ? +1 : -1;
+			m_fill = StrategyInfo.AvgEntryPrice;
+			m_mfe = 0; m_mae = 0; m_failCount = 0;
+			m_netAtEntry = NetProfit;
+			if (double.IsNaN(GxTrailLow)) { GxTrailLow = double.NegativeInfinity; GxTrailHigh = double.PositiveInfinity; }
+		}
+
+		/// <summary>Before exitBar: excursions, the failed-break counter (section 5 EX-10), and the runner trail level (EX-05 or BookSpec).</summary>
+		private void manage(bool sig, double tick)
+		{
+			double hi = Bars.High[0], lo = Bars.Low[0];
+			if (m_side > 0) { m_mfe = Math.Max(m_mfe, hi - m_fill); m_mae = Math.Max(m_mae, m_fill - lo); }
+			else { m_mfe = Math.Max(m_mfe, m_fill - lo); m_mae = Math.Max(m_mae, hi - m_fill); }
+			if (!sig) return;
+			IInstrument s = Sig;
+			double c = s.Close[0];
+			DateTime entryBarClose = m_sigTime.AddMinutes(5);   // the 5m bar the entry filled in
+			if (FailedBreakExit && s.Time[0] >= entryBarClose)
+			{
+				m_failCount = _Ps02Rules.FailStep(m_failCount, m_side, c, m_vah, m_val, m_delta);
+				if (m_failCount >= (m_side > 0 ? FailClosesLong : FailClosesShort)) GxInvalidate = true;
+			}
+			if (Variant == EVariant.BookSpec)
+			{
+				bool close30 = _Ps02Rules.ThirtyMinuteClose(s.Time[0]) && s.Time[0] >= entryBarClose;
+				if (close30) m_extreme30 = double.IsNaN(m_extreme30) ? c : m_side > 0 ? Math.Max(m_extreme30, c) : Math.Min(m_extreme30, c);
+				if (m_runner && close30 && _Ps02Rules.BookSpecBackInside(m_side, c, m_vah, m_val)) GxInvalidate = true;
+				if (m_runner && !double.IsNaN(m_extreme30))
+				{
+					m_trailLevel = _Ps02Rules.BookSpecTrail(m_side, m_extreme30, m_w);
+					setTrail(m_side > 0 ? m_trailLevel + tick : m_trailLevel - tick, "bookspec-30m");   // GX BarExtreme moves one tick past the level
+				}
+				return;
+			}
+			_PriceActionEngine pa = null;
+			try { pa = PriceActionEngine; } catch (Exception) { }
+			if (!m_runner || pa == null || !pa.IsWarm) return;   // EX-05 applies after T1 (or T1-SKIPPED / RunnerOnly): pivots confirmed from then on
+			_Pivot pv = m_side > 0 ? (pa.NewPivotLow ? pa.LastLow(0) : null) : (pa.NewPivotHigh ? pa.LastHigh(0) : null);
+			if (pv == null) return;
+			EPs02PivotLabel k = pv.label == EPivotLabel.HL ? EPs02PivotLabel.HL : pv.label == EPivotLabel.LH ? EPs02PivotLabel.LH : EPs02PivotLabel.Other;
+			if (!_Ps02Rules.Ex05Pivot(m_side, !pv.isHigh, k, pv.extremeTime, entryBarClose)) return;
+			m_trailLevel = pv.price;
+			setTrail(pv.price, "ex05-" + (m_side > 0 ? "HL" : "LH"));
+		}
+
+		private void setTrail(double level, string basis)
+		{
+			m_trailBasis = basis;
+			if (m_side > 0) { GxTrailLow = level; GxTrailHigh = double.PositiveInfinity; }
+			else { GxTrailHigh = level; GxTrailLow = double.NegativeInfinity; }
+		}
+
+		/// <summary>After exitBar: cache the GX position (it is not readable once flat) and write the T1 / BE / TRAIL journal lines.</summary>
+		private void afterExitBar()
+		{
+			ExitPosition p = GxPosition;
+			if (p == null) return;
+			m_t1Filled = p.T1Filled; m_t1Skipped = p.T1Skipped; m_runner = p.T1Filled || p.T1Skipped || p.TrailOn;
+			if (p.InitialRPrice > 0) m_oneR = p.InitialRPrice;
+			if (p.Qty > 0) m_tradeQty = p.Qty;
+			if (!journalOn()) return;
+			if (!m_t1Logged && p.T1Filled) { m_t1Logged = true; trace(ETraceLevel.Journal, ID + " T1 side(" + m_side + ") qty(" + p.T1Qty + ") px(" + _Ps02Rules.Num(p.T1Level) + ")"); }
+			if (!m_beLogged && p.BeDone) { m_beLogged = true; trace(ETraceLevel.Journal, ID + " BE side(" + m_side + ") stop(" + _Ps02Rules.Num(p.Stop) + ")"); }
+			if (p.TrailOn && m_trailBasis.Length > 0 && !double.IsNaN(m_lastStopLogged) && p.Stop != m_lastStopLogged)
+				trace(ETraceLevel.Journal, ID + " TRAIL side(" + m_side + ") stop(" + _Ps02Rules.Num(p.Stop) + ") basis(" + m_trailBasis + " " + _Ps02Rules.Num(m_trailLevel) + ")");
+			m_lastStopLogged = p.Stop;
+		}
+
+		private void onFlat()
+		{
+			string reason = GxLastCloseReason ?? "";
+			string r = reason == "INVALIDATE" ? "INVALIDATION" : reason;
+			if (r == "INVALIDATION" && Variant == EVariant.BookSpec && m_runner && !(m_failCount >= (m_side > 0 ? FailClosesLong : FailClosesShort))) r = "BOOKSPEC-30M-INSIDE";
+			if (string.IsNullOrEmpty(r)) r = Environment.ApplicationCode == EApplicationCode.Portfolio ? "MM" : "UNKNOWN";
+			double pnl = NetProfit - m_netAtEntry;
+			double rDollars = m_oneR * Bars.Info.BigPointValue * Math.Max(1, m_tradeQty);
+			double px = lastExitPrice();
+			if (r == "NEWS" && journalOn())
+				trace(ETraceLevel.Journal, ID + " NEWS-EXIT t(" + Bars.Time[0].ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + ") lead(" + NewsExitMinutes + ") pos(" + m_side + ") px(" + _Ps02Rules.Num(px) + ")");
+			if (journalOn())
+				trace(ETraceLevel.Journal, ID + " EXIT side(" + m_side + ") reason(" + r + ") px(" + _Ps02Rules.Num(px) + ") R(" + (rDollars > 0 ? (pnl / rDollars).ToString("0.00", CultureInfo.InvariantCulture) : "NaN")
+					+ ") mfe(" + (m_oneR > 0 ? (m_mfe / m_oneR).ToString("0.00", CultureInfo.InvariantCulture) : "NaN") + ") mae(" + (m_oneR > 0 ? (m_mae / m_oneR).ToString("0.00", CultureInfo.InvariantCulture) : "NaN")
+					+ ") t1Filled(" + (m_t1Filled ? 1 : 0) + ") t1Skipped(" + (m_t1Skipped ? 1 : 0) + ")");
+			resetTrade();
+		}
+
+		private void noteDenied()
+		{
+			m_armedEntry = false;
+			if (Environment.ApplicationCode == EApplicationCode.Portfolio) skip("mm-denied", "entry sent on bar " + m_entrySentBar + " did not fill (inferred)");
+			resetTrade();
+		}
+
+		private double lastExitPrice()
+		{
+			try
+			{
+				IMarketPosition held = Positions != null && Positions.Count > 1 ? Positions[1] : CurrentPosition;
+				if (held != null && held.ClosedTrades != null && held.ClosedTrades.Count > 0)
+				{
+					ITrade t = held.ClosedTrades[held.ClosedTrades.Count - 1];
+					if (t != null && t.ExitOrder != null) return t.ExitOrder.Price;
+				}
+			}
+			catch (Exception) { }
+			return Bars.Open[0];
+		}
+
+		private void logCfg()
+		{
+			m_cfgLogged = true;
+			if (!m_invalid) ensureFloor();
+			if (!traceOn(ETraceLevel.Info)) return;
+			bool pt = Environment.ApplicationCode == EApplicationCode.Portfolio;
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") variant(" + Variant + ") side(" + Side + ") policy(" + AcceptancePolicy + ") maxTradePct(" + _Ps02Rules.Num(MaxSingleTradeNetProfitPct)
+				+ ") outlierPct(" + _Ps02Rules.Num(OutlierRemovalPct) + ") costFloor(on) floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") evtCoverage(" + (EventConfig.allowPartialCoverage ? "partial" : "strict")
+				+ ") newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") holdoutCut(2025-01-01) holdoutMonths(n/a) detail(" + (m_sig == 1 ? "5m" : "1m")
+				+ ") signal(Data" + m_sig + " 5m) sizing(" + (pt ? "sizeForRisk " + _Ps02Rules.Num(RiskFractionPct) + "%" : "Fixed " + Contracts + ", skip above " + _Ps02Rules.Num(MaxRiskPct) + "%")
+				+ ") trail(" + (Variant == EVariant.BookSpec ? "bookspec-30m" : "ex05-pivot") + ") runner(" + RunnerTarget + ") singleLot(" + SingleLotMode + ") failedBreak(" + (FailedBreakExit ? FailClosesLong + "/" + FailClosesShort : "off")
+				+ ") flow(" + (AcceptFlowCheck ? "on" : "off") + ") control(" + ControlArm + ")");
+		}
+
+		// Coder 2026-11-22 (Analyst native retest of #152): no entry on or after the flat-by cutoff bar (session end minus 5 minutes,
+		// early-close aware) until 18:00 ET, and none in the last NoEntryMinutesBeforeFlat minutes (owner 22:50 CT). An earlier FlatHHMM
+		// moves the same window earlier.
 		private bool entryCutoff()
 		{
-			if (GxConfig.SessionExit == ESessionExit.HoldOvernight || !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)) return false;   // #146 date-aware cutoff
+			bool open = !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat);   // #146 date-aware cutoff
+			if (open && FlatHHMM != _SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)) open = !gxPastFlatCutoff(etToExchangeHhmm(FlatHHMM), NoEntryMinutesBeforeFlat);
+			if (GxConfig.SessionExit == ESessionExit.HoldOvernight || open) return false;
 			DateTime day = GlobexDate(Bars.Time[0]);
-			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)); }
+			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(FlatHHMM, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat)); }
 			noteSkip("entry window (flat-by)");
 			return true;
 		}
+
+		/// <summary>The spec has no other entry gate; this keeps the shared flat-by entry cutoff in front of every entry Send.</summary>
 		private bool hostGate(bool buy)
 		{
-			if (entryCutoff()) return false;   // Coder 2026-11-22: no entry on or after the flat-by cutoff bar (it would fill after the cutoff)
-			if (Gate == ESandboxGate.Off) return true;
-			double poc = double.NaN, sma = double.NaN, prev = double.NaN, atr = double.NaN, hi = Bars.High[0], lo = Bars.Low[0];
-			int fam = 0, ranges = 0;
-			string notReady;
-			try
-			{
-				SessionStats s = Session;
-				if (s != null) { hi = s.rthHigh; lo = s.rthLow; prev = s.priorRthClose; }
-				atr = averageTrueRange(Bars, 14);
-				if (Gate == ESandboxGate.ValueMigration) { VpExtra prior = PriorRthProfile(); if (prior != null) poc = prior.poc; }
-				if (_EntryGates.GateReadsDaily((EEntryGate)(int)Gate) && NeedsDaily) { _DailyContext d = DailyContext; if (d != null) sma = d.Sma200; }
-				if (Gate == ESandboxGate.ThreeFamily && DvpConfig.enabled) dvpFamiliesAt(1, Bars.Close[0], 0.3, out fam, out ranges);
-				notReady = _EntryGates.GateNotReady((EEntryGate)(int)Gate, poc, sma, prev, atr, DvpConfig.enabled);
-			}
-			catch (Exception ex) { notReady = ex.GetType().Name; }
-			if (notReady != null) { gateWarn(notReady); logGateSkip((EEntryGate)(int)Gate, buy, notReady, poc, hi, lo, atr, sma, prev, fam); return false; }
-			bool ok = _EntryGates.GateAllows((EEntryGate)(int)Gate, buy, Bars.Close[0], poc, hi, lo, atr, sma, prev, fam);
-			gateLog(ok, buy); if (!ok) logGateSkip((EEntryGate)(int)Gate, buy, null, poc, hi, lo, atr, sma, prev, fam);
-			return ok;
+			if (entryCutoff()) return false;
+			return true;
 		}
-
-		// Gate dependencies (owner-approved follow-up to batch 1). Gate is an input, so what it reads is turned on in StartCalc,
-		// before base.StartCalc builds the engines. Gate = Off changes nothing; switching back to Off restores what was forced.
-		private bool m_gateOwnForced, m_gateDailyForced, m_gateDvpForced;
-		private EDevelopingSource m_gateSrcWas; private EOwnProfileWindow m_gateWinWas;
-		private DateTime m_gateWarnDay = DateTime.MinValue;
-		private void applyGateNeeds()
-		{
-			if (m_gateOwnForced) { DevelopingSource = m_gateSrcWas; OwnProfileWindow = m_gateWinWas; m_gateOwnForced = false; }
-			if (m_gateDailyForced) { NeedsDaily = false; m_gateDailyForced = false; }
-			if (m_gateDvpForced) { DvpConfig.enabled = false; m_gateDvpForced = false; }
-			m_gateWarnDay = m_gateLogDay = DateTime.MinValue;
-			bool own, daily, dvp;
-			_EntryGates.GateNeeds((EEntryGate)(int)Gate, false, out own, out daily, out dvp);
-			if (own && !(DevelopingSource == EDevelopingSource.Own && OwnProfileWindow == EOwnProfileWindow.Rth))
-			{ m_gateSrcWas = DevelopingSource; m_gateWinWas = OwnProfileWindow; DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth; m_gateOwnForced = true; }
-			if (daily && !NeedsDaily) { NeedsDaily = true; m_gateDailyForced = true; }
-			if (dvp && !DvpConfig.enabled) { DvpConfig.enabled = true; m_gateDvpForced = true; }
-			if (Gate != ESandboxGate.Off && traceOn(ETraceLevel.Info))
-				trace(ETraceLevel.Info, "gate " + Gate + " needs ownRth(" + own + ") daily(" + daily + ") dvp(" + dvp + ") forced(" + m_gateOwnForced + "," + m_gateDailyForced + "," + m_gateDvpForced + ")");
-		}
-
-		// The decision is journalled when it changes within a Globex day, not on every bar.
-		private DateTime m_gateLogDay = DateTime.MinValue; private int m_gateLogState;
-		private void gateLog(bool ok, bool buy)
-		{
-			int st = (ok ? 1 : 2) + (buy ? 0 : 2);
-			DateTime day = GlobexDate(Bars.Time[0]);
-			if (day == m_gateLogDay && st == m_gateLogState) return;
-			m_gateLogDay = day; m_gateLogState = st;
-			if (journalOn()) trace(ETraceLevel.Journal, "gate " + Gate + (ok ? " allowed " : " blocked ") + (buy ? "buy" : "sell"));
-		}
-
-		// A gate whose data is not ready blocks; the reason is a Warning once per Globex day.
-		private void gateWarn(string why)
-		{
-			DateTime day = GlobexDate(Bars.Time[0]);
-			if (day == m_gateWarnDay) return;
-			m_gateWarnDay = day;
-			if (traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, "gate " + Gate + " not ready (" + why + "): blocked");
-		}
-		private void honorExit(double entry, double risk)
-		{
-			double t1; int pct; bool be;
-			if (!ExitConfig.PresetParams((EGxPreset)(int)ExitMode, out t1, out pct, out be)) return;
-			int qty = _SandboxRules.ScaleQty(ExitMode, false);
-			if (qty > 1 && journalOn()) trace(ETraceLevel.Warning, "multi-contract size " + qty);
-			if (qty > 1 && risk > 0 && qty * risk * Bars.Info.BigPointValue > equityAvailable(0.01))
-			{
-				if (journalOn()) trace(ETraceLevel.Error, "skipped: multi-contract risk exceeds 1 percent"); logRiskSkip(risk, qty);
-				m_done = true; m_restOn = false; return;
-			}
-			GxConfig.TargetMode = pct > 0 ? ETargetMode.ScaleOutThenRunner : ETargetMode.SingleTarget;
-			GxConfig.T1Unit = ETriggerUnit.RMultiple;
-			GxConfig.T1Value = t1;
-			GxConfig.T1ScalePct = pct;
-			GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple;
-			GxConfig.FinalTargetValue = t1;
-			if (be) GxConfig.BreakEven = EBreakEven.AfterT1;
-			GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;
-		}
-
 	}
 }
+#endif
