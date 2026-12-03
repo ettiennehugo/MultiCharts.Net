@@ -294,12 +294,15 @@ namespace PowerLanguage.Strategy
 				m_lxTightStopAll.Send(m_tightStopPrice);
 			}
 
-			//close position when we're back testing and this is the last bar
-			if (!Environment.IsRealTimeCalc && Bars.LastBarOnChart)   //RB-29: Data2 LastBarOnChart is true all day on the last daily bar
-			{
-				trace(ETraceLevel.Info, $"CalcBar - exiting position with {m_lxLastBar.Info.Name + "LBOC"} on last bar during back testing (this bar's close)");
-				m_lxLastBar.Send(m_lxLastBar.Info.Name + "LBOC"); // LBOC = last bar on chart; MarketThisBar fills at this close
-			}
+		}
+
+		// RB-29: run before journalScan and RUN-END (those happen at the end of base.CalcBar, which this class calls first).
+		// MarketThisBar often does not appear in ClosedTrades until after CalcBar, so journalLastBarExit writes the row now.
+		protected override void onLastHistoricalClose()
+		{
+			trace(ETraceLevel.Info, $"CalcBar - exiting position with {m_lxLastBar.Info.Name + "LBOC"} on last bar during back testing (this bar's close)");
+			m_lxLastBar.Send(m_lxLastBar.Info.Name + "LBOC"); // LBOC = last bar on chart; MarketThisBar fills at this close
+			journalLastBarExit(m_lxLastBar.Info.Name + "LBOC");
 		}
 
 		//methods

@@ -127,6 +127,10 @@ namespace PowerLanguage.Strategy
 		private int m_marketBar = -1;
 		private Function._SuperSmoother m_marketSlowMA;
 
+		private readonly System.Collections.Generic.Dictionary<string, string> m_processExitLogKeys = new System.Collections.Generic.Dictionary<string, string>();
+		private bool m_marketFilterLogPending;
+		private string m_marketFilterLog;
+
 		//interface methods
 		public _BreakoutAutoBase(object _ctx, bool longPosition) : base(_ctx) { m_longPosition = longPosition; }
 
@@ -237,10 +241,11 @@ namespace PowerLanguage.Strategy
 				m_marketDailyTimeframe = BarsOfData(3);
 				m_marketFastMA.Instrument = m_marketDailyTimeframe;
 				m_marketSlowMA.Instrument = m_marketDailyTimeframe;
-				trace(ETraceLevel.Info, $"StartCalc - market filter ON: Data3 {m_marketDailyTimeframe.Info.Name} fast/slow MA {DEFAULT_MARKET_MA_FAST}/{DEFAULT_MARKET_MA_SLOW}; entries need a bullish market.");
+				m_marketFilterLog = $"StartCalc - market filter ON: Data3 {m_marketDailyTimeframe.Info.Name} fast/slow MA {DEFAULT_MARKET_MA_FAST}/{DEFAULT_MARKET_MA_SLOW}; entries need a bullish market.";
 			}
 			else
-				trace(ETraceLevel.Info, "StartCalc - market filter OFF: no Data3 on the chart (market mode Unknown, entries are not market-filtered).");
+				m_marketFilterLog = "StartCalc - market filter OFF: no Data3 on the chart (market mode Unknown, entries are not market-filtered).";
+			m_marketFilterLogPending = true;   // StartCalc has no bar yet: the Info line would be stamped 0001-01-01 with a blank symbol
 
 			//ensure trading timeframe is higher resolution (shorter) than the daily timeframe
 			if (m_tradingTimeframe.Info.Resolution.Duration() >= m_dailyTimeframe.Info.Resolution.Duration())
@@ -263,6 +268,11 @@ namespace PowerLanguage.Strategy
 		protected override void CalcBar()
 		{
 			base.CalcBar();
+			if (m_marketFilterLogPending)
+			{
+				m_marketFilterLogPending = false;
+				if (m_marketFilterLog != null) trace(ETraceLevel.Info, m_marketFilterLog);
+			}
 
 			//if (testDateTime.Date == m_tradingTimeframe.Time[0].Date)
 			//	Output.WriteLine("Test output");
@@ -282,6 +292,7 @@ namespace PowerLanguage.Strategy
 			{
 				//reset the stop-loss price
 				m_stopLossPrice = 0.0;
+				m_processExitLogKeys.Clear();
 				m_originalSize = 0;
 
 				//update the projected stop-loss while no position
@@ -293,11 +304,11 @@ namespace PowerLanguage.Strategy
 					sendEntry();
 				else if (!m_exchangeTimeZone)
 				{
-					filterTally("notExchangeTime");
+					filterTally("notExchangeTime", "chart TimeZone is not Exchange (RB-24): entries are disabled");
 					trace(ETraceLevel.Debug, "CalcBar - entries disabled: chart is not in Exchange time (RB-24)");
 				}
 				else
-					filterTally("entryCountReached");
+					filterTally("entryCountReached", "entryCountForDay(" + m_entryCountForDay + ") >= EntryCount(" + EntryCount + ")");
 			}
 			else
 			{
@@ -527,7 +538,16 @@ namespace PowerLanguage.Strategy
 
 			if (qtyToExit > 0)
 			{
-				trace(ETraceLevel.Info, $"processExit - sending exit order {order.Info.Name} ProfitTarget({profitPercent}%) ExitOrder({order.ID}) TargetPrice({targetPrice}) QuantityToExit({qtyToExit}) OpenProfit({CurrentPosition.OpenProfit}) RealizedProfit({CurrentPosition.Profit}) NetProfit({CurrentPosition.Profit + CurrentPosition.OpenProfit})");
+				// RB-19 still sends the target every bar; the Info line is only on a change of order/target/qty (was 3 Info lines per bar in the position).
+				string exitKey = order.Info.Name + "\u001f" + targetPrice.ToString("0.########", System.Globalization.CultureInfo.InvariantCulture) + "\u001f" + qtyToExit.ToString();
+				string prev;
+				if (!m_processExitLogKeys.TryGetValue(order.Info.Name, out prev) || prev != exitKey)
+				{
+					m_processExitLogKeys[order.Info.Name] = exitKey;
+					trace(ETraceLevel.Info, $"processExit - sending exit order {order.Info.Name} ProfitTarget({profitPercent}%) ExitOrder({order.ID}) TargetPrice({targetPrice}) QuantityToExit({qtyToExit}) OpenProfit({CurrentPosition.OpenProfit}) RealizedProfit({CurrentPosition.Profit}) NetProfit({CurrentPosition.Profit + CurrentPosition.OpenProfit})");
+				}
+				else
+					trace(ETraceLevel.Debug, $"processExit - sending exit order {order.Info.Name} ProfitTarget({profitPercent}%) ExitOrder({order.ID}) TargetPrice({targetPrice}) QuantityToExit({qtyToExit}) OpenProfit({CurrentPosition.OpenProfit}) RealizedProfit({CurrentPosition.Profit}) NetProfit({CurrentPosition.Profit + CurrentPosition.OpenProfit})");
 				order.Send(targetPrice, qtyToExit);
 			}
 		}

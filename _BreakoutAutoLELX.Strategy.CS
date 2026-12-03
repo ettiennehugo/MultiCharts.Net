@@ -86,7 +86,7 @@ namespace PowerLanguage.Strategy
 			EMarketMode mode = MarketMode;
 			if (mode != EMarketMode.Unknown && mode != EMarketMode.Bullish)
 			{
-				filterTally("marketMode=" + mode);
+				filterTally("marketMode=" + mode, "MarketMode(" + mode + ") is not bullish");
 				trace(ETraceLevel.Debug, $"sendEntry - market mode {mode} is not bullish");
 				return;
 			}
@@ -98,7 +98,7 @@ namespace PowerLanguage.Strategy
 			DateTime yesterday = previousTradingDate(m_dailyTimeframe, m_tradingTimeframe.Time[0]);
 			if (yesterday == DateTime.MinValue || !dailyBarForDate(m_dailyTimeframe, yesterday, out y))
 			{
-				filterTally("noPreviousDailyBar");
+				filterTally("noPreviousDailyBar", "no previous trading day bar on the daily feed before " + m_tradingTimeframe.Time[0].ToString("yyyy-MM-dd"));
 				trace(ETraceLevel.Debug, $"sendEntry - no previous trading day bar on the daily feed before {m_tradingTimeframe.Time[0]:yyyy-MM-dd}");
 				return;
 			}
@@ -107,13 +107,13 @@ namespace PowerLanguage.Strategy
 			//result, not the read). A lookback that does not fit yields 0.0 = "clause not available" (see momentumClauses).
 			if (!hasBarsBack(m_dailyTimeframe, 3, y, "sendEntry avgVolume(3)"))
 			{
-				filterTally("avgVolumeUnreadable (history/MaxBarsBack)");
+				filterTally("avgVolumeUnreadable (history/MaxBarsBack)", "3-bar volume lookback at yesterday ago " + y + " does not fit history/MaxBarsBack");
 				return;
 			}
 			double avgVolume = m_dailyTimeframe.Volume.Average(3, y);
 			if (!(avgVolume > AvgVolumeFilter))
 			{
-				filterTally("avgVolume<=AvgVolumeFilter");
+				filterTally("avgVolume<=AvgVolumeFilter", "avgVolume(" + avgVolume.ToString("0.##") + ") <= AvgVolumeFilter(" + AvgVolumeFilter.ToString("0.##") + ")");
 				return;
 			}
 			double low21 = hasBarsBack(m_dailyTimeframe, 21, y, "sendEntry low21") ? m_dailyTimeframe.Close.Lowest(21, y) : 0.0;
@@ -125,7 +125,7 @@ namespace PowerLanguage.Strategy
 			trace(ETraceLevel.Debug, $"sendEntry - momentum filter yesterday({yesterday:yyyy-MM-dd}) ago({y}) close({closeY}) avgVolume({avgVolume}) low21({low21}) low63({low63}) low126({low126}) clauses({clauses}) unavailable({unavailable})");
 			if (clauses == 0)
 			{
-				filterTally("momentum: no 21/63/126-day low is " + MOMENTUM_RATIO.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) + "x below yesterday's close" + (unavailable != 0 ? " [lookbacks not readable: " + momentumNames(unavailable) + "]" : ""));
+				filterTally("momentum: no 21/63/126-day low is " + MOMENTUM_RATIO.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) + "x below yesterday's close" + (unavailable != 0 ? " [lookbacks not readable: " + momentumNames(unavailable) + "]" : ""), "yesterday close(" + closeY.ToString("0.##") + ") low21(" + low21.ToString("0.##") + ") low63(" + low63.ToString("0.##") + ") low126(" + low126.ToString("0.##") + ") clauses(" + clauses + ") unavailable(" + unavailable + ")");
 				return;
 			}
 
@@ -133,26 +133,29 @@ namespace PowerLanguage.Strategy
 			double rangePct = (IntradayOpen != 0.0) ? range / IntradayOpen : 0.0;
 			if (m_averageRange.Value == double.MaxValue)
 			{
-				filterTally("averageRangeUnavailable (LookBack needs history/MaxBarsBack)");
+				filterTally("averageRangeUnavailable (LookBack needs history/MaxBarsBack)", "m_averageRange is not ready (LookBack needs history/MaxBarsBack)");
 				return;
 			}
 
 			trace(ETraceLevel.Debug, $"sendEntry - testing for bullish range - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value}) DailyRange({IntradayClose - IntradayOpen}) IC({IntradayClose}) IO({IntradayOpen}) DC({m_dailyTimeframe.Close[0]}) DO({m_dailyTimeframe.Open[0]})");
 			if (!(range > 0.0))
 			{
-				filterTally("dayNotBullish");
+				filterTally("dayNotBullish", "intraday range " + range.ToString("0.####") + " is not bullish");
 				return;
 			}
 			if (!(m_averageRange.Value < rangePct))
 			{
-				filterTally("noRangeExpansion");
+				filterTally("noRangeExpansion", "rangePct(" + rangePct.ToString("0.####") + ") <= AvgRange(" + m_averageRange.Value.ToString("0.####") + ")");
 				return;
 			}
 
-			trace(ETraceLevel.Info, $"sendEntry - bullish range expansion detected - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value})");
 			int size = positionSize();
-			if (size > 0) { m_entry.Send(size); filterTally("ENTRY"); }
-			else filterTally("positionSize=0");
+			if (size > 0)
+			{
+				trace(ETraceLevel.Info, $"sendEntry - bullish range expansion detected - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value}) size({size})");
+				m_entry.Send(size); filterTally("ENTRY");
+			}
+			else filterTally("positionSize=0", "positionSize() returned 0 after a bullish range expansion (stop/equity/volume sizing)");
 		}
 
 		// <rb-pure> RB-43/diag

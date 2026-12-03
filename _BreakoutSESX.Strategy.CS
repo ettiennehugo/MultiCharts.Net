@@ -82,15 +82,18 @@ namespace PowerLanguage.Strategy
 					trace(ETraceLevel.Debug, $"sendEntry - testing for bearish range expansion - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value})");
 
 				if (m_averageRange.Value == double.MaxValue)
-					filterTally("averageRangeUnavailable (LookBack needs history/MaxBarsBack)");
+					filterTally("averageRangeUnavailable (LookBack needs history/MaxBarsBack)", "m_averageRange is not ready (LookBack needs history/MaxBarsBack)");
 				else if (!bearishExpansion(IntradayOpen, IntradayClose, m_averageRange.Value))   //RB-01: was range < 0.0, which can never pass with a positive average
-					filterTally("noBearishRangeExpansion");
+					filterTally("noBearishRangeExpansion", "rangePct(" + rangePct.ToString("0.####") + ") vs AvgRange(" + m_averageRange.Value.ToString("0.####") + ")");
 				else
 				{
-					trace(ETraceLevel.Info, $"sendEntry - bearish range expansion detected - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value})");
 					int size = positionSize();
-					if (size > 0) { m_entry.Send(size); filterTally("ENTRY"); }
-					else filterTally("positionSize=0");
+					if (size > 0)
+					{
+						trace(ETraceLevel.Info, $"sendEntry - bearish range expansion detected - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value}) size({size})");
+						m_entry.Send(size); filterTally("ENTRY");
+					}
+					else filterTally("positionSize=0", "positionSize() returned 0 after a bearish range expansion (stop/equity/volume sizing)");
 				}
 			}
 		}

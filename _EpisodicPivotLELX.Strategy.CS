@@ -113,6 +113,7 @@ namespace PowerLanguage.Strategy
 		protected override void CalcBar()
 		{
 			base.CalcBar();
+			if (!m_exchangeTimeZone) logSkip("not exchange time", "chart TimeZone is not Exchange (RB-24): entries are disabled");
 			if (!m_exchangeTimeZone) return;   //RB-24: entries disabled unless the chart is in Exchange time
 
       //if (Bars.Time[0].Date == s_testDate.Date)
@@ -126,11 +127,13 @@ namespace PowerLanguage.Strategy
 			if (m_minuteTimeFrame.Time[0].TimeOfDay < m_startTime.TimeOfDay || m_minuteTimeFrame.Time[0].TimeOfDay > m_endTime.TimeOfDay)
 			{
 				m_entriesPerTimeFilter = 0;
+				logSkip("entry window", "time " + m_minuteTimeFrame.Time[0].ToString("HH:mm") + " is outside " + m_startTime.ToString("HH:mm") + "-" + m_endTime.ToString("HH:mm"));
 				return;
 			}
 			if (m_previousDayFilter.Date != m_minuteTimeFrame.Time[0].Date) m_entriesPerTimeFilter = 0;
 			m_previousDayFilter = m_minuteTimeFrame.Time[0].Date;
-			if (StrategyInfo.MarketPosition != 0 || barsAvailable(m_dailyTimeFrame) < 2) return; //do not enter if there is already a position or not enough data
+			if (StrategyInfo.MarketPosition != 0) return; //do not enter if there is already a position
+			if (barsAvailable(m_dailyTimeFrame) < 2) { logSkip("not enough daily bars", "daily bars " + barsAvailable(m_dailyTimeFrame) + " < 2"); return; }
 			if (m_entriesPerTimeFilter >= EntriesPerTimeFilter)
 			{
 				trace(ETraceLevel.Debug, $"CalcBar - entries per time filter reached - returning");
@@ -148,6 +151,7 @@ namespace PowerLanguage.Strategy
 			if (percentageChange < MinimumPercentageChange || percentageChange > MaximumPercentageChange)
 			{
 				trace(ETraceLevel.Debug, $"CalcBar - percentage change {percentageChange} not in range of {MinimumPercentageChange} to {MaximumPercentageChange} - returning");
+				logSkip("percentage change not in range", "see the trace line above");
 				return; //ignore stocks that do not meet the gap up criteria
 			}
 
@@ -163,6 +167,7 @@ namespace PowerLanguage.Strategy
 			if (range == 0)
 			{
 				trace(ETraceLevel.Debug, "CalcBar - unable to compute close percentile due to zero bar range.");
+				logSkip("close percentile", "see the trace line above");
 				return; //avoid division by zero
 			}
 
@@ -184,6 +189,7 @@ namespace PowerLanguage.Strategy
 				if (risk <= 0)
 				{
 					trace(ETraceLevel.Debug, $"CalcBar - entry skipped: risk {risk} <= 0 (entry {entryPrice}, intraday low {IntradayLow}, buffer {StopLossBuffer})");
+					logSkip("risk not positive", "entry risk is not positive");
 					return;
 				}
 			}
@@ -223,6 +229,7 @@ namespace PowerLanguage.Strategy
 			if (size == 0)
 			{
 				trace(ETraceLevel.Warning, $"CalcBar - entry size is zero so no entry would be taken - AbsoluteSize({AbsoluteSize}) EquityBasedSize({equityBasedSize}) RiskBasedSize({riskBasedSize}) VolumeBasedSize({volumeBasedSize})");
+				noteSkip("size 0");
 				return; //do not enter if the size is zero
 			}
 			else

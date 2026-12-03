@@ -4126,6 +4126,7 @@ namespace PowerLanguage.Strategy
 			m_journal = null;                                   // CS-1: one file per run
 			m_journalArms = new Dictionary<string, JournalArm>(StringComparer.Ordinal);
 			m_journalWritten = new HashSet<string>(StringComparer.Ordinal);
+			m_journalLastBarEntries.Clear();
 			// CS-8: one events file per run
 			m_eventFile = null;
 			m_events.Clear();
@@ -4291,7 +4292,10 @@ namespace PowerLanguage.Strategy
 			if (m_portOn) portfolioBar();   // M-PORT: position/equity keys; the derived strategy arms after base.CalcBar()
 
 			// skip log: write yesterday's skip summary on the first bar of a new trading day, not only when the next skip or RUN-END arrives
-			if (Bars.Status == EBarState.Close && traceOn(ETraceLevel.Info)) flushSkipDay();
+			if (Bars.Status == EBarState.Close && traceOn(ETraceLevel.Info)) { flushSkipDay(); flushFilterDay(); }
+			// RB-29: a derived last-bar flatten (EP LBOC) must run before journalScan and RUN-END, otherwise MCJournal omits the trade
+			if (Bars.Status == EBarState.Close && Bars.LastBarOnChart && !Environment.IsRealTimeCalc)
+				onLastHistoricalClose();
 			// CS-1: journal closed trades once per closed bar (only at ETraceLevel.Journal and above)
 			if (Bars.Status == EBarState.Close && traceOn(ETraceLevel.Journal))
 				journalScan();
@@ -4656,6 +4660,48 @@ namespace PowerLanguage.Strategy
 			m_journalArms[entryOrderName] = new JournalArm { tag = entryOrderName, plannedEntry = plannedEntry, initialStop = initialStop, target = target, context = ctx };
 		}
 
+		/// <summary>
+		/// Called on the last historical close, before journalScan and RUN-END, so a last-bar flatten can be sent and
+		/// journaled (EP RB-29 LBOC used to run after base.CalcBar's RUN-END, and MCJournal omitted that trade).
+		/// StopCalc is not reached at the end of a backtest, so this is the last chance to write the row.
+		/// </summary>
+		protected virtual void onLastHistoricalClose() { }
+
+		// Entry identities already written as a last-bar flatten (synthetic, when MarketThisBar has not yet appeared in ClosedTrades).
+		private readonly System.Collections.Generic.HashSet<string> m_journalLastBarEntries = new System.Collections.Generic.HashSet<string>();
+
+		/// <summary>
+		/// After a last-bar flatten Send, write the still-open trades to MCJournal at this close. MarketThisBar fills are
+		/// often not in Positions.ClosedTrades until after CalcBar returns, and there is no later bar or StopCalc to scan.
+		/// A later journalScan of the same entry (if StopCalc does run) is de-duplicated.
+		/// </summary>
+		protected void journalLastBarExit(string exitName)
+		{
+			if (!traceOn(ETraceLevel.Journal) || m_journalWritten == null) return;
+			journalScan();
+			IMarketPosition pos = CurrentPosition;
+			if (pos == null || pos.OpenTrades == null || pos.OpenTrades.Count == 0) return;
+			int tradeCount = (pos.ClosedTrades == null ? 0 : pos.ClosedTrades.Count) + pos.OpenTrades.Count;
+			double bpv = Bars.Info.BigPointValue;
+			DateTime exitTime = Bars.Time[0];
+			double exitPrice = Bars.Close[0];
+			int exitBar = Bars.FullSymbolData.Current;
+			foreach (var t in pos.OpenTrades)
+			{
+				if (t == null || t.EntryOrder == null) continue;
+				string entryKey = t.EntryOrder.Name + "\u001f" + t.EntryOrder.BarNumber + "\u001f" + t.EntryOrder.Time.Ticks + "\u001f" + t.EntryOrder.Contracts;
+				if (!m_journalLastBarEntries.Add(entryKey)) continue;
+				int qty = t.EntryOrder.Contracts;
+				double profit = t.Profit;
+				if (profit == 0.0 && bpv > 0 && qty != 0)
+					profit = (t.IsLong ? exitPrice - t.EntryOrder.Price : t.EntryOrder.Price - exitPrice) * bpv * qty;
+				journalWriteTrade(pos, t.IsLong, t.EntryOrder.Name, t.EntryOrder.Time, t.EntryOrder.Price, t.EntryOrder.BarNumber,
+					exitName, exitTime, exitPrice, exitBar, qty, profit, t.CommissionValue, tradeCount);
+				m_journalWritten.Add(t.EntryOrder.Name + "\u001f" + t.EntryOrder.BarNumber + "\u001f" + t.EntryOrder.Time.Ticks + "\u001f" +
+					exitName + "\u001f" + exitBar + "\u001f" + exitTime.Ticks + "\u001f" + qty);
+			}
+		}
+
 		// Positions[0] is the current position; [1].. are earlier ones. Scanning the newest three on every closed bar and
 		// de-duplicating by trade identity does not depend on whether a flat CurrentPosition is the closed one or a new empty one.
 		private void journalScan()
@@ -4674,6 +4720,8 @@ namespace PowerLanguage.Strategy
 					string key = t.EntryOrder.Name + "\u001f" + t.EntryOrder.BarNumber + "\u001f" + t.EntryOrder.Time.Ticks + "\u001f" +
 						t.ExitOrder.Name + "\u001f" + t.ExitOrder.BarNumber + "\u001f" + t.ExitOrder.Time.Ticks + "\u001f" + t.ExitOrder.Contracts;
 					if (!m_journalWritten.Add(key)) continue;
+					string entryKey = t.EntryOrder.Name + "\u001f" + t.EntryOrder.BarNumber + "\u001f" + t.EntryOrder.Time.Ticks + "\u001f" + t.ExitOrder.Contracts;
+					if (m_journalLastBarEntries.Contains(entryKey)) continue;
 					journalWriteTrade(pos, t.IsLong, t.EntryOrder.Name, t.EntryOrder.Time, t.EntryOrder.Price, t.EntryOrder.BarNumber,
 						t.ExitOrder.Name, t.ExitOrder.Time, t.ExitOrder.Price, t.ExitOrder.BarNumber, t.ExitOrder.Contracts,
 						t.Profit, t.CommissionValue, tradeCount);
@@ -5888,10 +5936,27 @@ namespace PowerLanguage.Strategy
 		/// "marketMode=Consolidating", "momentum", "ENTRY"). Nothing is written per bar: one Info line "filter summary yyyy-MM-dd: key=n, ..." is
 		/// traced when the trading day changes, and one run total from StopCalc, so a 0-trade run says which filter stopped the entries.
 		/// </summary>
-		protected void filterTally(string key)
+		protected void filterTally(string key) { filterTally(key, null); }
+
+		/// <summary>
+		/// RB-43/diag plus skip-log detail: counts the filter key (including ENTRY) in the filter summary, and when
+		/// <paramref name="detail"/> is set and this is the first time today that key was counted, writes one
+		/// "SKIP key: detail" line. ENTRY is never a skip. Filter rejects are not also counted in SkipTally (that would
+		/// duplicate the filter summary).
+		/// </summary>
+		protected void filterTally(string key, string detail)
 		{
 			if (!traceOn(ETraceLevel.Info)) return;
 			string line = m_filterTally.Add(tradingDayKey(Bars.Time[0]), key);
+			if (line != null) trace(ETraceLevel.Info, line);
+			if (detail != null && key != "ENTRY" && m_filterTally.LastWasFirst)
+				trace(ETraceLevel.Info, "SKIP " + key + ": " + detail);
+		}
+
+		private void flushFilterDay()
+		{
+			if (!traceOn(ETraceLevel.Info)) return;
+			string line = m_filterTally.OnDay(tradingDayKey(Bars.Time[0]));
 			if (line != null) trace(ETraceLevel.Info, line);
 		}
 
@@ -5919,13 +5984,25 @@ namespace PowerLanguage.Strategy
 			private readonly System.Collections.Generic.SortedDictionary<string, int> m_dayCounts = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
 			private readonly System.Collections.Generic.SortedDictionary<string, int> m_runCounts = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
 
-			public void Reset() { m_day = DateTime.MinValue; m_dayCounts.Clear(); m_runCounts.Clear(); m_runDirty = false; }
+			public bool LastWasFirst { get; private set; }
+
+			public void Reset() { m_day = DateTime.MinValue; m_dayCounts.Clear(); m_runCounts.Clear(); m_runDirty = false; LastWasFirst = false; }
+
+			/// <summary>Call on each bar: when the trading day has moved on, returns the finished day's summary (null if nothing was counted).</summary>
+			public string OnDay(DateTime day)
+			{
+				if (day == m_day) return null;
+				string line = FlushDay();
+				m_day = day;
+				return line;
+			}
 
 			public string Add(DateTime day, string key)
 			{
 				string line = null;
 				if (day != m_day) { line = FlushDay(); m_day = day; }
 				Bump(m_dayCounts, key); Bump(m_runCounts, key); m_runDirty = true;
+				LastWasFirst = m_dayCounts[key] == 1;
 				return line;
 			}
 

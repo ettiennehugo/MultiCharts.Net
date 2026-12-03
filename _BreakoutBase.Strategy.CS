@@ -90,6 +90,8 @@ namespace PowerLanguage.Strategy
 		private DateTime m_previousBarDateTime;
 		private int m_previousMarketPosition;
 
+		private readonly System.Collections.Generic.Dictionary<string, string> m_processExitLogKeys = new System.Collections.Generic.Dictionary<string, string>();
+
 		//interface methods
 		public _BreakoutBase(object _ctx, bool longPosition) : base(_ctx) { m_longPosition = longPosition; }
 
@@ -223,6 +225,7 @@ namespace PowerLanguage.Strategy
 			{
 				//reset the stop-loss price
 				m_stopLossPrice = 0.0;
+				m_processExitLogKeys.Clear();
 				m_originalSize = 0;
 
 				//update the projected stop-loss while no position
@@ -234,11 +237,11 @@ namespace PowerLanguage.Strategy
 					sendEntry();
 				else if (!m_exchangeTimeZone)
 				{
-					filterTally("notExchangeTime");
+					filterTally("notExchangeTime", "chart TimeZone is not Exchange (RB-24): entries are disabled");
 					trace(ETraceLevel.Debug, "CalcBar - entries disabled: chart is not in Exchange time (RB-24)");
 				}
 				else
-					filterTally("entryCountReached");
+					filterTally("entryCountReached", "entryCountForDay(" + m_entryCountForDay + ") >= EntryCount(" + EntryCount + ")");
 			}
 			else
 			{
@@ -438,7 +441,16 @@ namespace PowerLanguage.Strategy
 
 			if (qtyToExit > 0)
 			{
-				trace(ETraceLevel.Info, $"processExit - sending exit order {order.Info.Name} ProfitTarget({profitPercent}%) ExitOrder({order.ID}) TargetPrice({targetPrice}) QuantityToExit({qtyToExit}) OpenProfit({CurrentPosition.OpenProfit}) RealizedProfit({CurrentPosition.Profit}) NetProfit({CurrentPosition.Profit + CurrentPosition.OpenProfit})");
+				// RB-19 still sends the target every bar; the Info line is only on a change of order/target/qty (was 3 Info lines per bar in the position).
+				string exitKey = order.Info.Name + "\u001f" + targetPrice.ToString("0.########", System.Globalization.CultureInfo.InvariantCulture) + "\u001f" + qtyToExit.ToString();
+				string prev;
+				if (!m_processExitLogKeys.TryGetValue(order.Info.Name, out prev) || prev != exitKey)
+				{
+					m_processExitLogKeys[order.Info.Name] = exitKey;
+					trace(ETraceLevel.Info, $"processExit - sending exit order {order.Info.Name} ProfitTarget({profitPercent}%) ExitOrder({order.ID}) TargetPrice({targetPrice}) QuantityToExit({qtyToExit}) OpenProfit({CurrentPosition.OpenProfit}) RealizedProfit({CurrentPosition.Profit}) NetProfit({CurrentPosition.Profit + CurrentPosition.OpenProfit})");
+				}
+				else
+					trace(ETraceLevel.Debug, $"processExit - sending exit order {order.Info.Name} ProfitTarget({profitPercent}%) ExitOrder({order.ID}) TargetPrice({targetPrice}) QuantityToExit({qtyToExit}) OpenProfit({CurrentPosition.OpenProfit}) RealizedProfit({CurrentPosition.Profit}) NetProfit({CurrentPosition.Profit + CurrentPosition.OpenProfit})");
 				order.Send(targetPrice, qtyToExit);
 			}
 		}

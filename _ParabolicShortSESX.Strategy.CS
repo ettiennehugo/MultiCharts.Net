@@ -284,24 +284,25 @@ namespace PowerLanguage.Strategy {
 
 			if (m_primaryTimeFrame.Status != EBarState.Close || m_primaryTimeFrame.CurrentBar < 2) return;
 
-			if (barsAvailable(m_dailyTimeFrame) < 10) return; //ensure we have enough daily bars to evaluate rest of the entry criteria
-			if (!hasBarsBack(m_dailyTimeFrame, 1, ParabolicGrowthLength, "parabolic growth Close[ParabolicGrowthLength]")) return;   //RB-43/MBB: Close[ParabolicGrowthLength] must exist and be within MaxBarsBack
+			if (barsAvailable(m_dailyTimeFrame) < 10) { logSkip("not enough daily bars", "daily bars " + barsAvailable(m_dailyTimeFrame) + " < 10"); return; } //ensure we have enough daily bars to evaluate rest of the entry criteria
+			if (!hasBarsBack(m_dailyTimeFrame, 1, ParabolicGrowthLength, "parabolic growth Close[ParabolicGrowthLength]")) { logSkip("parabolic growth unreadable", "Close[ParabolicGrowthLength] does not fit history/MaxBarsBack"); return; }
 
 			//ensure that the daily timeframe has a significant move up, this is used to filter out stocks that are not moving enough
 			if (m_primaryTimeFrame.Close[0] / m_dailyTimeFrame.Close[ParabolicGrowthLength] < ParabolicGrowthFactor)
 			{
 				trace(ETraceLevel.Debug, $"entryFirstBearishBar skipped - parabolic move of factor {ParabolicGrowthFactor} not detected over {ParabolicGrowthLength} days ({m_primaryTimeFrame.Close[1] / m_dailyTimeFrame.Close[ParabolicGrowthLength]} < {ParabolicGrowthFactor})");
+				logSkip("parabolic growth", "close / close[ParabolicGrowthLength] is below ParabolicGrowthFactor(" + ParabolicGrowthFactor.ToString("0.##") + ")");
 				return;
 			}
 			trace(ETraceLevel.Debug, $"entryFirstBearishBar - parabolic move of factor {ParabolicGrowthFactor} detected over {ParabolicGrowthLength} days ({m_primaryTimeFrame.Close[0] / m_dailyTimeFrame.Close[ParabolicGrowthLength]} >= {ParabolicGrowthFactor})");
 
 			// only enter if the time filter is met
-			if (!m_exchangeTimeZone) return;   //RB-24
-			if (m_primaryTimeFrame.Time[0].TimeOfDay < m_startTime.TimeOfDay || m_primaryTimeFrame.Time[0].TimeOfDay > m_endTime.TimeOfDay) return; //exit if time filter not met
-			if (ExitFriday && m_primaryTimeFrame.Time[0].DayOfWeek == DayOfWeek.Friday && m_primaryTimeFrame.Time[0].TimeOfDay >= m_exitTime.TimeOfDay) return;   //RB-32: do not enter on Friday at or after the Friday exit time
+			if (!m_exchangeTimeZone) { logSkip("not exchange time", "chart TimeZone is not Exchange (RB-24): entries are disabled"); return; }
+			if (m_primaryTimeFrame.Time[0].TimeOfDay < m_startTime.TimeOfDay || m_primaryTimeFrame.Time[0].TimeOfDay > m_endTime.TimeOfDay) { logSkip("entry window", "time " + m_primaryTimeFrame.Time[0].ToString("HH:mm") + " is outside " + m_startTime.ToString("HH:mm") + "-" + m_endTime.ToString("HH:mm")); return; }
+			if (ExitFriday && m_primaryTimeFrame.Time[0].DayOfWeek == DayOfWeek.Friday && m_primaryTimeFrame.Time[0].TimeOfDay >= m_exitTime.TimeOfDay) { logSkip("Friday exit window", "Friday at/after " + m_exitTime.ToString("HH:mm") + " (RB-32)"); return; }
 
 			// we only enter on the first bearish bar
-			if (m_primaryTimeFrame.Open[0] < m_primaryTimeFrame.Close[0]) return; //ignore bullish bars
+			if (m_primaryTimeFrame.Open[0] < m_primaryTimeFrame.Close[0]) { logSkip("bar not bearish", "open(" + m_primaryTimeFrame.Open[0].ToString("0.##") + ") < close(" + m_primaryTimeFrame.Close[0].ToString("0.##") + ")"); return; }
 
 			trace(ETraceLevel.Debug, $"entryFirstBearishBar - bearish bar detected");
 
@@ -326,23 +327,24 @@ namespace PowerLanguage.Strategy {
 			if (m_primaryTimeFrame.Status != EBarState.Close || m_primaryTimeFrame.CurrentBar < 2) return;
 
 			// only enter if the time filter is met
-			if (barsAvailable(m_dailyTimeFrame) < ParabolicGrowthLength) return; //ensure we have enough daily bars to evaluate rest of the entry criteria
-			if (!hasBarsBack(m_dailyTimeFrame, 1, ParabolicGrowthLength, "parabolic growth Close[ParabolicGrowthLength]")) return;   //RB-43/MBB: index ParabolicGrowthLength must exist and be within MaxBarsBack
+			if (barsAvailable(m_dailyTimeFrame) < ParabolicGrowthLength) { logSkip("not enough daily bars", "daily bars " + barsAvailable(m_dailyTimeFrame) + " < ParabolicGrowthLength(" + ParabolicGrowthLength + ")"); return; } //ensure we have enough daily bars to evaluate rest of the entry criteria
+			if (!hasBarsBack(m_dailyTimeFrame, 1, ParabolicGrowthLength, "parabolic growth Close[ParabolicGrowthLength]")) { logSkip("parabolic growth unreadable", "Close[ParabolicGrowthLength] does not fit history/MaxBarsBack"); return; }   //RB-43/MBB
 
 			//ensure that the daily timeframe has a significant move up, this is used to filter out stocks that are not moving enough
 			if (m_primaryTimeFrame.Close[0] / m_dailyTimeFrame.Close[ParabolicGrowthLength] < ParabolicGrowthFactor)
 			{
 				trace(ETraceLevel.Debug, $"entryFirstLowerHigh - skipped parabolic move of factor {ParabolicGrowthFactor} not detected over {ParabolicGrowthLength} days ({m_primaryTimeFrame.Close[0] / m_dailyTimeFrame.Close[ParabolicGrowthLength]} < {ParabolicGrowthFactor})");
+				logSkip("parabolic growth", "close / close[ParabolicGrowthLength] is below ParabolicGrowthFactor(" + ParabolicGrowthFactor.ToString("0.##") + ")");
 				return;
 			}
 			trace(ETraceLevel.Debug, $"entryFirstLowerHigh - parabolic move of factor {ParabolicGrowthFactor} detected over {ParabolicGrowthLength} days ({m_primaryTimeFrame.Close[0] / m_dailyTimeFrame.Close[ParabolicGrowthLength]} >= {ParabolicGrowthFactor})");
 
-			if (!m_exchangeTimeZone) return;   //RB-24
-			if (m_primaryTimeFrame.Time[0].TimeOfDay < m_startTime.TimeOfDay || m_primaryTimeFrame.Time[0].TimeOfDay > m_endTime.TimeOfDay) return; //exit if time filter not met
-			if (ExitFriday && m_primaryTimeFrame.Time[0].DayOfWeek == DayOfWeek.Friday && m_primaryTimeFrame.Time[0].TimeOfDay >= m_exitTime.TimeOfDay) return;   //RB-32: do not enter on Friday at or after the Friday exit time
+			if (!m_exchangeTimeZone) { logSkip("not exchange time", "chart TimeZone is not Exchange (RB-24): entries are disabled"); return; }
+			if (m_primaryTimeFrame.Time[0].TimeOfDay < m_startTime.TimeOfDay || m_primaryTimeFrame.Time[0].TimeOfDay > m_endTime.TimeOfDay) { logSkip("entry window", "time " + m_primaryTimeFrame.Time[0].ToString("HH:mm") + " is outside " + m_startTime.ToString("HH:mm") + "-" + m_endTime.ToString("HH:mm")); return; }
+			if (ExitFriday && m_primaryTimeFrame.Time[0].DayOfWeek == DayOfWeek.Friday && m_primaryTimeFrame.Time[0].TimeOfDay >= m_exitTime.TimeOfDay) { logSkip("Friday exit window", "Friday at/after " + m_exitTime.ToString("HH:mm") + " (RB-32)"); return; }
 
 			//perform price action analysis on secondary timeframe close 
-			if (!m_lowerHighDetected) return; //only enter when lower high is formed on secondary timeframe
+			if (!m_lowerHighDetected) { logSkip("no lower high", "a lower high has not formed on the secondary timeframe"); return; }
 
 			trace(ETraceLevel.Debug, $"entryFirstLowerHigh - lower high detected");
 
@@ -358,6 +360,7 @@ namespace PowerLanguage.Strategy {
 			if (lowerHighBar == null)
 			{
 				trace(ETraceLevel.Error, $"entryFirstLowerHigh - PriceAction analysis returned that a lower high was found but could find the lower high bar");
+				logSkip("lower high bar missing", "PriceAction reported a lower high but the bar was not found");
 				return; //do not enter if a lower high did not form yet
 			}
 
@@ -365,6 +368,7 @@ namespace PowerLanguage.Strategy {
 			if (VolumePercentile > 0 && m_volumePercentile[0] < VolumePercentile)
 			{
 				trace(ETraceLevel.Verbose, $"entryFirstLowerHigh - Volume percentile {m_volumePercentile[0]} is below the required volume percentile {VolumePercentile} not entering.");
+				logSkip("volume percentile", "volumePercentile(" + m_volumePercentile[0].ToString("0.##") + ") < VolumePercentile(" + VolumePercentile.ToString("0.##") + ")");
 				return;
 			}
 
@@ -372,15 +376,16 @@ namespace PowerLanguage.Strategy {
 			if (m_primaryTimeFrame.High[0] > lowerHighBar.high)
 			{
 				trace(ETraceLevel.Verbose, $"entryFirstLowerHigh - Entry timeframe high {m_primaryTimeFrame.High[0]} breaking above lower high {lowerHighBar.high} at {m_primaryTimeFrame.Time[0].ToString("yyyyMMdd-HHmmss.fff")} skipping short entry");
+				logSkip("high above lower high", "high(" + m_primaryTimeFrame.High[0].ToString("0.##") + ") > lowerHigh(" + lowerHighBar.high.ToString("0.##") + ")");
 				return;
 			}
 
 			//determine the close percentile of the entry bar
 			double range = m_primaryTimeFrame.High[0] - m_primaryTimeFrame.Low[0];
-			if (range == 0) return; //avoid division by zero
+			if (range == 0) { logSkip("zero bar range", "high-low range is 0: cannot compute close percentile"); return; }
 			double closeHighDelta = m_primaryTimeFrame.High[0] - m_primaryTimeFrame.Close[0]; //we need bearish bars to close "far" from the high to get a solid closing percentile
 			double closePercentile = closeHighDelta / range;
-			if (closePercentile < ClosePercentile) return; //ignore stocks that do not meet the close percentile criteria
+			if (closePercentile < ClosePercentile) { logSkip("close percentile", "closePercentile(" + closePercentile.ToString("0.####") + ") < ClosePercentile(" + ClosePercentile.ToString("0.####") + ")"); return; }
 
 			//determine the risk based on the entry bar close and the day high
 			double risk = IntradayHigh - m_primaryTimeFrame.Close[0];
@@ -417,7 +422,10 @@ namespace PowerLanguage.Strategy {
 
 			//log position size parameters and calculations
 			if (size == 0)
+			{
+				noteSkip("size 0 (entryPositionSize)");
 				trace(ETraceLevel.Warning, $"positionSize - entry size is zero so no entry would be taken - AbsoluteSize({AbsoluteSize}) EquityBasedSize({equityBasedSize}) RiskBasedSize({riskBasedSize}) VolumeBasedSize({volumeBasedSize})");
+			}
 			else
 				trace(ETraceLevel.Debug, $"positionSize - entry size {size} computed using these size calculations - AbsoluteSize({AbsoluteSize}) EquityBasedSize({equityBasedSize}) RiskBasedSize({riskBasedSize}) VolumeBasedSize({volumeBasedSize})");
 
@@ -507,6 +515,7 @@ namespace PowerLanguage.Strategy {
 		protected bool entriesLeft(string caller) {
 			if (m_entryCount >= ReentryCount)
 			{
+				logSkip("reentry count", caller + " ReentryCount(" + ReentryCount + ") EntryCount(" + m_entryCount + ")");
 				trace(ETraceLevel.Debug, $"{caller} skipped - Input ReentryCount({ReentryCount}) EntryCount({m_entryCount}) TodayWins({m_todayWins}) TodayLosses({m_todayLosses}) TodayPL({m_todayPL})");
 				return false;
 			}
@@ -517,19 +526,31 @@ namespace PowerLanguage.Strategy {
 					return true;
 				case EReentryStrategy.LossOnly:
 					if (!m_onlyLosingTrades)
+					{
+						logSkip("reentry LossOnly", caller + " strategy does not allow a new entry");
 						trace(ETraceLevel.Debug, $"{caller} skipped - Only losing trades false. Input ReentryCount({ReentryCount}) EntryCount({m_entryCount}) TodayWins({m_todayWins}) TodayLosses({m_todayLosses}) TodayPL({m_todayPL})");
+					}
 					return m_onlyLosingTrades;
 				case EReentryStrategy.WinsOnly:
 					if (!m_onlyWinningTrades)
+					{
+						logSkip("reentry WinsOnly", caller + " strategy does not allow a new entry");
 						trace(ETraceLevel.Debug, $"{caller} skipped - Only winning trades false. Input ReentryCount({ReentryCount}) EntryCount({m_entryCount}) TodayWins({m_todayWins}) TodayLosses({m_todayLosses}) TodayPL({m_todayPL})");
+					}
 					return m_onlyWinningTrades;
 				case EReentryStrategy.PLPositive:
 					if (!m_todayPositivePL)
+					{
+						logSkip("reentry PLPositive", caller + " strategy does not allow a new entry");
 						trace(ETraceLevel.Debug, $"{caller} skipped - Daily P/L not positive. Input ReentryCount({ReentryCount}) EntryCount({m_entryCount}) TodayWins({m_todayWins}) TodayLosses({m_todayLosses}) TodayPL({m_todayPL})");
+					}
 					return m_todayPositivePL;
 				case EReentryStrategy.PLNegative:
 					if (!m_todayNegativePL)
+					{
+						logSkip("reentry PLNegative", caller + " strategy does not allow a new entry");
 						trace(ETraceLevel.Debug, $"{caller} skipped - Daily P/L not negative. Input ReentryCount({ReentryCount}) EntryCount({m_entryCount}) TodayWins({m_todayWins}) TodayLosses({m_todayLosses}) TodayPL({m_todayPL})");
+					}
 					return m_todayNegativePL;
 			}
 

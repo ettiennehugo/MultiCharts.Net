@@ -112,6 +112,7 @@ namespace PowerLanguage.Strategy
 		protected override void CalcBar()
 		{
 			base.CalcBar();
+			if (!m_exchangeTimeZone) logSkip("not exchange time", "chart TimeZone is not Exchange (RB-24): entries are disabled");
 			if (!m_exchangeTimeZone) return;   //RB-24: entries disabled unless the chart is in Exchange time
 			if (Environment.CalcReason == CalculationReason.OrderFilled || (PositionSide != 0 && m_previousPositionSide == 0)) m_entriesPerTimeFilter++;  //backtester do not send order filled messages to we need to compare position sizes between bars
 			m_previousPositionSide = PositionSide;
@@ -121,11 +122,13 @@ namespace PowerLanguage.Strategy
 			if (m_minuteTimeFrame.Time[0].TimeOfDay < m_startTime.TimeOfDay || m_minuteTimeFrame.Time[0].TimeOfDay > m_endTime.TimeOfDay)
 			{
 				m_entriesPerTimeFilter = 0;
+				logSkip("entry window", "time " + m_minuteTimeFrame.Time[0].ToString("HH:mm") + " is outside " + m_startTime.ToString("HH:mm") + "-" + m_endTime.ToString("HH:mm"));
 				return;
 			}
 			if (m_previousDayFilter.Date != m_minuteTimeFrame.Time[0].Date) m_entriesPerTimeFilter = 0;
 			m_previousDayFilter = m_minuteTimeFrame.Time[0].Date;
-			if (PositionSide != 0 || barsAvailable(m_dailyTimeFrame) < 2) return; //do not enter if there is already a position or not enough data
+			if (PositionSide != 0) return; //do not enter if there is already a position
+			if (barsAvailable(m_dailyTimeFrame) < 2) { logSkip("not enough daily bars", "daily bars " + barsAvailable(m_dailyTimeFrame) + " < 2"); return; }
 			if (m_entriesPerTimeFilter >= EntriesPerTimeFilter)
             {
 				trace(ETraceLevel.Verbose, $"Entries per time filter reached, not taking entry.");                
@@ -133,9 +136,9 @@ namespace PowerLanguage.Strategy
             }
 
 			//check if the stock has gapped up
-			if (m_dailyTimeFrame.Close[0] == 0) return; //avoid division by zero
+			if (m_dailyTimeFrame.Close[0] == 0) { logSkip("daily close 0", "previous daily close is 0: cannot compute the gap"); return; }
 			double gap = (IntradayOpen - m_dailyTimeFrame.Close[0]) / m_dailyTimeFrame.Close[0]; //NOTE: We're using the close instead of the high as the close is considered the previous days sentiment (not the high).
-			if (gap < MinimumPercentageChange || gap > MaximumPercentageChange) return; //ignore stocks that do not meet the gap up criteria
+			if (gap < MinimumPercentageChange || gap > MaximumPercentageChange) { logSkip("gap not in range", "gap(" + gap.ToString("0.####") + ") not in " + MinimumPercentageChange.ToString("0.####") + ".." + MaximumPercentageChange.ToString("0.####")); return; }
 
             //current bar low must be above the open, we don't want to enter on a down day as the stock is moving lower
             if (m_minuteTimeFrame.Close[0] < IntradayOpen)
@@ -149,6 +152,7 @@ namespace PowerLanguage.Strategy
 			if (range == 0)
 			{
 				trace(ETraceLevel.Verbose, "Unable to compute close percentile due to zero bar range.");
+				logSkip("close percentile", "see the trace line above");
 				return; //avoid division by zero
 			}
 
@@ -165,6 +169,7 @@ namespace PowerLanguage.Strategy
 			if (risk <= 0)
 			{
 				trace(ETraceLevel.Debug, $"Entry skipped: risk {risk} <= 0 (close {m_minuteTimeFrame.Close[0]}, intraday low {IntradayLow}, buffer {StopLossBuffer})");
+				logSkip("risk not positive", "entry risk is not positive");
 				return;
 			}
 			
@@ -176,6 +181,7 @@ namespace PowerLanguage.Strategy
 			if (size == 0)
 			{
 				trace(ETraceLevel.Info,$"Entry size is zero so no entry would be take, EquityBasedSize({equityBasedSize}), RiskBasedSize({riskBasedSize}), VolumeBasedSize({volumeBasedSize})");
+				noteSkip("size 0");
 				return; //do not enter if the size is zero
 			}
 

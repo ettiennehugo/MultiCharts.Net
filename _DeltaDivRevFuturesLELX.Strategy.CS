@@ -402,7 +402,10 @@ namespace PowerLanguage.Strategy
 		private bool deltaStreamReady()
 		{
 			if (m_data2Missing)
+			{
+				logMissingData("Data2 cumulative delta");
 				return false;
+			}
 
 			IInstrument delta = null;
 			try
@@ -418,7 +421,7 @@ namespace PowerLanguage.Strategy
 			if (delta == null)
 			{
 				m_data2Missing = true;
-				trace(ETraceLevel.Error, "Data2 cumulative delta is missing. No trades.");
+				logMissingData("Data2 cumulative delta");
 				return false;
 			}
 
