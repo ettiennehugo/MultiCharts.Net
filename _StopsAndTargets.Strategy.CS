@@ -8,7 +8,8 @@ using ATCenterProxy.interop;
 namespace PowerLanguage.Strategy
 {
 	/// <summary>
-	/// 
+	/// STOCKS ONLY (RB-59): the stop / break-even / trailing / target amounts are entry price x percent with no point value (BigPointValue),
+	/// so on futures they are wrong. Superseded by GX; do not use on futures.
 	/// </summary>
 	public class _StopsAndTargets : SignalObject
 	{

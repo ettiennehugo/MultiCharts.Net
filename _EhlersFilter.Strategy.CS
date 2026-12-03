@@ -35,7 +35,7 @@ namespace PowerLanguage.Strategy {
   /// 	Fixed ratio position sizing based on profits.
   /// 
   /// Notes:
-  /// 	
+  /// 	MarketThisBar (RB-56): entries and exits fill at the signal bar's close, which is optimistic.
   /// 
   /// </summary>
   public class _EhlersFilter : SignalObject {
@@ -53,7 +53,7 @@ namespace PowerLanguage.Strategy {
     [Input] public int MMStopLossPivotLayer { get; set; }       //Layer 1-3 to use for the pivot stop-loss
     [Input] public double MMPercentRiskPerTrade { get; set; }   //percentage allowable risk per trade
     [Input] public int MMStaticPositionSize { get; set; }       //default trade size for static position sizing
-    [Input] public double MMStartNetProfit { get; set; }        //money management start profit if the strategy was shut down between runs
+    [Input] public int MMStartNetProfit { get; set; }           //money management start profit if the strategy was shut down between runs (int: FixedRatioSizing.StartNetProfit is int; default 0 is unchanged)
     [Input] public bool EnableLong { get; set; }                //enable long trades
     [Input] public bool EnableShort { get; set; }               //enable short trades
     [Input] public bool Debug { get; set; }                     //flag to enable debug output to the output console
@@ -129,7 +129,7 @@ namespace PowerLanguage.Strategy {
 
       if (MMStartPosSize > 0 && MMProfitDelta > 0) {
         FixedRatioSizing fixedRatioSizing = new FixedRatioSizing(this);
-        fixedRatioSizing.StartNetProfit = MMStartPosSize;
+        fixedRatioSizing.StartNetProfit = MMStartNetProfit;   //RB-52: was MMStartPosSize (a contract count used as the starting net profit). Both are int (FixedRatioSizing.StartNetProfit); the input type matches the field so the default 0 stays exact.
         fixedRatioSizing.BasePositionSize = MMStartPosSize;
         fixedRatioSizing.ProfitDelta = MMProfitDelta;
         _RiskManager.PositionSizing = fixedRatioSizing;
@@ -247,14 +247,10 @@ namespace PowerLanguage.Strategy {
     private void timeFrameToTimeStartEnd(int tfStartTime, int tfWindowLength, ref TimeSpan startTime, ref TimeSpan endTime) {
       //set time spans only if valid time frame set
       if (tfStartTime >= 0 && tfWindowLength > 0) {
-        //set the start/end times for the time filter
-        startTime = new TimeSpan(tfStartTime / 100, tfStartTime % 100, 0);
-        endTime = startTime + new TimeSpan(tfWindowLength / 60, tfWindowLength % 60, 0);
-
-        //NOTE: If the start/end time goes over multiple days we remove the days part since we're only interested in the time of day
+        //set the start/end times for the time filter (RB-55: a window of 1440+ minutes is always open; see windowBounds)
+        //NOTE: If the start/end time goes over multiple days the days part is removed since we're only interested in the time of day
         //      trading should occur. Comparison of TimeSpan objects do not work correctly when days are added to the end time.
-        if (endTime.Days > 0)
-          endTime = endTime.Subtract(new TimeSpan(endTime.Days, 0, 0, 0));
+        windowBounds(tfStartTime, tfWindowLength, out startTime, out endTime);
       } else {
         startTime = TimeSpan.MinValue;
         endTime = TimeSpan.MinValue;
@@ -271,6 +267,19 @@ namespace PowerLanguage.Strategy {
 
       return result;
     }
+
+    // <rb-pure> RB-55 (tests/RootStrategyTests extracts this region)
+    /// <summary>The time-of-day bounds of an entry window: start (hhmm) plus a length in minutes. A window of 1440 minutes or more is always open (00:00 to 24:00);
+    /// it used to wrap to start == end, which no comparison accepts, so the strategy never traded. Shorter windows are unchanged (past midnight wraps).</summary>
+    public static void windowBounds(int startHhmm, int windowMinutes, out TimeSpan start, out TimeSpan end)
+    {
+        if (windowMinutes >= 1440) { start = TimeSpan.Zero; end = new TimeSpan(24, 0, 0); return; }
+        start = new TimeSpan(startHhmm / 100, startHhmm % 100, 0);
+        end = start + new TimeSpan(windowMinutes / 60, windowMinutes % 60, 0);
+        //only the time of day matters: a window that runs past midnight drops its day part
+        if (end.Days > 0) end = end.Subtract(new TimeSpan(end.Days, 0, 0, 0));
+    }
+    // </rb-pure>
 
     private void orderFilled() {
       ////send initial stop-loss when an entry order is filled

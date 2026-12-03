@@ -6,7 +6,7 @@ using PowerLanguage.Function;
 using PowerLanguage.Strategy;
 
 // Compiles the GX MultiCharts half (no GX_OFFMC) against McStubs, and also compiles every root
-// study file touched by PR #168 (see stage-root.py) against the documented MC-shaped stubs.
+// study file touched by PR #168 or #171 (see stage-root.py) against the documented MC-shaped stubs.
 // Real MultiCharts reference assemblies are not in this environment.
 // Also runs host-free tests of the T-SR1 follow-up wrappers on _CustomSignal (SR-1 sideAllows, SR-2 RestingEntry,
 // SR-3 entryGateNeeds/Allows, SR-6 ringAgo, SR-8 etToExchangeHhmm, SR-9 flatByDue) and of the removal of

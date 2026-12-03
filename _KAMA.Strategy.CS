@@ -31,6 +31,8 @@ namespace PowerLanguage.Strategy {
 	/// 
     /// Notes:
 	/// 
+    ///     MarketThisBar (RB-56): entries and exits fill at the signal bar's close, which is optimistic.
+    /// 
     ///     TODO: Whipsaws kill this strategy but it captures longer trends really nicely.
 	/// 
 	/// </summary>
@@ -93,13 +95,24 @@ namespace PowerLanguage.Strategy {
             _kama.Price = Bars.Close;
 
             //set the start/end times for the time filter
-            _StartTime = new TimeSpan(TFStartTime / 100, TFStartTime % 100, 0);
-            _EndTime = _StartTime + new TimeSpan(TFWindowLength / 60, TFWindowLength % 60, 0);
-
-            //NOTE: If the start/end time goes over multiple days we remove the days part since we're only interested in the time of day
+            //RB-55: a window of 1440+ minutes is always open (it used to wrap to start == end and never trade); see windowBounds
+            //NOTE: If the start/end time goes over multiple days the days part is removed since we're only interested in the time of day
             //      trading should occur. Comparison of TimeSpan objects do not work correctly when days are added to the end time.
-            if (_EndTime.Days > 0) _EndTime = _EndTime.Subtract(new TimeSpan(_EndTime.Days, 0, 0, 0));
+            windowBounds(TFStartTime, TFWindowLength, out _StartTime, out _EndTime);
         }
+
+        // <rb-pure> RB-55 (tests/RootStrategyTests extracts this region)
+        /// <summary>The time-of-day bounds of an entry window: start (hhmm) plus a length in minutes. A window of 1440 minutes or more is always open (00:00 to 24:00);
+        /// it used to wrap to start == end, which no comparison accepts, so the strategy never traded. Shorter windows are unchanged (past midnight wraps).</summary>
+        public static void windowBounds(int startHhmm, int windowMinutes, out TimeSpan start, out TimeSpan end)
+        {
+            if (windowMinutes >= 1440) { start = TimeSpan.Zero; end = new TimeSpan(24, 0, 0); return; }
+            start = new TimeSpan(startHhmm / 100, startHhmm % 100, 0);
+            end = start + new TimeSpan(windowMinutes / 60, windowMinutes % 60, 0);
+            //only the time of day matters: a window that runs past midnight drops its day part
+            if (end.Days > 0) end = end.Subtract(new TimeSpan(end.Days, 0, 0, 0));
+        }
+        // </rb-pure>
 
         //protected override void StopCalc() {
         //	//cleanup/deinitialize strategy components

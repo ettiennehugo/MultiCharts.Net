@@ -11,6 +11,8 @@ namespace PowerLanguage.Strategy
 	{
 		//constants
 		public const double DEFAULT_MAX_RISK_EQUITY_PER_POS_PERCENT = 0.01d;
+		public const double DEFAULT_MIN_STOP_ATR_MULT = 1.0;   //RB-48 (Ettienne 2026-12-03)
+		public const int MIN_STOP_ATR_LENGTH = 14;
 
 		//inputs
 		[Input] public int FastMinPeriod { get; set; }
@@ -20,6 +22,7 @@ namespace PowerLanguage.Strategy
 		[Input] public int EfficiencyRatioPeriod { get; set; }
 		[Input] public bool RiskBasedPositionSizing { get; set; }
 		[Input] public double MaxRiskEquityPerPosPercent { get; set; }
+		[Input] public double MinStopAtrMult { get; set; }   //RB-48: floor on the stop distance, as a multiple of ATR(14); default 1.0
 		[Input] public bool EnableLong { get; set; }
 		[Input] public bool EnableShort { get; set; }
 		[Input] public bool EnableExit { get; set; }
@@ -27,6 +30,7 @@ namespace PowerLanguage.Strategy
 		//properties
 		private PowerLanguage.Function._AdaptiveSuperSmoother m_fastAdaptiveSuperSmoother;
 		private PowerLanguage.Function._AdaptiveSuperSmoother m_slowAdaptiveSuperSmoother;
+		private PowerLanguage.Function._ATR m_minStopAtr;   //RB-48: ATR(14) floor for risk sizing
 		private IOrderMarket m_le;
 		private IOrderMarket m_lx;
 		private IOrderMarket m_se;
@@ -48,11 +52,13 @@ namespace PowerLanguage.Strategy
 			EfficiencyRatioPeriod = PowerLanguage.Function._AdaptiveSuperSmoother.DEFAULT_EFFICIENCY_RATIO_PERIOD;
 			RiskBasedPositionSizing = false;
 			MaxRiskEquityPerPosPercent = DEFAULT_MAX_RISK_EQUITY_PER_POS_PERCENT;
+			MinStopAtrMult = DEFAULT_MIN_STOP_ATR_MULT;
 			EnableLong = true;
 			EnableShort = true;
 			EnableExit = true;
 			m_fastAdaptiveSuperSmoother = new PowerLanguage.Function._AdaptiveSuperSmoother(this);
 			m_slowAdaptiveSuperSmoother = new PowerLanguage.Function._AdaptiveSuperSmoother(this);
+			m_minStopAtr = new PowerLanguage.Function._ATR(this);
 			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "AssLE", EOrderAction.Buy));
 			m_lx = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "AssLX", EOrderAction.Sell));
 			//RB-47: the short orders reused "AssLE"/"AssLX", so MC refused to load the signal (order name already used)
@@ -71,6 +77,8 @@ namespace PowerLanguage.Strategy
 			m_slowAdaptiveSuperSmoother.FastPeriod = SlowMinPeriod;
 			m_slowAdaptiveSuperSmoother.SlowPeriod = SlowMaxPeriod;
 			m_slowAdaptiveSuperSmoother.EfficiencyRatioPeriod = EfficiencyRatioPeriod;
+			m_minStopAtr.Instrument = Bars;
+			m_minStopAtr.Length = MIN_STOP_ATR_LENGTH;
 		}
 
 		protected override void CalcBar()
@@ -90,16 +98,22 @@ namespace PowerLanguage.Strategy
 					{
 						case ECrossAction.EnterLong:
 							{
-								int size = RiskBasedPositionSizing ? stopLossBasedPositionSize(Bars, m_fastAdaptiveSuperSmoother[0], MaxRiskEquityPerPosPercent) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
-								trace(ETraceLevel.Debug, $"CalcBar - {(PositionSide < 0 ? "reverse short to long" : "enter long")} {m_le.Info.Name} size({size})");
-								m_le.Send(size);
+								int size = RiskBasedPositionSizing ? riskSizeWithMinStop(m_fastAdaptiveSuperSmoother[0], true) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
+								if (size > 0)
+								{
+									trace(ETraceLevel.Debug, $"CalcBar - {(PositionSide < 0 ? "reverse short to long" : "enter long")} {m_le.Info.Name} size({size})");
+									m_le.Send(size);
+								}
 								break;
 							}
 						case ECrossAction.EnterShort:
 							{
-								int size = RiskBasedPositionSizing ? stopLossBasedPositionSize(Bars, m_fastAdaptiveSuperSmoother[0], MaxRiskEquityPerPosPercent) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
-								trace(ETraceLevel.Debug, $"CalcBar - {(PositionSide > 0 ? "reverse long to short" : "enter short")} {m_se.Info.Name} size({size})");
-								m_se.Send(size);
+								int size = RiskBasedPositionSizing ? riskSizeWithMinStop(m_fastAdaptiveSuperSmoother[0], false) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
+								if (size > 0)
+								{
+									trace(ETraceLevel.Debug, $"CalcBar - {(PositionSide > 0 ? "reverse long to short" : "enter short")} {m_se.Info.Name} size({size})");
+									m_se.Send(size);
+								}
 								break;
 							}
 						case ECrossAction.ExitLong:
@@ -126,6 +140,57 @@ namespace PowerLanguage.Strategy
 		}
 
 		//methods
+		/// <summary>RB-48: risk size from max(|close-MA|, MinStopAtrMult×ATR(14)) and MaxRiskEquityPerPosPercent. No equity-notional cap
+		/// (Ettienne 2026-12-03: size from the acceptable input risk only). Returns 0 (and one logSkip) when the ATR floor is not
+		/// ready or the risk size is 0. stopLossBasedPositionSize is called with log: false so it does not also count a skip.</summary>
+		private int riskSizeWithMinStop(double ma, bool isLong)
+		{
+			double close = Bars.Close[0];
+			double atr = m_minStopAtr.Value;
+			double dist = minStopDistance(close, ma, atr, MinStopAtrMult);
+			if (dist <= 0)
+			{
+				logSkip("min stop ATR not ready", "close(" + close.ToString("0.####") + ") ma(" + ma.ToString("0.####") + ") atr(" + atr.ToString("0.####") + ") MinStopAtrMult(" + MinStopAtrMult.ToString("0.####") + ") CurrentBar(" + Bars.CurrentBar + ")");
+				return 0;
+			}
+			double stop = isLong ? close - dist : close + dist;
+			int size = stopLossBasedPositionSize(Bars, close, stop, MaxRiskEquityPerPosPercent, false, log: false);
+			if (size <= 0)
+			{
+				double riskPerContract = dist * Bars.Info.BigPointValue;
+				double equity = 0;
+				try { equity = equityAvailable(); } catch (Exception) { }
+				logSkip("size 0 (risk too small for min stop)", "close(" + close.ToString("0.####") + ") ma(" + ma.ToString("0.####") + ") atr(" + atr.ToString("0.####") + ") dist(" + dist.ToString("0.####") + ") riskPerContract(" + riskPerContract.ToString("0.##") + ") equity(" + equity.ToString("0.00") + ") MaxRiskEquityPerPosPercent(" + MaxRiskEquityPerPosPercent + ")");
+			}
+			else if (traceOn(ETraceLevel.Debug) && dist > Math.Abs(close - ma))
+				trace(ETraceLevel.Debug, $"riskSizeWithMinStop - ATR floor applied close({close}) ma({ma}) atr({atr}) dist({dist}) size({size})");
+			return size;
+		}
+
+		// <rb-pure> RB-48 (tests/RootStrategyTests extracts this region)
+		/// <summary>RB-48: the stop distance is at least minStopAtrMult × ATR, so a cross (close ≈ MA) does not size off a near-zero risk.
+		/// Returns 0 when the floor cannot be applied (ATR not ready, or a negative multiplier).</summary>
+		public static double minStopDistance(double close, double ma, double atr, double minStopAtrMult)
+		{
+			if (double.IsNaN(atr) || double.IsInfinity(atr) || atr <= 0) return 0;
+			if (double.IsNaN(minStopAtrMult) || minStopAtrMult < 0) return 0;
+			return Math.Max(Math.Abs(close - ma), minStopAtrMult * atr);
+		}
+
+		public const string SIZE_ZERO_SKIP_REASON = "size 0 (risk too small for min stop)";
+
+		/// <summary>RB-48: contracts from equity × risk fraction and dollar risk per contract (stop distance × BigPointValue).
+		/// No equity-notional cap (Ettienne 2026-12-03: size from the acceptable input risk only).</summary>
+		public static int riskSizeForMinStop(double equity, double riskFraction, double stopDistance, double bigPointValue)
+		{
+			if (equity <= 0 || riskFraction <= 0 || stopDistance <= 0 || bigPointValue <= 0) return 0;
+			if (double.IsNaN(equity) || double.IsInfinity(equity) || double.IsNaN(riskFraction) || double.IsInfinity(riskFraction)) return 0;
+			if (double.IsNaN(stopDistance) || double.IsInfinity(stopDistance) || double.IsNaN(bigPointValue) || double.IsInfinity(bigPointValue)) return 0;
+			double shares = (equity * riskFraction) / (stopDistance * bigPointValue);
+			if (double.IsNaN(shares) || double.IsInfinity(shares) || shares > int.MaxValue || shares < 0) return 0;
+			return (int)Math.Floor(shares);
+		}
+		// </rb-pure>
 
 		// <rb-pure> stop-and-reverse (tests/RootStrategyTests extracts this region)
 		public enum ECrossAction { None = 0, EnterLong, EnterShort, ExitLong, ExitShort }

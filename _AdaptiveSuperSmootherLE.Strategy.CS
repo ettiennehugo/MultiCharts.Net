@@ -11,6 +11,8 @@ namespace PowerLanguage.Strategy
 	{
 		//constants
 		public const double DEFAULT_MAX_RISK_EQUITY_PER_POS_PERCENT = 0.01d;
+		public const double DEFAULT_MIN_STOP_ATR_MULT = 1.0;   //RB-48 (Ettienne 2026-12-03)
+		public const int MIN_STOP_ATR_LENGTH = 14;
 
 		//inputs
 		[Input] public int FastPeriod { get; set; }
@@ -18,6 +20,7 @@ namespace PowerLanguage.Strategy
 		[Input] public int EfficiencyRatioPeriod { get; set; }
 		[Input] public bool RiskBasedPositionSizing { get; set; }
 		[Input] public double MaxRiskEquityPerPosPercent { get; set; }
+		[Input] public double MinStopAtrMult { get; set; }   //RB-48: floor on the stop distance, as a multiple of ATR(14); default 1.0
 		[Input] public bool EnableExit { get; set; }
 
 		//properties
@@ -25,6 +28,7 @@ namespace PowerLanguage.Strategy
 
 		//attributes
 		private PowerLanguage.Function._AdaptiveSuperSmoother m_adaptiveSuperSmoother;
+		private PowerLanguage.Function._ATR m_minStopAtr;   //RB-48: ATR(14) floor for risk sizing
 		private IOrderMarket m_le;
 		private IOrderMarket m_lx;
 
@@ -39,8 +43,10 @@ namespace PowerLanguage.Strategy
 			EfficiencyRatioPeriod = PowerLanguage.Function._AdaptiveSuperSmoother.DEFAULT_EFFICIENCY_RATIO_PERIOD;
 			RiskBasedPositionSizing = false;
 			MaxRiskEquityPerPosPercent = DEFAULT_MAX_RISK_EQUITY_PER_POS_PERCENT;
+			MinStopAtrMult = DEFAULT_MIN_STOP_ATR_MULT;
 			EnableExit = true;
 			m_adaptiveSuperSmoother = new PowerLanguage.Function._AdaptiveSuperSmoother(this);
+			m_minStopAtr = new PowerLanguage.Function._ATR(this);
 			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "AssLE", EOrderAction.Buy));
 			m_lx = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "AssLX", EOrderAction.Sell));
 		}
@@ -52,6 +58,8 @@ namespace PowerLanguage.Strategy
 			m_adaptiveSuperSmoother.FastPeriod = FastPeriod;
 			m_adaptiveSuperSmoother.SlowPeriod = SlowPeriod;
 			m_adaptiveSuperSmoother.EfficiencyRatioPeriod = EfficiencyRatioPeriod;
+			m_minStopAtr.Instrument = Bars;
+			m_minStopAtr.Length = MIN_STOP_ATR_LENGTH;
 		}
 
 		protected override void CalcBar()
@@ -65,8 +73,8 @@ namespace PowerLanguage.Strategy
 
 					if (PositionSide == 0 && Bars.Close.CrossesOver(m_adaptiveSuperSmoother[0], 1))
 					{
-						int size = RiskBasedPositionSizing ? stopLossBasedPositionSize(Bars, m_adaptiveSuperSmoother[0], MaxRiskEquityPerPosPercent) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
-						m_le.Send(size);
+						int size = RiskBasedPositionSizing ? riskSizeWithMinStop(m_adaptiveSuperSmoother[0], true) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
+						if (size > 0) m_le.Send(size);
 					}
 
 					if (PositionSide > 0 && EnableExit && Bars.Close.CrossesUnder(m_adaptiveSuperSmoother[0], 1))
@@ -80,7 +88,56 @@ namespace PowerLanguage.Strategy
 		}
 
 		//methods
+		/// <summary>RB-48: risk size from max(|close-MA|, MinStopAtrMult×ATR(14)) and MaxRiskEquityPerPosPercent. No equity-notional cap
+		/// (Ettienne 2026-12-03: size from the acceptable input risk only). Returns 0 (and one logSkip) when the ATR floor is not
+		/// ready or the risk size is 0. stopLossBasedPositionSize is called with log: false so it does not also count a skip.</summary>
+		private int riskSizeWithMinStop(double ma, bool isLong)
+		{
+			double close = Bars.Close[0];
+			double atr = m_minStopAtr.Value;
+			double dist = minStopDistance(close, ma, atr, MinStopAtrMult);
+			if (dist <= 0)
+			{
+				logSkip("min stop ATR not ready", "close(" + close.ToString("0.####") + ") ma(" + ma.ToString("0.####") + ") atr(" + atr.ToString("0.####") + ") MinStopAtrMult(" + MinStopAtrMult.ToString("0.####") + ") CurrentBar(" + Bars.CurrentBar + ")");
+				return 0;
+			}
+			double stop = isLong ? close - dist : close + dist;
+			int size = stopLossBasedPositionSize(Bars, close, stop, MaxRiskEquityPerPosPercent, false, log: false);
+			if (size <= 0)
+			{
+				double riskPerContract = dist * Bars.Info.BigPointValue;
+				double equity = 0;
+				try { equity = equityAvailable(); } catch (Exception) { }
+				logSkip("size 0 (risk too small for min stop)", "close(" + close.ToString("0.####") + ") ma(" + ma.ToString("0.####") + ") atr(" + atr.ToString("0.####") + ") dist(" + dist.ToString("0.####") + ") riskPerContract(" + riskPerContract.ToString("0.##") + ") equity(" + equity.ToString("0.00") + ") MaxRiskEquityPerPosPercent(" + MaxRiskEquityPerPosPercent + ")");
+			}
+			else if (traceOn(ETraceLevel.Debug) && dist > Math.Abs(close - ma))
+				trace(ETraceLevel.Debug, $"riskSizeWithMinStop - ATR floor applied close({close}) ma({ma}) atr({atr}) dist({dist}) size({size})");
+			return size;
+		}
 
+		// <rb-pure> RB-48 (tests/RootStrategyTests extracts this region)
+		/// <summary>RB-48: the stop distance is at least minStopAtrMult × ATR, so a cross (close ≈ MA) does not size off a near-zero risk.
+		/// Returns 0 when the floor cannot be applied (ATR not ready, or a negative multiplier).</summary>
+		public static double minStopDistance(double close, double ma, double atr, double minStopAtrMult)
+		{
+			if (double.IsNaN(atr) || double.IsInfinity(atr) || atr <= 0) return 0;
+			if (double.IsNaN(minStopAtrMult) || minStopAtrMult < 0) return 0;
+			return Math.Max(Math.Abs(close - ma), minStopAtrMult * atr);
+		}
 
+		public const string SIZE_ZERO_SKIP_REASON = "size 0 (risk too small for min stop)";
+
+		/// <summary>RB-48: contracts from equity × risk fraction and dollar risk per contract (stop distance × BigPointValue).
+		/// No equity-notional cap (Ettienne 2026-12-03: size from the acceptable input risk only).</summary>
+		public static int riskSizeForMinStop(double equity, double riskFraction, double stopDistance, double bigPointValue)
+		{
+			if (equity <= 0 || riskFraction <= 0 || stopDistance <= 0 || bigPointValue <= 0) return 0;
+			if (double.IsNaN(equity) || double.IsInfinity(equity) || double.IsNaN(riskFraction) || double.IsInfinity(riskFraction)) return 0;
+			if (double.IsNaN(stopDistance) || double.IsInfinity(stopDistance) || double.IsNaN(bigPointValue) || double.IsInfinity(bigPointValue)) return 0;
+			double shares = (equity * riskFraction) / (stopDistance * bigPointValue);
+			if (double.IsNaN(shares) || double.IsInfinity(shares) || shares > int.MaxValue || shares < 0) return 0;
+			return (int)Math.Floor(shares);
+		}
+		// </rb-pure>
 	}
 }

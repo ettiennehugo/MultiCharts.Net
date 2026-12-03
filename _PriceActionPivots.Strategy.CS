@@ -9,6 +9,7 @@ namespace PowerLanguage.Strategy {
 
   /// <summary>
   /// Price action trading signal based around low/high pivot points.
+  /// MarketThisBar (RB-56): entries fill at the signal bar's close, which is optimistic.
   /// </summary>
 
   //TBD: Set this flag to true to always set intrabar order generation for the strategy, otherwise the user have to set it manually.

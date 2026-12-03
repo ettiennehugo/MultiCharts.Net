@@ -125,7 +125,9 @@ namespace PowerLanguage.Strategy
 			trace(ETraceLevel.Debug, $"sendEntry - momentum filter yesterday({yesterday:yyyy-MM-dd}) ago({y}) close({closeY}) avgVolume({avgVolume}) low21({low21}) low63({low63}) low126({low126}) clauses({clauses}) unavailable({unavailable})");
 			if (clauses == 0)
 			{
-				filterTally("momentum: no 21/63/126-day low is " + MOMENTUM_RATIO.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) + "x below yesterday's close" + (unavailable != 0 ? " [lookbacks not readable: " + momentumNames(unavailable) + "]" : ""), "yesterday close(" + closeY.ToString("0.##") + ") low21(" + low21.ToString("0.##") + ") low63(" + low63.ToString("0.##") + ") low126(" + low126.ToString("0.##") + ") clauses(" + clauses + ") unavailable(" + unavailable + ")");
+				//#170 native check (c): with an unreadable lookback (history/MaxBarsBack) a failed clause set proves nothing about momentum, so the
+				//reject is tallied under its own key (momentumRejectKey) and not as "momentum: no 21/63/126-day low ..."
+				filterTally(momentumRejectKey(unavailable), "yesterday close(" + closeY.ToString("0.##") + ") low21(" + low21.ToString("0.##") + ") low63(" + low63.ToString("0.##") + ") low126(" + low126.ToString("0.##") + ") clauses(" + clauses + ") unavailable(" + unavailable + ")");
 				return;
 			}
 
@@ -174,6 +176,15 @@ namespace PowerLanguage.Strategy
 			if (low63 != 0.0 && closeY / low63 > ratio) mask |= 2;
 			if (low126 != 0.0 && closeY / low126 > ratio) mask |= 4;
 			return mask;
+		}
+
+		/// <summary>The filter-tally key of a momentum reject (no clause passed): "momentum: ..." when all three lookbacks were readable, otherwise
+		/// "lookbacksUnreadable: 63,126-day (history/MaxBarsBack)", because the unreadable clauses could not pass.</summary>
+		public static string momentumRejectKey(int unavailable)
+		{
+			if (unavailable == 0)
+				return "momentum: no 21/63/126-day low is " + MOMENTUM_RATIO.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) + "x below yesterday's close";
+			return "lookbacksUnreadable: " + momentumNames(unavailable) + " (history/MaxBarsBack)";
 		}
 
 		public static string momentumNames(int mask)

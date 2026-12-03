@@ -1,4 +1,4 @@
-# Stage a semantic C# 7.3 compile of every root study file touched by PR #168
+# Stage a semantic C# 7.3 compile of every root study file touched by PR #168 or #171
 # (plus the bases and functions they need) against the documented MC-shaped stubs.
 # Copies sources into Generated/root so no csproj Compile Include points at the repo root.
 # Real MultiCharts reference assemblies are not in this environment.
@@ -19,6 +19,8 @@ src.mkdir(parents=True, exist_ok=True)
 
 # Root .CS files changed in #168. Both EP LE files must stay on this list (they derive
 # from _CustomSignal, not _EpisodicPivotBase; that is the class of bug this compile catches).
+# #171 appends the batch-3 / legacy studies (SineWave, ExitStatic, EhlersFilter, ...) so a
+# double-to-int assignment like RB-52 is caught here rather than only on the MiniPC.
 TOUCHED = [
     "_AbsorptionRevFuturesLELX.Strategy.CS",
     "_AbsorptionRevFuturesSESX.Strategy.CS",
@@ -42,6 +44,20 @@ TOUCHED = [
     "_StackedImblContLELX.Strategy.CS",
     "_StackedImblContSESX.Strategy.CS",
     "_TimeRangeSignal.Strategy.CS",
+    # #171 batch 3 + log-fix studies (legacy SignalObject hosts included so their types are checked)
+    "_AdaptiveSuperSmootherCross.Strategy.CS",
+    "_AdaptiveSuperSmootherLE.Strategy.CS",
+    "_SuperSmoother.Strategy.CS",
+    "_BuyAndHold.Strategy.CS",
+    "_EhlersFilter.Strategy.CS",
+    "_ExitStatic.Strategy.CS",
+    "_KAMA.Strategy.CS",
+    "_PriceActionPivots.Strategy.CS",
+    "_PriceActionPullback.Strategy.CS",
+    "_SineWave.Strategy.CS",
+    "_StopsAndTargets.Strategy.CS",
+    "_TradeManagerTest.Strategy.CS",
+    "_TrendLine.Strategy.CS",
 ]
 
 FUNCTIONS = [
@@ -56,6 +72,8 @@ FUNCTIONS = [
     "_RangeProfile.Function.CS", "_WeeklyProfiles.Function.CS", "_VpConfluenceEngine.Function.CS",
     "_EntryGates.Function.CS",
     "_VolumePercentile.Function.CS", "_SuperSmoother.Function.CS", "_ADR.Function.CS", "_VolumeWithSD.Function.CS",
+    "_ATR.Function.CS", "_AverageSimple.Function.CS", "_AverageExponential.Function.CS",
+    "_AdaptiveSuperSmoother.Function.CS", "_EfficiencyRatio.Function.CS",
 ]
 
 BASES = [
@@ -102,6 +120,7 @@ for name in FUNCTIONS + BASES + TOUCHED:
 includes = "\n".join('    <Compile Include="%s" />' % n for n in names)
 stubs = here.parent / "SandboxCompile" / "McStubs.cs"
 root_stubs = here / "RootMcStubs.cs"
+legacy_stubs = here / "LegacyMcStubs.cs"
 proj = """<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
@@ -116,9 +135,10 @@ proj = """<Project Sdk="Microsoft.NET.Sdk">
     <PackageReference Include="Newtonsoft.Json" Version="13.0.1" />
     <Compile Include="%s" Link="McStubs.cs" />
     <Compile Include="%s" Link="RootMcStubs.cs" />
+    <Compile Include="%s" Link="LegacyMcStubs.cs" />
 %s
   </ItemGroup>
 </Project>
-""" % (stubs.as_posix(), root_stubs.as_posix(), includes)
+""" % (stubs.as_posix(), root_stubs.as_posix(), legacy_stubs.as_posix(), includes)
 (gen / "RootTouched.csproj").write_text(proj)
 print("staged", len(TOUCHED), "touched root studies +", len(names), "sources")
