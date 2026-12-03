@@ -53,7 +53,7 @@ namespace PowerLanguage.Strategy {
     [Input] public int MMStopLossPivotLayer { get; set; }       //Layer 1-3 to use for the pivot stop-loss
     [Input] public double MMPercentRiskPerTrade { get; set; }   //percentage allowable risk per trade
     [Input] public int MMStaticPositionSize { get; set; }       //default trade size for static position sizing
-    [Input] public double MMStartNetProfit { get; set; }        //money management start profit if the strategy was shut down between runs
+    [Input] public int MMStartNetProfit { get; set; }           //money management start profit if the strategy was shut down between runs (int: FixedRatioSizing.StartNetProfit is int; default 0 is unchanged)
     [Input] public bool EnableLong { get; set; }                //enable long trades
     [Input] public bool EnableShort { get; set; }               //enable short trades
     [Input] public bool Debug { get; set; }                     //flag to enable debug output to the output console
@@ -129,7 +129,7 @@ namespace PowerLanguage.Strategy {
 
       if (MMStartPosSize > 0 && MMProfitDelta > 0) {
         FixedRatioSizing fixedRatioSizing = new FixedRatioSizing(this);
-        fixedRatioSizing.StartNetProfit = MMStartNetProfit;   //RB-52: was MMStartPosSize (a contract count used as the starting net profit)
+        fixedRatioSizing.StartNetProfit = MMStartNetProfit;   //RB-52: was MMStartPosSize (a contract count used as the starting net profit). Both are int (FixedRatioSizing.StartNetProfit); the input type matches the field so the default 0 stays exact.
         fixedRatioSizing.BasePositionSize = MMStartPosSize;
         fixedRatioSizing.ProfitDelta = MMProfitDelta;
         _RiskManager.PositionSizing = fixedRatioSizing;

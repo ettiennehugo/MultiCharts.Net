@@ -3,6 +3,29 @@ using System;
 // Minimal MultiCharts shapes for the GX MC half. Names and signatures follow calls that already compile
 // in _CustomSignal and the legacy exit studies. This is not the MultiCharts API.
 
+namespace PowerLanguage.TradeManager
+{
+	public class Account
+	{
+		public string Name { get; set; }
+		public double? Equity { get; set; }
+		public object ID { get; set; }
+		public double? AvailableToTrade { get; set; }
+	}
+
+	public class Order
+	{
+		public string SymbolStr, Name, BrokerSymbol;
+		public PowerLanguage.ETM_OrderState State;
+		public PowerLanguage.ETM_OrderAction Action;
+		public int LeftContracts, Contracts, FilledContracts;
+		public int OrderID;
+		public double ExecPrice;
+		public DateTime? FinalDT;
+		public DateTime GeneratedDT;
+	}
+}
+
 namespace PowerLanguage
 {
 	[AttributeUsage(AttributeTargets.Property)]
@@ -21,7 +44,13 @@ namespace PowerLanguage
 	public enum EResolution { Tick, Second, Minute, Hour, Day, Week, Month, Quarter, Year, Point, Volume }
 	public enum EOrderAction { Buy, Sell, SellShort, BuyToCover }
 	public enum Contracts { Default, UserSpecified }
-	public enum OrderExit { FromAll, Total }
+	/// <summary>MC OrderExit is a factory (FromAll / Total / FromEntry()), not an enum. Static properties keep existing OrderExit.FromAll / Total call sites compiling.</summary>
+	public class OrderExit
+	{
+		public static OrderExit FromAll { get { return new OrderExit(); } }
+		public static OrderExit Total { get { return new OrderExit(); } }
+		public static OrderExit FromEntry() { return new OrderExit(); }
+	}
 	public enum ESpecOrdersMode { PerPosition, PerContract }
 
 	public class Resolution
@@ -81,6 +110,8 @@ namespace PowerLanguage
 	{
 		void Send(double price);
 		void Send(double price, int contracts);
+		void Send(string name, double price, int contracts);
+		void SendFromEntry(string name, double price, int contracts, string entry);
 		IOrderInfo Info { get; }
 		int ID { get; }
 	}
@@ -90,7 +121,18 @@ namespace PowerLanguage
 		void Send();
 		void Send(int contracts);
 		void Send(string name);
+		void Send(string name, int contracts);
+		void SendFromEntry(string name, int contracts, string entry);
 		IOrderInfo Info { get; }
+		int ID { get; }
+	}
+
+	public interface IOrderStopLimit
+	{
+		void Send(string name, double stop, double limit, int contracts);
+		void SendFromEntry(string name, double stop, double limit, int contracts, string entry);
+		IOrderInfo Info { get; }
+		int ID { get; }
 	}
 
 	public class OrderCreatorStub
@@ -99,6 +141,7 @@ namespace PowerLanguage
 		public IOrderPriced Limit(SOrderParameters p) { return null; }
 		public IOrderMarket MarketNextBar(SOrderParameters p) { return null; }
 		public IOrderMarket MarketThisBar(SOrderParameters p) { return null; }
+		public IOrderStopLimit StopLimit(SOrderParameters p) { return null; }
 	}
 
 	public class Series
@@ -116,6 +159,7 @@ namespace PowerLanguage
 	public class TimeSeries
 	{
 		public DateTime this[int barsAgo] { get { return DateTime.MinValue; } }
+		public DateTime Value { get { return this[0]; } }
 	}
 
 	public class InstrumentSettings : IInstrumentSettings
@@ -124,6 +168,7 @@ namespace PowerLanguage
 		public string Exchange { get; set; }
 		public string SessionName { get; set; }
 		public double BigPointValue { get; set; }
+		public double PointValue { get; set; }
 		public double MinMove { get; set; }
 		public double PriceScale { get; set; }
 		public Resolution Resolution { get; set; }
@@ -248,16 +293,25 @@ namespace PowerLanguage
 		public TimeSpan StartTime, EndTime;
 	}
 
+
+	public class TradeManagerAccess
+	{
+		public static readonly TradeManagerAccess Instance = new TradeManagerAccess();
+		public void ProcessEvents() { }
+		public ITradingData TradingData { get { return new TradingData(); } }
+		public ITradingProfile[] TradingProfiles { get { return new ITradingProfile[0]; } }
+	}
+
+	public interface ITradingProfile
+	{
+		string Name { get; }
+		void CancelOrder(int id);
+	}
+
 	public class IROList<T> : System.Collections.Generic.List<T> { }
 
-	public class TmOrder
+	public class TmOrder : PowerLanguage.TradeManager.Order
 	{
-		public string SymbolStr, Name;
-		public ETM_OrderState State;
-		public ETM_OrderAction Action;
-		public int LeftContracts;
-		public DateTime? FinalDT;
-		public DateTime GeneratedDT;
 	}
 
 	public class SymbolFilter { public string CurrentValue; }
@@ -280,7 +334,7 @@ namespace PowerLanguage
 		public TradingData() { Orders = new TmOrders(); Accounts = new AccountBook(); }
 	}
 
-	public class OutputStub : IOutput { public void WriteLine(string s) { } public void WriteLine(string format, params object[] args) { } }
+	public class OutputStub : IOutput { public void WriteLine(string s) { } public void WriteLine(string format, params object[] args) { } public void Clear() { } }
 	public class ExecInfoStub { public int MaxBarsBack { get; set; } }
 	public class ExecControlStub
 	{
@@ -288,7 +342,7 @@ namespace PowerLanguage
 		public void Recalculate() { }
 	}
 	public class PortfolioStub { public double MaxRiskEquityPerPosPercent { get; set; } public double NetProfit { get; set; } }
-	public class AccountItem { public string Name { get; set; } public double? Equity { get; set; } }
+	public class AccountItem : PowerLanguage.TradeManager.Account { }
 	public class AccountBook { public AccountItem[] Items { get; set; } public AccountBook() { Items = new AccountItem[0]; } }
 
 	public class PortfolioDataStub : IPortfolioData
@@ -307,6 +361,7 @@ namespace PowerLanguage
 	{
 		void WriteLine(string s);
 		void WriteLine(string format, params object[] args);
+		void Clear();
 	}
 
 	public interface ITradingData
@@ -383,6 +438,7 @@ namespace PowerLanguage
 		protected virtual void StartCalc() { }
 		protected virtual T CalcBar() { return default(T); }
 		public T Value { get { return CalcBar(); } }
+		public T Call() { return Value; }
 		public T this[int barsAgo] { get { return default(T); } }
 		protected IInstrument Bars { get; set; }
 		protected AppEnv Environment { get { return new AppEnv(); } }
@@ -396,6 +452,7 @@ namespace PowerLanguage
 		Resolution Resolution { get; }
 		ESymbolCategory Category { get; }
 		double BigPointValue { get; }
+		double PointValue { get; }
 		double MinMove { get; }
 		double PriceScale { get; }
 		RequestTimeZone TimeZone { get; }
@@ -510,6 +567,8 @@ namespace PowerLanguage.Strategy
 		protected bool IsExist(int ds) { return true; }
 		protected VolumeProfile.IProfilesCollection VolumeProfile { get; set; }
 		protected VolumeProfile.IProfilesCollection VolumeProfileByDataStream(int dataStream) { return VolumeProfile; }
+		protected string Profile { get; set; }
+		protected TrendLineDrawer DrwTrendLine { get { return new TrendLineDrawer(); } }
 		public PortfolioSignalObject()
 		{
 			Positions = new System.Collections.Generic.List<IMarketPosition>();
@@ -527,10 +586,23 @@ namespace PowerLanguage.Strategy
 		protected double tickSize() { return 0.25; }
 		protected void GenerateStopLoss(double amount) { }
 		protected void GenerateBreakEven(double amount) { }
+		protected void GenerateProfitTarget(double amount) { }
 		protected void GeneratePercentTrailing(double amount, double percent) { }
+		protected IOGMode GetIOGMode() { return IOGMode.Disabled; }
+		protected double EntryPrice() { return 0; }
+		protected virtual void OnBrokerStategyOrderFilled(bool is_buy, int quantity, double avg_fill_price) { }
+		// MC SignalObject exposes TradeManager as a property; studies without `using PowerLanguage.TradeManager` bind this name to the property.
+		protected TradeManagerAccess TradeManager { get { return TradeManagerAccess.Instance; } }
 		protected int PositionSide { get { return 0; } }
 		protected int NumWinTrades { get { return 0; } }
 		protected int NumLosTrades { get { return 0; } }
+	}
+
+	/// <summary>MC SignalObject: the base of the legacy root studies that do not derive from _CustomSignal / PortfolioSignalObject directly in name, but share the same host APIs.</summary>
+	public class SignalObject : PortfolioSignalObject
+	{
+		public SignalObject(object ctx) : base(ctx) { }
+		public SignalObject() { }
 	}
 }
 
@@ -589,5 +661,31 @@ namespace PowerLanguage.VolumeProfile
 		decimal BidTradedValue { get; }
 		PowerLanguage.Price Price { get; }
 		decimal TotalValue { get; }
+	}
+}
+
+namespace PowerLanguage
+{
+	public enum EDrawingSource { AnyTechOrManual }
+
+	public struct ChartPoint
+	{
+		public DateTime Time;
+		public double Price;
+		public ChartPoint(DateTime time, double price) { Time = time; Price = price; }
+	}
+
+	public interface ITrendLineObject
+	{
+		int ID { get; }
+		ChartPoint Begin { get; }
+		ChartPoint End { get; }
+		double PriceValue(DateTime time);
+	}
+
+	public class TrendLineDrawer
+	{
+		public System.Collections.Generic.IEnumerable<ITrendLineObject> GetTrendLineObjects(EDrawingSource source) { yield break; }
+		public ITrendLineObject Create(ChartPoint begin, ChartPoint end, int dataStream) { return null; }
 	}
 }
