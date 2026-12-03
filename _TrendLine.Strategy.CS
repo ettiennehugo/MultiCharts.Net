@@ -92,8 +92,8 @@ namespace PowerLanguage.Strategy
 	/// ExitBreakeven
 	/// • Instruction - "ExitBreakeven", always exits the whole position.
 	/// • [optional] Id - identifier for the instruction to reference it in other instructions	
-	/// • [alternate] ProfitPercent - profit percentage to activate the trailing stop
-	/// • [alternate] ProfitAmount - profit amount to activate the trailing stop 
+	/// • [alternate] ProfitPercent - profit percentage of the entry price (times BigPointValue) to arm the breakeven stop
+	/// • [alternate] ProfitAmount - profit in dollars per contract to arm the breakeven stop (qty × ProfitAmount; not price points)
 	///	• [optional] TimeFilters - Set of start time/end time/entry count filters on which the exit should be checked, e.g. 9:30 AM start to 10:00 AM end would look for a single entry (when EntryCount is 1 the default value) the first half hour of the regular stock trading day
 	/// • [optional] TraceLevel - trace level for instruction, default is None 
 	///
@@ -459,6 +459,14 @@ namespace PowerLanguage.Strategy
 				foreach (ITrendLineObject line in m_studyControl.DrwTrendLine.GetTrendLineObjects(EDrawingSource.AnyTechOrManual))
 					if (line.ID == id) return line;
 				return null;
+			}
+
+			/// <summary>Resolves a chart trendline by id. Throws if it is missing, so StartCalc fails clearly instead of a NullReferenceException on m_line.Begin.</summary>
+			protected ITrendLineObject requireTrendLine(int id)
+			{
+				ITrendLineObject line = getTrendLine(id);
+				if (line == null) throw new ArgumentException("trendline with id " + id + " not found");
+				return line;
 			}
 
 			/// <summary>
@@ -1744,7 +1752,7 @@ namespace PowerLanguage.Strategy
 
 				if (LineId > 0)
 				{
-					m_line = getTrendLine(LineId);
+					m_line = requireTrendLine(LineId);
 					LineStartTime = m_line.Begin.Time;
 					LineStartPrice = m_line.Begin.Price;
 					LineEndTime = m_line.End.Time;
@@ -1755,7 +1763,7 @@ namespace PowerLanguage.Strategy
 
 				if (LimitOrderLineId > 0)
 				{
-					m_limitOrderLine = getTrendLine(LimitOrderLineId);
+					m_limitOrderLine = requireTrendLine(LimitOrderLineId);
 				}
 
 				if ((LimitOrderLineId > 0 || !double.IsInfinity(LimitOrderOffset)) && OrderType != EOrderType.StopLimit)
@@ -1975,7 +1983,7 @@ namespace PowerLanguage.Strategy
 				base.StartCalc();
 				if (LineId > 0)
 				{
-					m_line = getTrendLine(LineId);
+					m_line = requireTrendLine(LineId);
 					LineStartTime = m_line.Begin.Time;
 					LineStartPrice = m_line.Begin.Price;
 					LineEndTime = m_line.End.Time;
@@ -3091,7 +3099,7 @@ namespace PowerLanguage.Strategy
 			// <rb-pure> RB-58 (tests/RootStrategyTests extracts this region)
 			/// <summary>Open profit (currency) the position needs before the breakeven stop is armed. A percent is a fraction of the entry price, so it is
 			/// multiplied by the point value (BigPointValue): OpenProfit is currency and qty x price x percent was in price units (wrong on futures).
-			/// ProfitAmount is kept as given per contract (unchanged). The percent wins when both are set.</summary>
+			/// ProfitAmount is dollars per contract (qty × ProfitAmount, no BigPointValue). The percent wins when both are set.</summary>
 			public static double breakEvenTrigger(int qty, double avgEntryPrice, double profitPercent, double profitAmount, double bigPointValue)
 			{
 				if (profitPercent > 0) return qty * avgEntryPrice * profitPercent * bigPointValue;

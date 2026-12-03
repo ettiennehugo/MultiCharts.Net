@@ -9,6 +9,8 @@ using Ddr = Extracted.DdrLELX2;
 using Tr = Extracted.TimeRange;
 using Cs = Extracted.CustomSignal;
 using AssCross = Extracted.AssCross;
+using AssLE = Extracted.AssLE;
+using SS = Extracted.SuperSmoother;
 using Bb = Extracted.BreakoutBase;
 using AutoBb = Extracted.BreakoutAutoBase;
 using AutoLx = Extracted.AutoLELX;
@@ -20,7 +22,7 @@ using EhlersWin = Extracted.EhlersWin;
 using PapbWin = Extracted.PapbWin;
 using TlBe = Extracted.TrendLineBe;
 
-// Batch 1 (RB-01..RB-18), batch 2 (RB-19..RB-46) and batch 3 (RB-47..RB-62, RB-48 deferred) of specs/root-strategy-bugfix-spec.md: the <rb-pure> helpers kept in the strategy files, plus source
+// Batch 1 (RB-01..RB-18), batch 2 (RB-19..RB-46) and batch 3 (RB-47..RB-62) of specs/root-strategy-bugfix-spec.md: the <rb-pure> helpers kept in the strategy files, plus source
 // assertions on the .Strategy.CS text where the fix is MC-bound (orders, base calls, indexing). Native behaviour is checked on the MiniPC.
 static class Program
 {
@@ -755,7 +757,22 @@ static class Program
 			Check(Src(f).Contains("logSkip(") || Src(f).Contains("noteSkip(") || Src(f).Contains("logMissingData("), "skip-log-2 " + f + " wires logSkip/noteSkip/logMissingData");
 		Check(Src("_DeltaDivRevFuturesLELX.Strategy.CS").Contains("logMissingData(\"Data2 cumulative delta\")"), "skip-log-2 DeltaDiv LELX missing Data2 goes through logMissingData");
 
-		// ================= Batch 3 (RB-47..RB-62; RB-48 is deferred to Ettienne) =================
+		// ================= Batch 3 (RB-47..RB-62) =================
+		// RB-48 (Ettienne 2026-12-03): min stop is max(|close-MA|, MinStopAtrMult×ATR), capped at the equity-% size
+		Check(Near(AssLE.minStopDistance(100, 99.9, 2.0, 1.0), 2.0), "RB-48 floor wins when |close-MA| is below ATR");
+		Check(Near(AssLE.minStopDistance(100, 90, 2.0, 1.0), 10.0), "RB-48 |close-MA| wins when it is already above the ATR floor");
+		Check(Near(AssLE.minStopDistance(100, 99.9, 2.0, 1.5), 3.0) && Near(AssLE.minStopDistance(100, 99.9, 2.0, 0), 0.1), "RB-48 multiplier scales the floor; 0 leaves the raw distance");
+		Check(AssLE.minStopDistance(100, 99.9, 0, 1.0) == 0 && AssLE.minStopDistance(100, 99.9, double.NaN, 1.0) == 0 && AssLE.minStopDistance(100, 99.9, 2.0, -1) == 0, "RB-48 a missing ATR or a negative multiplier returns 0 (do not size off a near-zero raw distance)");
+		Check(AssLE.capRiskSize(500, 10) == 10 && AssLE.capRiskSize(4, 10) == 4 && AssLE.capRiskSize(0, 10) == 0 && AssLE.capRiskSize(5, 0) == 0 && AssLE.capRiskSize(-1, 10) == 0, "RB-48 risk size is capped at the equity-% size and is 0 if either is not positive");
+		Check(Near(SS.minStopDistance(50, 50, 1.25, 1.0), 1.25) && Near(AssCross.minStopDistance(50, 50, 1.25, 1.0), 1.25) && SS.capRiskSize(80, 25) == 25, "RB-48 the same helpers live on _SuperSmoother and _AdaptiveSuperSmootherCross");
+		foreach (string f in new[] { "_AdaptiveSuperSmootherLE.Strategy.CS", "_SuperSmoother.Strategy.CS", "_AdaptiveSuperSmootherCross.Strategy.CS" })
+		{
+			string src = Src(f);
+			Check(src.Contains("DEFAULT_MIN_STOP_ATR_MULT = 1.0") && src.Contains("MIN_STOP_ATR_LENGTH = 14") && src.Contains("[Input] public double MinStopAtrMult") && src.Contains("MinStopAtrMult = DEFAULT_MIN_STOP_ATR_MULT"), "RB-48 " + f + " MinStopAtrMult defaults to 1.0 × ATR(14)");
+			Check(src.Contains("riskSizeWithMinStop(") && src.Contains("logSkip(\"min stop ATR not ready\"") && src.Contains("logSkip(\"size 0 (min stop / equity cap)\""), "RB-48 " + f + " floors, caps, and logSkip when it gates an entry");
+			Check(!src.Contains("stopLossBasedPositionSize(Bars, m_"), "RB-48 " + f + " no longer sizes risk off the MA alone");
+		}
+
 		// RB-49: _SineWave leaves its inputs alone (the derived 1 + percent values live in private fields)
 		string sw = Src("_SineWave.Strategy.CS");
 		Check(!Regex.IsMatch(sw, @"LowStartPercent\s*\+=") && !Regex.IsMatch(sw, @"LowEndPercent\s*\+="), "RB-49 no in-place LowStartPercent/LowEndPercent += 1");
@@ -816,6 +833,7 @@ static class Program
 			foreach (string f in new[] { "_KAMA.Strategy.CS", "_EhlersFilter.Strategy.CS", "_PriceActionPullback.Strategy.CS" })
 				Check(Src(f).Contains("windowBounds("), "RB-55 " + f + " computes its window with windowBounds");
 		}
+		Check(Src("_PriceActionPullback.Strategy.CS").Contains("DEFAULT_WINDOW_LENGTH = 1440") && Src("_PriceActionPullback.Strategy.CS").Contains("WindowLength = DEFAULT_WINDOW_LENGTH"), "PAPB WindowLength defaults to 1440 (all-day window)");
 		// RB-56: MarketThisBar fills at the signal bar's close (header note only)
 		foreach (string f in new[] { "_KAMA.Strategy.CS", "_EhlersFilter.Strategy.CS", "_PriceActionPullback.Strategy.CS", "_PriceActionPivots.Strategy.CS" })
 			Check(File.ReadAllText(Path.Combine(s_root, f)).Contains("MarketThisBar (RB-56)"), "RB-56 " + f + " header notes the optimistic fill");
@@ -826,11 +844,15 @@ static class Program
 		string beCalc = Body(beBody, "public override void CalcBar()") ?? "";
 		Check(beCalc.Length > 100 && !beCalc.Contains("CalcReason"), "RB-57 ExitBreakeven.CalcBar has no CalcReason gate");
 		Check(beCalc.Contains("m_orderLxStp.Send(") && beCalc.Contains("m_orderSxStp.Send("), "RB-57 ExitBreakeven.CalcBar still sends both stop orders");
+		string tlSrc = Src("_TrendLine.Strategy.CS");
+		Check(tlSrc.Contains("throw new ArgumentException(\"trendline with id \"") && tlSrc.Contains("requireTrendLine(LineId)") && tlSrc.Contains("requireTrendLine(LimitOrderLineId)") && !tlSrc.Contains("getTrendLine(LineId)") && !tlSrc.Contains("getTrendLine(LimitOrderLineId)"), "EntryLine/ExitLine StartCalc throws when a LineId > 0 trendline is missing");
 		// RB-58: the percent trigger is in currency (point value applied)
 		Check(Near(TlBe.breakEvenTrigger(2, 5000, 0.01, 0, 50), 2 * 5000 * 0.01 * 50), "RB-58 futures: qty x price x percent x BigPointValue");
 		Check(Near(TlBe.breakEvenTrigger(100, 20, 0.05, 0, 1), 100.0), "RB-58 stocks (BigPointValue 1): unchanged");
-		Check(Near(TlBe.breakEvenTrigger(3, 5000, 0, 250, 50), 750) && Near(TlBe.breakEvenTrigger(3, 5000, 0.01, 250, 50), 3 * 5000 * 0.01 * 50), "RB-58 ProfitAmount stays per contract; the percent wins when both are set");
+		Check(Near(TlBe.breakEvenTrigger(3, 5000, 0, 250, 50), 750) && Near(TlBe.breakEvenTrigger(3, 5000, 0, 250, 1), 750), "RB-58 ProfitAmount is dollars per contract: qty × 250 = 750, BigPointValue is not applied");
+		Check(Near(TlBe.breakEvenTrigger(3, 5000, 0.01, 250, 50), 3 * 5000 * 0.01 * 50), "RB-58 the percent wins when both are set");
 		Check(beCalc.Contains("breakEvenTrigger(") && beCalc.Contains("BigPointValue"), "RB-58 CalcBar passes the point value");
+		Check(File.ReadAllText(Path.Combine(s_root, "_TrendLine.Strategy.CS")).Contains("ProfitAmount is dollars per contract") && File.ReadAllText(Path.Combine(s_root, "_TrendLine.Strategy.CS")).Contains("profit in dollars per contract"), "RB-58 header and helper say ProfitAmount is dollars per contract");
 
 		// RB-59: futures warning in the headers
 		foreach (string f in new[] { "_StopsAndTargets.Strategy.CS", "_BuyAndHold.Strategy.CS" })

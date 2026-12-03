@@ -45,6 +45,9 @@ TOUCHED = [
     "_StackedImblContSESX.Strategy.CS",
     "_TimeRangeSignal.Strategy.CS",
     # #171 batch 3 + log-fix studies (legacy SignalObject hosts included so their types are checked)
+    "_AdaptiveSuperSmootherCross.Strategy.CS",
+    "_AdaptiveSuperSmootherLE.Strategy.CS",
+    "_SuperSmoother.Strategy.CS",
     "_BuyAndHold.Strategy.CS",
     "_EhlersFilter.Strategy.CS",
     "_ExitStatic.Strategy.CS",
@@ -70,6 +73,7 @@ FUNCTIONS = [
     "_EntryGates.Function.CS",
     "_VolumePercentile.Function.CS", "_SuperSmoother.Function.CS", "_ADR.Function.CS", "_VolumeWithSD.Function.CS",
     "_ATR.Function.CS", "_AverageSimple.Function.CS", "_AverageExponential.Function.CS",
+    "_AdaptiveSuperSmoother.Function.CS", "_EfficiencyRatio.Function.CS",
 ]
 
 BASES = [

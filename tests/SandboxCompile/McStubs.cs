@@ -147,6 +147,8 @@ namespace PowerLanguage
 	public class Series
 	{
 		public double this[int barsAgo] { get { return 0; } }
+		public bool CrossesOver(double level, int length) { return false; }
+		public bool CrossesUnder(double level, int length) { return false; }
 		public double Average(int length) { return 0; }
 		public double Average(int length, int offset) { return 0; }
 		public double AverageCustom(int length, int offset) { return 0; }
@@ -440,6 +442,10 @@ namespace PowerLanguage
 		public T Value { get { return CalcBar(); } }
 		public T Call() { return Value; }
 		public T this[int barsAgo] { get { return default(T); } }
+		public bool CrossesOver(FunctionSimple<T> other, int length) { return false; }
+		public bool CrossesUnder(FunctionSimple<T> other, int length) { return false; }
+		public bool CrossesOver(double level, int length) { return false; }
+		public bool CrossesUnder(double level, int length) { return false; }
 		protected IInstrument Bars { get; set; }
 		protected AppEnv Environment { get { return new AppEnv(); } }
 	}

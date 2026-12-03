@@ -73,3 +73,7 @@ namespace RiskManagement
 		public int PositionSize { get; set; }
 	}
 }
+
+namespace PowerLanguage.Indicator
+{
+}

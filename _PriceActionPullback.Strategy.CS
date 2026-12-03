@@ -36,6 +36,8 @@ namespace PowerLanguage.Strategy {
 	/// * MarketThisBar (RB-56): entries fill at the signal bar's close, which is optimistic.
 	/// </summary>
 	public class _PriceActionPullback : SignalObject {
+		public const int DEFAULT_WINDOW_LENGTH = 1440;   //all-day entry window (RB-55: 1440 minutes is always open)
+
 		[Input] public int FastMALength { get; set; }
 		[Input] public int SlowMALength { get; set; }
 		[Input] public int ATRLength { get; set; }		
@@ -67,6 +69,8 @@ namespace PowerLanguage.Strategy {
 			FastMALength = 21;
 			SlowMALength = 55;
 			ATRLength = PriceActionAnalysis.DefaultAtrLength;
+			StartTime = 0;
+			WindowLength = DEFAULT_WINDOW_LENGTH;   //Ettienne 2026-12-03: default is an all-day window (1440 minutes is always open; see windowBounds)
 			EnableLong = true;
 			EnableShort = true;		
 		}

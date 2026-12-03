@@ -19,6 +19,8 @@ emit DdrLELX2 _DeltaDivRevFuturesLELX2.Strategy.CS
 emit TimeRange _TimeRangeSignal.Strategy.CS
 emit CustomSignal _CustomSignal.Strategy.CS
 emit AssCross _AdaptiveSuperSmootherCross.Strategy.CS
+emit AssLE _AdaptiveSuperSmootherLE.Strategy.CS
+emit SuperSmoother _SuperSmoother.Strategy.CS
 emit BreakoutBase _BreakoutBase.Strategy.CS
 emit BreakoutAutoBase _BreakoutAutoBase.Strategy.CS
 emit AutoLELX _BreakoutAutoLELX.Strategy.CS
