@@ -33,18 +33,18 @@ The sandbox file stays the source of truth. A slot only ever holds a byte-for-by
 |---|---|---|---|---|
 | `_Test1` | `_CustomSignal` | **Inert** (2026-11-12). Its former content, the live Check 9a MC-BidAsk order-flow probe (`7015acd`), moved unchanged to `_McBidAskProbe.Strategy.CS` | yes | Yes |
 | `_Test1.Indicator.CS` | indicator | not a slot; left alone | yes | No |
-| `_Test2` | `_CustomSignal` | Copy of `sandbox/_A2_69_KaufmanThreeDay` (code-identical; only class name, BOM, whitespace differ) | yes | Yes, after its result is recorded |
-| `_Test3` | `_CustomSignal` | Copy of `sandbox/_TS_02_EuropeanOpenDrift` (TS-01 rules). Public class renamed `_Test03` → `_Test3` (Ettienne, 2026-11-12 08:06 ET; class and constructor only) | yes | Yes, after its result is recorded |
-| `_Test4` | `_CustomSignal` | Copy of `sandbox/_A2_49_MiddayBreakout` | yes | Yes, after its result is recorded |
-| `_Test5` | `_CustomSignal` | Copy of `sandbox/_SW_02_SwingPullback` | yes | Yes, after its result is recorded |
+| `_Test2` | `_CustomSignal` | **Inert** (RB-62, 2026-12-02). Was: Copy of `sandbox/_A2_69_KaufmanThreeDay` (code-identical; only class name, BOM, whitespace differ). Reload from the standardized sandbox file only when a run is scheduled (§3.0) | yes | Yes |
+| `_Test3` | `_CustomSignal` | **Inert** (RB-62, 2026-12-02). Was: Copy of `sandbox/_TS_02_EuropeanOpenDrift` (TS-01 rules). Public class renamed `_Test03` → `_Test3` (Ettienne, 2026-11-12 08:06 ET; class and constructor only). Reload from the standardized sandbox file only when a run is scheduled (§3.0) | yes | Yes |
+| `_Test4` | `_CustomSignal` | **Inert** (RB-62, 2026-12-02). Was: Copy of `sandbox/_A2_49_MiddayBreakout`. Reload from the standardized sandbox file only when a run is scheduled (§3.0) | yes | Yes |
+| `_Test5` | `_CustomSignal` | **Inert** (RB-62, 2026-12-02). Was: Copy of `sandbox/_SW_02_SwingPullback`. Reload from the standardized sandbox file only when a run is scheduled (§3.0) | yes | Yes |
 | `_Test6` | `_CustomSignal` | **Inert** (2026-11-12). Its former content, the A2-63 host + pre-registered RegimeGate harness, moved unchanged to `_A2_63_RegimeGate.Strategy.CS` (see `specs/a2-63-rulings.md` move note) | yes | Yes |
-| `_Test7` | `_VolumeProfileFuturesBase` | Copy of `sandbox/_AV_08_PeriodAvwapLayer` | yes | Yes, after its result is recorded |
-| `_Test8` | `_VolumeProfileFuturesBase` | Copy of `sandbox/_VW_05_LateDayVwap` | yes | Yes, after its result is recorded |
-| `_Test9` | `_CustomSignal` | Copy of `sandbox/_A2_56_FirstHourBreak` | yes | Yes, after its result is recorded |
-| `_Test10` | `_VolumeProfileFuturesBase` | Copy of `sandbox/_A2_70_OpenFadeHvGate` (class `_Ex17OpenFadeHvGate`, A2-64 gated by A2-70) | yes | Yes, after its result is recorded |
+| `_Test7` | `_CustomSignal` | **Inert** (RB-62, 2026-12-02). Was: Copy of `sandbox/_AV_08_PeriodAvwapLayer`. Reload from the standardized sandbox file only when a run is scheduled (§3.0) | yes | Yes |
+| `_Test8` | `_CustomSignal` | **Inert** (RB-62, 2026-12-02). Was: Copy of `sandbox/_VW_05_LateDayVwap`. Reload from the standardized sandbox file only when a run is scheduled (§3.0) | yes | Yes |
+| `_Test9` | `_CustomSignal` | **Inert** (RB-62, 2026-12-02). Was: Copy of `sandbox/_A2_56_FirstHourBreak`. Reload from the standardized sandbox file only when a run is scheduled (§3.0) | yes | Yes |
+| `_Test10` | `_CustomSignal` | **Inert** (RB-62, 2026-12-02). Was: Copy of `sandbox/_A2_70_OpenFadeHvGate` (class `_Ex17OpenFadeHvGate`, A2-64 gated by A2-70). Reload from the standardized sandbox file only when a run is scheduled (§3.0) | yes | Yes |
 | `_Test11`–`_Test30` | `_CustomSignal` | **Inert** (this branch): no orders, no `[Input]` besides the inherited `TraceLevel` | yes (this branch) | Yes |
 
-Slots 2–5 and 7–10 were filled by Ettienne in `c862ad2` (7 Nov 2026) from the same sandbox sources. No results for them are recorded in the repo, so they are "loaded, not run". They hold the **pre-standardization** engine-manual examples: before testing, each is reloaded from Coder's standardized sandbox file (§3.0).
+Slots 2–5 and 7–10 were filled by Ettienne in `c862ad2` (7 Nov 2026) with the **pre-standardization** engine-manual examples and never run. They were blanked to the inert placeholder (the `_Test11` content, class and constructor renamed) by RB-62 (decision D-13, 2026-12-02). Before a test, the slot is reloaded from Coder's standardized sandbox file (§3.0) and the register row is filled in again.
 
 The dedicated signals `_A2_63_RegimeGate` (A2-63 harness) and `_McBidAskProbe` (Check 9a probe) are not slots. Other root `_Test*` strategies (`_TestGate0`, `_TestPortArm`, `_TestPortThrottle`, `_TestPortThrottleMM`) are purpose-built harnesses, not slots. Do not use them.
 
@@ -80,7 +80,7 @@ Ettienne, 2026-11-12 08:03 ET: the sandbox signals are engine-manual examples, a
 
 After the result is recorded (§6) and the owner has read the verdict:
 
-1. Copy the inert placeholder back (for slots 11–30, the committed file on this branch; for slots 2–10 the content at the commit recorded in the slot register when it was loaded).
+1. Copy the inert placeholder back (for any slot, the committed file in the repo, which is the inert placeholder).
 2. F7, confirm "0 errors".
 3. Remove the signal from its chart (or close the batch workspace without saving the slot inputs).
 4. Mark the slot "free" in the register with the date.
@@ -90,15 +90,15 @@ After the result is recorded (§6) and the owner has read the verdict:
 | Slot | Signal ID | Sandbox file | Source commit | Blob | Loaded (ET) | Batch | Status |
 |---|---|---|---|---|---|---|---|
 | `_Test1` | | | | | | | free (inert since 2026-11-12; former probe now `_McBidAskProbe`) |
-| `_Test2` | A2-69 | `_A2_69_KaufmanThreeDay.Strategy.CS` | `c862ad2` | `24309f4` | 2026-11-07 (owner) | — | loaded (pre-standardization), not run |
-| `_Test3` | TS-01 (file TS-02) | `_TS_02_EuropeanOpenDrift.Strategy.CS` | `c862ad2` | `bbdd251` | 2026-11-07 (owner) | — | loaded (pre-standardization), not run; class renamed `_Test3` 2026-11-12 |
-| `_Test4` | A2-49 | `_A2_49_MiddayBreakout.Strategy.CS` | `c862ad2` | `a61de99` | 2026-11-07 (owner) | — | loaded (pre-standardization), not run |
-| `_Test5` | SW-02 | `_SW_02_SwingPullback.Strategy.CS` | `c862ad2` | `eb551f8` | 2026-11-07 (owner) | — | loaded (pre-standardization), not run |
+| `_Test2` | | | | | | | inert (RB-62, 2026-12-02; was A2-69 `_A2_69_KaufmanThreeDay.Strategy.CS`, loaded 2026-11-07 pre-standardization, never run; reload from the standardized sandbox file when a run is scheduled) |
+| `_Test3` | | | | | | | inert (RB-62, 2026-12-02; was TS-01 (file TS-02) `_TS_02_EuropeanOpenDrift.Strategy.CS`, loaded 2026-11-07 pre-standardization, never run; reload from the standardized sandbox file when a run is scheduled) |
+| `_Test4` | | | | | | | inert (RB-62, 2026-12-02; was A2-49 `_A2_49_MiddayBreakout.Strategy.CS`, loaded 2026-11-07 pre-standardization, never run; reload from the standardized sandbox file when a run is scheduled) |
+| `_Test5` | | | | | | | inert (RB-62, 2026-12-02; was SW-02 `_SW_02_SwingPullback.Strategy.CS`, loaded 2026-11-07 pre-standardization, never run; reload from the standardized sandbox file when a run is scheduled) |
 | `_Test6` | | | | | | | free (inert since 2026-11-12; former harness now `_A2_63_RegimeGate`) |
-| `_Test7` | AV-08 | `_AV_08_PeriodAvwapLayer.Strategy.CS` | `c862ad2` | `d4f7fef` | 2026-11-07 (owner) | — | loaded (pre-standardization), not run |
-| `_Test8` | VW-05 | `_VW_05_LateDayVwap.Strategy.CS` | `c862ad2` | `8afaba5` | 2026-11-07 (owner) | — | loaded (pre-standardization), not run |
-| `_Test9` | A2-56 | `_A2_56_FirstHourBreak.Strategy.CS` | `c862ad2` | `04b50f3` | 2026-11-07 (owner) | — | loaded (pre-standardization), not run |
-| `_Test10` | A2-64 + A2-70 | `_A2_70_OpenFadeHvGate.Strategy.CS` | `c862ad2` | `888eeae` | 2026-11-07 (owner) | — | loaded (pre-standardization), not run |
+| `_Test7` | | | | | | | inert (RB-62, 2026-12-02; was AV-08 `_AV_08_PeriodAvwapLayer.Strategy.CS`, loaded 2026-11-07 pre-standardization, never run; reload from the standardized sandbox file when a run is scheduled) |
+| `_Test8` | | | | | | | inert (RB-62, 2026-12-02; was VW-05 `_VW_05_LateDayVwap.Strategy.CS`, loaded 2026-11-07 pre-standardization, never run; reload from the standardized sandbox file when a run is scheduled) |
+| `_Test9` | | | | | | | inert (RB-62, 2026-12-02; was A2-56 `_A2_56_FirstHourBreak.Strategy.CS`, loaded 2026-11-07 pre-standardization, never run; reload from the standardized sandbox file when a run is scheduled) |
+| `_Test10` | | | | | | | inert (RB-62, 2026-12-02; was A2-64 + A2-70 `_A2_70_OpenFadeHvGate.Strategy.CS`, loaded 2026-11-07 pre-standardization, never run; reload from the standardized sandbox file when a run is scheduled) |
 | `_Test11` | | | | | | | free |
 | `_Test12` | | | | | | | free |
 | `_Test13` | | | | | | | free |

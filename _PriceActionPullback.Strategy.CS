@@ -33,6 +33,7 @@ namespace PowerLanguage.Strategy {
 	/// 
 	/// Notes:
 	/// * There's a lag on the lower-low/higher-high detection that introduces additional risk.
+	/// * MarketThisBar (RB-56): entries fill at the signal bar's close, which is optimistic.
 	/// </summary>
 	public class _PriceActionPullback : SignalObject {
 		[Input] public int FastMALength { get; set; }
@@ -77,10 +78,10 @@ namespace PowerLanguage.Strategy {
             m_SlowXAverage = new XAverage(this);
             m_FastMA = new VariableSeries<Double>(this);
             m_SlowMA = new VariableSeries<Double>(this);
-			m_LE_DMM = OrderCreator.MarketThisBar(new SOrderParameters(Contracts.UserSpecified, "PAPBLE", EOrderAction.Buy));			//dynamic money management orders
-			m_SE_DMM = OrderCreator.MarketThisBar(new SOrderParameters(Contracts.UserSpecified, "PAPBSE", EOrderAction.SellShort));			
-			m_LE_SMM = OrderCreator.MarketThisBar(new SOrderParameters(Contracts.Default, "PAPBLE", EOrderAction.Buy));				    //static money management orders
-			m_SE_SMM = OrderCreator.MarketThisBar(new SOrderParameters(Contracts.Default, "PAPBSE", EOrderAction.SellShort));			
+			m_LE_DMM = OrderCreator.MarketThisBar(new SOrderParameters(Contracts.UserSpecified, "PAPBDLE", EOrderAction.Buy));			//dynamic money management orders (RB-54: each order has its own name so fills are attributable)
+			m_SE_DMM = OrderCreator.MarketThisBar(new SOrderParameters(Contracts.UserSpecified, "PAPBDSE", EOrderAction.SellShort));			
+			m_LE_SMM = OrderCreator.MarketThisBar(new SOrderParameters(Contracts.Default, "PAPBSLE", EOrderAction.Buy));				    //static money management orders
+			m_SE_SMM = OrderCreator.MarketThisBar(new SOrderParameters(Contracts.Default, "PAPBSSE", EOrderAction.SellShort));			
 			m_LX = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "PAPBLX", EOrderAction.Sell));         					//exit orders
 			m_SX = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "PAPBSX", EOrderAction.BuyToCover));
             m_StopLossPrice = 0;
@@ -88,12 +89,10 @@ namespace PowerLanguage.Strategy {
 		
 		protected override void StartCalc() {
             //set the start/end times for the time filter
-            m_StartTime = new TimeSpan(StartTime / 100, StartTime % 100, 0);
-            m_EndTime = m_StartTime + new TimeSpan(WindowLength / 60, WindowLength % 60, 0);
-
-            //NOTE: If the start/end time goes over multiple days we remove the days part since we're only interested in the time of day
+            //RB-55: a window of 1440+ minutes is always open (it used to wrap to start == end and never trade); see windowBounds
+            //NOTE: If the start/end time goes over multiple days the days part is removed since we're only interested in the time of day
             //      trading should occur. Comparison of TimeSpan objects do not work correctly when days are added to the end time.
-            if (m_EndTime.Days > 0) m_EndTime = m_EndTime.Subtract(new TimeSpan(m_EndTime.Days, 0, 0, 0));
+            windowBounds(StartTime, WindowLength, out m_StartTime, out m_EndTime);
 			
 			//setup indicators used
 			m_PriceActionAnalysis.Clear();			
@@ -162,14 +161,14 @@ namespace PowerLanguage.Strategy {
 						/// Entry Rules - Long:
 						/// 1. Fast MA is above Slow MA
 						/// 2. Lower-low bar occurs that's not an outside bar. Enter long with stop-loss under low of lower-low bar.
-						//openLongTrade = (m_FastMA.Value > m_SlowMA.Value) && pivotBar.state.lowerLow;// && !pivotBar.state.outside;
-						openLongTrade = (m_FastMA.Value < m_SlowMA.Value) && pivotBar.state.higherHigh;
+						//RB-53 (D-1): the code had the inverse of the documented rules (long on a higher-high with fast < slow) and the outside-bar filter
+						//was commented out; the documented rules and the filter are restored.
+						openLongTrade = (m_FastMA.Value > m_SlowMA.Value) && pivotBar.state.lowerLow && !pivotBar.state.outside;
 												
 						/// Entry Rules - Short:
 						/// 1. Fast MA is below Slow MA
 						/// 2. Higher-high occurs that's not an outside bar. Enter short with stop-loss above high of higher-high bar.
-						//if (!openLongTrade) openShortTrade = (m_FastMA.Value < m_SlowMA.Value) && pivotBar.state.higherHigh;// && !pivotBar.state.outside;
-						if (!openLongTrade) openShortTrade = (m_FastMA.Value > m_SlowMA.Value) && pivotBar.state.lowerLow;
+						if (!openLongTrade) openShortTrade = (m_FastMA.Value < m_SlowMA.Value) && pivotBar.state.higherHigh && !pivotBar.state.outside;
 						
 						
 						//check whether we're using dynamic or static position sizing
@@ -221,5 +220,18 @@ namespace PowerLanguage.Strategy {
 			if (PositionSide > 0) m_LX.Send(m_StopLossPrice);
 			if (PositionSide < 0) m_SX.Send(m_StopLossPrice);
 		}
+
+		// <rb-pure> RB-55 (tests/RootStrategyTests extracts this region)
+		/// <summary>The time-of-day bounds of an entry window: start (hhmm) plus a length in minutes. A window of 1440 minutes or more is always open (00:00 to 24:00);
+		/// it used to wrap to start == end, which no comparison accepts, so the strategy never traded. Shorter windows are unchanged (past midnight wraps).</summary>
+		public static void windowBounds(int startHhmm, int windowMinutes, out TimeSpan start, out TimeSpan end)
+		{
+			if (windowMinutes >= 1440) { start = TimeSpan.Zero; end = new TimeSpan(24, 0, 0); return; }
+			start = new TimeSpan(startHhmm / 100, startHhmm % 100, 0);
+			end = start + new TimeSpan(windowMinutes / 60, windowMinutes % 60, 0);
+			//only the time of day matters: a window that runs past midnight drops its day part
+			if (end.Days > 0) end = end.Subtract(new TimeSpan(end.Days, 0, 0, 0));
+		}
+		// </rb-pure>
 	}
 }

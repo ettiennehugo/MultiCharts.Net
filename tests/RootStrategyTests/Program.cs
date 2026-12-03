@@ -13,8 +13,14 @@ using Bb = Extracted.BreakoutBase;
 using AutoBb = Extracted.BreakoutAutoBase;
 using AutoLx = Extracted.AutoLELX;
 using LelxSess = Extracted.LelxSession;
+using SineW = Extracted.SineWave;
+using ExitSt = Extracted.ExitStatic;
+using KamaWin = Extracted.KamaWin;
+using EhlersWin = Extracted.EhlersWin;
+using PapbWin = Extracted.PapbWin;
+using TlBe = Extracted.TrendLineBe;
 
-// Batch 1 (RB-01..RB-18) and batch 2 (RB-19..RB-46) of specs/root-strategy-bugfix-spec.md: the <rb-pure> helpers kept in the strategy files, plus source
+// Batch 1 (RB-01..RB-18), batch 2 (RB-19..RB-46) and batch 3 (RB-47..RB-62, RB-48 deferred) of specs/root-strategy-bugfix-spec.md: the <rb-pure> helpers kept in the strategy files, plus source
 // assertions on the .Strategy.CS text where the fix is MC-bound (orders, base calls, indexing). Native behaviour is checked on the MiniPC.
 static class Program
 {
@@ -35,6 +41,14 @@ static class Program
 		int b = src.IndexOf('{', i), d = 0;
 		for (int k = b; k < src.Length; k++) { if (src[k] == '{') d++; else if (src[k] == '}' && --d == 0) return src.Substring(b, k - b + 1); }
 		return null;
+	}
+	delegate void WindowFn(int startHhmm, int windowMinutes, out TimeSpan start, out TimeSpan end);
+	static bool AlwaysOpen(TimeSpan start, TimeSpan end)
+	{
+		// the strategies' own test: same-day window start < end and start <= tod <= end
+		foreach (TimeSpan tod in new[] { TimeSpan.Zero, new TimeSpan(9, 30, 0), new TimeSpan(12, 0, 0), new TimeSpan(23, 59, 0) })
+			if (!(start < end && start <= tod && tod <= end)) return false;
+		return true;
 	}
 	static string FirstStatement(string body) { return body == null ? "" : body.TrimStart('{').Trim().Split(';')[0].Trim(); }
 	static bool Throws<T>(Action a) where T : Exception { try { a(); return false; } catch (T) { return true; } }
@@ -644,7 +658,7 @@ static class Program
 			Check(se.Contains("filterTally(\"ENTRY\")") && se.Contains("filterTally(\"positionSize=0\"") && se.Contains("averageRangeUnavailable"), "RB-43 " + f + " tallies entries and the silent skips");
 		}
 		string autoSe = Body(Src("_BreakoutAutoLELX.Strategy.CS"), "override void sendEntry()") ?? "";
-		foreach (string key in new[] { "\"marketMode=\"", "noPreviousDailyBar", "avgVolume<=AvgVolumeFilter", "momentum: no 21/63/126-day low", "dayNotBullish", "noRangeExpansion" })
+		foreach (string key in new[] { "\"marketMode=\"", "noPreviousDailyBar", "avgVolume<=AvgVolumeFilter", "momentumRejectKey(unavailable)", "dayNotBullish", "noRangeExpansion" })
 			Check(autoSe.Contains(key), "RB-43 AutoLELX tallies " + key);
 		Check(autoSe.IndexOf("TimeOfDay < m_startTime") < autoSe.IndexOf("filterTally(\"marketMode="), "RB-43 AutoLELX: the entry window is tested before any filter is counted");
 
@@ -740,6 +754,128 @@ static class Program
 			"_ParabolicShortSESX.Strategy.CS", "_QullamaggieBase.Strategy.CS", "_TimeRangeSignal.Strategy.CS", "_DeltaDivRevFuturesLELX2.Strategy.CS" })
 			Check(Src(f).Contains("logSkip(") || Src(f).Contains("noteSkip(") || Src(f).Contains("logMissingData("), "skip-log-2 " + f + " wires logSkip/noteSkip/logMissingData");
 		Check(Src("_DeltaDivRevFuturesLELX.Strategy.CS").Contains("logMissingData(\"Data2 cumulative delta\")"), "skip-log-2 DeltaDiv LELX missing Data2 goes through logMissingData");
+
+		// ================= Batch 3 (RB-47..RB-62; RB-48 is deferred to Ettienne) =================
+		// RB-49: _SineWave leaves its inputs alone (the derived 1 + percent values live in private fields)
+		string sw = Src("_SineWave.Strategy.CS");
+		Check(!Regex.IsMatch(sw, @"LowStartPercent\s*\+=") && !Regex.IsMatch(sw, @"LowEndPercent\s*\+="), "RB-49 no in-place LowStartPercent/LowEndPercent += 1");
+		Check(sw.Contains("m_lowStart = 1 + LowStartPercent") && sw.Contains("m_lowEnd = 1 + LowEndPercent"), "RB-49 StartCalc derives m_lowStart / m_lowEnd from the unchanged inputs");
+		Check(!Regex.IsMatch(sw, @"Lowest\(LowLookback\)\s*\*\s*Low(Start|End)Percent"), "RB-49 the entry prices use the derived fields, not the inputs");
+		// RB-50: seeded generators (D-3), created once per run in StartCalc
+		Check(sw.Contains("[Input] public int RandomSeed") && sw.Contains("DEFAULT_RANDOM_SEED = 1") && sw.Contains("RandomSeed = DEFAULT_RANDOM_SEED"), "RB-50 _SineWave RandomSeed input, default 1");
+		Check(!Regex.IsMatch(sw, @"new Random\(\s*\)") && Body(sw, "protected override void StartCalc()").Contains("m_random = new Random(RandomSeed)"), "RB-50 _SineWave: no unseeded Random; created once in StartCalc");
+		string es = Src("_ExitStatic.Strategy.CS");
+		Check(es.Contains("[Input] public int RandomSeed") && es.Contains("DEFAULT_RANDOM_SEED = 1") && es.Contains("RandomSeed = DEFAULT_RANDOM_SEED"), "RB-50 _ExitStatic RandomSeed input, default 1");
+		Check(!Regex.IsMatch(es, @"new Random\(\s*\)") && Body(es, "protected override void StartCalc()").Contains("RandomGenerator = new Random(RandomSeed)") && !Body(es, "protected override void Create()").Contains("new Random"), "RB-50 _ExitStatic: no unseeded Random; created once in StartCalc");
+		{
+			var a = SineW.entryPrices(10.0, 9.0, new Random(1)); var b = SineW.entryPrices(10.0, 9.0, new Random(1)); var c = SineW.entryPrices(10.0, 9.0, new Random(2));
+			Check(a.Count > 5 && a.SequenceEqual(b), "RB-50 same seed gives the same entry-price ladder");
+			Check(!a.SequenceEqual(c), "RB-50 another seed gives another ladder");
+			Check(a[0] == 10.0 && a.All(x => x > 9.0) && a.Zip(a.Skip(1), (x, y) => x - y).All(d => d >= 0.0199 && d <= 0.0901), "RB-50 ladder runs down from the start in 0.02-0.09 steps and stays above the end");
+			var narrow = SineW.entryPrices(10.0, 9.95, new Random(1));
+			Check(narrow.Count == 3 && Near(narrow[1], 9.98) && Near(narrow[2], 9.96), "RB-50 a spread of 0.1 or less uses the constant 0.02 step (the generator is not consulted)");
+			var r1 = new Random(1); var r2 = new Random(1);
+			Check(Enumerable.Range(0, 20).All(i => ExitSt.randomExitBars(r1, 10) == ExitSt.randomExitBars(r2, 10)), "RB-50 _ExitStatic: the same seed gives the same RandomExit bar counts");
+			Check(ExitSt.randomExitBars(new Random(1), 0) == 0 && Enumerable.Range(0, 50).All(i => { int n = ExitSt.randomExitBars(new Random(i), 10); return n >= 0 && n <= 10; }), "RB-50 _ExitStatic: bars stay within 0..MaxRandomBars");
+		}
+		// RB-51: the header no longer claims a daily timeframe is monitored
+		Check(!File.ReadAllText(Path.Combine(s_root, "_SineWave.Strategy.CS")).Contains("daily timeframe is monitored"), "RB-51 _SineWave header: no daily-timeframe claim");
+
+		// RB-52: _EhlersFilter FixedRatioSizing starts from the net profit, not the position size
+		string eh = Src("_EhlersFilter.Strategy.CS");
+		Check(eh.Contains("fixedRatioSizing.StartNetProfit = MMStartNetProfit;") && !eh.Contains("StartNetProfit = MMStartPosSize"), "RB-52 StartNetProfit = MMStartNetProfit");
+
+		// RB-53 (D-1): _PriceActionPullback follows the documented rules, with the outside-bar filter
+		string pa = Src("_PriceActionPullback.Strategy.CS");
+		Check(pa.Contains("openLongTrade = (m_FastMA.Value > m_SlowMA.Value) && pivotBar.state.lowerLow && !pivotBar.state.outside;"), "RB-53 long: fast > slow, lower-low, not an outside bar");
+		Check(pa.Contains("openShortTrade = (m_FastMA.Value < m_SlowMA.Value) && pivotBar.state.higherHigh && !pivotBar.state.outside;"), "RB-53 short: fast < slow, higher-high, not an outside bar");
+		Check(!pa.Contains("m_FastMA.Value < m_SlowMA.Value) && pivotBar.state.higherHigh;") && !pa.Contains("pivotBar.state.lowerLow;"), "RB-53 the inverted expressions are gone");
+		// RB-54: the four order names differ
+		{
+			var names = Regex.Matches(pa, "new SOrderParameters\\([^\"]*\"(PAPB[A-Z]+)\"").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
+			Check(names.Count == 6 && names.Distinct().Count() == 6, "RB-54 _PriceActionPullback has six distinct order names (" + string.Join(",", names) + ")");
+		}
+		// RB-55: a window of 1440 minutes or more is always open, in all three studies; shorter windows behave as before
+		{
+			var fns = new[] { new WindowFn(KamaWin.windowBounds), new WindowFn(EhlersWin.windowBounds), new WindowFn(PapbWin.windowBounds) };
+			for (int i = 0; i < fns.Length; i++)
+			{
+				TimeSpan s, e;
+				foreach (int[] w in new[] { new[] { 0, 1440 }, new[] { 0, 1500 }, new[] { 930, 1440 } })
+				{
+					fns[i](w[0], w[1], out s, out e);
+					Check(AlwaysOpen(s, e), "RB-55 window #" + i + " " + w[0] + "+" + w[1] + " is always open");
+				}
+				fns[i](930, 390, out s, out e);   // 09:30 + 6.5 h = 16:00, same day
+				Check(s == new TimeSpan(9, 30, 0) && e == new TimeSpan(16, 0, 0), "RB-55 window #" + i + " 0930+390 = 09:30-16:00 (unchanged)");
+				fns[i](2200, 480, out s, out e);  // 22:00 + 8 h = 06:00 next day: the day part is dropped, start > end (wraps)
+				Check(s == new TimeSpan(22, 0, 0) && e == new TimeSpan(6, 0, 0) && s > e, "RB-55 window #" + i + " 2200+480 wraps past midnight (unchanged)");
+				fns[i](0, 1439, out s, out e);
+				Check(s == TimeSpan.Zero && e == new TimeSpan(23, 59, 0), "RB-55 window #" + i + " 0000+1439 = 00:00-23:59 (unchanged)");
+			}
+			foreach (string f in new[] { "_KAMA.Strategy.CS", "_EhlersFilter.Strategy.CS", "_PriceActionPullback.Strategy.CS" })
+				Check(Src(f).Contains("windowBounds("), "RB-55 " + f + " computes its window with windowBounds");
+		}
+		// RB-56: MarketThisBar fills at the signal bar's close (header note only)
+		foreach (string f in new[] { "_KAMA.Strategy.CS", "_EhlersFilter.Strategy.CS", "_PriceActionPullback.Strategy.CS", "_PriceActionPivots.Strategy.CS" })
+			Check(File.ReadAllText(Path.Combine(s_root, f)).Contains("MarketThisBar (RB-56)"), "RB-56 " + f + " header notes the optimistic fill");
+
+		// RB-57: the breakeven stop is re-sent on every calculation while in the position
+		string tl = Src("_TrendLine.Strategy.CS");
+		string beBody = Body(tl, "internal class ExitBreakeven") ?? "";
+		string beCalc = Body(beBody, "public override void CalcBar()") ?? "";
+		Check(beCalc.Length > 100 && !beCalc.Contains("CalcReason"), "RB-57 ExitBreakeven.CalcBar has no CalcReason gate");
+		Check(beCalc.Contains("m_orderLxStp.Send(") && beCalc.Contains("m_orderSxStp.Send("), "RB-57 ExitBreakeven.CalcBar still sends both stop orders");
+		// RB-58: the percent trigger is in currency (point value applied)
+		Check(Near(TlBe.breakEvenTrigger(2, 5000, 0.01, 0, 50), 2 * 5000 * 0.01 * 50), "RB-58 futures: qty x price x percent x BigPointValue");
+		Check(Near(TlBe.breakEvenTrigger(100, 20, 0.05, 0, 1), 100.0), "RB-58 stocks (BigPointValue 1): unchanged");
+		Check(Near(TlBe.breakEvenTrigger(3, 5000, 0, 250, 50), 750) && Near(TlBe.breakEvenTrigger(3, 5000, 0.01, 250, 50), 3 * 5000 * 0.01 * 50), "RB-58 ProfitAmount stays per contract; the percent wins when both are set");
+		Check(beCalc.Contains("breakEvenTrigger(") && beCalc.Contains("BigPointValue"), "RB-58 CalcBar passes the point value");
+
+		// RB-59: futures warning in the headers
+		foreach (string f in new[] { "_StopsAndTargets.Strategy.CS", "_BuyAndHold.Strategy.CS" })
+			Check(File.ReadAllText(Path.Combine(s_root, f)).Contains("STOCKS ONLY (RB-59)"), "RB-59 " + f + " header says stocks only");
+
+		// RB-60: _TradeManagerTest inputs
+		string tm = Src("_TradeManagerTest.Strategy.CS");
+		Check(tm.Contains("[Input] public string OrderSymbol") && tm.Contains("[Input] public int DaysBack") && tm.Contains("[Input] public string EndDate"), "RB-60 symbol, days back and end date are inputs");
+		Check(tm.Contains("DEFAULT_SYMBOL = \"SXC\"") && tm.Contains("DEFAULT_DAYS_BACK = 21") && tm.Contains("EndDate = \"\""), "RB-60 defaults reproduce the old hardcoded values (SXC, 21 days, now)");
+		Check(!tm.Contains("CurrentValue = \"SXC\"") && !tm.Contains("AddDays(-21)") && tm.Contains("SymbolFltr.CurrentValue = OrderSymbol"), "RB-60 no hardcoded symbol or window in StartCalc");
+
+		// RB-61 (D-12): the five empty strategy files and exactly their five csproj entries are gone
+		string[] empties = { "_OpeningRangeBarSignal", "_ParabolicShortSE", "_ParabolicShortSX", "_VCP", "_VCPScanner" };
+		string csproj = File.ReadAllText(Path.Combine(s_root, "PLStudies.csproj"));
+		foreach (string n in empties)
+		{
+			Check(!File.Exists(Path.Combine(s_root, n + ".Strategy.CS")), "RB-61 " + n + ".Strategy.CS is deleted");
+			Check(!csproj.Contains("Include=\"" + n + ".Strategy.CS\""), "RB-61 PLStudies.csproj no longer includes " + n + ".Strategy.CS");
+		}
+		Check(csproj.Contains("Include=\"_ParabolicShortSESX.Strategy.CS\"") && csproj.Contains("Include=\"_VCP.Function.CS\"") && csproj.Contains("Include=\"_VCP.Indicator.CS\""), "RB-61 the neighbouring entries are untouched");
+
+		// RB-62 (D-13): the stale loaded slots are the inert placeholder (the _Test11 content, class and constructor renamed)
+		string inert = File.ReadAllText(Path.Combine(s_root, "_Test11.Strategy.CS"));
+		foreach (int n in new[] { 2, 3, 4, 5, 7, 8, 9, 10 })
+			Check(File.ReadAllText(Path.Combine(s_root, "_Test" + n + ".Strategy.CS")) == Regex.Replace(inert, @"_Test11\b", "_Test" + n), "RB-62 _Test" + n + " is the inert placeholder");
+		string proto = File.ReadAllText(Path.Combine(s_root, "specs", "sandbox-test-protocol.md"));
+		foreach (int n in new[] { 2, 3, 4, 5, 7, 8, 9, 10 })
+			Check(Regex.IsMatch(proto, @"\| `_Test" + n + @"` \| \| \| \| \| \| \| inert \(RB-62"), "RB-62 the slot register lists _Test" + n + " as inert");
+		Check(!proto.Contains("loaded (pre-standardization), not run"), "RB-62 no register row still says loaded (pre-standardization)");
+
+		// Log fixes from the #170 native check
+		// (a) the run skip summary prints once: StopCalc flushes only when RUN-END was not reached
+		string csSrcB3 = Src("_CustomSignal.Strategy.CS");
+		Check(Body(csSrcB3, "protected override void StopCalc()").Contains("if (!m_runEndLogged) flushSkipLog();"), "#170-a StopCalc flushes the skip log only when RUN-END was not logged");
+		// (b) the VP hook lines wait for the first CalcBar
+		string vp = Src("_VolumeProfileBase.Strategy.CS");
+		string hook = Body(vp, "private void hookStreams()") ?? "";
+		Check(hook.Contains("hookLog(") && !hook.Contains("trace("), "#170-b hookStreams writes only through hookLog (held until the first bar)");
+		Check((Body(vp, "private void vpConnectionDiagnostics()") ?? "").TrimStart('{').Trim().StartsWith("if (!m_hookBarSeen) flushHookLines();"), "#170-b the first CalcBar flushes the held hook lines before the retry");
+		Check(Body(vp, "private void flushHookLines()").Contains("m_hookBarSeen = true") && Body(vp, "protected override void StopCalc()").Contains("flushHookLines()"), "#170-b a run that stops before its first bar still reports the hook outcome");
+		Check(Body(vp, "protected override void StartCalc()").Contains("m_hookBarSeen = false; m_hookLines.Clear();"), "#170-b StartCalc resets the held lines");
+		// (c) lookbacks that cannot be read are their own filter key, not momentum
+		Check(AutoLx.momentumRejectKey(0).StartsWith("momentum: no 21/63/126-day low is 1.3x below yesterday's close"), "#170-c all lookbacks readable: a reject is momentum");
+		Check(AutoLx.momentumRejectKey(6) == "lookbacksUnreadable: 63,126-day (history/MaxBarsBack)" && AutoLx.momentumRejectKey(4) == "lookbacksUnreadable: 126-day (history/MaxBarsBack)", "#170-c unreadable 63/126-day lookbacks are tallied as lookbacksUnreadable");
+		Check(!AutoLx.momentumRejectKey(6).StartsWith("momentum"), "#170-c the key no longer starts with momentum");
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;

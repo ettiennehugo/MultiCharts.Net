@@ -3056,13 +3056,11 @@ namespace PowerLanguage.Strategy
 					return;
 				}
 
-				if (m_studyControl.Environment.CalcReason != CalculationReason.Default) return;
-
+				//RB-57: the breakeven stop is re-sent on every calculation while in the position (it used to be sent only on CalcReason.Default, so an
+				//       order-filled or intrabar recalculation did not re-send it and MultiCharts cancelled it).
 				if (!m_breakEvenActive)
 				{
-					double profit = (int)Math.Abs(m_studyControl.StrategyInfo.MarketPosition) * ProfitAmount;
-					if (ProfitPercent > 0)
-						profit = (int)Math.Abs(m_studyControl.StrategyInfo.MarketPosition) * m_studyControl.StrategyInfo.AvgEntryPrice * ProfitPercent;
+					double profit = breakEvenTrigger((int)Math.Abs(m_studyControl.StrategyInfo.MarketPosition), m_studyControl.StrategyInfo.AvgEntryPrice, ProfitPercent, ProfitAmount, m_studyControl.Bars.Info.BigPointValue);
 
 					if (m_studyControl.CurrentPosition.OpenProfit > profit)
 					{
@@ -3089,6 +3087,17 @@ namespace PowerLanguage.Strategy
 			{
 				throw new NotImplementedException();
 			}
+
+			// <rb-pure> RB-58 (tests/RootStrategyTests extracts this region)
+			/// <summary>Open profit (currency) the position needs before the breakeven stop is armed. A percent is a fraction of the entry price, so it is
+			/// multiplied by the point value (BigPointValue): OpenProfit is currency and qty x price x percent was in price units (wrong on futures).
+			/// ProfitAmount is kept as given per contract (unchanged). The percent wins when both are set.</summary>
+			public static double breakEvenTrigger(int qty, double avgEntryPrice, double profitPercent, double profitAmount, double bigPointValue)
+			{
+				if (profitPercent > 0) return qty * avgEntryPrice * profitPercent * bigPointValue;
+				return qty * profitAmount;
+			}
+			// </rb-pure>
 		}
 
 		/// <summary>

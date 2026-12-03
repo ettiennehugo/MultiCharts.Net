@@ -5,6 +5,10 @@ using PowerLanguage.Function;
 using ATCenterProxy.interop;
 
 namespace PowerLanguage.Strategy {
+	/// <summary>
+	/// STOCKS ONLY (RB-59): the size is InitialCapital / Close with no point value (BigPointValue), which is wrong on futures.
+	/// Buys on the second bar and sells on the last bar.
+	/// </summary>
 	public class _BuyAndHold : SignalObject {
 		public _BuyAndHold(object _ctx):base(_ctx){}
 		private IOrderMarket _LE;

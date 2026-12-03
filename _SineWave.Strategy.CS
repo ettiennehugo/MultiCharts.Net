@@ -14,8 +14,8 @@ namespace PowerLanguage.Strategy
   /// The market volatility ETF's moves in a range bound fashion as the market cycles between more volatile and less volatile
   /// thus when the market becomes less volatile it is a setup for more volatility later on.
   /// 
-  /// Entries are managed on a short time frame, e.g. 1- or 5-minute timeframe while the daily timeframe is monitored to determine
-  /// whether entries or exits should be made.
+  /// Entries are managed on a short time frame, e.g. 1- or 5-minute timeframe. Only one data stream is read (no daily filter).
+  /// (RB-51: this header used to claim a daily stream was monitored; the code never reads a second data stream.)
   /// 
   /// Implementation:
   /// Strategy uses the Ehler's sinewave indicator to isolate the cycles of the VIX instrument and enters the market in blocks
@@ -71,6 +71,7 @@ namespace PowerLanguage.Strategy
     public const int DEFAULT_MAX_DAYS_PER_TRADE = 30;       
     public const int MIN_TRADE_SIZE = 10;                   //minimum trade size to take per position
     public const int MAX_TRADE_SIZE = 15000;                //maximum trade size to take per position
+    public const int DEFAULT_RANDOM_SEED = 1;               //RB-50 (D-3)
 
     //Properties:
     [Input] public int Duration { get; set; }
@@ -82,6 +83,7 @@ namespace PowerLanguage.Strategy
     [Input] public double ProfitStartPercent { get; set; }   //start percentage for profit taking
     [Input] public double ProfitEndPercent { get; set; }   //end percentage for profit taking
     [Input] public int MaxDaysPerTrade { get; set; }    //maximum number of days to hold a trade
+    [Input] public int RandomSeed { get; set; }       //RB-50: seed of the random entry-price spacing, so a backtest repeats (default 1)
     [Input] public double PercentAccountToTrade { get; set; } //percentage of the account to trade
     [Input] public bool Debug { get; set; }           //debug the strategy
 
@@ -92,6 +94,9 @@ namespace PowerLanguage.Strategy
     private IOrderPriced _LE;
     private IOrderPriced _LX_TP;
     private IOrderMarket _LX_SL;
+    private double m_lowStart;      //RB-49: 1 + LowStartPercent, derived in StartCalc (the inputs are never modified)
+    private double m_lowEnd;        //RB-49: 1 + LowEndPercent
+    private Random m_random;        //RB-50: created once per run in StartCalc from RandomSeed
 
     public _SineWave(object _ctx) : base(_ctx) { }
 
@@ -108,6 +113,7 @@ namespace PowerLanguage.Strategy
       ProfitEndPercent = DEFAULT_PROFIT_END_PERCENT;
       PercentAccountToTrade = DEFAULT_PERCENT_ACCOUNT_TO_TRADE;
       MaxDaysPerTrade = DEFAULT_MAX_DAYS_PER_TRADE;
+      RandomSeed = DEFAULT_RANDOM_SEED;
       _sineWave = new PowerLanguage.Function._SineWave(this);
       _sineWaveSeries = new VariableSeries<Double>(this);
       _entrySeries = new SortedList();
@@ -134,8 +140,13 @@ namespace PowerLanguage.Strategy
       _entrySeries.Clear();
 
       //adjust low/high percentages for quicker calculation
-      LowStartPercent += 1;
-      LowEndPercent += 1;
+      //RB-49: the inputs used to be changed in place (LowStartPercent += 1), which compounds when MC recalculates the study without
+      //       re-creating it; the derived values live in private fields, recomputed from the unchanged inputs on every StartCalc.
+      m_lowStart = 1 + LowStartPercent;
+      m_lowEnd = 1 + LowEndPercent;
+
+      //RB-50 (D-3): one seeded generator per run, so two runs on the same data give the same entry-price ladder
+      m_random = new Random(RandomSeed);
     }
 
     protected override void CalcBar()
@@ -178,28 +189,15 @@ namespace PowerLanguage.Strategy
         equityAvailableToTrade -= CurrentPosition.Value;
 
         //only try to enter a trade if we can at least place a minimal trade
-        double startEntryPrice = Bars.Low.Lowest(LowLookback) * LowStartPercent;
-        double endEntryPrice = Bars.Low.Lowest(LowLookback) * LowEndPercent;
+        double startEntryPrice = Bars.Low.Lowest(LowLookback) * m_lowStart;
+        double endEntryPrice = Bars.Low.Lowest(LowLookback) * m_lowEnd;
         if (equityAvailableToTrade > (startEntryPrice * MIN_TRADE_SIZE))
         {
-          Random randomDelta = new Random();
           _entrySeries.Clear();
-          double currentPrice = startEntryPrice;
-          
+
           //create random set of prices to enter at if there is enough spread otherwise just enter on each sent
-          if (startEntryPrice - endEntryPrice > 0.1) {
-            while (currentPrice > endEntryPrice)
-            {
-              _entrySeries.Add(currentPrice, 0);
-              currentPrice -= randomDelta.Next(2, 10) / (double)100.0;  //add random price delta between entries
-            }
-          } else {
-            while (currentPrice > endEntryPrice)
-            {
-              _entrySeries.Add(currentPrice, 0);
-              currentPrice -= 0.02; //add constant price delta
-            }
-          }
+          foreach (double entryPrice in entryPrices(startEntryPrice, endEntryPrice, m_random))
+            _entrySeries.Add(entryPrice, 0);
 
           //increment determined price blocks until we can not enter any more positions
           int index = 0;
@@ -287,5 +285,22 @@ namespace PowerLanguage.Strategy
         }
       }
     }
+
+    // <rb-pure> RB-50 (tests/RootStrategyTests extracts this region)
+    /// <summary>The entry-price ladder from startPrice down to (not including) endPrice: random 0.02-0.09 steps when the spread is over 0.1, else a constant 0.02.
+    /// With a seeded <paramref name="random"/> the ladder is repeatable.</summary>
+    public static System.Collections.Generic.List<double> entryPrices(double startPrice, double endPrice, Random random)
+    {
+      var prices = new System.Collections.Generic.List<double>();
+      double currentPrice = startPrice;
+      bool spread = startPrice - endPrice > 0.1;
+      while (currentPrice > endPrice)
+      {
+        prices.Add(currentPrice);
+        currentPrice -= spread ? random.Next(2, 10) / (double)100.0 : 0.02;
+      }
+      return prices;
+    }
+    // </rb-pure>
   }
 }
