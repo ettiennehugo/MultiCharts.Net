@@ -758,24 +758,26 @@ static class Program
 		Check(Src("_DeltaDivRevFuturesLELX.Strategy.CS").Contains("logMissingData(\"Data2 cumulative delta\")"), "skip-log-2 DeltaDiv LELX missing Data2 goes through logMissingData");
 
 		// ================= Batch 3 (RB-47..RB-62) =================
-		// RB-48 (Ettienne 2026-12-03): min stop is max(|close-MA|, MinStopAtrMult×ATR), capped at the equity-% size
+		// RB-48 (Ettienne 2026-12-03): min stop is max(|close-MA|, MinStopAtrMult×ATR); risk-only sizing, no equity cap
 		Check(Near(AssLE.minStopDistance(100, 99.9, 2.0, 1.0), 2.0), "RB-48 floor wins when |close-MA| is below ATR");
 		Check(Near(AssLE.minStopDistance(100, 90, 2.0, 1.0), 10.0), "RB-48 |close-MA| wins when it is already above the ATR floor");
 		Check(Near(AssLE.minStopDistance(100, 99.9, 2.0, 1.5), 3.0) && Near(AssLE.minStopDistance(100, 99.9, 2.0, 0), 0.1), "RB-48 multiplier scales the floor; 0 leaves the raw distance");
 		Check(AssLE.minStopDistance(100, 99.9, 0, 1.0) == 0 && AssLE.minStopDistance(100, 99.9, double.NaN, 1.0) == 0 && AssLE.minStopDistance(100, 99.9, 2.0, -1) == 0, "RB-48 a missing ATR or a negative multiplier returns 0 (do not size off a near-zero raw distance)");
-		Check(AssLE.capRiskSize(500, 10) == 10 && AssLE.capRiskSize(4, 10) == 4 && AssLE.capRiskSize(0, 10) == 0 && AssLE.capRiskSize(5, 0) == 0 && AssLE.capRiskSize(-1, 10) == 0, "RB-48 risk size is capped at the equity-% size and is 0 if either is not positive");
-		Check(Near(SS.minStopDistance(50, 50, 1.25, 1.0), 1.25) && Near(AssCross.minStopDistance(50, 50, 1.25, 1.0), 1.25) && SS.capRiskSize(80, 25) == 25, "RB-48 the same helpers live on _SuperSmoother and _AdaptiveSuperSmootherCross");
+		Check(AssLE.riskSizeForMinStop(100000, 0.01, 10, 50) == 2, "RB-48 ES-like: $100k equity, 0.01 risk, 10-pt stop, BPV 50 -> 2 contracts");
+		Check(AssLE.riskSizeForMinStop(100000, 0.01, 25, 50) == 0 && AssLE.SIZE_ZERO_SKIP_REASON == "size 0 (risk too small for min stop)", "RB-48 ES-like: 25-pt stop is $1,250/contract > $1,000 risk budget -> size 0 and the skip reason");
+		Check(AssLE.riskSizeForMinStop(100000, 0.01, 20, 50) == 1 && AssLE.riskSizeForMinStop(0, 0.01, 10, 50) == 0 && AssLE.riskSizeForMinStop(100000, 0, 10, 50) == 0, "RB-48 20-pt stop is exactly $1,000 -> 1 contract; zero equity or fraction -> 0");
+		Check(Near(SS.minStopDistance(50, 50, 1.25, 1.0), 1.25) && Near(AssCross.minStopDistance(50, 50, 1.25, 1.0), 1.25) && SS.riskSizeForMinStop(100000, 0.01, 10, 50) == 2 && AssCross.riskSizeForMinStop(100000, 0.01, 25, 50) == 0 && SS.SIZE_ZERO_SKIP_REASON == AssLE.SIZE_ZERO_SKIP_REASON, "RB-48 the same helpers live on _SuperSmoother and _AdaptiveSuperSmootherCross");
 		foreach (string f in new[] { "_AdaptiveSuperSmootherLE.Strategy.CS", "_SuperSmoother.Strategy.CS", "_AdaptiveSuperSmootherCross.Strategy.CS" })
 		{
 			string src = Src(f);
 			Check(src.Contains("DEFAULT_MIN_STOP_ATR_MULT = 1.0") && src.Contains("MIN_STOP_ATR_LENGTH = 14") && src.Contains("[Input] public double MinStopAtrMult") && src.Contains("MinStopAtrMult = DEFAULT_MIN_STOP_ATR_MULT"), "RB-48 " + f + " MinStopAtrMult defaults to 1.0 × ATR(14)");
-			Check(src.Contains("riskSizeWithMinStop(") && src.Contains("logSkip(\"min stop ATR not ready\"") && src.Contains("logSkip(\"size 0 (min stop / equity cap)\""), "RB-48 " + f + " floors, caps, and logSkip when it gates an entry");
+			Check(src.Contains("riskSizeWithMinStop(") && src.Contains("logSkip(\"min stop ATR not ready\"") && src.Contains("logSkip(\"size 0 (risk too small for min stop)\""), "RB-48 " + f + " floors and logSkip when risk size is 0");
 			Check(!src.Contains("stopLossBasedPositionSize(Bars, m_"), "RB-48 " + f + " no longer sizes risk off the MA alone");
 			string body = Body(src, "private int riskSizeWithMinStop(double ma, bool isLong)") ?? "";
-			Check(body.Contains("stopLossBasedPositionSize(Bars, close, stop, MaxRiskEquityPerPosPercent, false, log: false)") && body.Contains("equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false, log: false)"), "RB-48 " + f + " calls sizing helpers with log: false so they do not also count a skip");
+			Check(body.Contains("stopLossBasedPositionSize(Bars, close, stop, MaxRiskEquityPerPosPercent, false, log: false)") && !body.Contains("equityBasedPositionSize(") && !body.Contains("capRiskSize("), "RB-48 " + f + " sizes from stopLossBasedPositionSize only (log: false; no equity cap)");
 			var reasons = Regex.Matches(body, "logSkip\\(\"([^\"]+)\"").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().OrderBy(x => x).ToList();
-			Check(reasons.Count == 2 && reasons[0] == "min stop ATR not ready" && reasons[1] == "size 0 (min stop / equity cap)", "RB-48 " + f + " records one host skip reason (got: " + string.Join(", ", reasons) + ")");
-			Check(!body.Contains("logSkip(\"size 0 (riskBasedPositionSize)\"") && !body.Contains("logSkip(\"size 0 (equityBasedPositionSize)\""), "RB-48 " + f + " does not count the helper size-0 reasons");
+			Check(reasons.Count == 2 && reasons[0] == "min stop ATR not ready" && reasons[1] == "size 0 (risk too small for min stop)", "RB-48 " + f + " records one host skip reason (got: " + string.Join(", ", reasons) + ")");
+			Check(!body.Contains("logSkip(\"size 0 (riskBasedPositionSize)\"") && !body.Contains("logSkip(\"size 0 (equityBasedPositionSize)\"") && !body.Contains("min stop / equity cap"), "RB-48 " + f + " does not count the helper size-0 reasons or the old equity-cap reason");
 		}
 		{
 			string cs48 = Src("_CustomSignal.Strategy.CS");

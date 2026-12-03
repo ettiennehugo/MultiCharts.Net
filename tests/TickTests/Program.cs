@@ -368,16 +368,16 @@ static class Program
 		{
 			var once = new SkipTally(); string unused; int firsts = 0; const int n = 8176;
 			var day = new DateTime(2024, 6, 3);
-			for (int i = 0; i < n; i++) if (once.Add(day, "size 0 (min stop / equity cap)", out unused)) firsts++;
+			for (int i = 0; i < n; i++) if (once.Add(day, "size 0 (risk too small for min stop)", out unused)) firsts++;
 			Check(firsts == 1 && once.Total == n, "RB-48 SkipTally: 8176 skipped crosses count once each under the host reason (total=" + once.Total + ")");
 			var lines = once.Flush();
-			Check(lines.Count == 2 && lines[0] == "skip summary 2024-06-03: size 0 (min stop / equity cap)=8176" && lines[1] == "skip summary (run): size 0 (min stop / equity cap)=8176, total=8176", "RB-48 SkipTally: the daily and run summaries name only that one reason: " + string.Join(" | ", lines));
+			Check(lines.Count == 2 && lines[0] == "skip summary 2024-06-03: size 0 (risk too small for min stop)=8176" && lines[1] == "skip summary (run): size 0 (risk too small for min stop)=8176, total=8176", "RB-48 SkipTally: the daily and run summaries name only that one reason: " + string.Join(" | ", lines));
 			Check(!lines.Any(l => l.Contains("equityBasedPositionSize") || l.Contains("riskBasedPositionSize")), "RB-48 SkipTally: helper size-0 reasons are not in the summary");
 			var triple = new SkipTally();
 			for (int i = 0; i < n; i++)
 			{
 				triple.Add(day, "size 0 (equityBasedPositionSize)", out unused);
-				triple.Add(day, "size 0 (min stop / equity cap)", out unused);
+				triple.Add(day, "size 0 (risk too small for min stop)", out unused);
 				triple.Add(day, "size 0 (riskBasedPositionSize)", out unused);
 			}
 			Check(triple.Total == 3 * n, "RB-48 contrast: logging the helper reasons as well would triple-count (total=" + triple.Total + ")");

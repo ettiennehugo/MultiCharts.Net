@@ -140,9 +140,9 @@ namespace PowerLanguage.Strategy
 		}
 
 		//methods
-		/// <summary>RB-48: risk size from max(|close-MA|, MinStopAtrMult×ATR(14)), then capped at the existing equity-% size.
-		/// Returns 0 (and one logSkip) when the ATR floor is not ready or the capped size is 0. The sizing helpers are called
-		/// with log: false so they do not also count size 0 (riskBasedPositionSize) / size 0 (equityBasedPositionSize).</summary>
+		/// <summary>RB-48: risk size from max(|close-MA|, MinStopAtrMult×ATR(14)) and MaxRiskEquityPerPosPercent. No equity-notional cap
+		/// (Ettienne 2026-12-03: size from the acceptable input risk only). Returns 0 (and one logSkip) when the ATR floor is not
+		/// ready or the risk size is 0. stopLossBasedPositionSize is called with log: false so it does not also count a skip.</summary>
 		private int riskSizeWithMinStop(double ma, bool isLong)
 		{
 			double close = Bars.Close[0];
@@ -154,13 +154,16 @@ namespace PowerLanguage.Strategy
 				return 0;
 			}
 			double stop = isLong ? close - dist : close + dist;
-			int risk = stopLossBasedPositionSize(Bars, close, stop, MaxRiskEquityPerPosPercent, false, log: false);
-			int cap = equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false, log: false);
-			int size = capRiskSize(risk, cap);
+			int size = stopLossBasedPositionSize(Bars, close, stop, MaxRiskEquityPerPosPercent, false, log: false);
 			if (size <= 0)
-				logSkip("size 0 (min stop / equity cap)", "close(" + close.ToString("0.####") + ") ma(" + ma.ToString("0.####") + ") atr(" + atr.ToString("0.####") + ") dist(" + dist.ToString("0.####") + ") riskSize(" + risk + ") equityCap(" + cap + ") MaxRiskEquityPerPosPercent(" + MaxRiskEquityPerPosPercent + ")");
+			{
+				double riskPerContract = dist * Bars.Info.BigPointValue;
+				double equity = 0;
+				try { equity = equityAvailable(); } catch (Exception) { }
+				logSkip("size 0 (risk too small for min stop)", "close(" + close.ToString("0.####") + ") ma(" + ma.ToString("0.####") + ") atr(" + atr.ToString("0.####") + ") dist(" + dist.ToString("0.####") + ") riskPerContract(" + riskPerContract.ToString("0.##") + ") equity(" + equity.ToString("0.00") + ") MaxRiskEquityPerPosPercent(" + MaxRiskEquityPerPosPercent + ")");
+			}
 			else if (traceOn(ETraceLevel.Debug) && dist > Math.Abs(close - ma))
-				trace(ETraceLevel.Debug, $"riskSizeWithMinStop - ATR floor applied close({close}) ma({ma}) atr({atr}) dist({dist}) size({size}) equityCap({cap})");
+				trace(ETraceLevel.Debug, $"riskSizeWithMinStop - ATR floor applied close({close}) ma({ma}) atr({atr}) dist({dist}) size({size})");
 			return size;
 		}
 
@@ -174,11 +177,18 @@ namespace PowerLanguage.Strategy
 			return Math.Max(Math.Abs(close - ma), minStopAtrMult * atr);
 		}
 
-		/// <summary>RB-48: the risk size is capped at the existing equity-% size (0 if either is not positive).</summary>
-		public static int capRiskSize(int riskSize, int equitySize)
+		public const string SIZE_ZERO_SKIP_REASON = "size 0 (risk too small for min stop)";
+
+		/// <summary>RB-48: contracts from equity × risk fraction and dollar risk per contract (stop distance × BigPointValue).
+		/// No equity-notional cap (Ettienne 2026-12-03: size from the acceptable input risk only).</summary>
+		public static int riskSizeForMinStop(double equity, double riskFraction, double stopDistance, double bigPointValue)
 		{
-			if (riskSize <= 0 || equitySize <= 0) return 0;
-			return Math.Min(riskSize, equitySize);
+			if (equity <= 0 || riskFraction <= 0 || stopDistance <= 0 || bigPointValue <= 0) return 0;
+			if (double.IsNaN(equity) || double.IsInfinity(equity) || double.IsNaN(riskFraction) || double.IsInfinity(riskFraction)) return 0;
+			if (double.IsNaN(stopDistance) || double.IsInfinity(stopDistance) || double.IsNaN(bigPointValue) || double.IsInfinity(bigPointValue)) return 0;
+			double shares = (equity * riskFraction) / (stopDistance * bigPointValue);
+			if (double.IsNaN(shares) || double.IsInfinity(shares) || shares > int.MaxValue || shares < 0) return 0;
+			return (int)Math.Floor(shares);
 		}
 		// </rb-pure>
 
