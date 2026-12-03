@@ -119,7 +119,8 @@ namespace PowerLanguage.Strategy
 		}
 
 		/// <summary>RB-48: risk size from max(|close-MA|, MinStopAtrMult×ATR(14)), then capped at the existing equity-% size.
-		/// Returns 0 (and logSkip) when the ATR floor is not ready or the capped size is 0.</summary>
+		/// Returns 0 (and one logSkip) when the ATR floor is not ready or the capped size is 0. The sizing helpers are called
+		/// with log: false so they do not also count size 0 (riskBasedPositionSize) / size 0 (equityBasedPositionSize).</summary>
 		private int riskSizeWithMinStop(double ma, bool isLong)
 		{
 			double close = Bars.Close[0];
@@ -131,8 +132,8 @@ namespace PowerLanguage.Strategy
 				return 0;
 			}
 			double stop = isLong ? close - dist : close + dist;
-			int risk = stopLossBasedPositionSize(Bars, close, stop, MaxRiskEquityPerPosPercent, false);
-			int cap = equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
+			int risk = stopLossBasedPositionSize(Bars, close, stop, MaxRiskEquityPerPosPercent, false, log: false);
+			int cap = equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false, log: false);
 			int size = capRiskSize(risk, cap);
 			if (size <= 0)
 				logSkip("size 0 (min stop / equity cap)", "close(" + close.ToString("0.####") + ") ma(" + ma.ToString("0.####") + ") atr(" + atr.ToString("0.####") + ") dist(" + dist.ToString("0.####") + ") riskSize(" + risk + ") equityCap(" + cap + ") MaxRiskEquityPerPosPercent(" + MaxRiskEquityPerPosPercent + ")");

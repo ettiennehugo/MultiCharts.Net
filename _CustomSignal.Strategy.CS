@@ -5689,13 +5689,16 @@ namespace PowerLanguage.Strategy
 		/// <summary>
 		/// Determine the position size based on a given entry price and a maximum equity per position as a percentage of the available equity.
 		/// </summary>
-		protected int equityBasedPositionSize(double entryPrice, double maxEquityPerPosPercent = 0.0d, bool useRoundLots = false)
+		protected int equityBasedPositionSize(double entryPrice, double maxEquityPerPosPercent = 0.0d, bool useRoundLots = false, bool log = true)
 		{
 			int result = 0;
 			if (entryPrice == 0.0d)
 			{
-				trace(ETraceLevel.Debug, $"equityBasedPositionSize - entryPrice is zero returning result {result}");
-				logSizeZero("equityBasedPositionSize", "entryPrice is zero");
+				if (log)
+				{
+					trace(ETraceLevel.Debug, $"equityBasedPositionSize - entryPrice is zero returning result {result}");
+					logSizeZero("equityBasedPositionSize", "entryPrice is zero");
+				}
 				return result;
 			}
 
@@ -5703,8 +5706,8 @@ namespace PowerLanguage.Strategy
 			result = (int)Math.Truncate(positionCash / entryPrice);
 			int positionBeforeRoundLots = result;
 			result = applyRoundLots(result, useRoundLots);
-			if (result <= 0) logSizeZero("equityBasedPositionSize", $"equity({positionCash:0.00}) at fraction({maxEquityPerPosPercent}) / entryPrice({entryPrice}) = {positionBeforeRoundLots} units, roundLots({useRoundLots})");
-			if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, $"equityBasedPositionSize - Equity({positionCash}) EntryPrice({entryPrice}) MaxEquityPercent({maxEquityPerPosPercent}) BeforeRoundLots({positionBeforeRoundLots}) Result/AfterRoundLots({result})");
+			if (log && result <= 0) logSizeZero("equityBasedPositionSize", $"equity({positionCash:0.00}) at fraction({maxEquityPerPosPercent}) / entryPrice({entryPrice}) = {positionBeforeRoundLots} units, roundLots({useRoundLots})");
+			if (log && traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, $"equityBasedPositionSize - Equity({positionCash}) EntryPrice({entryPrice}) MaxEquityPercent({maxEquityPerPosPercent}) BeforeRoundLots({positionBeforeRoundLots}) Result/AfterRoundLots({result})");
 			return result;
 		}
 
@@ -5716,13 +5719,16 @@ namespace PowerLanguage.Strategy
 		///                    (multiples of 100) to align with the instritutional traders and market makers. Odd lot orders
 		///                    can create slippage and poor fills.
 		/// </summary>
-		protected int equityBasedPositionSize(IInstrument bars, double maxEquityPerPosPercent = 0.0d, bool useRoundLots = false)
+		protected int equityBasedPositionSize(IInstrument bars, double maxEquityPerPosPercent = 0.0d, bool useRoundLots = false, bool log = true)
 		{
 			int result = 0;
 			if (bars.Close[0] == 0.0d)
 			{
-				trace(ETraceLevel.Debug, $"equityBasedPositionSize - bars close value is zero at time {bars.Time[0]:MM/dd/yyyy HH:mm:ss} returning result {result}");
-				logSizeZero("equityBasedPositionSize", "bars close is zero");
+				if (log)
+				{
+					trace(ETraceLevel.Debug, $"equityBasedPositionSize - bars close value is zero at time {bars.Time[0]:MM/dd/yyyy HH:mm:ss} returning result {result}");
+					logSizeZero("equityBasedPositionSize", "bars close is zero");
+				}
 				return result;
 			}
 
@@ -5730,8 +5736,8 @@ namespace PowerLanguage.Strategy
 			result = (int)Math.Truncate(positionCash / bars.Close[0]);
 			int positionBeforeRoundLots = result;
 			result = applyRoundLots(result, useRoundLots);
-			if (result <= 0) logSizeZero("equityBasedPositionSize", $"equity({positionCash:0.00}) at fraction({maxEquityPerPosPercent}) / close({bars.Close[0]}) = {positionBeforeRoundLots} units, roundLots({useRoundLots})");
-			if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, $"equityBasedPositionSize - Equity({positionCash}) BarsClose({bars.Close[0]}) MaxEquityPercent({maxEquityPerPosPercent}) BeforeRoundLots({positionBeforeRoundLots}) Result/AfterRoundLots({result})");
+			if (log && result <= 0) logSizeZero("equityBasedPositionSize", $"equity({positionCash:0.00}) at fraction({maxEquityPerPosPercent}) / close({bars.Close[0]}) = {positionBeforeRoundLots} units, roundLots({useRoundLots})");
+			if (log && traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, $"equityBasedPositionSize - Equity({positionCash}) BarsClose({bars.Close[0]}) MaxEquityPercent({maxEquityPerPosPercent}) BeforeRoundLots({positionBeforeRoundLots}) Result/AfterRoundLots({result})");
 			return result;
 		}
 
@@ -5739,35 +5745,44 @@ namespace PowerLanguage.Strategy
 		/// Position size based on the maximum risk equity per position as a percentage of available equity.
 		/// <paramref name="risk"/> is DOLLAR risk per unit (price distance × BigPointValue), not a price distance.
 		/// </summary>
-		protected int riskBasedPositionSize(double risk, double maxRiskEquityPerPosPercent, bool useRoundLots = false)
+		protected int riskBasedPositionSize(double risk, double maxRiskEquityPerPosPercent, bool useRoundLots = false, bool log = true)
 		{
 			if (risk <= 0 || maxRiskEquityPerPosPercent <= 0)
 			{
-				trace(ETraceLevel.Debug, $"riskBasedPositionSize risk or maxRiskEquityPerPosPercent not correct - Risk({risk}) MaxRiskEquityPerPosPercent({maxRiskEquityPerPosPercent})");
-				logSizeZero("riskBasedPositionSize", $"risk per unit({risk}) and risk fraction({maxRiskEquityPerPosPercent}) must both be above 0");
+				if (log)
+				{
+					trace(ETraceLevel.Debug, $"riskBasedPositionSize risk or maxRiskEquityPerPosPercent not correct - Risk({risk}) MaxRiskEquityPerPosPercent({maxRiskEquityPerPosPercent})");
+					logSizeZero("riskBasedPositionSize", $"risk per unit({risk}) and risk fraction({maxRiskEquityPerPosPercent}) must both be above 0");
+				}
 				return 0;
 			}
 
 			double positionCash = equityAvailable(maxRiskEquityPerPosPercent);
 			if (positionCash <= 0.0)
 			{
-				trace(ETraceLevel.Debug, $"riskBasedPositionSize zero equity available returning zero size");
-				logSizeZero("riskBasedPositionSize", $"equity available at fraction({maxRiskEquityPerPosPercent}) is {positionCash:0.00}");
+				if (log)
+				{
+					trace(ETraceLevel.Debug, $"riskBasedPositionSize zero equity available returning zero size");
+					logSizeZero("riskBasedPositionSize", $"equity available at fraction({maxRiskEquityPerPosPercent}) is {positionCash:0.00}");
+				}
 				return 0;
 			}
 
 			double shares = positionCash / risk;
 			if (double.IsInfinity(shares) || double.IsNaN(shares) || shares > int.MaxValue || shares < 0)
 			{
-				trace(ETraceLevel.Warning, $"riskBasedPositionSize would result in overflow (possible data issue or very small risk) or negative shares returning zero - Risk({risk}) PositionCash({positionCash}) Shares({shares})");
-				logSizeZero("riskBasedPositionSize", $"overflow or negative: risk per unit({risk}) positionCash({positionCash:0.00}) shares({shares})");
+				if (log)
+				{
+					trace(ETraceLevel.Warning, $"riskBasedPositionSize would result in overflow (possible data issue or very small risk) or negative shares returning zero - Risk({risk}) PositionCash({positionCash}) Shares({shares})");
+					logSizeZero("riskBasedPositionSize", $"overflow or negative: risk per unit({risk}) positionCash({positionCash:0.00}) shares({shares})");
+				}
 				return 0;
 			}
 
 			int result = (int)Math.Floor(shares);
 			result = applyRoundLots(result, useRoundLots);
-			if (result <= 0) logSizeZero("riskBasedPositionSize", $"positionCash({positionCash:0.00}) at fraction({maxRiskEquityPerPosPercent}) / risk per unit({risk:0.00}) = {shares:0.###} units, roundLots({useRoundLots})");
-			if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, $"riskBasedPositionSize - Risk({risk}) PositionCash({positionCash}) SharesBeforeRoundLots({(int)Math.Floor(shares)}) FinalSize({result})");
+			if (log && result <= 0) logSizeZero("riskBasedPositionSize", $"positionCash({positionCash:0.00}) at fraction({maxRiskEquityPerPosPercent}) / risk per unit({risk:0.00}) = {shares:0.###} units, roundLots({useRoundLots})");
+			if (log && traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, $"riskBasedPositionSize - Risk({risk}) PositionCash({positionCash}) SharesBeforeRoundLots({(int)Math.Floor(shares)}) FinalSize({result})");
 			return result;
 		}
 
@@ -5775,23 +5790,26 @@ namespace PowerLanguage.Strategy
 		/// Position size based on the maximum risk equity per position as a percentage of equity and a given stop loss price,
 		/// using the instrument's last close (bars.Close[0]) as the entry price.
 		/// </summary>
-		protected int stopLossBasedPositionSize(IInstrument bars, double stopLossPrice, double maxRiskEquityPerPosPercent = 0.0d, bool useRoundLots = false)
+		protected int stopLossBasedPositionSize(IInstrument bars, double stopLossPrice, double maxRiskEquityPerPosPercent = 0.0d, bool useRoundLots = false, bool log = true)
 		{
-			return stopLossBasedPositionSize(bars, bars.Close[0], stopLossPrice, maxRiskEquityPerPosPercent, useRoundLots);
+			return stopLossBasedPositionSize(bars, bars.Close[0], stopLossPrice, maxRiskEquityPerPosPercent, useRoundLots, log);
 		}
 
 		/// <summary>Units such that |entry - stop| * BigPointValue * units ≈ equity * riskFraction. BPV = 1 for stocks.</summary>
-		protected int stopLossBasedPositionSize(IInstrument bars, double entryPrice, double stopLossPrice, double maxRiskEquityPerPosPercent, bool useRoundLots = false)
+		protected int stopLossBasedPositionSize(IInstrument bars, double entryPrice, double stopLossPrice, double maxRiskEquityPerPosPercent, bool useRoundLots = false, bool log = true)
 		{
 			double bpv = bars.Info.BigPointValue;
 			if (double.IsNaN(bpv) || double.IsInfinity(bpv) || bpv <= 0)
 			{
-				trace(ETraceLevel.Warning, $"stopLossBasedPositionSize - BigPointValue({bpv}) invalid, returning 0");
-				logSizeZero("stopLossBasedPositionSize", $"BigPointValue({bpv}) invalid");
+				if (log)
+				{
+					trace(ETraceLevel.Warning, $"stopLossBasedPositionSize - BigPointValue({bpv}) invalid, returning 0");
+					logSizeZero("stopLossBasedPositionSize", $"BigPointValue({bpv}) invalid");
+				}
 				return 0;
 			}
 			double dollarRiskPerUnit = Math.Abs(entryPrice - stopLossPrice) * bpv;
-			return riskBasedPositionSize(dollarRiskPerUnit, maxRiskEquityPerPosPercent, useRoundLots);
+			return riskBasedPositionSize(dollarRiskPerUnit, maxRiskEquityPerPosPercent, useRoundLots, log);
 		}
 
 		/// <summary>

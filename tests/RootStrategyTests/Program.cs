@@ -771,6 +771,19 @@ static class Program
 			Check(src.Contains("DEFAULT_MIN_STOP_ATR_MULT = 1.0") && src.Contains("MIN_STOP_ATR_LENGTH = 14") && src.Contains("[Input] public double MinStopAtrMult") && src.Contains("MinStopAtrMult = DEFAULT_MIN_STOP_ATR_MULT"), "RB-48 " + f + " MinStopAtrMult defaults to 1.0 × ATR(14)");
 			Check(src.Contains("riskSizeWithMinStop(") && src.Contains("logSkip(\"min stop ATR not ready\"") && src.Contains("logSkip(\"size 0 (min stop / equity cap)\""), "RB-48 " + f + " floors, caps, and logSkip when it gates an entry");
 			Check(!src.Contains("stopLossBasedPositionSize(Bars, m_"), "RB-48 " + f + " no longer sizes risk off the MA alone");
+			string body = Body(src, "private int riskSizeWithMinStop(double ma, bool isLong)") ?? "";
+			Check(body.Contains("stopLossBasedPositionSize(Bars, close, stop, MaxRiskEquityPerPosPercent, false, log: false)") && body.Contains("equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false, log: false)"), "RB-48 " + f + " calls sizing helpers with log: false so they do not also count a skip");
+			var reasons = Regex.Matches(body, "logSkip\\(\"([^\"]+)\"").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().OrderBy(x => x).ToList();
+			Check(reasons.Count == 2 && reasons[0] == "min stop ATR not ready" && reasons[1] == "size 0 (min stop / equity cap)", "RB-48 " + f + " records one host skip reason (got: " + string.Join(", ", reasons) + ")");
+			Check(!body.Contains("logSkip(\"size 0 (riskBasedPositionSize)\"") && !body.Contains("logSkip(\"size 0 (equityBasedPositionSize)\""), "RB-48 " + f + " does not count the helper size-0 reasons");
+		}
+		{
+			string cs48 = Src("_CustomSignal.Strategy.CS");
+			string eqBars = Body(cs48, "protected int equityBasedPositionSize(IInstrument bars,") ?? "";
+			string riskSz = Body(cs48, "protected int riskBasedPositionSize(double risk,") ?? "";
+			Check(cs48.Contains("protected int equityBasedPositionSize(IInstrument bars, double maxEquityPerPosPercent = 0.0d, bool useRoundLots = false, bool log = true)") && cs48.Contains("protected int riskBasedPositionSize(double risk, double maxRiskEquityPerPosPercent, bool useRoundLots = false, bool log = true)"), "RB-48 sizing helpers take log (default true) so a host can stay quiet");
+			Check(eqBars.Contains("if (log && result <= 0) logSizeZero(\"equityBasedPositionSize\"") && riskSz.Contains("if (log && result <= 0) logSizeZero(\"riskBasedPositionSize\""), "RB-48 sizing helpers only logSizeZero when log is true");
+			Check(eqBars.Contains("if (log && traceOn(ETraceLevel.Debug))") && riskSz.Contains("if (log && traceOn(ETraceLevel.Debug))"), "RB-48 sizing helpers only Debug-trace when log is true");
 		}
 
 		// RB-49: _SineWave leaves its inputs alone (the derived 1 + percent values live in private fields)
