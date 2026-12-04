@@ -22,10 +22,11 @@ from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
 UTC = ZoneInfo("UTC")
-KV = re.compile(r"(\w+)\(([^()]*)\)")
-SKIP = re.compile(r"PS-02 SKIP ([a-z0-9-]+): (.*)")
+KV = re.compile(r"([\w$]+)\(([^()]*)\)")
+SKIP = re.compile(r"PS-02 SKIP ([^:]+): (.*)")
 REASONS = {"accept-flow", "no-composite", "no-balance", "entropy", "v-against", "outside-window", "event-blackout", "roll-window",
-           "roll-warmup", "risk-budget", "noise", "too-wide", "mm-denied", "side-off", "news-window", "early-close", "no-cost-floor"}
+           "roll-warmup", "size 0 (risk too small for stop)", "noise", "too-wide", "mm-denied", "side-off", "news-window", "no-cost-floor",
+           "plan-rejected"}
 HOLDOUT = datetime(2025, 1, 1)
 ENTRY_START, ENTRY_END, FLAT = time(9, 45), time(14, 30), time(15, 55)
 
@@ -128,8 +129,8 @@ def explain_missing_new(day, skips, cfg):
     """An old-port trade with no rebuild trade on that day: the rebuild's SKIP line names the expected difference."""
     reasons = [r for r, _ in skips.get(day, [])]
     order = [("event-blackout", "E03-event-blackout"), ("news-window", "E03-event-blackout"), ("roll-window", "E04-roll-window"),
-             ("roll-warmup", "E04-roll-warmup"), ("early-close", "E05-early-close-60"), ("noise", "E01-delta-atr5"),
-             ("too-wide", "E01-delta-atr5"), ("risk-budget", "E10-fixed-contracts"), ("outside-window", "E06-accept-over-rth"),
+             ("roll-warmup", "E04-roll-warmup"), ("size 0 (risk too small for stop)", "E10-risk-sizing"), ("noise", "E01-delta-atr5"),
+             ("too-wide", "E01-delta-atr5"), ("outside-window", "E06-accept-over-rth"),
              ("v-against", "E06-accept-over-rth"), ("no-cost-floor", "E08-stop-geometry")]
     # no-composite / no-balance / entropy are the port's own filters too: such a day is not auto-explained (investigate it)
     for r, tag in order:
@@ -157,8 +158,10 @@ def compare(old, new, trace, cfg, tol_min=6):
         used.add(match)
         n = new[match]
         same_entry = n["entry"] == t["entry"]
+        fo, fn = t["rows"][0], n["rows"][0]
+        same_first = abs((fn["exit"] - fo["exit"]).total_seconds()) < 1 and abs(fn["exitPrice"] - fo["exitPrice"]) < 1e-9
         same_exit = abs((n["exit"] - t["exit"]).total_seconds()) < 1 and abs(n["rows"][-1]["exitPrice"] - t["rows"][-1]["exitPrice"]) < 1e-9
-        if same_entry and same_exit and n["qty"] == t["qty"]:
+        if same_entry and same_exit and n["qty"] == t["qty"] and len(n["rows"]) == len(t["rows"]):
             res["identical"].append((t, n, None))
             continue
         tags = []
@@ -169,7 +172,9 @@ def compare(old, new, trace, cfg, tol_min=6):
         if any(o.endswith("LT1") or o.endswith("ST1") for o in orders) and any(o.endswith("LT") or o.endswith("ST") for o in old_orders):
             tags.append("E07-order-name-LT1")
         if n["qty"] != t["qty"]:
-            tags.append("E10-fixed-contracts")
+            tags.append("E10-risk-sizing (old port trades 1 contract)")
+        if same_entry and same_first and len(n["rows"]) > len(t["rows"]) and any(o.endswith("LT1") or o.endswith("ST1") for o in orders):
+            tags.append("E02-runner-after-T1 (the old single target is the first row)")
         if any(o.endswith("LX") or o.endswith("SX") for o in orders) and not any(o.endswith("LX") or o.endswith("SX") for o in old_orders):
             tags.append("E09-failed-break-or-bookspec-exit")
         if any(o.endswith("LS") or o.endswith("SS") or o.endswith("LF") or o.endswith("SF") for o in orders) and abs(n["initialStop"] - t["initialStop"]) > 1e-9:
@@ -178,8 +183,10 @@ def compare(old, new, trace, cfg, tol_min=6):
             tags.append("E13-t1-skipped")
         if cfg.get("variant") == "Primary":
             tags.append("E11-primary-geometry")
-        if not tags and len(n["rows"]) > 1:
-            tags.append("E02-trail-after-t1")
+        # A different first exit is explained only by an exit-rule difference, a moved entry or the Primary geometry: never by size alone.
+        exit_rule = any(x.startswith(("E06", "E08", "E09", "E11", "E13")) for x in tags)
+        if not same_first and not exit_rule:
+            tags = []
         res["exit-diff"].append((t, n, ", ".join(tags) if tags else "UNEXPLAINED"))
     for k2, n in new.items():
         if k2 in used:
@@ -253,6 +260,12 @@ def assertions(journal, trace, cfg, early_close=None, tick=0.25):
             R.check("stops", s, abs(e - w) >= floor * tick - 1e-9, "ARM %s stop %s inside the %d-tick floor from %s" % (a["et"], w, floor, e))
         R.check("targets", s, tg > e if s > 0 else tg < e, "ARM %s target %s not beyond entry %s" % (a["et"], tg, e))
         q = int(fnum(a.get("qty"), 0))
+        # sizing: the largest whole quantity whose risk to the widened stop fits riskPct of equity (no other cap)
+        eq, pct, rd = fnum(a.get("equity")), fnum(a.get("riskPct")), fnum(a.get("R$"))
+        if q >= 1 and eq == eq and pct == pct and rd == rd:
+            unit, budget = rd / q, eq * pct / 100.0
+            R.check("sizing", s, q * unit <= budget * (1 + 1e-6) and (q + 1) * unit > budget * (1 - 1e-6),
+                    "ARM %s qty %d risk $%.2f vs %.2f%% of equity $%.2f (unit $%.2f): not floor(budget / unit)" % (a["et"], q, rd, pct, eq, unit))
         R.check("scale-outs", s, int(fnum(a.get("t1Qty"), -1)) == (q // 2 if q > 1 else (1 if cfg.get("singleLot", "ExitAtT1") == "ExitAtT1" else 0)), "ARM %s qty %d t1Qty %s" % (a["et"], q, a.get("t1Qty")))
     for d, n in per_day.items():
         R.check("entry-window", +1, n <= 1, "%s has %d entries (one attempt per day)" % (d, n))

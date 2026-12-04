@@ -19,7 +19,9 @@ static class Program
 		Delta();
 		Counters();
 		Levels();
-		Budget();
+		Sizing();
+		EntryCutoff();
+		BalanceOverlap();
 		BookSpecSkips();
 		Destination();
 		Ex05();
@@ -31,6 +33,7 @@ static class Program
 		Precedence();
 		TrailMonotone();
 		T1Skipped();
+		RiskSizedScaleOut();
 		Console.WriteLine("Ps02Tests: " + s_pass + " passed, " + s_fail + " failed");
 		if (s_fail > 0) Environment.Exit(1);
 	}
@@ -74,12 +77,34 @@ static class Program
 		Check(Near(_Ps02Rules.Widen(4999, 5001, 14 * Tick), 4999 + 3.5), "S widen: a tight stop widens to the 14-tick floor");
 	}
 
-	static void Budget()
+	static void Sizing()
 	{
-		// 2 x 3.5 pts x $50 = $350 vs 1% of $100k = $1000 -> trade; 2 x 12 pts = $1200 -> skip (never resize).
-		Check(!_Ps02Rules.OverBudget(2, 5011, 5007.5, Bpv, 1000), "risk-budget: inside the budget trades");
-		Check(_Ps02Rules.OverBudget(2, 5011, 4999, Bpv, 1000), "risk-budget: over the budget skips");
-		Check(!_Ps02Rules.OverBudget(2, 5011, 5001, Bpv, 1000), "risk-budget: exactly at the budget trades (not >)");
+		// ES-like: BPV 50, $100k, 1% = $1000 at risk. Widened stop 3.5 pts = $175 -> floor(5.71) = 5; 12 pts = $600 -> 1; 25 pts = $1250 -> 0.
+		Check(_Ps02Rules.RiskQty(100000, 1.0, 5011, 5007.5, Bpv) == 5, "sizing: 3.5-pt stop, $100k, 1% -> floor(1000 / 175) = 5");
+		Check(_Ps02Rules.RiskQty(100000, 1.0, 5011, 4999, Bpv) == 1, "sizing: 12-pt stop -> floor(1000 / 600) = 1");
+		Check(_Ps02Rules.RiskQty(100000, 1.0, 5011, 4986, Bpv) == 0, "sizing: 25-pt stop -> 0 (skip 'size 0 (risk too small for stop)')");
+		Check(_Ps02Rules.RiskQty(100000, 1.0, 4999, 5002.5, Bpv) == 5, "S sizing: the same distance short");
+		Check(_Ps02Rules.RiskQty(100000, 1.0, 5011, 5010.75, Bpv) == 80, "sizing: a tight 1-tick stop is not capped (floor(1000 / 12.5) = 80)");
+		Check(_Ps02Rules.RiskQty(10000000, 1.0, 5011, 5007.5, Bpv) == 571, "sizing: a large account is not capped (floor(100000 / 175) = 571)");
+		Check(_Ps02Rules.RiskQty(100000, 2.0, 5011, 5007.5, Bpv) == 11, "sizing: 2% -> floor(2000 / 175) = 11");
+		Check(_Ps02Rules.RiskQty(0, 1.0, 5011, 5007.5, Bpv) == 0 && _Ps02Rules.RiskQty(100000, 0, 5011, 5007.5, Bpv) == 0 && _Ps02Rules.RiskQty(100000, 1.0, 5011, 5011, Bpv) == 0, "sizing: no equity, no risk percent or a zero stop gives 0");
+		Check(_Ps02Rules.RiskQty(100000, 1.0, 5011, 5007.5, Bpv) * 3.5 * Bpv <= 1000 && (_Ps02Rules.RiskQty(100000, 1.0, 5011, 5007.5, Bpv) + 1) * 3.5 * Bpv > 1000, "sizing: the risk never exceeds the percent and is the largest whole quantity that fits");
+	}
+
+	// NoEntryMinutesBeforeFlat = 25 against the date-aware flat-by cutoff, as the host evaluates it (gxPastFlatCutoff = EntryBlocked at CutoffFor - N).
+	static void EntryCutoff()
+	{
+		Func<DateTime, ExitSession.FlatDay> cme = d => d == new DateTime(2024, 11, 29) ? new ExitSession.FlatDay { EndHhmm = 1215, Reason = "Day after Thanksgiving, session ends 12:15 CT" } : ExitSession.FlatDay.Regular;
+		TimeSpan m5 = TimeSpan.FromMinutes(1);
+		DateTime reg = ExitSession.CutoffFor(new DateTime(2024, 11, 27), 1455, cme(new DateTime(2024, 11, 27))).At.AddMinutes(-25);
+		Check(reg == new DateTime(2024, 11, 27, 14, 30, 0), "cutoff: regular day flat-by 14:55 CT (15:55 ET) minus 25 = 14:30 CT (15:30 ET)");
+		Check(!ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 28, 0), m5, reg) && ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 29, 0), m5, reg), "cutoff: the last sending 1m bar is 14:28 CT (fills 14:29)");
+		DateTime early = ExitSession.CutoffFor(new DateTime(2024, 11, 29), 1455, cme(new DateTime(2024, 11, 29))).At.AddMinutes(-25);
+		Check(early == new DateTime(2024, 11, 29, 11, 45, 0), "cutoff: an early close (12:15 CT) moves it automatically: 12:10 - 25 = 11:45 CT (12:45 ET)");
+		Check(!ExitSession.EntryBlocked(new DateTime(2024, 11, 29, 11, 43, 0), m5, early) && ExitSession.EntryBlocked(new DateTime(2024, 11, 29, 11, 44, 0), m5, early), "cutoff: early-close day, the last sending 1m bar is 11:43 CT");
+		Check(ExitSession.EntryBlocked(new DateTime(2024, 11, 29, 11, 40, 0), TimeSpan.FromMinutes(5), early) && !ExitSession.EntryBlocked(new DateTime(2024, 11, 29, 11, 35, 0), TimeSpan.FromMinutes(5), early), "cutoff: on 5m bars the 11:40 CT bar is blocked");
+		DateTime off = ExitSession.CutoffFor(new DateTime(2024, 11, 27), 1455, cme(new DateTime(2024, 11, 27))).At;
+		Check(!ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 30, 0), m5, off), "cutoff: NoEntryMinutesBeforeFlat = 0 only blocks at the flat-by cutoff itself");
 	}
 
 	static void BookSpecSkips()
@@ -130,20 +155,21 @@ static class Program
 
 	static List<string> Defaults()
 	{
-		return _Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 2, 0, 1.0, 1.0, 10, 1);
+		return _Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1);
 	}
 
 	static void Inputs()
 	{
 		Check(Defaults().Count == 0, "inputs: the spec defaults are valid");
-		Check(_Ps02Rules.Validate(6, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 2, 0, 1.0, 1.0, 10, 1).Count == 1, "inputs: CompositeSessions 6 is invalid");
-		Check(_Ps02Rules.Validate(3, 60, 3, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 2, 0, 1.0, 1.0, 10, 1).Count == 1, "inputs: AcceptClosesLong 3 is invalid");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.30, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 2, 0, 1.0, 1.0, 10, 1).Count == 1, "inputs: StopWidthWLong 0.30 is not a Primary value");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.50, 0.93, 2, 2, 1.0, 1.5, 2, 2, 25, 25, 945, 1430, 1555, 2, 0, 1.0, 1.0, 10, 1).Count == 1, "inputs: TargetWShort is fixed at 1.0");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 1430, 945, 1555, 2, 0, 1.0, 1.0, 10, 1).Count == 1, "inputs: start after end is invalid");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 0, 1.0, 1.0, 10, 1).Count == 1, "inputs: Contracts 0 is invalid");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 2, 121, 1.5, 0, 10, 1).Count == 3, "inputs: NewsExitMinutes 121, RiskFractionPct 1.5 and MaxRiskPct 0 are invalid");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 2, -5, 1.0, 1.0, 10, 1).Count == 0, "inputs: a negative NewsExitMinutes means disabled");
+		Check(_Ps02Rules.Validate(6, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: CompositeSessions 6 is invalid");
+		Check(_Ps02Rules.Validate(3, 60, 3, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: AcceptClosesLong 3 is invalid");
+		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.30, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: StopWidthWLong 0.30 is not a Primary value");
+		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.50, 0.93, 2, 2, 1.0, 1.5, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: TargetWShort is fixed at 1.0");
+		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 1430, 945, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: start after end is invalid");
+		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 0, 10, 1).Count == 1, "inputs: RiskFractionPct 0 is invalid (the size would be 0)");
+		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 121, 101, 10, 1).Count == 2, "inputs: NewsExitMinutes 121 and RiskFractionPct 101 are invalid");
+		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, -5, 1.0, 10, 1).Count == 0, "inputs: a negative NewsExitMinutes means disabled");
+		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 100, 10, 1).Count == 0, "inputs: RiskFractionPct 100 is the only upper bound (no other limit)");
 	}
 
 	static void Stratifiers()
@@ -283,6 +309,42 @@ static class Program
 			double host = side > 0 ? lvl + Tick : lvl - Tick;
 			bk.Manage(pb, side > 0 ? Bar(5026, 5023, 5025, host) : Bar(4999, 4996, 4997, double.NegativeInfinity, host));
 			Check(Near(pb.Stop, side > 0 ? Math.Max(5011, lvl) : Math.Min(5011, lvl)), S(side) + " BookSpec: stop = best 30m close -/+ 0.5 W (" + pb.Stop + ")");
+		}
+	}
+
+	// The no-balance diagnostic reports the pair test IsBalanced thresholds: overlap of the narrower value area, oldest pair first.
+	static void BalanceOverlap()
+	{
+		var hi = new List<double> { 110, 108, 125 }; var lo = new List<double> { 100, 99, 112 };
+		List<double> o = _Ps02Rules.VaOverlaps(hi, lo);
+		// (100-110 vs 99-108): narrower 9 (the second), overlap min(110,108) - max(100,99) = 8 -> 0.888; (99-108 vs 112-125): no touch -> negative.
+		Check(o.Count == 2 && Near(o[0], 8.0 / 9.0) && o[1] < 0, "balance overlap: the pair fractions are overlap / narrower (0.889, then a gap)");
+		Check(_Ps02Rules.VaOverlaps(new List<double> { 110 }, new List<double> { 100 }).Count == 0, "balance overlap: one profile has no pair");
+		Check(double.IsNaN(_Ps02Rules.VaOverlaps(new List<double> { 110, 105 }, new List<double> { 100, 105 })[0]), "balance overlap: a zero-width area reports NaN");
+	}
+
+	// Risk sizing feeds GX: an odd risk-sized quantity splits floor(q / 2) at T1 (PS02LT1 / PS02ST1) and the remainder runs; the stop then exits the runner.
+	static void RiskSizedScaleOut()
+	{
+		foreach (int side in new[] { +1, -1 })
+		{
+			double stop = side > 0 ? 5007.5 : 5014.5;
+			int q = _Ps02Rules.RiskQty(100000, 1.0, 5011, stop, Bpv);   // 3.5 pts -> 5
+			Check(q == 5, S(side) + " scale-out: the risk-sized quantity is 5");
+			var e = Gx(9, ESingleLotMode.ExitAtT1, q);
+			var p = Open(e, side, q);
+			Check(p.T1Qty == 2 && p.OpenQty == 5, S(side) + " scale-out: q=5 -> 2 contracts at T1, 3 for the runner (T1Qty " + p.T1Qty + ")");
+			var d = e.Manage(p, side > 0 ? Bar(5020.5, 5012, 5020) : Bar(5010, 5001.5, 5002));
+			Check(d.Reason == null && p.T1Filled && p.OpenQty == 3, S(side) + " scale-out: the T1 fill takes 2, 3 stay open (" + p.OpenQty + ")");
+			var x = e.Manage(p, side > 0 ? Bar(5013, 5004, 5005) : Bar(5018, 5009, 5016));
+			Check(x.Reason == "STOP", S(side) + " scale-out: the stop closes the 3-contract runner (" + x.Reason + ")");
+		}
+		// q = 3 -> 1 at T1, 2 run; q = 4 -> 2 / 2.
+		foreach (int q in new[] { 3, 4 })
+		{
+			var e = Gx(9, ESingleLotMode.ExitAtT1, q); var p = Open(e, +1, q);
+			e.Manage(p, Bar(5020.5, 5012, 5020));
+			Check(p.T1Qty == q / 2 && p.OpenQty == q - q / 2, "L scale-out: q=" + q + " -> " + q / 2 + " at T1, " + (q - q / 2) + " run");
 		}
 	}
 

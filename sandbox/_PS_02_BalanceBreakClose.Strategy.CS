@@ -12,7 +12,7 @@
 // ## 2. Provenance
 // Source: specs/strategies/01-ps-02-balance-break-close.md (spec 01); shared rules specs/strategies/00-programme-overview.md (Prog); catalogue PS-02 and A2-41.
 // Taken from the source: spec 01 sections 4 (entry), 5 (exits), 5a (short side), 6 (sizing), 8 / 8.1 / 8.2 (inputs) and 9 (logging).
-// Research assumption: the PROPOSED spec values stay PROPOSED (AcceptCloses 2, delta, FailCloses 2, the flow-check thresholds, the 2-tick runner offset, the early-close 60-minute entry cut-off).
+// Research assumption: the PROPOSED spec values stay PROPOSED (AcceptCloses 2, delta, FailCloses 2, the flow-check thresholds, the 2-tick runner offset).
 //
 // ## 3. Hypothesis
 // Mechanism: after a 3-session RTH balance, a break accepted outside composite value traps the responsive side; their covering carries price about one balance width (spec 01 section 1).
@@ -47,17 +47,18 @@
 // Warmup: n + 20 sessions (composite + 20-day ATR); 250 composites before the Q1 stratifier is defined. A composite spanning a roll splice is not traded (SKIP roll-warmup).
 //
 // ## 9. Entry and filters
-// All of these must be true: Composite(1, n) exists, IsBalanced(1, n, BalanceOverlapPct), W > 0, Hnorm <= MaxEntropy when EntropyFilter is on, AcceptCloses consecutive RTH 5m closes beyond the edge +/- delta (delta = max(DeltaMinTicks, 0.10 x ATR5)), V >= +1 long / <= -1 short, the signal bar closes in [EntryStartHHMM, EntryEndHHMM] ET, not a roll-window day, EventBlackout false, widened-stop risk within MaxRiskPct of equity.
-// Skip when: no-composite, no-balance, entropy, v-against, outside-window, event-blackout, news-window, roll-window, roll-warmup, risk-budget, noise and too-wide (BookSpec), accept-flow (when on), side-off, early-close, no-cost-floor, mm-denied (PT, inferred). Each is a "PS-02 SKIP <reason>: <detail>" journal line, at most once per reason per day, plus the base skip tally (noteSkip).
-// Entry cutoff: no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25) minutes of the date-aware flat-by cutoff, or after it; on a CME early-close day no entry after the RTH close - 60 minutes.
+// All of these must be true: Composite(1, n) exists, IsBalanced(1, n, BalanceOverlapPct), W > 0, Hnorm <= MaxEntropy when EntropyFilter is on, AcceptCloses consecutive RTH 5m closes beyond the edge +/- delta (delta = max(DeltaMinTicks, 0.10 x ATR5)), V >= +1 long / <= -1 short, the signal bar closes in [EntryStartHHMM, EntryEndHHMM] ET, not a roll-window day, EventBlackout false, and the risk-sized quantity is at least 1.
+// Skip when: no-composite, no-balance, entropy, v-against, outside-window, event-blackout, news-window, roll-window, roll-warmup, size 0 (risk too small for stop), noise and too-wide (BookSpec), accept-flow (when on), side-off, no-cost-floor, plan-rejected, mm-denied (PT, inferred). Each is a "PS-02 SKIP <reason>: <detail>" journal line, at most once per reason per day, plus the base skip tally (noteSkip).
+// Entry cutoff (catalogue 2.1: no new entries after 15:30, flat by 15:55): no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25, 0 = off) minutes of the date-aware flat-by cutoff, or after it, via gxPastFlatCutoff / gxEntryCutoffNote as A2-04 / A2-09 / A2-11 do. An early close moves the cutoff (session end - 5) automatically. PS-02 is intraday (FlatBy, never HoldOvernight), so the cutoff always applies; the 09:45-14:30 entry window ends before the regular 15:30 cutoff, so the cutoff binds on early-close days.
+// Calendar coverage: a day with an event-calendar coverage gap still trades (EventConfig.allowPartialCoverage = true); a Warning, once per day, names the kinds with no coverage.
 //
 // ## 10. Position sizing and risk
-// Size: chart Contracts (default 2, spec 01 section 6). Portfolio Trader: sizeForRisk(Bars, entry, structural stop, RiskFractionPct / 100, limits, widened stop); the MM may resize or deny.
-// Risk limit: skip, never resize, when Contracts x |entry - widened stop| x BigPointValue > MaxRiskPct percent of equityAvailable (chart).
-// Size is never shrunk to fit a stop: yes. No other size cap.
+// Size (owner 2026-12-03): from the risk percentage only: qty = floor(equity x RiskFractionPct / 100 / (|entry - widened stop| x BigPointValue)). Chart: stopLossBasedPositionSize; Portfolio Trader: sizeForRisk (the strategy fraction is used, the portfolio supplies only the equity base). Quantity 0 skips with "size 0 (risk too small for stop)".
+// Risk limit: none beyond RiskFractionPct itself.
+// Size is never shrunk to fit a stop: yes. No other size cap or limit of any kind (owner rule: only percent of equity, percent risk and percent of volume).
 //
 // ## 11. Orders, execution, and costs
-// Entry order: MarketNextBar PS02LE (Buy) / PS02SE (SellShort), PowerLanguage.Contracts.UserSpecified (qualified: the Contracts input hides the enum name).
+// Entry order: MarketNextBar PS02LE (Buy) / PS02SE (SellShort), Contracts.UserSpecified.
 // Exit orders: GX PS02LS / PS02SS (stop), PS02LT1 / PS02ST1 (T1, floor(q / 2)), PS02LT / PS02ST (runner destination, NearestDestination only), PS02LX / PS02SX (failed break, news, flat-by).
 // Fill assumption: next bar for a market order; limits on trade-through; Bar Magnifier off (Prog 4). IOG is off.
 // Costs: MultiCharts commission and slippage (Prog 4: $17.00 ES round turn). Stop floor: the M-INSTR profile floor (ES 14 ticks), InstrumentConfig.applyCostFloor = true.
@@ -86,7 +87,7 @@
 // Survivorship: Not applicable
 // Rolls: continuous unadjusted; no entry on a roll-window day; a composite spanning the splice is not traded (roll-warmup). Intraday, never held over a splice.
 // Data quality: Not yet verified on a chart.
-// Other: EventConfig.allowPartialCoverage keeps the engine default (false, strict) until Ettienne confirms Prog 7.6's PROPOSED true; the CFG line prints evtCoverage(strict).
+// Other: EventConfig.allowPartialCoverage = true (owner 2026-12-03): a day with an event-calendar coverage gap trades, with a once-per-day Warning naming the kinds; the CFG line prints evtCoverage(partial).
 //
 // ## 17. Parameters
 // Strategy inputs besides the inherited TraceLevel are listed below (spec 01 sections 8, 8.1 and 8.2). Enums are nested typed enums except ESingleLotMode (GX). An invalid input logs Error and the run takes no trades.
@@ -143,7 +144,7 @@
 // Units: x W
 // Range: 0.25 or 0.50 (BookSpec uses 0.30)
 // Effect: wider stop, larger R
-// Interactions: cost floor, MaxRiskPct
+// Interactions: cost floor (sets the stop, so the size)
 // Fixed or research-tuned: research-tuned
 //
 // Input: EntropyFilter
@@ -233,7 +234,7 @@
 // Units: ESingleLotMode (GX)
 // Range: ExitAtT1, RunnerOnly
 // Effect: RunnerOnly skips T1 and trails the single lot from the fill
-// Interactions: Contracts
+// Interactions: the risk-sized quantity
 // Fixed or research-tuned: fixed
 //
 // Input: EntryStartHHMM / EntryEndHHMM / FlatHHMM
@@ -243,15 +244,6 @@
 // Range: valid HHMM with start < end < flat
 // Effect: the signal bar must close inside the window; GX flattens at FlatHHMM (earlier on an early close)
 // Interactions: NoEntryMinutesBeforeFlat
-// Fixed or research-tuned: fixed
-//
-// Input: Contracts
-// Purpose: chart size
-// Default: 2
-// Units: contracts
-// Range: 1-20
-// Effect: T1 = floor(q / 2), the runner the rest
-// Interactions: MaxRiskPct (skip); Portfolio Trader sizes instead
 // Fixed or research-tuned: fixed
 //
 // Input: NewsExitMinutes
@@ -264,21 +256,12 @@
 // Fixed or research-tuned: fixed
 //
 // Input: RiskFractionPct
-// Purpose: sizeForRisk risk per trade in Portfolio Trader
-// Default: 1.0 (Prog 7.8.3: RiskFractionPct reads as RiskPct 1; open question)
+// Purpose: risk per trade; the position size is floor(equity x RiskFractionPct / 100 / (|entry - widened stop| x BigPointValue))
+// Default: 1.0 (1 percent, a 0.01 fraction; owner 2026-12-03)
 // Units: percent of equity
-// Range: (0, 1]
-// Effect: Portfolio Trader size
-// Interactions: the MM may resize or deny
-// Fixed or research-tuned: fixed
-//
-// Input: MaxRiskPct
-// Purpose: skip budget for the widened stop
-// Default: 1.0
-// Units: percent of equity
-// Range: (0, 1]
-// Effect: a trade whose widened risk exceeds it is skipped, never resized
-// Interactions: Contracts, cost floor
+// Range: above 0 and at most 100 (no other limit)
+// Effect: the size on the chart and in Portfolio Trader (Portfolio supplies only the equity base); T1 = floor(q / 2), the runner the rest
+// Interactions: the stop distance (a wider stop gives fewer contracts); the MM may still resize or deny in Portfolio Trader
 // Fixed or research-tuned: fixed
 //
 // Input: ControlArm
@@ -371,6 +354,20 @@ namespace PowerLanguage.Function
 	/// <summary>PS-02 rules that do not touch MultiCharts (spec 01 sections 4, 5, 5a). tests/Ps02Tests links this file with PS02_OFFMC.</summary>
 	internal static class _Ps02Rules
 	{
+		/// <summary>Overlap of each consecutive pair of value areas as a fraction of the narrower area (oldest first; negative when the areas do not touch; NaN for a zero-width area). The same pair test as ProfileMath.IsBalanced, reported instead of thresholded.</summary>
+		public static List<double> VaOverlaps(IList<double> vahs, IList<double> vals)
+		{
+			var r = new List<double>();
+			if (vahs == null || vals == null || vahs.Count != vals.Count) return r;
+			for (int i = 1; i < vahs.Count; i++)
+			{
+				double w = Math.Min(vahs[i] - vals[i], vahs[i - 1] - vals[i - 1]);
+				double ov = Math.Min(vahs[i], vahs[i - 1]) - Math.Max(vals[i], vals[i - 1]);
+				r.Add(w > 0 ? ov / w : double.NaN);
+			}
+			return r;
+		}
+
 		/// <summary>Spec 01 section 4 item 2: delta = max(minTicks x tick, 0.10 x ATR5). A missing ATR gives the tick floor.</summary>
 		public static double Delta(double tick, double atr5, int minTicks)
 		{
@@ -414,10 +411,13 @@ namespace PowerLanguage.Function
 			return stop < entry ? entry - use : entry + use;
 		}
 
-		/// <summary>Section 6: skip, never resize, when qty x |entry - widened stop| x BPV exceeds the budget.</summary>
-		public static bool OverBudget(int qty, double entry, double widenedStop, double bpv, double budget)
+		/// <summary>Sizing (owner 2026-12-03): floor(equity x RiskFractionPct / 100 / (|entry - stop| x BPV)); 0 when it cannot be sized. No cap.</summary>
+		public static int RiskQty(double equity, double riskFractionPct, double entry, double stop, double bpv)
 		{
-			return qty * Math.Abs(entry - widenedStop) * bpv > budget;
+			double dollarRisk = Math.Abs(entry - stop) * bpv;
+			if (!(equity > 0) || !(riskFractionPct > 0) || !(dollarRisk > 0)) return 0;
+			double q = Math.Floor(equity * riskFractionPct / 100.0 / dollarRisk);
+			return double.IsNaN(q) || double.IsInfinity(q) || q > int.MaxValue || q < 0 ? 0 : (int)q;
 		}
 
 		/// <summary>BookSpec (A2-41) skips: too-wide when the daily ATR is not ready (the cap cannot be tested, as the port did) or
@@ -524,8 +524,8 @@ namespace PowerLanguage.Function
 		/// <summary>Spec 01 section 8 / 8.2 ranges. Returns the invalid inputs (empty when all are valid).</summary>
 		public static List<string> Validate(int compositeSessions, double balanceOverlapPct, int acceptLong, int acceptShort,
 			double stopWLong, double stopWShort, double maxEntropy, int deltaLong, int deltaShort, double targetWLong, double targetWShort,
-			int failLong, int failShort, double volLong, double volShort, int startHhmm, int endHhmm, int flatHhmm, int contracts,
-			int newsExitMinutes, double riskFractionPct, double maxRiskPct, double maxTradePct, double outlierPct)
+			int failLong, int failShort, double volLong, double volShort, int startHhmm, int endHhmm, int flatHhmm,
+			int newsExitMinutes, double riskFractionPct, double maxTradePct, double outlierPct)
 		{
 			var e = new List<string>();
 			if (compositeSessions < 3 || compositeSessions > 5) e.Add("CompositeSessions(" + compositeSessions + ") not in 3-5");
@@ -545,10 +545,8 @@ namespace PowerLanguage.Function
 			if (!(volShort >= 10 && volShort <= 50)) e.Add("VolBeyondPctShort(" + Num(volShort) + ") not in 10-50");
 			if (!ValidHhmm(startHhmm) || !ValidHhmm(endHhmm) || !ValidHhmm(flatHhmm) || !(Minutes(startHhmm) < Minutes(endHhmm) && Minutes(endHhmm) < Minutes(flatHhmm)))
 				e.Add("EntryStartHHMM(" + startHhmm + ") / EntryEndHHMM(" + endHhmm + ") / FlatHHMM(" + flatHhmm + ") not valid with start < end < flat");
-			if (contracts < 1 || contracts > 20) e.Add("Contracts(" + contracts + ") not in 1-20");
 			if (newsExitMinutes > 120) e.Add("NewsExitMinutes(" + newsExitMinutes + ") above 120");
-			if (!(riskFractionPct > 0 && riskFractionPct <= 1)) e.Add("RiskFractionPct(" + Num(riskFractionPct) + ") not in (0, 1]");
-			if (!(maxRiskPct > 0 && maxRiskPct <= 1)) e.Add("MaxRiskPct(" + Num(maxRiskPct) + ") not in (0, 1]");
+			if (!(riskFractionPct > 0 && riskFractionPct <= 100)) e.Add("RiskFractionPct(" + Num(riskFractionPct) + ") not in (0, 100]");
 			if (!(maxTradePct > 0 && maxTradePct <= 100)) e.Add("MaxSingleTradeNetProfitPct(" + Num(maxTradePct) + ") not in (0, 100]");
 			if (!(outlierPct > 0 && outlierPct <= 10)) e.Add("OutlierRemovalPct(" + Num(outlierPct) + ") not in (0, 10]");
 			return e;
@@ -581,8 +579,8 @@ namespace PowerLanguage.Strategy
 		private const string ID = "PS-02";
 		private const string RulesVersion = "spec01-rev1.6";
 		private const double BookSpecStopW = 0.30;       // A2-41
+		private const string SizeZeroReason = "size 0 (risk too small for stop)";
 		private const int DestOffsetTicks = 2;           // spec 01 section 5 (PROPOSED)
-		private const int EarlyCloseEntryMinutes = 60;   // Prog 7.6 (PROPOSED)
 
 		[Input] public EVariant Variant { get; set; }
 		[Input] public ESide Side { get; set; }
@@ -609,10 +607,8 @@ namespace PowerLanguage.Strategy
 		[Input] public int EntryStartHHMM { get; set; }
 		[Input] public int EntryEndHHMM { get; set; }
 		[Input] public int FlatHHMM { get; set; }
-		[Input] public int Contracts { get; set; }
 		[Input] public int NewsExitMinutes { get; set; }
 		[Input] public double RiskFractionPct { get; set; }
-		[Input] public double MaxRiskPct { get; set; }
 		[Input] public EControlArm ControlArm { get; set; }
 		[Input] public EAcceptancePolicy AcceptancePolicy { get; set; }
 		[Input] public double MaxSingleTradeNetProfitPct { get; set; }
@@ -634,8 +630,8 @@ namespace PowerLanguage.Strategy
 			AcceptFlowCheck = false; VolBeyondPctLong = 25; VolBeyondPctShort = 25;
 			RunnerTarget = ERunnerTarget.TrailOnly; SingleLotMode = ESingleLotMode.ExitAtT1;
 			EntryStartHHMM = 945; EntryEndHHMM = 1430; FlatHHMM = 1555;
-			Contracts = 2; NewsExitMinutes = 0;
-			RiskFractionPct = 1.0; MaxRiskPct = 1.0;
+			NewsExitMinutes = 0;
+			RiskFractionPct = 1.0;
 			ControlArm = EControlArm.None; AcceptancePolicy = EAcceptancePolicy.CatalogueDefault;
 			MaxSingleTradeNetProfitPct = 10; OutlierRemovalPct = 1;
 		}
@@ -654,7 +650,7 @@ namespace PowerLanguage.Strategy
 		private double m_vah, m_val, m_poc, m_w, m_hnorm = double.NaN, m_q1 = double.NaN;
 		private int? m_v;
 		private int m_upCount, m_dnCount;
-		private bool m_vAgainstLongLogged, m_vAgainstShortLogged, m_blackoutLogged, m_newsLogged, m_earlyLogged;
+		private bool m_vAgainstLongLogged, m_vAgainstShortLogged, m_blackoutLogged, m_newsLogged;
 		private int m_delayLeft = -1, m_delaySide;
 		private readonly List<double> m_balanceVols = new List<double>();
 		private readonly List<double> m_hvnLow = new List<double>(), m_hvnHigh = new List<double>(), m_hvnPeaks = new List<double>(), m_lvnPeaks = new List<double>();
@@ -676,11 +672,11 @@ namespace PowerLanguage.Strategy
 			DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;
 			ProfileStats.enabled = true;              // F-PSTAT helpers (entropy) only exist when enabled
 			PriceActionConfig.enabled = true;         // EX-05 trail; dataStream set in StartCalc (the 5m stream)
-			EventConfig.enabled = true; EventConfig.blackoutTier = EEventTier.T1; EventConfig.blackoutPreMin = 2; EventConfig.blackoutPostMin = 10; EventConfig.blackoutFlatten = false;   // Prog 7.6
+			EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1; EventConfig.blackoutPreMin = 2; EventConfig.blackoutPostMin = 10; EventConfig.blackoutFlatten = false;   // Prog 7.6
 			InstrumentConfig.applyCostFloor = true;   // M-INSTR M7 profile floor
 			TrackNakedPoc = true;                     // RunnerTarget = NearestDestination reads NakedPocs(1)
-			m_le = OrderCreator.MarketNextBar(new SOrderParameters(global::PowerLanguage.Contracts.UserSpecified, "PS02LE", EOrderAction.Buy));
-			m_se = OrderCreator.MarketNextBar(new SOrderParameters(global::PowerLanguage.Contracts.UserSpecified, "PS02SE", EOrderAction.SellShort));
+			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "PS02LE", EOrderAction.Buy));
+			m_se = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "PS02SE", EOrderAction.SellShort));
 		}
 
 		protected override void StartCalc()
@@ -699,7 +695,7 @@ namespace PowerLanguage.Strategy
 			resetRun();
 			List<string> bad = _Ps02Rules.Validate(CompositeSessions, BalanceOverlapPct, AcceptClosesLong, AcceptClosesShort, StopWidthWLong, StopWidthWShort,
 				MaxEntropy, DeltaMinTicksLong, DeltaMinTicksShort, TargetWLong, TargetWShort, FailClosesLong, FailClosesShort, VolBeyondPctLong, VolBeyondPctShort,
-				EntryStartHHMM, EntryEndHHMM, FlatHHMM, Contracts, NewsExitMinutes, RiskFractionPct, MaxRiskPct, MaxSingleTradeNetProfitPct, OutlierRemovalPct);
+				EntryStartHHMM, EntryEndHHMM, FlatHHMM, NewsExitMinutes, RiskFractionPct, MaxSingleTradeNetProfitPct, OutlierRemovalPct);
 			if (m_sig == 2)
 			{
 				IInstrument d2 = null;
@@ -776,10 +772,11 @@ namespace PowerLanguage.Strategy
 		private void newDay(DateTime day)
 		{
 			m_day = day; m_done = false; m_upCount = m_dnCount = 0;
-			m_vAgainstLongLogged = m_vAgainstShortLogged = m_blackoutLogged = m_newsLogged = m_earlyLogged = false;
+			m_vAgainstLongLogged = m_vAgainstShortLogged = m_blackoutLogged = m_newsLogged = false;
 			m_delayLeft = -1; m_delaySide = 0;
 			m_setupOk = false; m_v = null; m_hnorm = double.NaN; m_q1 = double.NaN;
 			m_hvnLow.Clear(); m_hvnHigh.Clear(); m_hvnPeaks.Clear(); m_lvnPeaks.Clear();
+			coverageWarn(day);
 			int n = CompositeSessions;
 			double balVol = balanceVolume(n);
 			if (!double.IsNaN(balVol))
@@ -798,12 +795,45 @@ namespace PowerLanguage.Strategy
 			string d = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 			if (IsRollWindow(day) || rollOn(1)) { daySkip("roll-window", "Globex day " + d + " is a roll-window day"); return; }
 			if (comp.crossesRoll) { daySkip("roll-warmup", "the " + n + "-session composite spans a roll splice"); return; }
-			if (!IsBalanced(1, n, BalanceOverlapPct / 100.0)) { daySkip("no-balance", "IsBalanced(1, " + n + ", " + _Ps02Rules.Num(BalanceOverlapPct / 100.0) + ") false"); return; }
+			if (!IsBalanced(1, n, BalanceOverlapPct / 100.0)) { daySkip("no-balance", "IsBalanced(1, " + n + ", " + _Ps02Rules.Num(BalanceOverlapPct / 100.0) + ") false; VA overlap of the narrower, oldest pair first: " + overlapText(n)); return; }
 			if (!(m_w > 0)) { daySkip("no-balance", "W(" + _Ps02Rules.Num(m_w) + ") not positive"); return; }
 			if (EntropyFilter && !(m_hnorm <= MaxEntropy)) { daySkip("entropy", "Hnorm(" + _Ps02Rules.Num(m_hnorm) + ") > MaxEntropy(" + _Ps02Rules.Num(MaxEntropy) + ")"); return; }
 			m_setupOk = true;
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " DAY " + d + " W(" + _Ps02Rules.Num(m_w) + ") vah(" + _Ps02Rules.Num(m_vah) + ") val(" + _Ps02Rules.Num(m_val)
 				+ ") poc(" + _Ps02Rules.Num(m_poc) + ") V(" + vText() + ") Hnorm(" + _Ps02Rules.Num(m_hnorm) + ") Q1(" + _Ps02Rules.Num(m_q1) + ")");
+		}
+
+		/// <summary>A calendar coverage gap does not stop trading (owner 2026-12-03, allowPartialCoverage): one Warning per day names the kinds
+		/// with no coverage, so the tier-1 blackout is known to be blind to them.</summary>
+		private void coverageWarn(DateTime day)
+		{
+			if (!traceOn(ETraceLevel.Warning)) return;
+			_EventCalendar ev = null;
+			try { ev = EventCalendar; } catch (Exception) { }
+			if (ev == null || !ev.NoCoverage(day, EEventClassMask.Macro)) return;
+			var kinds = new List<string>();
+			var tier1 = new List<string>();
+			foreach (EEventKind k in EventRules.TableKinds)
+				if (ev.Coverage(k, day) == EEventCoverage.Unknown) { kinds.Add(k.ToString()); if (EventRules.DefaultTier(k) == EEventTier.T1) tier1.Add(k.ToString()); }
+			trace(ETraceLevel.Warning, ID + " Warning: event calendar coverage gap on " + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " kinds(" + (kinds.Count > 0 ? string.Join(",", kinds.ToArray()) : "engine disabled or table missing")
+				+ ") tier1Blind(" + (tier1.Count > 0 ? string.Join(",", tier1.ToArray()) : "none") + "): trading allowed, the tier-1 blackout cannot see the missing releases");
+		}
+
+		/// <summary>Diagnostic for no-balance: the value-area overlap (share of the narrower area) of each consecutive pair of the last n completed Own RTH profiles, oldest pair first.</summary>
+		private string overlapText(int n)
+		{
+			List<VpExtra> s = OwnCompletedProfiles(n);
+			if (s == null || s.Count < 2) return "n/a";
+			var hi = new List<double>(); var lo = new List<double>();
+			for (int i = s.Count - 1; i >= 0; i--) { hi.Add(s[i].vah); lo.Add(s[i].val); }
+			var parts = new List<string>();
+			foreach (double f in _Ps02Rules.VaOverlaps(hi, lo)) parts.Add(_Ps02Rules.Num(Math.Round(f * 100.0, 1)) + "%");
+			return string.Join(" ", parts.ToArray());
+		}
+
+		private double equityNow()
+		{
+			try { return equityAvailable(); } catch (Exception) { return double.NaN; }
 		}
 
 		private string vText() { return m_v.HasValue ? m_v.Value.ToString(CultureInfo.InvariantCulture) : "NaN"; }
@@ -876,7 +906,6 @@ namespace PowerLanguage.Strategy
 			}
 			if (EventBlackout) { if (!m_blackoutLogged) { m_blackoutLogged = true; skip("event-blackout", "side(" + side + ") tier-1 blackout -2/+10 at the signal bar"); } return; }
 			if (newsWindow()) { if (!m_newsLogged) { m_newsLogged = true; skip("news-window", "side(" + side + ") minutesTo(" + _Ps02Rules.Num(minutesToNews()) + ") NewsExitMinutes(" + NewsExitMinutes + ")"); } return; }
-			if (earlyCloseBlocks(et)) { m_done = true; return; }
 			if (ControlMode == EControlMode.DelayEntryBars && m_delayLeft < 0 && controlAdjustDelayBars() > 0) { m_delayLeft = controlAdjustDelayBars(); m_delaySide = side; return; }
 			m_done = true;   // one attempt per day for both sides, whatever the outcome below
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SETUP " + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " side(" + side + ") " + ctxText(ctx));
@@ -909,23 +938,18 @@ namespace PowerLanguage.Strategy
 			}
 			if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { skip("side-off", "Side(" + Side + ") side(" + side + ")"); signal(side, c, widened, ctx, false); return; }
 			bool pt = Environment.ApplicationCode == EApplicationCode.Portfolio;
-			int q = Contracts;
-			if (pt)
+			// Size from the risk percentage only (owner 2026-12-03): floor(equity x RiskFractionPct / 100 / (|entry - widened stop| x BPV)).
+			// The widened stop is the stop the order carries, so it is the risk. Portfolio Trader: sizeForRisk (the strategy fraction is used,
+			// the portfolio supplies the equity base). No other cap or limit.
+			int q = pt ? sizeForRisk(Bars, c, widened, RiskFractionPct / 100.0, new SizingLimits(), widened)
+				: stopLossBasedPositionSize(Bars, c, widened, RiskFractionPct / 100.0, false, false);
+			if (q < 1)
 			{
-				q = sizeForRisk(Bars, c, structural, RiskFractionPct / 100.0, new SizingLimits(), widened);
-				if (q < 1) { skip("risk-budget", "side(" + side + ") sizeForRisk gave 0 at RiskFractionPct(" + _Ps02Rules.Num(RiskFractionPct) + ")"); signal(side, c, widened, ctx, false); return; }
-			}
-			else
-			{
-				double bpv = Bars.Info.BigPointValue;
-				double budget = equityAvailable(MaxRiskPct / 100.0);
-				if (_Ps02Rules.OverBudget(q, c, widened, bpv, budget))
-				{
-					skip("risk-budget", "side(" + side + ") qty(" + q + ") x " + _Ps02Rules.Num(Math.Abs(c - widened) / tick) + " ticks = $" + _Ps02Rules.Num(q * Math.Abs(c - widened) * bpv)
-						+ " > $" + _Ps02Rules.Num(budget) + " (MaxRiskPct " + _Ps02Rules.Num(MaxRiskPct) + "% of equity)");
-					signal(side, c, widened, ctx, false);
-					return;
-				}
+				double eq = equityNow();
+				skip(SizeZeroReason, "side(" + side + ") entry(" + _Ps02Rules.Num(c) + ") widenedStop(" + _Ps02Rules.Num(widened) + ") riskPerContract($" + _Ps02Rules.Num(Math.Abs(c - widened) * Bars.Info.BigPointValue)
+					+ ") equity($" + _Ps02Rules.Num(eq) + ") RiskFractionPct(" + _Ps02Rules.Num(RiskFractionPct) + ")");
+				signal(side, c, widened, ctx, false);
+				return;
 			}
 			double t1 = _Ps02Rules.T1Level(side, m_vah, m_val, side > 0 ? TargetWLong : TargetWShort);
 			double dest = double.NaN;
@@ -943,12 +967,12 @@ namespace PowerLanguage.Strategy
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes();
 			string name = side > 0 ? "PS02LE" : "PS02SE";
 			double gxStop = exitPlan(side > 0, c, structural, q, mkt, name);
-			if (double.IsNaN(gxStop)) { skip("risk-budget", "side(" + side + ") GX exitPlan rejected the plan"); signal(side, c, widened, ctx, false); return; }
+			if (double.IsNaN(gxStop)) { skip("plan-rejected", "side(" + side + ") GX exitPlan rejected the plan"); signal(side, c, widened, ctx, false); return; }
 			ctx["t1"] = _Ps02Rules.Num(t1); ctx["dest"] = _Ps02Rules.Num(dest); ctx["variant"] = Variant.ToString();
 			if (journalOn()) journalArm(name, c, gxStop, t1, ctx);
 			signal(side, c, gxStop, ctx, true);
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " ARM side(" + side + ") entry(" + _Ps02Rules.Num(c) + ") stop(" + _Ps02Rules.Num(structural) + ") widenedStop(" + _Ps02Rules.Num(gxStop)
-				+ ") target(" + _Ps02Rules.Num(t1) + ") dest(" + _Ps02Rules.Num(dest) + ") qty(" + q + ") t1Qty(" + _Ps02Rules.T1Quantity(q, SingleLotMode == ESingleLotMode.ExitAtT1) + ") R$(" + _Ps02Rules.Num(q * Math.Abs(c - gxStop) * Bars.Info.BigPointValue) + ")");
+				+ ") target(" + _Ps02Rules.Num(t1) + ") dest(" + _Ps02Rules.Num(dest) + ") qty(" + q + ") equity(" + _Ps02Rules.Num(equityNow()) + ") riskPct(" + _Ps02Rules.Num(RiskFractionPct) + ") t1Qty(" + _Ps02Rules.T1Quantity(q, SingleLotMode == ESingleLotMode.ExitAtT1) + ") R$(" + _Ps02Rules.Num(q * Math.Abs(c - gxStop) * Bars.Info.BigPointValue) + ")");
 			m_side = side; m_delta = delta; m_entryPlan = c; m_widened = gxStop; m_t1 = t1; m_dest = dest; m_tradeQty = q; m_sigTime = s.Time[0];
 			m_oneR = Math.Abs(c - gxStop);
 			GxTrailLow = double.NegativeInfinity; GxTrailHigh = double.PositiveInfinity;   // no BarExtreme move until a structural level exists
@@ -1043,20 +1067,6 @@ namespace PowerLanguage.Strategy
 		private void signal(int side, double price, double stop, Dictionary<string, string> ctx, bool taken)
 		{
 			logSignal("PS02", side, price, double.IsNaN(stop) ? price : stop, ctx, taken);
-		}
-
-		/// <summary>Prog 7.6 (PROPOSED): on a CME early-close day no entry in the last 60 minutes before the RTH close (or halt).</summary>
-		private bool earlyCloseBlocks(TimeSpan et)
-		{
-			_CmeHolidays.Rules.Day cme;
-			try { cme = _CmeHolidays.Rules.Get(m_day); } catch (Exception) { return false; }
-			TimeSpan? close = cme.RthCloseEt;
-			if (cme.HaltEt.HasValue && (!close.HasValue || cme.HaltEt.Value < close.Value)) close = cme.HaltEt;
-			if (!close.HasValue) return false;
-			TimeSpan cut = close.Value - TimeSpan.FromMinutes(EarlyCloseEntryMinutes);
-			if (et <= cut) return false;
-			if (!m_earlyLogged) { m_earlyLogged = true; skip("early-close", "close " + close.Value.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + " ET (" + cme.Name + "): no entries after " + cut.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + " ET"); }
-			return true;
 		}
 
 		private int barMinutes()
@@ -1197,12 +1207,10 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			if (!m_invalid) ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			bool pt = Environment.ApplicationCode == EApplicationCode.Portfolio;
 			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") variant(" + Variant + ") side(" + Side + ") policy(" + AcceptancePolicy + ") maxTradePct(" + _Ps02Rules.Num(MaxSingleTradeNetProfitPct)
 				+ ") outlierPct(" + _Ps02Rules.Num(OutlierRemovalPct) + ") costFloor(on) floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") evtCoverage(" + (EventConfig.allowPartialCoverage ? "partial" : "strict")
 				+ ") newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") holdoutCut(2025-01-01) holdoutMonths(n/a) detail(" + (m_sig == 1 ? "5m" : "1m")
-				+ ") signal(Data" + m_sig + " 5m) sizing(" + (pt ? "sizeForRisk " + _Ps02Rules.Num(RiskFractionPct) + "%" : "Fixed " + Contracts + ", skip above " + _Ps02Rules.Num(MaxRiskPct) + "%")
-				+ ") trail(" + (Variant == EVariant.BookSpec ? "bookspec-30m" : "ex05-pivot") + ") runner(" + RunnerTarget + ") singleLot(" + SingleLotMode + ") failedBreak(" + (FailedBreakExit ? FailClosesLong + "/" + FailClosesShort : "off")
+				+ ") signal(Data" + m_sig + " 5m) sizing(risk " + _Ps02Rules.Num(RiskFractionPct) + "% of equity: floor(equity x pct / (stop distance x BPV)), no other cap) trail(" + (Variant == EVariant.BookSpec ? "bookspec-30m" : "ex05-pivot") + ") runner(" + RunnerTarget + ") singleLot(" + SingleLotMode + ") failedBreak(" + (FailedBreakExit ? FailClosesLong + "/" + FailClosesShort : "off")
 				+ ") flow(" + (AcceptFlowCheck ? "on" : "off") + ") control(" + ControlArm + ")");
 		}
 

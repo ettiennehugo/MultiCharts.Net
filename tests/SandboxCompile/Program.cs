@@ -1049,6 +1049,10 @@ static class Program
 			"PS_02 exits: GX ScaleOutThenRunner 50%, failed break through GxInvalidate, EX-05 trail through GxTrailLow / GxTrailHigh");
 		Check(ps02.Contains("p.cost.known && p.costFloorTicks > 0") && ps02.Contains("Error: unknown-field:cost") && !Regex.IsMatch(ps02, @"costFloorTicks\s*=\s*14"), "PS_02 reads the profile cost floor and fails loudly without one (no 14-tick fallback)");
 		Check(!Regex.IsMatch(ps02, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts|q\s*=\s*Math\.Min"), "PS_02 has no arbitrary position-size cap (owner rule)");
+		Check(!Regex.IsMatch(ps02, @"\[Input\]\s*public\s+int\s+Contracts\b") && !ps02.Contains("MaxRiskPct") && !ps02.Contains("OverBudget") && ps02.Contains("stopLossBasedPositionSize(Bars, c, widened, RiskFractionPct / 100.0, false, false)") && ps02.Contains("sizeForRisk(Bars, c, widened, RiskFractionPct / 100.0, new SizingLimits(), widened)")
+			&& ps02.Contains("private const string SizeZeroReason = \"size 0 (risk too small for stop)\";"), "PS_02 sizes from RiskFractionPct only (owner 2026-12-03): no fixed Contracts, no max-risk skip, size 0 skips with its reason");
+		Check(ps02.Contains("sizing(risk \" + _Ps02Rules.Num(RiskFractionPct) + \"% of equity:") && !ps02.Contains("sizeForRisk \" +") && ps02.Contains("overlapText(n)") && ps02.Contains("tier1Blind("), "PS_02 CFG says the same sizing on the chart and in Portfolio Trader; no-balance reports the pair overlaps; the coverage warning names the tier-1 kinds it is blind to");
+		Check(ps02.Contains("EventConfig.allowPartialCoverage = true") && ps02.Contains("coverageWarn(day);") && !ps02.Contains("earlyCloseBlocks") && !ps02.Contains("EarlyCloseEntryMinutes"), "PS_02 trades through calendar coverage gaps with a once-per-day Warning, and has no private early-close entry window (NoEntryMinutesBeforeFlat only)");
 		Check(ps02.Contains("PriceActionConfig.dataStream = m_sig;") && ps02.IndexOf("PriceActionConfig.dataStream = m_sig;", StringComparison.Ordinal) < ps02.IndexOf("base.StartCalc();", StringComparison.Ordinal), "PS_02 points PRICEACTION at the 5m signal stream before base.StartCalc");
 	}
 
