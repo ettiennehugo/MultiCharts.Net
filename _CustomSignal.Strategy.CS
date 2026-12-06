@@ -3213,6 +3213,7 @@ namespace PowerLanguage.Strategy
 		private bool m_gxFlatByCaptured;
 		private bool m_gxFlatResolved;
 		private bool m_gxFlatCalLogged;
+		private ExitSession.FlatByResolvedLog m_gxFlatLog;
 		private Dictionary<DateTime, ExitSession.FlatDay> m_gxFlatDays;
 		private int m_gxFlatHhmm;
 		private int m_gxFlatByRequest = -1;
@@ -4180,6 +4181,7 @@ namespace PowerLanguage.Strategy
 			m_gxFlatByCaptured = false;
 			m_gxFlatResolved = false;
 			m_gxFlatCalLogged = false;
+			m_gxFlatLog = default(ExitSession.FlatByResolvedLog);
 			m_gxFlatDays = null;
 			m_gxFlatHhmm = 0;
 			m_gxFlatByRequest = -1;
@@ -6761,7 +6763,7 @@ namespace PowerLanguage.Strategy
 				m_gxFlatWarned = true;
 				trace(ETraceLevel.Error, "EXIT Error: GX flat-by has no regular session - using 15:55 exchange time");
 			}
-			if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, "GX FLATBY resolved(" + choice.Hhmm.ToString("0000", CultureInfo.InvariantCulture) + ") tz(" + tz + ") source(" + choice.Source + ")");
+			if (traceOn(ETraceLevel.Info) && m_gxFlatLog.ShouldLog(choice.Hhmm, tz, choice.Source)) trace(ETraceLevel.Info, "GX FLATBY resolved(" + choice.Hhmm.ToString("0000", CultureInfo.InvariantCulture) + ") tz(" + tz + ") source(" + choice.Source + ")");
 		}
 
 		void gxApplyFlatBy()
