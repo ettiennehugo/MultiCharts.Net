@@ -63,7 +63,7 @@ namespace PowerLanguage.Function
 			string r = string.IsNullOrEmpty(root) ? "" : root.ToUpperInvariant();
 			switch (r)
 			{
-				case "ES": case "MES": case "NQ": case "MNQ": case "YM": case "MYM": case "RTY": case "M2K": return "EQIDX";
+				case "ES": case "MES": case "NQ": case "MNQ": case "NES": case "NNQ": case "YM": case "MYM": case "RTY": case "M2K": return "EQIDX";
 				case "ZN": case "ZB": case "ZF": case "ZT": case "UB": case "TN": return "RATES";
 				case "CL": case "MCL": case "NG": case "RB": case "HO": case "QM": return "ENERGY";
 				case "GC": case "MGC": case "SI": case "SIL": case "HG": case "PL": return "METALS";

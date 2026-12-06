@@ -5027,7 +5027,7 @@ namespace PowerLanguage.Strategy
 		/// DaytimeEnd. The futures base's configureSessions() calls it, and a host that owns a _CmeSessionClock calls it from its own
 		/// configureSessions. Returns false, leaving the caller's windows alone, when Bars.Info cannot be read yet (Create), the root has no
 		/// row, or the row cannot be converted; the last case is logged once per run as a Warning naming the condition. The four
-		/// equity-index roots return the legacy constants (_CmeSessionClock defaults), so ES / NQ / MES / MNQ cannot move.</summary>
+		/// equity-index roots return the legacy constants (_CmeSessionClock defaults), so ES / NQ / MES / MNQ cannot move (NES / NNQ use the same legacy constants).</summary>
 		protected bool regularSessionRowEt(out TimeSpan start, out TimeSpan valueEnd, out TimeSpan end)
 		{
 			start = valueEnd = end = TimeSpan.Zero;

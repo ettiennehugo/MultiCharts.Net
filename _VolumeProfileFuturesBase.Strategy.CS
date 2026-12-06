@@ -163,7 +163,7 @@ namespace PowerLanguage.Strategy
 		/// Called from Create (the derived object is fully constructed by then) and again from StartCalc.
 		/// SR-7 (Ettienne 2026-12-06): after the defaults, the root's regular-session row from M-INSTR RthRows is applied
 		/// (CL, GC, ZN, 6E, YM, RTY, stocks and ETFs; the row is stored in exchange time and read here in Eastern). It needs Bars.Info, so
-		/// only the StartCalc call applies it. ES / NQ / MES / MNQ keep the defaults below. Every host on those roots gets the same RTH.
+		/// only the StartCalc call applies it. ES / NQ / MES / MNQ / NES / NNQ keep the defaults below. Every host on those roots gets the same RTH.
 		/// </summary>
 		protected virtual void configureSessions()
 		{

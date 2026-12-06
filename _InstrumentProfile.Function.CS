@@ -256,10 +256,20 @@ namespace PowerLanguage.Function
 				"CME Micro FAQ", "VERIFY roll vs vendor splice"),
 			new InstrumentPresetRow("MNQ", EAssetClass.Future, 0.25, 2, "USD", MonthMask.Of(Eq), EExpiryRule.ThirdFridaySoq, ERollRule.EquityIndexCustomary, 0, ECalendar.CmeEquityIndex, "EQIDX",
 				"CME Micro FAQ", "VERIFY roll as NQ"),
+			new InstrumentPresetRow("NES", EAssetClass.Future, 0.5, 0.5, "USD", MonthMask.Of(Eq), EExpiryRule.ThirdFridaySoq, ERollRule.EquityIndexCustomary, 0, ECalendar.CmeEquityIndex, "EQIDX",
+				"CME E-nano Equity Index FAQ (listed Aug 2026): $0.50 x S&P 500, tick 0.5 = $0.25", "VERIFY roll as ES; no 2024 data (listed Aug 2026)"),
+			new InstrumentPresetRow("NNQ", EAssetClass.Future, 0.5, 0.2, "USD", MonthMask.Of(Eq), EExpiryRule.ThirdFridaySoq, ERollRule.EquityIndexCustomary, 0, ECalendar.CmeEquityIndex, "EQIDX",
+				"CME E-nano Equity Index FAQ (listed Aug 2026): $0.20 x Nasdaq-100, tick 0.5 = $0.10", "VERIFY roll as NQ; no 2024 data (listed Aug 2026)"),
+			new InstrumentPresetRow("MYM", EAssetClass.Future, 1, 0.5, "USD", MonthMask.Of(Eq), EExpiryRule.ThirdFridaySoq, ERollRule.EquityIndexCustomary, 0, ECalendar.CmeEquityIndex, "EQIDX",
+				"CME Micro E-mini Dow (MYM) specs: $0.50/pt, tick 1.0 = $0.50", "VERIFY roll as YM (YM itself has no preset row; expiry / roll filled as the equity-index quarter)"),
 			new InstrumentPresetRow("CL", EAssetClass.Future, 0.01, 1000, "USD", MonthMask.All, EExpiryRule.CL25thMinus3Bd, ERollRule.BusinessDaysBeforeExpiry, 2, ECalendar.CmeEnergy, "ENERGY",
 				"CME CL specs; CME clearing notice chadv25-391 (CLF26 LTD 2025-12-19)", "VERIFY roll vs vendor splice"),
+			new InstrumentPresetRow("MCL", EAssetClass.Future, 0.01, 100, "USD", MonthMask.All, EExpiryRule.CL25thMinus3Bd, ERollRule.BusinessDaysBeforeExpiry, 2, ECalendar.CmeEnergy, "ENERGY",
+				"CME Micro WTI Crude Oil (MCL) specs: 100 bbl, tick 0.01 = $1.00", "VERIFY roll as CL"),
 			new InstrumentPresetRow("GC", EAssetClass.Future, 0.10, 100, "USD", MonthMask.Of("GJMQVZ"), EExpiryRule.ThirdLastBd, ERollRule.BeforeFirstNotice, 1, ECalendar.CmeMetals, "METALS",
 				"CME GC specs; CME GC fact card", "VERIFY roll (first notice = last business day of the prior month)"),
+			new InstrumentPresetRow("MGC", EAssetClass.Future, 0.10, 10, "USD", MonthMask.Of("GJMQVZ"), EExpiryRule.ThirdLastBd, ERollRule.BeforeFirstNotice, 1, ECalendar.CmeMetals, "METALS",
+				"CME Micro Gold (MGC) specs: 10 oz, tick 0.10 = $1.00", "VERIFY roll as GC"),
 			new InstrumentPresetRow("ZN", EAssetClass.Future, 0.015625, 1000, "USD", MonthMask.Of(Eq), EExpiryRule.LastBdMinus7Bd, ERollRule.BeforeFirstNotice, 1, ECalendar.CmeRates, "RATES",
 				"CME ZN specs; Barchart (ZNZ25 LTD 2025-12-19, FND 2025-11-28)", "VERIFY bigPointValue (not dumped)"),
 			new InstrumentPresetRow("6E", EAssetClass.Future, 0.00005, 125000, "USD", MonthMask.Of(Eq), EExpiryRule.ThirdWedMinus2Bd, ERollRule.BusinessDaysBeforeExpiry, 5, ECalendar.CmeFx, "FX_EUR",
@@ -983,7 +993,7 @@ namespace PowerLanguage.Function
 
 	/// <summary>SR-7: the per-root regular-session rows (the one table; _SandboxRules.PitWindows / ApplyPit / RegularCloseEt /
 	/// DaytimeEnd and GX's pit table are gone). Exchange time. Spec rows are written in Eastern: CL 09:00-14:30 ET = 08:00-13:30 CT,
-	/// GC 08:20-13:30 ET = 07:20-12:30 CT, ZN and 6E 08:20-15:00 ET = 07:20-14:00 CT, ES / NQ / MES / MNQ / YM / RTY 09:30-16:00 ET
+	/// GC 08:20-13:30 ET = 07:20-12:30 CT, ZN and 6E 08:20-15:00 ET = 07:20-14:00 CT, ES / NQ / MES / MNQ / NES / NNQ / YM / MYM / RTY 09:30-16:00 ET
 	/// value end (flag 16:15 ET) = 08:30-15:00 CT (flag 15:15 CT), stocks and ETFs 09:30-16:00 ET (Eastern is their exchange zone).</summary>
 	public static class RthRows
 	{
@@ -994,14 +1004,19 @@ namespace PowerLanguage.Function
 		public static readonly RthRow[] Rows =
 		{
 			F("CL", T(8, 0), T(13, 30), T(13, 30), ERthSource.RootTable),
+			F("MCL", T(8, 0), T(13, 30), T(13, 30), ERthSource.RootTable),
 			F("GC", T(7, 20), T(12, 30), T(12, 30), ERthSource.RootTable),
+			F("MGC", T(7, 20), T(12, 30), T(12, 30), ERthSource.RootTable),
 			F("ZN", T(7, 20), T(14, 0), T(14, 0), ERthSource.RootTable),
 			F("6E", T(7, 20), T(14, 0), T(14, 0), ERthSource.RootTable),
 			F("ES", T(8, 30), T(15, 0), T(15, 15), ERthSource.EquityIndexLegacy),
 			F("NQ", T(8, 30), T(15, 0), T(15, 15), ERthSource.EquityIndexLegacy),
 			F("MES", T(8, 30), T(15, 0), T(15, 15), ERthSource.EquityIndexLegacy),
 			F("MNQ", T(8, 30), T(15, 0), T(15, 15), ERthSource.EquityIndexLegacy),
+			F("NES", T(8, 30), T(15, 0), T(15, 15), ERthSource.EquityIndexLegacy),
+			F("NNQ", T(8, 30), T(15, 0), T(15, 15), ERthSource.EquityIndexLegacy),
 			F("YM", T(8, 30), T(15, 0), T(15, 15), ERthSource.RootTable),
+			F("MYM", T(8, 30), T(15, 0), T(15, 15), ERthSource.RootTable),
 			F("RTY", T(8, 30), T(15, 0), T(15, 15), ERthSource.RootTable),
 			new RthRow(EAssetClass.Stock, AnyRoot, T(9, 30), T(16, 0), T(16, 0), ERthSource.RootTable)
 		};
@@ -1074,16 +1089,16 @@ namespace PowerLanguage.Function
 		public RthSplit(TimeSpan start, TimeSpan valueEnd, TimeSpan end, ERthSource source) { this.start = start; this.valueEnd = valueEnd; this.end = end; this.source = source; }
 		public string Text() { return InstrumentText.Hm(start) + "-" + InstrumentText.Hm(end) + " src=" + InstrumentText.RthSourceName(source); }
 
-		static bool equityIndexRoot(string r) { return r == "ES" || r == "MES" || r == "NQ" || r == "MNQ"; }
+		static bool equityIndexRoot(string r) { RthRow w = RthRows.Find(EAssetClass.Future, r); return w != null && w.source == ERthSource.EquityIndexLegacy; }
 
 		/// <summary>Exchange-time form (no conversion). See the long overload.</summary>
 		public static RthSplit Of(_MtfMath.Session[] sessions, EAssetClass cls, string root) { return Of(sessions, cls, root, null, null, DateTime.MinValue); }
 
-		/// <summary>SR-7: a RootTable row in RthRows wins on any chart (CL, GC, ZN, 6E, YM, RTY, stocks / ETFs): the row, in exchange time
+		/// <summary>SR-7: a RootTable row in RthRows wins on any chart (CL, MCL, GC, MGC, ZN, 6E, YM, MYM, RTY, stocks / ETFs): the row, in exchange time
 		/// (fromExchange or toBarZone null, or the same zone) or converted fromExchange to toBarZone on the date <paramref name="on"/>
 		/// (the profile's first bar); a conversion that fails keeps the exchange-time row. Otherwise, as before: day-only chart (!hasOvernight)
-		/// → the chart session (earliest start .. latest end); 24 h chart + ES/MES/NQ/MNQ futures → EquityIndexLegacy (09:30, value end
-		/// 16:00, flag 16:15 ET); else null (S7). The four equity-index roots never read their row here, so their rth text and pins are unchanged.</summary>
+		/// → the chart session (earliest start .. latest end); 24 h chart + ES/MES/NQ/MNQ/NES/NNQ futures → EquityIndexLegacy (09:30, value end
+		/// 16:00, flag 16:15 ET); else null (S7). The EquityIndexLegacy roots (ES / NQ / MES / MNQ / NES / NNQ) never read their row here, so the ES / NQ / MES / MNQ rth text and pins stay unchanged.</summary>
 		public static RthSplit Of(_MtfMath.Session[] sessions, EAssetClass cls, string root, TimeZoneInfo fromExchange, TimeZoneInfo toBarZone, DateTime on)
 		{
 			if (sessions == null || sessions.Length == 0) return null;
