@@ -612,12 +612,14 @@ static class Program
 		var spy = Dumps().First(d => d.Name == "SPY");
 		Check(!InstrumentSessions.HasOvernight(spy.FirstBar), "T8 SPY day-only");
 		var r = RthSplit.Of(spy.FirstBar, EAssetClass.Stock, "SPY");
-		Check(r != null && r.source == ERthSource.ChartDaySession && r.start == new TimeSpan(4, 15, 0) && r.end == new TimeSpan(20, 0, 0), "T8 SPY rth = chart session 04:15-20:00");
+		Check(r != null && r.source == ERthSource.RootTable && r.start == new TimeSpan(9, 30, 0) && r.end == new TimeSpan(16, 0, 0), "T8 SPY rth = the SR-7 stock row 09:30-16:00 (the chart's 04:15-20:00 is no longer the RTH)");
+		Check(RthSplit.Of(spy.FirstBar, EAssetClass.SpotFx, "EURUSD").source == ERthSource.ChartDaySession, "T8 a class with no row (SpotFx) keeps the chart session as RTH");
 		r = RthSplit.Of(g, EAssetClass.Future, "ES");
 		Check(r != null && r.source == ERthSource.EquityIndexLegacy && r.start == _CmeSessionClock.DefaultRthStart && r.valueEnd == _CmeSessionClock.DefaultRthValueEnd && r.end == _CmeSessionClock.DefaultRthEnd, "T8 ES 24h -> EquityIndexLegacy");
 		Check(RthSplit.Of(g, EAssetClass.Future, "MNQ").source == ERthSource.EquityIndexLegacy, "T8 MNQ legacy");
 		var cl = Dumps().First(d => d.Name == "@CL" && d.TzMode == "Exchange");
-		Check(RthSplit.Of(cl.FirstBar, EAssetClass.Future, "CL") == null, "T8 CL 24h -> no rth split (S7)");
+		Check(RthSplit.Of(cl.FirstBar, EAssetClass.Future, "CL").Text() == "08:00-13:30 src=RootTable", "T8 CL 24h -> SR-7 row 08:00-13:30 CT");
+		Check(RthSplit.Of(cl.FirstBar, EAssetClass.Future, "NG") == null, "T8 a root with no row (NG) on a 24h chart -> no rth split (S7)");
 		Check(RthSplit.Of(g, EAssetClass.Future, "ES") != null && RthSplit.Of(null, EAssetClass.Future, "ES") == null, "T8 no sessions -> null");
 		// profile fields
 		var p = InstrumentProfile.Build(In("@ES", EAssetClass.Future, "ES", 25, 100, 50), null, null);
@@ -742,9 +744,9 @@ static class Program
 		var six = InstrumentProfile.Build(In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000), null, null).WithSessions(g, g, FB, null);
 		Console.WriteLine("6E GLOBEX profileHash " + six.ProfileHash());
 		Check(a.ProfileHash() == "020deca78d6392b7", "T13 ES GLOBEX profileHash pinned: " + a.ProfileHash());
-		Check(six.ProfileHash() == "d60dd6584c2159e9", "T13 6E GLOBEX profileHash pinned: " + six.ProfileHash());
+		Check(six.ProfileHash() == "18a6662095fac652", "T13 6E GLOBEX profileHash pinned (SR-7: was d60dd6584c2159e9): " + six.ProfileHash());
 		Check(six.Canon().Contains(";tick=5E-05;bpv=125000;ccy=USD;"), "T13 6E Canon carries the preset tick / bpv: " + six.Canon());
-		Check(sixLine == "INSTR ds(1) name(@6E) cat(Future) class(Future) root(6E rootSrc=mc) preset(6E) exch(CME) tz(Exchange) sessionName(test) sessions(n=9 Sun 17:00→Mon 15:15; Mon 15:30→Mon 16:30; Mon 17:00→Tue 15:15; Tue 15:30→Tue 16:30; Tue 17:00→Wed 15:15; Wed 15:30→Wed 16:30; Wed 17:00→Thu 15:15; Thu 15:30→Thu 16:30; Thu 17:00→Fri 15:15) xsessions(Central Standard Time n=9 Sun 17:00→Mon 15:15; Mon 15:30→Mon 16:30; Mon 17:00→Tue 15:15; Tue 15:30→Tue 16:30; Tue 17:00→Wed 15:15; Wed 15:30→Wed 16:30; Wed 17:00→Thu 15:15; Thu 15:30→Thu 16:30; Thu 17:00→Fri 15:15; rth none) dayKey(SessionEnd) dayOpen(17:00) sessionEnd(16:30) overnight(yes) rth(none src=None) tick(5E-05) bpv(125000) tickValue(6.25) ccy(USD) bvo(Volume) calendar(CmeFx) months(HMUZ) expiry(ThirdWedMinus2Bd) roll(BusinessDaysBeforeExpiry(5)) cost(Unknown) floor(Unknown src=no-cost) cluster(FX_EUR) profileHash(d60dd6584c2159e9)", "T13 6E INSTR line pinned in full: " + sixLine);
+		Check(sixLine == "INSTR ds(1) name(@6E) cat(Future) class(Future) root(6E rootSrc=mc) preset(6E) exch(CME) tz(Exchange) sessionName(test) sessions(n=9 Sun 17:00→Mon 15:15; Mon 15:30→Mon 16:30; Mon 17:00→Tue 15:15; Tue 15:30→Tue 16:30; Tue 17:00→Wed 15:15; Wed 15:30→Wed 16:30; Wed 17:00→Thu 15:15; Thu 15:30→Thu 16:30; Thu 17:00→Fri 15:15) xsessions(Central Standard Time n=9 Sun 17:00→Mon 15:15; Mon 15:30→Mon 16:30; Mon 17:00→Tue 15:15; Tue 15:30→Tue 16:30; Tue 17:00→Wed 15:15; Wed 15:30→Wed 16:30; Wed 17:00→Thu 15:15; Thu 15:30→Thu 16:30; Thu 17:00→Fri 15:15; rth 07:20-14:00) dayKey(SessionEnd) dayOpen(17:00) sessionEnd(16:30) overnight(yes) rth(07:20-14:00 src=RootTable) rthEt(08:20-15:00 valueEnd 15:00 from 07:20-14:00 valueEnd 14:00 exchange Central Standard Time) tick(5E-05) bpv(125000) tickValue(6.25) ccy(USD) bvo(Volume) calendar(CmeFx) months(HMUZ) expiry(ThirdWedMinus2Bd) roll(BusinessDaysBeforeExpiry(5)) cost(Unknown) floor(Unknown src=no-cost) cluster(FX_EUR) profileHash(18a6662095fac652)", "T13 6E INSTR line pinned in full: " + sixLine);
 	}
 
 	// ---------------------------------------------------------------- MI-T16 R14 session ends
@@ -955,7 +957,7 @@ static class Program
 		var local = InstrumentProfile.Build(Zoned(six, ET, "Local"), null, null).WithSessions(et, et, FB, null);
 		var utc = InstrumentProfile.Build(Zoned(six, TimeZoneInfo.Utc, "GMT"), null, null).WithSessions(gmt, gmt, FB, null);
 		Console.WriteLine("D2 6E Default profileHash exchange " + exch.ProfileHash() + " local " + local.ProfileHash() + " gmt " + utc.ProfileHash());
-		Check(exch.ProfileHash() == "adf60a3179735f02", "D2 6E Default on an Exchange-tz chart = MC adf60a3179735f02 (" + exch.ProfileHash() + ")");
+		Check(exch.ProfileHash() == "0d22df3db09cd6cd", "D2 6E Default on an Exchange-tz chart (SR-7: was MC adf60a3179735f02) (" + exch.ProfileHash() + ")");
 		Check(local.ProfileHash() == exch.ProfileHash() && local.Canon() == exch.Canon(), "D2 6E Default in Local ET (18:00→17:00) hashes as the Exchange CT list (" + local.ProfileHash() + ")");
 		Check(utc.ProfileHash() == exch.ProfileHash(), "D2 6E Default on a GMT bar zone (January week) hashes the same (GMT in MC: VERIFY)");
 		Check(InstrumentText.Sessions(local.sessions) == InstrumentText.Sessions(et) && local.InstrLine(1, "Future", "Local", "TickCount").Contains(" dayOpen(18:00) sessionEnd(17:00) "),
@@ -963,11 +965,11 @@ static class Program
 		Check(InstrumentText.Sessions(local.exchangeSessions) == InstrumentText.Sessions(ct), "D2 exchangeSessions = the CT list: " + InstrumentText.Sessions(local.exchangeSessions));
 		Check(local.Canon().Contains(";sessions=" + InstrumentText.Sessions(ct) + ";") && !local.Canon().Contains("18:00"), "D2 Canon hashes the exchange-time list");
 		string ll = local.InstrLine(1, "Future", "Local→America/New_York", "TickCount");
-		Check(ll.Contains(" sessions(" + InstrumentText.Sessions(et) + ") xsessions(Central Standard Time " + InstrumentText.Sessions(ct) + "; rth none) dayKey("),
+		Check(ll.Contains(" sessions(" + InstrumentText.Sessions(et) + ") xsessions(Central Standard Time " + InstrumentText.Sessions(ct) + "; rth 07:20-14:00) dayKey("),
 			"D2 INSTR keeps sessions(…) in bar time and adds xsessions(<exchange zone> …; rth …): " + ll);
 		// the bar-time hash of M3 (the PT Local evidence ac8bbad6890f1214) is what D2 removes
 		var m3Local = InstrumentProfile.Build(six, null, null).WithSessions(et, et, FB, null);   // ET list declared as exchange time = M3's bar-time canon
-		Check(m3Local.ProfileHash() == "ac8bbad6890f1214", "D2 evidence: the ET list hashed as is = PT Local ac8bbad6890f1214 (" + m3Local.ProfileHash() + ")");
+		Check(m3Local.ProfileHash() == "1830aad6e43c131b", "D2 evidence: the ET list hashed as is = PT Local (SR-7: was ac8bbad6890f1214) (" + m3Local.ProfileHash() + ")");
 
 		// ES Default (Sun–Thu 17:00→16:00 CT, EquityIndexLegacy rth): 6cff053d1b215324 on either zone
 		var es = In("@ES", EAssetClass.Future, "ES", 25, 100, 50);
@@ -983,9 +985,9 @@ static class Program
 		S[] dayCt = Daily(DayOfWeek.Monday, DayOfWeek.Friday, new TimeSpan(8, 30, 0), new TimeSpan(15, 0, 0), false);
 		var aEt = InstrumentProfile.Build(Zoned(aapl, ET, "Exchange", "NASDAQ"), null, null).WithSessions(dayEt, dayEt, FB, null);
 		var aCt = InstrumentProfile.Build(Zoned(aapl, CT, "Local", "NASDAQ"), null, null).WithSessions(dayCt, dayCt, FB, null);
-		Check(aEt.ProfileHash() == "41886799d411dd0d", "D2 AAPL (NASDAQ, ET bar zone = exchange zone) keeps MC 41886799d411dd0d (" + aEt.ProfileHash() + ")");
-		Check(aCt.ProfileHash() == aEt.ProfileHash() && aCt.Canon().Contains(";rth=09:30-16:00 src=ChartDaySession"), "D2 ChartDaySession rth hashed in exchange time: " + aCt.Canon());
-		Check(aCt.rthSplit.Text() == "08:30-15:00 src=ChartDaySession" && aCt.InstrLine(1, "Stock", "Local", "Volume").Contains("; rth 09:30-16:00) dayKey("), "D2 engine rth stays in bar time; xsessions shows the hashed rth");
+		Check(aEt.ProfileHash() == "91941ee29db8aa53", "D2 AAPL (NASDAQ, ET bar zone = exchange zone; SR-7: was 41886799d411dd0d) (" + aEt.ProfileHash() + ")");
+		Check(aCt.ProfileHash() == aEt.ProfileHash() && aCt.Canon().Contains(";rth=09:30-16:00 src=RootTable"), "D2 stock row hashed in exchange time (the CT chart does not change it): " + aCt.Canon());
+		Check(aCt.rthSplit.Text() == "08:30-15:00 src=RootTable" && aCt.InstrLine(1, "Stock", "Local", "Volume").Contains("; rth 09:30-16:00) dayKey("), "D2 engine rth stays in bar time; xsessions shows the hashed rth");
 
 		// refusals (Error line, then throw), strict lookups
 		var noMap = six; noMap.exchange = "IDEALPRO"; noMap.exchangeZone = null; noMap.exchangeZoneId = null;
@@ -1022,7 +1024,7 @@ static class Program
 		Check(InstrumentText.Sessions(InstrumentSessions.ToExchange(et, ET, CT, summer, sub, null)) == InstrumentText.Sessions(ct), "D2 summer week: ET 18:00→17:00 = CT 17:00→16:00");
 		var sLocal = InstrumentProfile.Build(Zoned(six, ET, "Local"), null, null).WithSessions(et, et, summer, null);
 		var sGmt = InstrumentProfile.Build(Zoned(six, TimeZoneInfo.Utc, "GMT"), null, null).WithSessions(gmtSummer, gmtSummer, summer, null);
-		Check(sLocal.ProfileHash() == "adf60a3179735f02" && sGmt.ProfileHash() == "adf60a3179735f02", "D2 summer week: 6E Default in Local ET and GMT 22:00→21:00 keep adf60a3179735f02 (" + sLocal.ProfileHash() + ", " + sGmt.ProfileHash() + ")");
+		Check(sLocal.ProfileHash() == "0d22df3db09cd6cd" && sGmt.ProfileHash() == "0d22df3db09cd6cd", "D2 summer week: 6E Default in Local ET and GMT 22:00→21:00 keep the CT hash 0d22df3db09cd6cd (SR-7: was adf60a3179735f02) (" + sLocal.ProfileHash() + ", " + sGmt.ProfileHash() + ")");
 		string wInSummer = InstrumentText.Sessions(InstrumentSessions.ToExchange(gmtWinter, TimeZoneInfo.Utc, CT, summer, sub, null));
 		Check(wInSummer == InstrumentText.Sessions(Week5(18, 17)), "D2 summer week: the January GMT list (23:00→22:00) is CT 18:00→17:00 in July (UTC offsets move): " + wInSummer);
 
@@ -1038,7 +1040,7 @@ static class Program
 		var spCt = InstrumentSessions.ToExchange(new[] { new S(DayOfWeek.Sunday, new TimeSpan(2, 0, 0), DayOfWeek.Sunday, new TimeSpan(2, 30, 0)) }, ET, CT, spring, sub, null);
 		Check(hm(spCt[0]) == "Sunday 01:00-Sunday 01:30", "D2 spring-forward gap ET→CT = 01:00-01:30 CST: " + hm(spCt[0]));
 		// the regular 6E Default week across the switch still hashes as MC (Sun 18:00 is after the 02:00 switch)
-		Check(InstrumentProfile.Build(Zoned(six, ET, "Local"), null, null).WithSessions(et, et, spring, null).ProfileHash() == "adf60a3179735f02", "D2 spring-forward week: 6E Default Local ET keeps adf60a3179735f02");
+		Check(InstrumentProfile.Build(Zoned(six, ET, "Local"), null, null).WithSessions(et, et, spring, null).ProfileHash() == "0d22df3db09cd6cd", "D2 spring-forward week: 6E Default Local ET keeps 0d22df3db09cd6cd");
 
 		// fall back, week of Sun 2026-11-01: 01:00-02:00 ET happens twice; .NET ConvertTime reads an ambiguous time as standard
 		// time (EST, UTC-5): 00:30 EDT → 04:30 UTC, 01:30 (ambiguous) → 06:30 UTC (not 05:30), 02:00 EST → 07:00 UTC
@@ -1049,7 +1051,7 @@ static class Program
 		Check(ET.IsAmbiguousTime(new DateTime(2026, 11, 1, 1, 30, 0)), "D2 fall-back: Sun 2026-11-01 01:30 ET is ambiguous");
 		Check(hm(fb[0]) == "Sunday 04:30-Sunday 06:30", "D2 fall-back boundary: Sun 00:30 EDT-01:30 (ambiguous, read as EST) = 04:30-06:30 UTC: " + hm(fb[0]));
 		Check(hm(fb[1]) == "Sunday 06:30-Sunday 07:00", "D2 fall-back ambiguous start: Sun 01:30 (EST)-02:00 EST = 06:30-07:00 UTC: " + hm(fb[1]));
-		Check(InstrumentProfile.Build(Zoned(six, ET, "Local"), null, null).WithSessions(et, et, fall, null).ProfileHash() == "adf60a3179735f02", "D2 fall-back week: 6E Default Local ET keeps adf60a3179735f02");
+		Check(InstrumentProfile.Build(Zoned(six, ET, "Local"), null, null).WithSessions(et, et, fall, null).ProfileHash() == "0d22df3db09cd6cd", "D2 fall-back week: 6E Default Local ET keeps 0d22df3db09cd6cd");
 	}
 
 	static void M6aWindow()
@@ -1078,15 +1080,18 @@ static class Program
 	{
 		var g = Globex9();
 		var es = InstrumentProfile.Build(In("@ES", EAssetClass.Future, "ES", 25, 100, 50), null, null).WithSessions(g, g, FB, null);
-		var cl = InstrumentProfile.Build(In("@CL", EAssetClass.Future, "CL", 1, 100, 1000), null, null).WithSessions(g, g, FB, null);
-		var bare = InstrumentProfile.Build(In("@CL", EAssetClass.Future, "CL", 1, 100, 1000), null, null);
-		Check(es.rthSplit != null && cl.rthSplit == null && bare.sessions == null, "M6e ES has a split, CL 24h does not, sessions not filled yet");
+		var cl = InstrumentProfile.Build(In("@NG", EAssetClass.Future, "NG", 1, 100, 1000), null, null).WithSessions(g, g, FB, null);   // SR-7: CL has a row now; NG has none
+		var bare = InstrumentProfile.Build(In("@NG", EAssetClass.Future, "NG", 1, 100, 1000), null, null);
+		var clRow = InstrumentProfile.Build(In("@CL", EAssetClass.Future, "CL", 1, 100, 1000), null, null).WithSessions(g, g, FB, null);
+		Check(es.rthSplit != null && clRow.rthSplit != null && clRow.rthSplit.source == ERthSource.RootTable, "M6e SR-7: ES and CL (row) have a split on a 24h chart");
+		InstrumentSessions.RequireWeeklyRth(clRow, null);   // no S7 for a root with a row
+		Check(es.rthSplit != null && cl.rthSplit == null && bare.sessions == null, "M6e ES has a split, NG (no row) 24h does not, sessions not filled yet");
 		InstrumentSessions.RequireWeeklyRth(es, null);
 		InstrumentSessions.RequireWeeklyRth(bare, null);
 		InstrumentSessions.RequireWeeklyRth(null, null);
-		var ex = Throws(s => InstrumentSessions.RequireWeeklyRth(cl, s), "M6e CL");
-		Check(ex != null && ex.Engine == "WEEKLY" && ex.Reason == InstrumentReason.SessionsNoRthSplit && ex.Action == "use a day-session template for CL",
-			"M6e CL S7: " + (ex == null ? "" : ex.Message));
+		var ex = Throws(s => InstrumentSessions.RequireWeeklyRth(cl, s), "M6e NG");
+		Check(ex != null && ex.Engine == "WEEKLY" && ex.Reason == InstrumentReason.SessionsNoRthSplit && ex.Action == "use a day-session template for NG",
+			"M6e NG S7: " + (ex == null ? "" : ex.Message));
 		Check(es.ProfileHash() == "020deca78d6392b7", "M6e ES pin unchanged " + es.ProfileHash());
 	}
 
@@ -1100,10 +1105,10 @@ static class Program
 		var es = InstrumentProfile.Build(In("@ES", EAssetClass.Future, "ES", 25, 100, 50), null, null).WithSessions(g, g, FB, null);
 		var six = InstrumentProfile.Build(In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000), null, null).WithSessions(g, g, FB, null);
 		Check(es.cluster == "EQIDX" && es.ProfileHash() == "020deca78d6392b7", "M6f ES cluster and pin " + es.ProfileHash());
-		Check(six.cluster == "FX_EUR" && six.ProfileHash() == "d60dd6584c2159e9", "M6f 6E cluster and pin " + six.ProfileHash());
+		Check(six.cluster == "FX_EUR" && six.ProfileHash() == "18a6662095fac652", "M6f 6E cluster and pin (SR-7: was d60dd6584c2159e9) " + six.ProfileHash());
 		S[] ct = Week5(17, 16);
 		Check(InstrumentProfile.Build(In("@ES", EAssetClass.Future, "ES", 25, 100, 50), null, null).WithSessions(ct, ct, FB, null).ProfileHash() == "6cff053d1b215324", "M6f ES Default pin");
-		Check(InstrumentProfile.Build(In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000), null, null).WithSessions(ct, ct, FB, null).ProfileHash() == "adf60a3179735f02", "M6f 6E Default pin");
+		Check(InstrumentProfile.Build(In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000), null, null).WithSessions(ct, ct, FB, null).ProfileHash() == "0d22df3db09cd6cd", "M6f 6E Default pin (SR-7: was adf60a3179735f02)");
 		var esRow = InstrumentPresets.Find("ES", EAssetClass.Future);
 		var dates = new List<DateTime>();
 		for (int y = 2000; y <= 2035; y++) for (int m = 3; m <= 12; m += 3) dates.Add(InstrumentRules.Roll(esRow, y, m, EventRules.IsNyseBusinessDay, RS, null).Value);
@@ -1156,13 +1161,115 @@ static class Program
 		Check(!d.Closed && d.EndEt == null, "Observed has no holiday calendar");
 	}
 
+	/// <summary>Inputs for a futures root from its preset (tick, big point value), on an Exchange-tz CME chart.</summary>
+	static InstrumentProfile.Inputs RowIn(string r)
+	{
+		if (r == "6E") return In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000);
+		var pr = InstrumentPresets.Find(r, EAssetClass.Future);
+		if (pr == null) return In("@" + r, EAssetClass.Future, r, 1, 100, 1);   // YM and RTY have no preset row: detected values
+		return In("@" + r, EAssetClass.Future, r, pr.tick * 100, 100, pr.bigPointValue);
+	}
+	/// <summary>SR-7: one pin line per root (the profileHash of the same synthetic session list on an Exchange-tz chart), printed so the
+	/// PR can record old to new. ES / NQ / MES / MNQ must not move. Futures: the Default CT list Sun-Thu 17:00 to 16:00; stocks: Mon-Fri
+	/// 09:30-16:00 ET (AAPL) and 04:15-20:00 ET (SPY, extended hours).</summary>
+	static string Sr7PinTable()
+	{
+		var sb = new System.Text.StringBuilder();
+		S[] ct = Week5(17, 16);
+		foreach (var r in new[] { "ES", "NQ", "MES", "MNQ", "YM", "RTY", "CL", "GC", "ZN", "6E" })
+		{
+			var p = InstrumentProfile.Build(RowIn(r), null, null).WithSessions(ct, ct, FB, null);
+			sb.Append("SR7 pin ").Append(r).Append(' ').Append(p.ProfileHash()).Append(" rth=").Append(p.exchangeRth == null ? "-" : p.exchangeRth.Text()).Append('\n');
+		}
+		S[] dayEt = Daily(DayOfWeek.Monday, DayOfWeek.Friday, new TimeSpan(9, 30, 0), new TimeSpan(16, 0, 0), false);
+		S[] extEt = Daily(DayOfWeek.Monday, DayOfWeek.Friday, new TimeSpan(4, 15, 0), new TimeSpan(20, 0, 0), false);
+		foreach (var nm in new[] { "AAPL", "SPY" })
+		{
+			var st = In(nm, EAssetClass.Stock, nm, 1, 100, 1); st.exchange = nm == "SPY" ? "ARCA" : "NASDAQ"; st.exchangeZone = ET; st.exchangeZoneId = "Eastern Standard Time"; st.barZone = ET;
+			S[] list = nm == "SPY" ? extEt : dayEt;
+			var p = InstrumentProfile.Build(st, null, null).WithSessions(list, list, FB, null);
+			sb.Append("SR7 pin ").Append(nm).Append(' ').Append(p.ProfileHash()).Append(" rth=").Append(p.exchangeRth == null ? "-" : p.exchangeRth.Text()).Append('\n');
+		}
+		return sb.ToString();
+	}
+
+	// ---------------------------------------------------------------- SR-7: per-root regular-session rows (Ettienne 2026-12-06)
+	static void Sr7Rows()
+	{
+		Func<string, EAssetClass, string> row = (r, c) => { var w = RthRows.Find(c, r); return w == null ? "none" : InstrumentText.Hm(w.start) + "|" + InstrumentText.Hm(w.valueEnd) + "|" + InstrumentText.Hm(w.end) + "|" + InstrumentText.RthSourceName(w.source); };
+		// the rows, in exchange time (CT for CME / CBOT / NYMEX / COMEX roots, ET for stocks and ETFs)
+		Check(row("CL", EAssetClass.Future) == "08:00|13:30|13:30|RootTable", "SR-7 CL 09:00-14:30 ET = 08:00-13:30 CT: " + row("CL", EAssetClass.Future));
+		Check(row("GC", EAssetClass.Future) == "07:20|12:30|12:30|RootTable", "SR-7 GC 08:20-13:30 ET = 07:20-12:30 CT: " + row("GC", EAssetClass.Future));
+		Check(row("ZN", EAssetClass.Future) == "07:20|14:00|14:00|RootTable" && row("6E", EAssetClass.Future) == "07:20|14:00|14:00|RootTable", "SR-7 ZN and 6E 08:20-15:00 ET = 07:20-14:00 CT");
+		Check(row("YM", EAssetClass.Future) == "08:30|15:00|15:15|RootTable" && row("RTY", EAssetClass.Future) == "08:30|15:00|15:15|RootTable", "SR-7 YM and RTY 09:30-16:00 ET value end (flag 16:15 ET) = 08:30-15:00 CT (flag 15:15 CT)");
+		foreach (var r in new[] { "ES", "NQ", "MES", "MNQ" })
+			Check(row(r, EAssetClass.Future) == "08:30|15:00|15:15|EquityIndexLegacy", "SR-7 " + r + " row is the equity-index split, still EquityIndexLegacy: " + row(r, EAssetClass.Future));
+		Check(row("SPY", EAssetClass.Stock) == "09:30|16:00|16:00|RootTable" && row("AAPL", EAssetClass.Stock) == "09:30|16:00|16:00|RootTable" && row("QQQ", EAssetClass.Stock) == "09:30|16:00|16:00|RootTable", "SR-7 every stock and ETF: 09:30-16:00 ET");
+		Check(row("NG", EAssetClass.Future) == "none" && row("EURUSD", EAssetClass.SpotFx) == "none" && row("CL", EAssetClass.Stock) == row("SPY", EAssetClass.Stock) && row("ES", EAssetClass.Stock) == row("SPY", EAssetClass.Stock), "SR-7 no row for other roots or classes; a stock ticker CL / ES reads the stock row, never the futures row");
+		Check(row("cl", EAssetClass.Future) == row("CL", EAssetClass.Future) && row(" 6e ", EAssetClass.Future) == row("6E", EAssetClass.Future), "SR-7 root lookup ignores case and blanks");
+
+		// exchange zone to Eastern from the zones themselves, no hard-coded offset
+		TimeSpan es, ev, ee; string why;
+		Check(RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, "CL"), CT, out es, out ev, out ee, out why) && es == new TimeSpan(9, 0, 0) && ev == new TimeSpan(14, 30, 0) && ee == new TimeSpan(14, 30, 0), "SR-7 CL CT row = 09:00-14:30 ET");
+		Check(RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, "GC"), CT, out es, out ev, out ee, out why) && es == new TimeSpan(8, 20, 0) && ev == new TimeSpan(13, 30, 0), "SR-7 GC CT row = 08:20-13:30 ET");
+		Check(RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, "ZN"), CT, out es, out ev, out ee, out why) && es == new TimeSpan(8, 20, 0) && ev == new TimeSpan(15, 0, 0), "SR-7 ZN CT row = 08:20-15:00 ET");
+		Check(RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, "6E"), CT, out es, out ev, out ee, out why) && es == new TimeSpan(8, 20, 0) && ev == new TimeSpan(15, 0, 0), "SR-7 6E CT row = 08:20-15:00 ET");
+		Check(RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, "YM"), CT, out es, out ev, out ee, out why) && es == new TimeSpan(9, 30, 0) && ev == new TimeSpan(16, 0, 0) && ee == new TimeSpan(16, 15, 0), "SR-7 YM CT row = 09:30-16:00 ET, flag 16:15 ET");
+		Check(RthRows.TryToEastern(RthRows.Find(EAssetClass.Stock, "SPY"), ET, out es, out ev, out ee, out why) && es == new TimeSpan(9, 30, 0) && ev == new TimeSpan(16, 0, 0), "SR-7 stock row is already Eastern");
+		// the four equity-index rows convert to exactly the legacy ET constants (ES RTH is unchanged)
+		foreach (var r in new[] { "ES", "NQ", "MES", "MNQ" })
+			Check(RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, r), CT, out es, out ev, out ee, out why) && es == _CmeSessionClock.DefaultRthStart && ev == _CmeSessionClock.DefaultRthValueEnd && ee == _CmeSessionClock.DefaultRthEnd, "SR-7 " + r + " row in ET = the legacy _CmeSessionClock RTH");
+		Check(!RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, "CL"), null, out es, out ev, out ee, out why) && why != null, "SR-7 an unresolved exchange zone converts nothing and says why: " + why);
+		var ist = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"); TimeSpan x;
+		Check(RthRows.TryConvert(new TimeSpan(8, 0, 0), ist, ET, out x, out why) == false && why != null, "SR-7 a zone pair whose clock changes day or offset during the year is refused: " + why);
+		TimeZoneInfo syd = TimeZoneInfo.FindSystemTimeZoneById("Australia/Sydney");
+		Check(!RthRows.TryConvert(new TimeSpan(20, 0, 0), syd, ET, out x, out why) && why.Contains("changes during the year"), "SR-7 Sydney to New York (opposite DST seasons) is refused: " + why);
+
+		// ES / NQ / MES / MNQ: RTH, rthSplit text and pins do not move
+		S[] g = Globex9(), ct = Week5(17, 16);
+		foreach (var r in new[] { "ES", "NQ", "MES", "MNQ" })
+		{
+			var legacy = RthSplit.Of(g, EAssetClass.Future, r);
+			Check(legacy.source == ERthSource.EquityIndexLegacy && legacy.start == _CmeSessionClock.DefaultRthStart && legacy.valueEnd == _CmeSessionClock.DefaultRthValueEnd && legacy.end == _CmeSessionClock.DefaultRthEnd, "SR-7 " + r + " 24h split is the legacy ET constants");
+			var conv = RthSplit.Of(g, EAssetClass.Future, r, CT, ET, FB);
+			Check(conv.Text() == legacy.Text() && conv.start == legacy.start && conv.end == legacy.end, "SR-7 " + r + " split is not converted by the zones (still the ET constants)");
+			Check(InstrumentProfile.Build(RowIn(r), null, null).WithSessions(ct, ct, FB, null).InstrLine(1, "Future", "Exchange", "Volume").IndexOf("rthEt(", StringComparison.Ordinal) < 0, "SR-7 " + r + " INSTR line has no rthEt token (unchanged)");
+		}
+		var esDay = Daily(DayOfWeek.Monday, DayOfWeek.Friday, new TimeSpan(8, 30, 0), new TimeSpan(15, 0, 0), false);
+		Check(RthSplit.Of(esDay, EAssetClass.Future, "ES").source == ERthSource.ChartDaySession && RthSplit.Of(esDay, EAssetClass.Future, "ES").Text() == "08:30-15:00 src=ChartDaySession", "SR-7 ES on a day-only chart keeps the chart session as its RTH");
+		string pins = Sr7PinTable();
+		Check(pins.Contains("SR7 pin ES 6cff053d1b215324 rth=09:30-16:15 src=EquityIndexLegacy") && pins.Contains("SR7 pin NQ 66769764ad8f503b ") && pins.Contains("SR7 pin MES 7e0a0ff9fe37c9da ") && pins.Contains("SR7 pin MNQ 632c63359a788595 "), "SR-7 ES / NQ / MES / MNQ profileHash and Canon pins unchanged");
+
+		// the moved pins (old to new is in the PR body), and the rows are what the pins hash
+		Check(pins.Contains("SR7 pin CL 5985caef35ce81ff rth=08:00-13:30 src=RootTable") && pins.Contains("SR7 pin GC 7d48fac568ec54d6 rth=07:20-12:30 src=RootTable")
+			&& pins.Contains("SR7 pin ZN d233ccb0a269278e rth=07:20-14:00 src=RootTable") && pins.Contains("SR7 pin 6E 0d22df3db09cd6cd rth=07:20-14:00 src=RootTable")
+			&& pins.Contains("SR7 pin YM a5b95f2712f8d0fa rth=08:30-15:15 src=RootTable") && pins.Contains("SR7 pin RTY 98b782ef208f594d rth=08:30-15:15 src=RootTable")
+			&& pins.Contains("SR7 pin AAPL 91941ee29db8aa53 rth=09:30-16:00 src=RootTable") && pins.Contains("SR7 pin SPY 818aec62895c0788 rth=09:30-16:00 src=RootTable"), "SR-7 new pins for CL, GC, ZN, 6E, YM, RTY, AAPL, SPY");
+
+		// rthSplit (bar time) and exchangeRth (exchange time) of a CL profile on an Exchange chart and on a Local-ET chart
+		var cl = RowIn("CL");
+		var clX = InstrumentProfile.Build(cl, null, null).WithSessions(ct, ct, FB, null);
+		var clL = InstrumentProfile.Build(Zoned(cl, ET, "Local"), null, null).WithSessions(Week5(18, 17), Week5(18, 17), FB, null);
+		Check(clX.exchangeRth.Text() == "08:00-13:30 src=RootTable" && clX.rthSplit.Text() == "08:00-13:30 src=RootTable" && clL.exchangeRth.Text() == "08:00-13:30 src=RootTable" && clL.rthSplit.Text() == "09:00-14:30 src=RootTable", "SR-7 CL: exchangeRth stays 08:00-13:30 CT, rthSplit follows the bar zone (09:00-14:30 on a Local-ET chart)");
+		Check(clX.ProfileHash() == clL.ProfileHash(), "SR-7 CL profileHash is the same on an Exchange and a Local-ET chart (hashed in exchange time)");
+		string clLine = clL.InstrLine(1, "Future", "Local", "Volume");
+		Check(clLine.Contains(" rth(09:00-14:30 src=RootTable) rthEt(09:00-14:30 valueEnd 14:30 from 08:00-13:30 valueEnd 13:30 exchange Central Standard Time) tick("), "SR-7 CL INSTR line prints the ET equivalent: " + clLine);
+		var ym = InstrumentProfile.Build(RowIn("YM"), null, null).WithSessions(ct, ct, FB, null).InstrLine(1, "Future", "Exchange", "Volume");
+		Check(ym.Contains(" rth(08:30-15:15 src=RootTable) rthEt(09:30-16:15 valueEnd 16:00 from 08:30-15:15 valueEnd 15:00 exchange Central Standard Time) tick("), "SR-7 YM INSTR line prints the ET equivalent (flag 16:15 ET = 15:15 CT): " + ym);
+		var spy = In("SPY", EAssetClass.Stock, "SPY", 1, 100, 1); spy.exchange = "ARCA"; spy.exchangeZone = ET; spy.exchangeZoneId = "Eastern Standard Time"; spy.barZone = ET;
+		S[] ext = Daily(DayOfWeek.Monday, DayOfWeek.Friday, new TimeSpan(4, 15, 0), new TimeSpan(20, 0, 0), false);
+		var spyLine = InstrumentProfile.Build(spy, null, null).WithSessions(ext, ext, FB, null).InstrLine(1, "Stock", "Exchange", "Volume");
+		Check(spyLine.Contains(" rth(09:30-16:00 src=RootTable) rthEt(09:30-16:00 valueEnd 16:00 from 09:30-16:00 valueEnd 16:00 exchange Eastern Standard Time) tick("), "SR-7 SPY on a 04:15-20:00 chart: RTH is 09:30-16:00 ET: " + spyLine);
+	}
+
 	static int Main()
 	{
-		foreach (var t in new Action[] { T2Roots, T3Checks, T4Expiry, T5Digest, T6Windows, T7TradingDay, T8Derived, FxCrypto, T9Costs, T11Texts, T13Hash, T16SessionEnds, T12Lines, M3Wiring, D2ExchangeTime, M6aWindow, M6eWeekly, M6fCluster, M7Floor, FlatCalendar })
+		foreach (var t in new Action[] { T2Roots, T3Checks, T4Expiry, T5Digest, T6Windows, T7TradingDay, T8Derived, FxCrypto, T9Costs, T11Texts, T13Hash, T16SessionEnds, T12Lines, M3Wiring, D2ExchangeTime, M6aWindow, M6eWeekly, M6fCluster, M7Floor, FlatCalendar, Sr7Rows })
 		{
-			try { t(); } catch (Exception ex) { Check(false, t.Method.Name + " threw " + ex.GetType().Name + ": " + ex.Message); }
+			try { t(); } catch (Exception ex) { Check(false, t.Method.Name + " threw " + ex.GetType().Name + ": " + ex.Message + ex.StackTrace); }
 		}
 		Check(Dumps().Count == 13, "13 PR-M0 fixtures");
+		Console.Write(Sr7PinTable());
 		Console.WriteLine("InstrumentTests: " + s_pass + " passed, " + s_fail + " failed");
 		return s_fail == 0 ? 0 : 1;
 	}
