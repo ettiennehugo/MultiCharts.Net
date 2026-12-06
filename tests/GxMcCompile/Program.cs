@@ -48,6 +48,15 @@ static class Program
 		public int Et(int hhmm) { return etToExchangeHhmm(hhmm); }
 		public void SetExchange(string e) { Bars.Info.Exchange = e; }
 		public bool Due(out string r) { return flatByDue(out r); }
+		public bool RowEt(string name, string exchange, ESymbolCategory cat, out string span)
+		{
+			var info = (InstrumentSettings)Bars.Info;
+			info.Name = name; info.Exchange = exchange; info.Category = cat;
+			TimeSpan s, v, e;
+			bool ok = regularSessionRowEt(out s, out v, out e);
+			span = ok ? InstrumentText.Hm(s) + "-" + InstrumentText.Hm(e) + "/" + InstrumentText.Hm(v) : "none";
+			return ok;
+		}
 	}
 
 	static void SideAndRest()
@@ -253,6 +262,20 @@ static class Program
 	// base defaults 09:30 / 16:15 / 16:00 for a root without a row. Every difference must be one of the wanted, listed ones.
 	static string Hhmm(TimeSpan t) { return t.Hours.ToString("00") + t.Minutes.ToString("00"); }
 
+	// SR-7: the host-level read of the regular-session row (regularSessionRowEt) the futures base and the owning hosts call from configureSessions.
+	static void RegularRowHost()
+	{
+		var h = new ToolkitHost();
+		string sp;
+		Check(h.RowEt("@CL", "NYMEX", ESymbolCategory.Future, out sp) && sp == "09:00-14:30/14:30", "SR-7 host: CL on NYMEX reads the row as 09:00-14:30 ET (got " + sp + ")");
+		Check(h.RowEt("@GC", "COMEX", ESymbolCategory.Future, out sp) && sp == "08:20-13:30/13:30", "SR-7 host: GC on COMEX reads 08:20-13:30 ET (got " + sp + ")");
+		Check(h.RowEt("@ZN", "CBOT", ESymbolCategory.Future, out sp) && sp == "08:20-15:00/15:00", "SR-7 host: ZN on CBOT reads 08:20-15:00 ET (got " + sp + ")");
+		Check(h.RowEt("@ES", "CME", ESymbolCategory.Future, out sp) && sp == "09:30-16:15/16:00", "SR-7 host: ES keeps the legacy constants (got " + sp + ")");
+		Check(h.RowEt("AAPL", "NASDAQ", ESymbolCategory.Stock, out sp) && sp == "09:30-16:00/16:00", "SR-7 host: a Nasdaq stock reads 09:30-16:00 ET (got " + sp + ")");
+		Check(!h.RowEt("@CL", "IDEALPRO", ESymbolCategory.Future, out sp) && sp == "none", "SR-7 host: a row on an exchange with no zone is skipped (the base defaults stay)");
+		Check(!h.RowEt("@NG", "NYMEX", ESymbolCategory.Future, out sp) && sp == "none", "SR-7 host: a root with no row returns false (NG)");
+	}
+
 	static void PitMigration()
 	{
 		string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "golden", "pit-old.csv"));
@@ -362,6 +385,7 @@ static class Program
 			ExchangeAndFlat();
 			FlatByMigration();
 			PitMigration();
+			RegularRowHost();
 		}
 		catch (Exception ex)
 		{
