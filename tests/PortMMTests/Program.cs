@@ -37,6 +37,8 @@ static class Program
 		Check(PortfolioClusters.Seed("FX_EUR", "6E") == "FX_EUR", "M6f profile 6E is FX_EUR, not the raw root");
 		Check(PortfolioClusters.Seed("ENERGY", "CL") == "ENERGY" && PortfolioClusters.Seed("METALS", "GC") == "METALS" && PortfolioClusters.Seed("RATES", "ZN") == "RATES", "M6f profile CL/GC/ZN stay their groups");
 		Check(PortfolioClusters.Seed(null, "YM") == "EQIDX" && PortfolioClusters.Seed(null, "RTY") == "EQIDX" && PortfolioClusters.Seed("", "M2K") == "EQIDX", "M6f no profile: YM/RTY/M2K stay EQIDX");
+		Check(PortfolioClusters.Seed(null, "NES") == "EQIDX" && PortfolioClusters.Seed(null, "NNQ") == "EQIDX" && PortfolioClusters.Seed(null, "MYM") == "EQIDX", "M6f no profile: NES/NNQ/MYM stay EQIDX");
+		Check(PortfolioClusters.Seed(null, "MCL") == "ENERGY" && PortfolioClusters.Seed(null, "MGC") == "METALS", "M6f no profile: MCL ENERGY, MGC METALS");
 		Check(PortfolioClusters.Seed(null, "ZB") == "RATES" && PortfolioClusters.Seed(null, "MCL") == "ENERGY" && PortfolioClusters.Seed(null, "SI") == "METALS", "M6f no profile: ZB/MCL/SI stay their groups");
 		Check(PortfolioClusters.Seed(null, "AAPL") == "AAPL" && PortfolioClusters.Seed(null, "spy") == "SPY", "M6f no profile: a stock stays its raw root");
 	}

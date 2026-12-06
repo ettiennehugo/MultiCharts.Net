@@ -221,7 +221,7 @@ static class Program
 	// A fixed root x suffix grid plus 200,000 deterministic LCG names over letters, digits, month codes and separators.
 	static void SymbolRootDifferential()
 	{
-		string[] roots = { "ES", "MES", "NQ", "MNQ", "YM", "MYM", "RTY", "M2K", "CL", "MCL", "QM", "NG", "RB", "HO", "GC", "MGC", "SI", "SIL", "HG", "PL",
+		string[] roots = { "ES", "MES", "NQ", "MNQ", "NES", "NNQ", "YM", "MYM", "RTY", "M2K", "CL", "MCL", "QM", "NG", "RB", "HO", "GC", "MGC", "SI", "SIL", "HG", "PL",
 			"ZN", "ZB", "ZF", "ZT", "UB", "TN", "ZC", "ZS", "ZW", "KE", "HE", "LE", "C", "S", "W", "Z", "F", "BTC", "MBT", "ETH", "SPY", "QQQ", "AAPL", "MSFT",
 			"BRK", "VX", "VXM", "FDAX", "FESX", "EURUSD", "BTCUSD", "XAUUSD", "ESZ", "ESH", "NQM", "CLF", "GCG", "KEN", "HEZ", "ZQ", "SR3", "Es", "nq", "mes" };
 		string[] suffixes = { "", "#C", "#F", "#", "Z4", "Z24", "Z2024", "H27", "M5", "U25", "F26", "Q2026", " 12-24", " 03-25", ".B", ".US", ":XCME", "Z24:XCME",
@@ -291,6 +291,12 @@ static class Program
 		Check(_MtfMath.SymbolRoot("@ES") == "ES" && _MtfMath.SymbolRoot("@es#C") == "ES" && _MtfMath.SymbolRoot("ESZ24") == "ES" && _MtfMath.SymbolRoot("ESZ4") == "ES", "SymbolRoot continuous / outright");
 		Check(_MtfMath.SymbolRoot("@NQ") != _MtfMath.SymbolRoot("@ES") && _MtfMath.SymbolRoot("SPY") == "SPY" && _MtfMath.SymbolRoot("") == "", "SymbolRoot distinguishes markets, equities unchanged");
 		Check(_MtfMath.SymbolRoot("@MES") == "MES" && _MtfMath.SymbolRoot("MESH25") == "MES", "micro root kept");
+		Check(_MtfMath.SymbolRoot("NESZ6") == "NES" && _MtfMath.SymbolRoot("NESZ6") != _MtfMath.SymbolRoot("ESZ6")
+			&& _MtfMath.SymbolRoot("NNQZ6") == "NNQ" && _MtfMath.SymbolRoot("NNQZ6") != _MtfMath.SymbolRoot("NQZ6")
+			&& _MtfMath.SymbolRoot("MCLZ4") == "MCL" && _MtfMath.SymbolRoot("MCLZ4") != _MtfMath.SymbolRoot("CLZ4")
+			&& _MtfMath.SymbolRoot("MGCZ4") == "MGC" && _MtfMath.SymbolRoot("MGCZ4") != _MtfMath.SymbolRoot("GCZ4")
+			&& _MtfMath.SymbolRoot("MYMZ4") == "MYM" && _MtfMath.SymbolRoot("MYMZ4") != _MtfMath.SymbolRoot("YMZ4"),
+			"SymbolRoot keeps NES/NNQ/MCL/MGC/MYM and does not collapse them to ES/NQ/CL/GC/YM");
 		SymbolRoots();
 		Check(_MtfMath.IsStale(t0.AddMinutes(-3), t0, TimeSpan.FromMinutes(2)) && !_MtfMath.IsStale(t0.AddMinutes(-2), t0, TimeSpan.FromMinutes(2)) && !_MtfMath.IsStale(t0.AddDays(-1), t0, TimeSpan.Zero), "IsStale; maxStale 0 disables");
 		ProbeLog();

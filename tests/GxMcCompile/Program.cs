@@ -272,6 +272,11 @@ static class Program
 		Check(h.RowEt("@ZN", "CBOT", ESymbolCategory.Future, out sp) && sp == "08:20-15:00/15:00", "SR-7 host: ZN on CBOT reads 08:20-15:00 ET (got " + sp + ")");
 		Check(h.RowEt("@ES", "CME", ESymbolCategory.Future, out sp) && sp == "09:30-16:15/16:00", "SR-7 host: ES keeps the legacy constants (got " + sp + ")");
 		Check(h.RowEt("AAPL", "NASDAQ", ESymbolCategory.Stock, out sp) && sp == "09:30-16:00/16:00", "SR-7 host: a Nasdaq stock reads 09:30-16:00 ET (got " + sp + ")");
+		Check(h.RowEt("@MCL", "NYMEX", ESymbolCategory.Future, out sp) && sp == "09:00-14:30/14:30", "SR-7 host: MCL on NYMEX matches CL 09:00-14:30 ET (got " + sp + ")");
+		Check(h.RowEt("@MGC", "COMEX", ESymbolCategory.Future, out sp) && sp == "08:20-13:30/13:30", "SR-7 host: MGC on COMEX matches GC 08:20-13:30 ET (got " + sp + ")");
+		Check(h.RowEt("@MYM", "CBOT", ESymbolCategory.Future, out sp) && sp == "09:30-16:15/16:00", "SR-7 host: MYM on CBOT matches YM 09:30-16:15 ET (got " + sp + ")");
+		Check(h.RowEt("@NES", "CME", ESymbolCategory.Future, out sp) && sp == "09:30-16:15/16:00", "SR-7 host: NES keeps the legacy constants like ES (got " + sp + ")");
+		Check(h.RowEt("@NNQ", "CME", ESymbolCategory.Future, out sp) && sp == "09:30-16:15/16:00", "SR-7 host: NNQ keeps the legacy constants like NQ (got " + sp + ")");
 		Check(!h.RowEt("@CL", "IDEALPRO", ESymbolCategory.Future, out sp) && sp == "none", "SR-7 host: a row on an exchange with no zone is skipped (the base defaults stay)");
 		Check(!h.RowEt("@NG", "NYMEX", ESymbolCategory.Future, out sp) && sp == "none", "SR-7 host: a root with no row returns false (NG)");
 	}

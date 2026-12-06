@@ -104,7 +104,8 @@ static class Program
 	static void T2Roots()
 	{
 		var fut = new[] { "@ES", "ES", "@ES#C", "ES", "ESZ24", "ES", "ESZ4", "ES", "ESZ2024", "ES", "ES 12-24", "ES", "ESZ24:XCME", "ES", "CLZ2026", "CL", "@6E", "6E", "6EZ26", "6E",
-			"Z4", "Z", "MESZ26", "MES", "MESH27", "MES", "@MNQ", "MNQ", "GCQ26", "GC", "ZNH27", "ZN", "6BZ26", "6B" };
+			"Z4", "Z", "MESZ26", "MES", "MESH27", "MES", "@MNQ", "MNQ", "GCQ26", "GC", "ZNH27", "ZN", "6BZ26", "6B",
+			"NESZ6", "NES", "NNQZ6", "NNQ", "MCLZ4", "MCL", "MGCZ4", "MGC", "MYMZ4", "MYM", "@NES", "NES", "@MCL#C", "MCL" };
 		for (int i = 0; i < fut.Length; i += 2)
 		{
 			Check(InstrumentRoot.Parse(fut[i], EAssetClass.Future) == fut[i + 1], "T2 parse " + fut[i] + " -> " + InstrumentRoot.Parse(fut[i], EAssetClass.Future));
@@ -120,6 +121,19 @@ static class Program
 		Check(InstrumentRoot.Parse("BTCUSD", EAssetClass.Crypto) == "BTCUSD", "T2 BTCUSD");
 		Check(InstrumentPresets.Find("ES", EAssetClass.Stock) == null && InstrumentPresets.Find("ES", EAssetClass.Future) != null, "T2 'ES' as a stock gets no preset");
 		Check(InstrumentPresets.Find("MES", EAssetClass.Future).bigPointValue == 5 && InstrumentPresets.Find("6B", EAssetClass.Future) == null, "T2 exact root match (no prefix)");
+		Check(InstrumentRoot.Parse("NESZ6", EAssetClass.Future) != InstrumentRoot.Parse("ESZ6", EAssetClass.Future)
+			&& InstrumentRoot.Parse("NNQZ6", EAssetClass.Future) != InstrumentRoot.Parse("NQZ6", EAssetClass.Future)
+			&& InstrumentRoot.Parse("MGCZ4", EAssetClass.Future) != InstrumentRoot.Parse("GCZ4", EAssetClass.Future)
+			&& InstrumentRoot.Parse("MCLZ4", EAssetClass.Future) != InstrumentRoot.Parse("CLZ4", EAssetClass.Future)
+			&& InstrumentRoot.Parse("MYMZ4", EAssetClass.Future) != InstrumentRoot.Parse("YMZ4", EAssetClass.Future),
+			"T2 NES/NNQ/MGC/MCL/MYM contract names do not collapse to ES/NQ/GC/CL/YM");
+		Check(InstrumentPresets.Find("NES", EAssetClass.Future).bigPointValue == 0.5 && InstrumentPresets.Find("NES", EAssetClass.Future).tick == 0.5
+			&& InstrumentPresets.Find("NNQ", EAssetClass.Future).bigPointValue == 0.2 && InstrumentPresets.Find("NNQ", EAssetClass.Future).tick == 0.5
+			&& InstrumentPresets.Find("MCL", EAssetClass.Future).bigPointValue == 100 && InstrumentPresets.Find("MCL", EAssetClass.Future).tick == 0.01
+			&& InstrumentPresets.Find("MGC", EAssetClass.Future).bigPointValue == 10 && InstrumentPresets.Find("MGC", EAssetClass.Future).tick == 0.10
+			&& InstrumentPresets.Find("MYM", EAssetClass.Future).bigPointValue == 0.5 && InstrumentPresets.Find("MYM", EAssetClass.Future).tick == 1
+			&& InstrumentPresets.Find("N2K", EAssetClass.Future) == null && InstrumentPresets.Find("NDOW", EAssetClass.Future) == null,
+			"T2 MCL/MGC/MYM/NES/NNQ tick and bpv; N2K and NDOW are not in the table");
 
 		// _RootDump fixtures (§4.4.3): (name, mcRoot, UnsupportedFields) -> root / src, through the typed <instr-mc-fields> region on a mirror enum
 		var rows = new object[] { "@ES", "ES", 0, "ES", "mc", "@CL", "CL", 0, "CL", "mc", "@6E", "6E", 0, "6E", "mc", "SPY", "SPY", 0, "SPY", "mc",
@@ -1099,6 +1113,7 @@ static class Program
 	{
 		Check(InstrumentPresets.Find("ES", EAssetClass.Future).cluster == "EQIDX" && InstrumentPresets.Find("MES", EAssetClass.Future).cluster == "EQIDX"
 			&& InstrumentPresets.Find("NQ", EAssetClass.Future).cluster == "EQIDX" && InstrumentPresets.Find("MNQ", EAssetClass.Future).cluster == "EQIDX", "M6f preset ES/MES/NQ/MNQ EQIDX");
+		Check(InstrumentPresets.Find("NES", EAssetClass.Future).cluster == "EQIDX" && InstrumentPresets.Find("NNQ", EAssetClass.Future).cluster == "EQIDX" && InstrumentPresets.Find("MYM", EAssetClass.Future).cluster == "EQIDX" && InstrumentPresets.Find("MCL", EAssetClass.Future).cluster == "ENERGY" && InstrumentPresets.Find("MGC", EAssetClass.Future).cluster == "METALS", "M6f preset NES/NNQ/MYM EQIDX, MCL ENERGY, MGC METALS");
 		Check(InstrumentPresets.Find("CL", EAssetClass.Future).cluster == "ENERGY" && InstrumentPresets.Find("GC", EAssetClass.Future).cluster == "METALS"
 			&& InstrumentPresets.Find("ZN", EAssetClass.Future).cluster == "RATES" && InstrumentPresets.Find("6E", EAssetClass.Future).cluster == "FX_EUR", "M6f preset CL/GC/ZN/6E clusters");
 		var g = Globex9();
@@ -1176,7 +1191,7 @@ static class Program
 	{
 		var sb = new System.Text.StringBuilder();
 		S[] ct = Week5(17, 16);
-		foreach (var r in new[] { "ES", "NQ", "MES", "MNQ", "YM", "RTY", "CL", "GC", "ZN", "6E" })
+		foreach (var r in new[] { "ES", "NQ", "MES", "MNQ", "NES", "NNQ", "YM", "MYM", "RTY", "CL", "MCL", "GC", "MGC", "ZN", "6E" })
 		{
 			var p = InstrumentProfile.Build(RowIn(r), null, null).WithSessions(ct, ct, FB, null);
 			sb.Append("SR7 pin ").Append(r).Append(' ').Append(p.ProfileHash()).Append(" rth=").Append(p.exchangeRth == null ? "-" : p.exchangeRth.Text()).Append('\n');
@@ -1202,7 +1217,9 @@ static class Program
 		Check(row("GC", EAssetClass.Future) == "07:20|12:30|12:30|RootTable", "SR-7 GC 08:20-13:30 ET = 07:20-12:30 CT: " + row("GC", EAssetClass.Future));
 		Check(row("ZN", EAssetClass.Future) == "07:20|14:00|14:00|RootTable" && row("6E", EAssetClass.Future) == "07:20|14:00|14:00|RootTable", "SR-7 ZN and 6E 08:20-15:00 ET = 07:20-14:00 CT");
 		Check(row("YM", EAssetClass.Future) == "08:30|15:00|15:15|RootTable" && row("RTY", EAssetClass.Future) == "08:30|15:00|15:15|RootTable", "SR-7 YM and RTY 09:30-16:00 ET value end (flag 16:15 ET) = 08:30-15:00 CT (flag 15:15 CT)");
-		foreach (var r in new[] { "ES", "NQ", "MES", "MNQ" })
+		Check(row("MCL", EAssetClass.Future) == row("CL", EAssetClass.Future) && row("MGC", EAssetClass.Future) == row("GC", EAssetClass.Future) && row("MYM", EAssetClass.Future) == row("YM", EAssetClass.Future), "SR-7 MCL/MGC/MYM rows match their parents in exchange time");
+		Check(row("N2K", EAssetClass.Future) == "none" && row("NDOW", EAssetClass.Future) == "none", "SR-7 N2K and NDOW have no row (not requested)");
+		foreach (var r in new[] { "ES", "NQ", "MES", "MNQ", "NES", "NNQ" })
 			Check(row(r, EAssetClass.Future) == "08:30|15:00|15:15|EquityIndexLegacy", "SR-7 " + r + " row is the equity-index split, still EquityIndexLegacy: " + row(r, EAssetClass.Future));
 		Check(row("SPY", EAssetClass.Stock) == "09:30|16:00|16:00|RootTable" && row("AAPL", EAssetClass.Stock) == "09:30|16:00|16:00|RootTable" && row("QQQ", EAssetClass.Stock) == "09:30|16:00|16:00|RootTable", "SR-7 every stock and ETF: 09:30-16:00 ET");
 		Check(row("NG", EAssetClass.Future) == "none" && row("EURUSD", EAssetClass.SpotFx) == "none" && row("CL", EAssetClass.Stock) == row("SPY", EAssetClass.Stock) && row("ES", EAssetClass.Stock) == row("SPY", EAssetClass.Stock), "SR-7 no row for other roots or classes; a stock ticker CL / ES reads the stock row, never the futures row");
@@ -1219,6 +1236,11 @@ static class Program
 		// the four equity-index rows convert to exactly the legacy ET constants (ES RTH is unchanged)
 		foreach (var r in new[] { "ES", "NQ", "MES", "MNQ" })
 			Check(RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, r), CT, out es, out ev, out ee, out why) && es == _CmeSessionClock.DefaultRthStart && ev == _CmeSessionClock.DefaultRthValueEnd && ee == _CmeSessionClock.DefaultRthEnd, "SR-7 " + r + " row in ET = the legacy _CmeSessionClock RTH");
+		foreach (var r in new[] { "NES", "NNQ" })
+			Check(RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, r), CT, out es, out ev, out ee, out why) && es == _CmeSessionClock.DefaultRthStart && ev == _CmeSessionClock.DefaultRthValueEnd && ee == _CmeSessionClock.DefaultRthEnd, "SR-7 " + r + " row in ET = the same legacy constants as ES");
+		Check(RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, "MCL"), CT, out es, out ev, out ee, out why) && es == new TimeSpan(9, 0, 0) && ev == new TimeSpan(14, 30, 0), "SR-7 MCL CT row = CL 09:00-14:30 ET");
+		Check(RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, "MGC"), CT, out es, out ev, out ee, out why) && es == new TimeSpan(8, 20, 0) && ev == new TimeSpan(13, 30, 0), "SR-7 MGC CT row = GC 08:20-13:30 ET");
+		Check(RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, "MYM"), CT, out es, out ev, out ee, out why) && es == new TimeSpan(9, 30, 0) && ev == new TimeSpan(16, 0, 0) && ee == new TimeSpan(16, 15, 0), "SR-7 MYM CT row = YM 09:30-16:00 ET, flag 16:15 ET");
 		Check(!RthRows.TryToEastern(RthRows.Find(EAssetClass.Future, "CL"), null, out es, out ev, out ee, out why) && why != null, "SR-7 an unresolved exchange zone converts nothing and says why: " + why);
 		var ist = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"); TimeSpan x;
 		Check(RthRows.TryConvert(new TimeSpan(8, 0, 0), ist, ET, out x, out why) == false && why != null, "SR-7 a zone pair whose clock changes day or offset during the year is refused: " + why);
@@ -1239,6 +1261,30 @@ static class Program
 		Check(RthSplit.Of(esDay, EAssetClass.Future, "ES").source == ERthSource.ChartDaySession && RthSplit.Of(esDay, EAssetClass.Future, "ES").Text() == "08:30-15:00 src=ChartDaySession", "SR-7 ES on a day-only chart keeps the chart session as its RTH");
 		string pins = Sr7PinTable();
 		Check(pins.Contains("SR7 pin ES 6cff053d1b215324 rth=09:30-16:15 src=EquityIndexLegacy") && pins.Contains("SR7 pin NQ 66769764ad8f503b ") && pins.Contains("SR7 pin MES 7e0a0ff9fe37c9da ") && pins.Contains("SR7 pin MNQ 632c63359a788595 "), "SR-7 ES / NQ / MES / MNQ profileHash and Canon pins unchanged");
+		foreach (var r in new[] { "NES", "NNQ" })
+		{
+			var legacy = RthSplit.Of(g, EAssetClass.Future, r);
+			Check(legacy.source == ERthSource.EquityIndexLegacy && legacy.start == _CmeSessionClock.DefaultRthStart && legacy.valueEnd == _CmeSessionClock.DefaultRthValueEnd && legacy.end == _CmeSessionClock.DefaultRthEnd, "SR-7 " + r + " 24h split is the legacy ET constants (same as ES)");
+			Check(InstrumentProfile.Build(RowIn(r), null, null).WithSessions(ct, ct, FB, null).InstrLine(1, "Future", "Exchange", "Volume").IndexOf("rthEt(", StringComparison.Ordinal) < 0, "SR-7 " + r + " INSTR line has no rthEt token (EquityIndexLegacy, like ES)");
+		}
+		foreach (var pair in new[] {
+			new object[] { "MCL", 0.01, 100.0, "ENERGY", false },
+			new object[] { "MGC", 0.10, 10.0, "METALS", false },
+			new object[] { "MYM", 1.0, 0.5, "EQIDX", true },
+			new object[] { "NES", 0.5, 0.5, "EQIDX", true },
+			new object[] { "NNQ", 0.5, 0.2, "EQIDX", true } })
+		{
+			string r = (string)pair[0];
+			var p = InstrumentProfile.Build(RowIn(r), null, null).WithSessions(ct, ct, FB, null);
+			Check(p.tick == (double)pair[1] && p.bigPointValue == (double)pair[2] && p.cluster == (string)pair[3] && InstrumentRules.IsEquityIndexQuarterly(p) == (bool)pair[4],
+				"SR-7 " + r + " profile tick " + p.tick + " bpv " + p.bigPointValue + " cluster " + p.cluster + " equityIndex=" + InstrumentRules.IsEquityIndexQuarterly(p));
+		}
+		Check(pins.Contains("SR7 pin NES deea4e9dfd1bebee rth=09:30-16:15 src=EquityIndexLegacy")
+			&& pins.Contains("SR7 pin NNQ 43614030853bbb69 rth=09:30-16:15 src=EquityIndexLegacy")
+			&& pins.Contains("SR7 pin MCL c314a3d164473b4b rth=08:00-13:30 src=RootTable")
+			&& pins.Contains("SR7 pin MGC c5dec000aef36bb4 rth=07:20-12:30 src=RootTable")
+			&& pins.Contains("SR7 pin MYM 75b22db2744db2fe rth=08:30-15:15 src=RootTable"),
+			"SR-7 new pins for NES, NNQ, MCL, MGC, MYM");
 
 		// the moved pins (old to new is in the PR body), and the rows are what the pins hash
 		Check(pins.Contains("SR7 pin CL 5985caef35ce81ff rth=08:00-13:30 src=RootTable") && pins.Contains("SR7 pin GC 7d48fac568ec54d6 rth=07:20-12:30 src=RootTable")
