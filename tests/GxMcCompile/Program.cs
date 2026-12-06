@@ -153,6 +153,18 @@ static class Program
 		switch (sym) { case "CL": return ECalendar.CmeEnergy; case "GC": return ECalendar.CmeMetals; case "ZN": return ECalendar.CmeRates; case "6E": return ECalendar.CmeFx; case "SPY": return ECalendar.Nyse; case "YM": case "RTY": return ECalendar.Observed; default: return ECalendar.CmeEquityIndex; }
 	}
 
+	/// <summary>SR-7: the regular-session value end in Eastern that a host's m_rthValueEnd holds for a symbol on an exchange: the RthRows row
+	/// converted from the exchange zone (_CustomSignal.ExchangeZoneFor), or 16:00 ET for the equity-index roots (legacy constants) and for a root with no row.</summary>
+	static TimeSpan RegularEt(string sym, string exch)
+	{
+		EAssetClass cls = exch == "NYSE" || exch == "NASDAQ" || exch == "ARCA" ? EAssetClass.Stock : EAssetClass.Future;
+		RthRow row = RthRows.Find(cls, sym);
+		if (row == null || row.source == ERthSource.EquityIndexLegacy) return _CmeSessionClock.DefaultRthValueEnd;
+		TimeSpan s, v, e; string why;
+		if (!RthRows.TryToEastern(row, _CustomSignal.ExchangeZoneFor(exch), out s, out v, out e, out why)) throw new InvalidOperationException("row " + sym + "/" + exch + ": " + why);
+		return v;
+	}
+
 	static string Fmt(int count, int first, int last) { return count + "|" + first + "-" + last; }
 
 	static void FlatByMigration()
@@ -163,7 +175,7 @@ static class Program
 		TimeZoneInfo eastern = TZ("Eastern Standard Time"), central = TZ("Central Standard Time");
 		var regular = new Dictionary<string, string>();
 		var days = new Dictionary<string, Dictionary<string, string>>();
-		int flatChecks = 0, flatBad = 0;
+		int flatChecks = 0, flatBad = 0, sr7SixEFixed = 0;
 		foreach (string line in System.IO.File.ReadAllLines(path))
 		{
 			if (line.Length == 0 || line[0] == '#') continue;
@@ -172,17 +184,21 @@ static class Program
 			{
 				// FlatBy(override, exchange, symbol, listedEnd): the HHMM in the exchange zone, the same on any date (DST moves ET and CT together).
 				int ov = int.Parse(f[3]), want = int.Parse(f[4]);
+				// SR-7 wanted fix (Ettienne 2026-12-06, ZN and 6E 08:20-15:00 ET): the removed Root() parsed "6E" as "E" (it skipped the leading
+				// digit), so the old sandbox table never matched 6E and 6E hosts flattened at 14:55 CT like an equity index. The row applies now: 13:55 CT.
+				if (f[1] == "6E" && ov == 0) { want = 1355; sr7SixEFixed++; }
 				TimeSpan le = f[2] == "NYSE" ? new TimeSpan(16, 0, 0) : TimeSpan.Zero;
 				foreach (DateTime d in new[] { new DateTime(2024, 1, 15), new DateTime(2024, 6, 3), new DateTime(2023, 3, 12), new DateTime(2023, 11, 5), new DateTime(2024, 3, 10), new DateTime(2024, 11, 3) })
 				{
 					flatChecks++;
-					if (_CustomSignal.EtToExchangeHhmm(_SandboxRules.FlatByEtHhmm(ov, f[1], le), f[2], d) != want) flatBad++;
+					if (_CustomSignal.EtToExchangeHhmm(_SandboxRules.FlatByEtHhmm(ov, RegularEt(f[1], f[2])), f[2], d) != want) flatBad++;
 				}
 			}
 			else if (f[0] == "regular") regular[f[1]] = f[2];
 			else if (f[0] == "day") { string[] kv = f[2].Split(new[] { '|' }, 2); if (!days.ContainsKey(f[1])) days[f[1]] = new Dictionary<string, string>(); days[f[1]][kv[0]] = kv[1]; }
 			else if (f[0] == "weekend") { /* handled below: weekend bars are never due on the new side */ }
 		}
+		Check(sr7SixEFixed == 1, "SR-7: exactly one golden row (6E, no override) is the wanted 6E fix");
 		Check(flatChecks > 0 && flatBad == 0, "FlatBy replacement clock equals the removed FlatBy for every golden (symbol, exchange, override) on winter, summer and DST dates (" + flatChecks + " checks, " + flatBad + " bad)");
 
 		string[] roots = { "ES", "MES", "NQ", "MNQ", "YM", "RTY", "CL", "GC", "ZN", "6E", "SPY" };
@@ -198,7 +214,7 @@ static class Program
 			for (DateTime d = new DateTime(2016, 1, 1); d <= new DateTime(2024, 12, 31); d = d.AddDays(1))
 			{
 				if (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday) continue;
-				int flat = _CustomSignal.EtToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, sym, le), exch, d);
+				int flat = _CustomSignal.EtToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, RegularEt(sym, exch)), exch, d);
 				int pc = 0, pf = -1, pl = -1, ec = 0, ef = -1, el = -1;
 				for (int m = 0; m < 1440; m++)
 				{
@@ -229,6 +245,87 @@ static class Program
 		string outPath = System.IO.Path.Combine(AppContext.BaseDirectory, "flatby-diffs.txt");
 		System.IO.File.WriteAllLines(outPath, diffLog);
 		Console.WriteLine("flat-by migration differences written to " + outPath + " (" + diffLog.Count + " lines)");
+	}
+
+	// ---- SR-7: the removed _SandboxRules.PitWindows / ApplyPit / RegularCloseEt / DaytimeEnd vs the M-INSTR RthRows rows ----
+	// golden/pit-old.csv holds the outputs of the removed members on origin/main 40d8b2e (generator: golden/PitOldGen.cs.txt). The new
+	// side is the root's row read in Eastern (RthRows + _CustomSignal.ExchangeZoneFor: the exchange zone is not hard-coded) with the
+	// base defaults 09:30 / 16:15 / 16:00 for a root without a row. Every difference must be one of the wanted, listed ones.
+	static string Hhmm(TimeSpan t) { return t.Hours.ToString("00") + t.Minutes.ToString("00"); }
+
+	static void PitMigration()
+	{
+		string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "golden", "pit-old.csv"));
+		Check(System.IO.File.Exists(path), "golden/pit-old.csv present");
+		if (!System.IO.File.Exists(path)) return;
+		var same = new HashSet<string> { "@ES", "ES", "@NQ", "@MES", "@MNQ", "@YM", "YM", "@RTY", "@CL", "CL", "@GC", "GC", "@ZN", "ZN" };
+		var rootBugFixed = new HashSet<string> { "@6E", "6E", "6EH4", "CLZ4" };   // the removed Root() parsed "6E" as "E" and "CLZ4" as "CLZ": the old table never matched them
+		var stocks = new HashSet<string> { "SPY", "AAPL" };
+		int rows = 0, equal = 0, fixedRows = 0, stockRows = 0, noRowRows = 0, bad = 0;
+		foreach (string line in System.IO.File.ReadAllLines(path))
+		{
+			if (line.Length == 0 || line[0] == '#') continue;
+			string[] f = line.Split(',');
+			string name = f[1], le = f[2];
+			string oldWs = f[3], oldWv = f[5], oldAs = f[6], oldAe = f[7], oldAv = f[8];
+			bool stock = stocks.Contains(name);
+			EAssetClass cls = stock ? EAssetClass.Stock : EAssetClass.Future;
+			string root = InstrumentRoot.Parse(name, cls);
+			RthRow row = RthRows.Find(cls, root);
+			string exch = stock ? "NYSE" : root == "CL" ? "NYMEX" : root == "GC" ? "COMEX" : root == "ZN" ? "CBOT" : "CME";
+			TimeSpan s = _CmeSessionClock.DefaultRthStart, e = _CmeSessionClock.DefaultRthEnd, v = _CmeSessionClock.DefaultRthValueEnd, ns, nv, ne; string why;
+			if (row != null && row.source == ERthSource.RootTable)
+			{
+				if (!RthRows.TryToEastern(row, _CustomSignal.ExchangeZoneFor(exch), out ns, out nv, out ne, out why)) { bad++; Console.WriteLine("FAIL: row " + root + "/" + exch + ": " + why); continue; }
+				s = ns; v = nv; e = ne;
+			}
+			rows++;
+			bool match = Hhmm(s) == oldAs && Hhmm(e) == oldAe && Hhmm(v) == oldAv && Hhmm(s) == oldWs && Hhmm(v) == oldWv;
+			if (same.Contains(name)) { if (match) equal++; else { bad++; Console.WriteLine("FAIL: SR-7 " + name + " listed " + le + " old " + oldAs + "/" + oldAe + "/" + oldAv + " new " + Hhmm(s) + "/" + Hhmm(e) + "/" + Hhmm(v)); } }
+			else if (rootBugFixed.Contains(name))
+			{
+				// the new row applies where the old table never matched: CL/GC style pit hours for CL (CLZ4) and 6E; the old side is the equity-index default
+				bool ok = (root == "6E" && Hhmm(s) == "0820" && Hhmm(v) == "1500" && Hhmm(e) == "1500") || (root == "CL" && Hhmm(s) == "0900" && Hhmm(v) == "1430" && Hhmm(e) == "1430");
+				if (ok && oldAs == "0930" && (le == "1430" ? oldAv == "1430" : oldAv == "1600")) fixedRows++; else { bad++; Console.WriteLine("FAIL: SR-7 root-parse fix " + name + " old " + oldAs + "/" + oldAv + " new " + Hhmm(s) + "/" + Hhmm(v)); }
+			}
+			else if (stock)
+			{
+				// the stock row is 09:30-16:00 whatever the chart's day session says (old: the daytime end in 12:00-17:00, else 16:00; flag stayed 16:15)
+				bool ok = Hhmm(s) == "0930" && Hhmm(v) == "1600" && Hhmm(e) == "1600" && (le == "1430" ? oldAv == "1430" : oldAv == "1600");
+				if (ok) stockRows++; else { bad++; Console.WriteLine("FAIL: SR-7 stock " + name + " " + le); }
+			}
+			else
+			{
+				// no row (NG): the daytime-session-end fallback is gone, so 14:30 listed is 16:00 now
+				bool ok = row == null && Hhmm(s) == "0930" && Hhmm(v) == "1600" && (le == "1430" ? oldAv == "1430" : oldAv == "1600");
+				if (ok) noRowRows++; else { bad++; Console.WriteLine("FAIL: SR-7 no-row root " + name + " " + le); }
+			}
+		}
+		Check(bad == 0, "SR-7 every difference from the removed pit members is a wanted, listed one (" + bad + " unexpected)");
+		Check(equal == same.Count * 4, "SR-7 CL, GC, ZN, ES, NQ, MES, MNQ, YM, RTY (bare and @ names): start, end, value end identical to the removed ApplyPit / PitWindows (" + equal + " rows)");
+		Check(fixedRows == 16 && stockRows == 8 && noRowRows == 4 && rows == 21 * 4, "SR-7 listed differences: 6E / CL contract names " + fixedRows + ", stocks " + stockRows + ", no-row root " + noRowRows + " of " + rows + " rows");
+
+		// each root's exchange zone comes from the exchange table (exchangeTimeZoneId / exchangeZoneIdOf), not from the row
+		TimeZoneInfo central = TZ("Central Standard Time"), eastern = TZ("Eastern Standard Time");
+		foreach (string ex in new[] { "CME", "CBOT", "NYMEX", "COMEX", "XNYM", "XCEC", "GLOBEX" })
+			Check(_CustomSignal.ExchangeZoneFor(ex) != null && _CustomSignal.ExchangeZoneFor(ex).Id == central.Id, "SR-7 exchange " + ex + " is the Central zone");
+		foreach (string ex in new[] { "NYSE", "NASDAQ", "ARCA" })
+			Check(_CustomSignal.ExchangeZoneFor(ex) != null && _CustomSignal.ExchangeZoneFor(ex).Id == eastern.Id, "SR-7 exchange " + ex + " is the Eastern zone");
+		Check(_CustomSignal.ExchangeZoneFor("IDEALPRO") == null && _CustomSignal.ExchangeZoneFor("") == null, "SR-7 an unknown exchange has no zone (the row is skipped, with a Warning)");
+		// the row times, converted by the exchange table's own ET to exchange conversion (EtToExchangeHhmm), equal the stored exchange-time rows on winter, summer and DST dates
+		int zoneBad = 0;
+		var spec = new[] { new object[] { "CL", "NYMEX", 900, 1430, 800, 1330 }, new object[] { "GC", "COMEX", 820, 1330, 720, 1230 }, new object[] { "ZN", "CBOT", 820, 1500, 720, 1400 }, new object[] { "6E", "CME", 820, 1500, 720, 1400 },
+			new object[] { "YM", "CBOT", 930, 1600, 830, 1500 }, new object[] { "RTY", "CME", 930, 1600, 830, 1500 } };
+		foreach (object[] sp in spec)
+			foreach (DateTime d in new[] { new DateTime(2024, 1, 15), new DateTime(2024, 6, 3), new DateTime(2024, 3, 10), new DateTime(2024, 11, 3) })
+			{
+				RthRow r = RthRows.Find(EAssetClass.Future, (string)sp[0]);
+				int st = r.start.Hours * 100 + r.start.Minutes, ve = r.valueEnd.Hours * 100 + r.valueEnd.Minutes;
+				if (_CustomSignal.EtToExchangeHhmm((int)sp[2], (string)sp[1], d) != st || st != (int)sp[4] || _CustomSignal.EtToExchangeHhmm((int)sp[3], (string)sp[1], d) != ve || ve != (int)sp[5]) zoneBad++;
+			}
+		Check(zoneBad == 0, "SR-7 the spec's Eastern rows equal the stored exchange-time rows through exchangeTimeZoneId's zone (" + zoneBad + " bad)");
+		RthRow spyRow = RthRows.Find(EAssetClass.Stock, "SPY");
+		Check(_CustomSignal.EtToExchangeHhmm(930, "NYSE", new DateTime(2024, 6, 3)) == spyRow.start.Hours * 100 + spyRow.start.Minutes && _CustomSignal.EtToExchangeHhmm(1600, "NASDAQ", new DateTime(2024, 6, 3)) == spyRow.valueEnd.Hours * 100 + spyRow.valueEnd.Minutes, "SR-7 the stock row is Eastern: NYSE and Nasdaq need no conversion");
 	}
 
 	static TimeZoneInfo TZ(string id)
@@ -264,6 +361,7 @@ static class Program
 			Gates();
 			ExchangeAndFlat();
 			FlatByMigration();
+			PitMigration();
 		}
 		catch (Exception ex)
 		{

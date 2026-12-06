@@ -127,6 +127,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			configureSessions();   // SR-7: Bars.Info is readable now, so the regular-session row of this root (M-INSTR RthRows) is applied for every host, then any override's own changes
 			base.StartCalc();
 			clock().BarTimeZone = resolveBarTimeZone(Bars.Info);   // CS-6: zone resolution lives in _CustomSignal; VPF-7: clears the clock cache
 			m_session = null;       // VPF-2
@@ -159,7 +160,10 @@ namespace PowerLanguage.Strategy
 		/// Set the session windows (US Eastern). The defaults are the CME equity-index hours (ES/NQ); other products
 		/// (CL, GC, ZN, 6E, ...) have different RTH hours: override, call base first and change only what differs, e.g.
 		/// protected override void configureSessions() { base.configureSessions(); m_rthStart = new TimeSpan(9, 0, 0); m_rthEnd = new TimeSpan(14, 30, 0); }
-		/// Called from Create (the derived object is fully constructed by then).
+		/// Called from Create (the derived object is fully constructed by then) and again from StartCalc.
+		/// SR-7 (Ettienne 2026-12-06): after the defaults, the root's regular-session row from M-INSTR RthRows is applied
+		/// (CL, GC, ZN, 6E, YM, RTY, stocks and ETFs; the row is stored in exchange time and read here in Eastern). It needs Bars.Info, so
+		/// only the StartCalc call applies it. ES / NQ / MES / MNQ keep the defaults below. Every host on those roots gets the same RTH.
 		/// </summary>
 		protected virtual void configureSessions()
 		{
@@ -171,10 +175,13 @@ namespace PowerLanguage.Strategy
 			m_nyEnd = DefaultNewYorkEnd;
 			m_rthStart = DefaultRthStart;
 			m_rthEnd = DefaultRthEnd;
+			m_rthValueEnd = DefaultRthValueEnd;
 			m_haltStart = DefaultHaltStart;
 			m_haltEnd = DefaultHaltEnd;
 			m_globexOpen = DefaultGlobexOpen;
 			m_globexClose = DefaultGlobexClose;
+			TimeSpan rowStart, rowValueEnd, rowEnd;
+			if (regularSessionRowEt(out rowStart, out rowValueEnd, out rowEnd)) { m_rthStart = rowStart; m_rthValueEnd = rowValueEnd; m_rthEnd = rowEnd; }
 		}
 
 		/// <summary>
