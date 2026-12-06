@@ -161,6 +161,7 @@ static class Program
 	static void Inputs()
 	{
 		Check(Defaults().Count == 0, "inputs: the spec defaults are valid");
+		Check(!_Ps02Rules.DefaultEntropyFilter, "inputs: EntropyFilter default is off (Ettienne 2026-12-06); on remains a catalogue sweep option");
 		Check(_Ps02Rules.Validate(6, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: CompositeSessions 6 is invalid");
 		Check(_Ps02Rules.Validate(3, 60, 3, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: AcceptClosesLong 3 is invalid");
 		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.30, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: StopWidthWLong 0.30 is not a Primary value");

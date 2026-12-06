@@ -87,7 +87,7 @@
 // Survivorship: Not applicable
 // Rolls: continuous unadjusted; no entry on a roll-window day; a composite spanning the splice is not traded (roll-warmup). Intraday, never held over a splice.
 // Data quality: Not yet verified on a chart.
-// Other: EventConfig.allowPartialCoverage = true (owner 2026-12-03): a day with an event-calendar coverage gap trades, with a once-per-day Warning naming the kinds; the CFG line prints evtCoverage(partial).
+// Other: EventConfig.allowPartialCoverage = true (owner 2026-12-03): a day with an event-calendar coverage gap trades, with a once-per-day Warning naming the kinds; the CFG line prints evtCoverage(partial). EntropyFilter default is false (Ettienne 2026-12-06, after Analyst's native PRIMARY-NOENT run of 11 trades on @ES 2023-2024); the input is kept, on is still a sweep option; the CFG line prints entropy(off|on).
 //
 // ## 17. Parameters
 // Strategy inputs besides the inherited TraceLevel are listed below (spec 01 sections 8, 8.1 and 8.2). Enums are nested typed enums except ESingleLotMode (GX). An invalid input logs Error and the run takes no trades.
@@ -149,10 +149,10 @@
 //
 // Input: EntropyFilter
 // Purpose: skip composites with Hnorm > MaxEntropy
-// Default: true
+// Default: false (Ettienne 2026-12-06; on remains a catalogue sweep option)
 // Units: bool
 // Range: on / off
-// Effect: off trades high-entropy composites
+// Effect: off trades high-entropy composites; on skips Hnorm > MaxEntropy
 // Interactions: MaxEntropy
 // Fixed or research-tuned: research-tuned
 //
@@ -354,6 +354,9 @@ namespace PowerLanguage.Function
 	/// <summary>PS-02 rules that do not touch MultiCharts (spec 01 sections 4, 5, 5a). tests/Ps02Tests links this file with PS02_OFFMC.</summary>
 	internal static class _Ps02Rules
 	{
+		/// <summary>Ettienne 2026-12-06: EntropyFilter is off by default; on remains a catalogue sweep option. Analyst's native PRIMARY-NOENT run (@ES 2023-2024) made 11 trades with T1 scale-out verified.</summary>
+		public const bool DefaultEntropyFilter = false;
+
 		/// <summary>Overlap of each consecutive pair of value areas as a fraction of the narrower area (oldest first; negative when the areas do not touch; NaN for a zero-width area). The same pair test as ProfileMath.IsBalanced, reported instead of thresholded.</summary>
 		public static List<double> VaOverlaps(IList<double> vahs, IList<double> vals)
 		{
@@ -623,7 +626,7 @@ namespace PowerLanguage.Strategy
 			CompositeSessions = 3; BalanceOverlapPct = 60;
 			AcceptClosesLong = 2; AcceptClosesShort = 2;
 			StopWidthWLong = 0.25; StopWidthWShort = 0.25;
-			EntropyFilter = true; MaxEntropy = 0.93;
+			EntropyFilter = _Ps02Rules.DefaultEntropyFilter; MaxEntropy = 0.93;
 			DeltaMinTicksLong = 2; DeltaMinTicksShort = 2;
 			TargetWLong = 1.0; TargetWShort = 1.0;
 			FailedBreakExit = true; FailClosesLong = 2; FailClosesShort = 2;
@@ -1211,7 +1214,7 @@ namespace PowerLanguage.Strategy
 				+ ") outlierPct(" + _Ps02Rules.Num(OutlierRemovalPct) + ") costFloor(on) floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") evtCoverage(" + (EventConfig.allowPartialCoverage ? "partial" : "strict")
 				+ ") newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") holdoutCut(2025-01-01) holdoutMonths(n/a) detail(" + (m_sig == 1 ? "5m" : "1m")
 				+ ") signal(Data" + m_sig + " 5m) sizing(risk " + _Ps02Rules.Num(RiskFractionPct) + "% of equity: floor(equity x pct / (stop distance x BPV)), no other cap) trail(" + (Variant == EVariant.BookSpec ? "bookspec-30m" : "ex05-pivot") + ") runner(" + RunnerTarget + ") singleLot(" + SingleLotMode + ") failedBreak(" + (FailedBreakExit ? FailClosesLong + "/" + FailClosesShort : "off")
-				+ ") flow(" + (AcceptFlowCheck ? "on" : "off") + ") control(" + ControlArm + ")");
+				+ ") entropy(" + (EntropyFilter ? "on" : "off") + ") flow(" + (AcceptFlowCheck ? "on" : "off") + ") control(" + ControlArm + ")");
 		}
 
 		// Coder 2026-11-22 (Analyst native retest of #152): no entry on or after the flat-by cutoff bar (session end minus 5 minutes,

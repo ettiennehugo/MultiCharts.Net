@@ -123,6 +123,17 @@ def cfg_of(trace):
     return {}
 
 
+def hnorm_by_day(trace):
+    """Hnorm from the day's DAY or SETUP line (logged whether or not the entropy veto is on)."""
+    days = {}
+    for e in trace:
+        if "PS-02 DAY" in e["msg"] or "PS-02 SETUP" in e["msg"]:
+            h = fnum(kv(e["msg"]).get("Hnorm"))
+            if h == h:
+                days[globex_day(e["et"])] = h
+    return days
+
+
 # ---------------------------------------------------------------- compare (D2)
 
 def explain_missing_new(day, skips, cfg):
@@ -141,6 +152,7 @@ def explain_missing_new(day, skips, cfg):
 
 def compare(old, new, trace, cfg, tol_min=6):
     skips = skips_by_day(trace)
+    hnorms = hnorm_by_day(trace)
     res = {"identical": [], "exit-diff": [], "old-only": [], "new-only": []}
     used = set()
     for k, t in sorted(old.items(), key=lambda kv_: kv_[1]["entry"]):
@@ -191,7 +203,13 @@ def compare(old, new, trace, cfg, tol_min=6):
     for k2, n in new.items():
         if k2 in used:
             continue
-        tag = "E06-accept-over-rth" if cfg.get("variant") != "Primary" else "E11-primary-geometry"
+        h = hnorms.get(globex_day(n["entry"]))
+        # Ettienne 2026-12-06: EntropyFilter defaults off. A new trade on a day whose Hnorm is above MaxEntropy (0.93)
+        # is a day the port (and the earlier entropy-on rebuild) skipped.
+        if cfg.get("entropy", "on").lower() != "on" and h == h and h is not None and h > 0.93:
+            tag = "E14-entropy-off (Hnorm %.3f)" % h
+        else:
+            tag = "E06-accept-over-rth" if cfg.get("variant") != "Primary" else "E11-primary-geometry"
         res["new-only"].append((n, tag))
     return res
 

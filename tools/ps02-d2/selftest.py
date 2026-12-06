@@ -78,6 +78,19 @@ with tempfile.TemporaryDirectory() as tmp:
     check("E10-risk-sizing" in out and "E02-runner-after-T1" in out and "E07-order-name-LT1" in out, "compare: sized run is tagged E10 / E02 / E07\n" + out)
     check("D2 unexplained: 1" in out and rc == 1, "compare: the 2024-06-04 trade (first exit 1h earlier) is UNEXPLAINED despite the size difference\n" + out)
 
+    # E14: a new trade on a day with Hnorm > 0.93, entropy off, is tagged; a new trade at Hnorm 0.91 is not.
+    write(old, [HEADER])
+    write(new, [HEADER,
+                row("long", 2, "2024-06-03 09:05:00", 5011, "2024-06-03 11:00:00", 5020, "PS02LT1", 5007, 5020)])
+    write(trc, [trace_line("2024-06-03 08:00:00", "PS-02 CFG v(spec01-rev1.6) variant(BookSpec) entropy(off) floorTicks(14)", "Info"),
+                trace_line("2024-06-03 16:01:00", "PS-02 DAY 2024-06-03 W(19) vah(5020) val(5001) V(1) Hnorm(0.951) Q1(NaN)")])
+    rc, out = run(["compare", "--old", old, "--new", new, "--new-trace", trc])
+    check("E14-entropy-off" in out and rc == 0, "compare: a new trade with Hnorm 0.951 and entropy off is tagged E14\n" + out)
+    write(trc, [trace_line("2024-06-03 08:00:00", "PS-02 CFG v(spec01-rev1.6) variant(BookSpec) entropy(off) floorTicks(14)", "Info"),
+                trace_line("2024-06-03 16:01:00", "PS-02 DAY 2024-06-03 W(19) vah(5020) val(5001) V(1) Hnorm(0.91) Q1(NaN)")])
+    rc, out = run(["compare", "--old", old, "--new", new, "--new-trace", trc])
+    check("E14-entropy-off" not in out, "compare: a new trade with Hnorm 0.91 is not tagged E14\n" + out)
+
     # Assertions: a clean Primary run, then broken copies.
     jr = os.path.join(tmp, "j.csv")
     write(jr, [HEADER,
