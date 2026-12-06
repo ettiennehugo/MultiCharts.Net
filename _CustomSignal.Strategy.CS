@@ -6482,6 +6482,22 @@ namespace PowerLanguage.Strategy
 		/// <summary>Minutes to the next news event. NaN = no news exit. The host sets it before exitBar. Not read unless GX is on.</summary>
 		protected double GxMinutesToNews { get; set; } = double.NaN;
 
+		/// <summary>PS-02 (spec 01 section 5 FailedBreakExit / EX-10): when true, exitBar passes ExitBar.Invalidate to GX, which exits at
+		/// market with reason INVALIDATE in its precedence order (after stop and target). The host sets it before exitBar and clears it when flat.</summary>
+		protected bool GxInvalidate { get; set; }
+
+		/// <summary>PS-02 (EX-05 structural trail): with TrailMode = BarExtreme, a host level that replaces Bars.Low[0] (long) / Bars.High[0]
+		/// (short) as the trail extreme. GX still moves it one tick, caps it one tick inside the close and only tightens.
+		/// NaN (default) = the bar extreme; -Infinity / +Infinity = no trail move this bar.</summary>
+		protected double GxTrailLow { get; set; } = double.NaN;
+		protected double GxTrailHigh { get; set; } = double.NaN;
+
+		/// <summary>Read-only view of the embedded GX position (T1Filled, T1Skipped, TrailOn, BeDone, Stop, Qty...) while GX manages one; null otherwise.</summary>
+		protected ExitPosition GxPosition { get { return m_gxGate.EngineOpen ? m_gxPos : null; } }
+
+		/// <summary>The reason GX logged for the last embedded close (STOP, T1, FLATBY, INVALIDATE, NEWS...), captured before exitBar clears it.</summary>
+		protected string GxLastCloseReason { get; private set; }
+
 		/// <summary>True after exitPlan until a normal close, a fill-bar stop, or exitDisarm. Derived strategies check this after exitBar before resending a resting entry.</summary>
 		protected bool GxArmed { get { return m_gxArmed; } }
 
@@ -6601,6 +6617,7 @@ namespace PowerLanguage.Strategy
 			{
 				m_gxGate.OnFlat();
 				m_gxExitReason = "";
+				GxLastCloseReason = null;
 			}
 			if (mkt.Tick <= 0) mkt.Tick = tickSize();
 			if (mkt.Bpv <= 0) { try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { } }
@@ -7101,7 +7118,8 @@ namespace PowerLanguage.Strategy
 			bar.High = Bars.High[0]; bar.Low = Bars.Low[0]; bar.Close = Bars.Close[0];
 			bar.Tick = m_gxMkt.Tick; bar.Bpv = m_gxMkt.Bpv; bar.AtrTrail = m_gxMkt.AtrTrail; bar.Ema = m_gxMkt.Ema;
 			bar.TimeEt = gxExchangeTime(Bars.Time[0]); bar.BarMinutes = m_gxMkt.BarMinutes; bar.MinutesToNews = GxMinutesToNews;
-			bar.TrailLow = Bars.Low[0]; bar.TrailHigh = Bars.High[0];
+			bar.TrailLow = double.IsNaN(GxTrailLow) ? Bars.Low[0] : GxTrailLow; bar.TrailHigh = double.IsNaN(GxTrailHigh) ? Bars.High[0] : GxTrailHigh;   // host trail levels (PS-02 EX-05)
+			bar.Invalidate = GxInvalidate;
 			bar.DeferPartial = true;
 			gxApplyFlatBy();
 			ExitDecision d = m_gx.Manage(m_gxPos, bar);
@@ -7240,6 +7258,7 @@ namespace PowerLanguage.Strategy
 			m_gxCloseLogged = true;
 			if (string.IsNullOrEmpty(reason)) return;
 			m_gxExitReason = reason;
+			GxLastCloseReason = reason;
 			if (!traceOn(ETraceLevel.Journal)) return;
 			double bpv = m_gxMkt.Bpv > 0 ? m_gxMkt.Bpv : 0;
 			trace(ETraceLevel.Journal, m_gx.CloseLine(m_gxPos, reason, px, bpv, 0, "bar"));
