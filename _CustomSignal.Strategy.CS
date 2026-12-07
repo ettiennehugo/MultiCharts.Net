@@ -443,22 +443,21 @@ namespace PowerLanguage.Strategy
 		/// <summary>Last bar time seen on the calc thread (MinValue before the first CalcBar).</summary>
 		protected DateTime LastCalcBarTime { get { return new DateTime(System.Threading.Volatile.Read(ref m_lastCalcBarTicks)); } }
 
-		/// <summary>#176 / #170-b recheck: true once this instance has a real bar time and a symbol.
-		/// Stub or design-time instances (StartCalc before data, or MultiCharts instances that never calculate) have time 0001-01-01 and an empty symbol and must not emit the VP hook, run summary, or other StartCalc-deferred Info lines.</summary>
+		/// <summary>#176 / #170-b recheck: true once trace() would stamp a real bar time and a symbol.
+		/// StartCalc is never on the calc thread (m_calcThreadId is 0 until noteCalcThread). Bars.Time[0] and Bars.Info.Name may already
+		/// be set on a live chart, but off-thread trace() still writes LastCalcBarTime (0001-01-01), zone '?', and an empty symbol.
+		/// Only the cached last-calc stamp, or Bars on the calc thread after noteCalcThread, counts as ready.</summary>
 		protected bool traceStampReady()
 		{
-			DateTime t = LastCalcBarTime;
-			if (!isTraceStampTime(t))
+			DateTime barsTime = DateTime.MinValue;
+			string barsName = null;
+			bool onCalc = onCalcThread();
+			if (onCalc)
 			{
-				try { if (Bars != null) t = Bars.Time[0]; } catch { }
+				try { if (Bars != null) barsTime = Bars.Time[0]; } catch { }
+				try { if (Bars != null && Bars.Info != null) barsName = Bars.Info.Name; } catch { }
 			}
-			if (!isTraceStampTime(t)) return false;
-			string symbol = m_traceSymbol;
-			if (string.IsNullOrEmpty(symbol))
-			{
-				try { if (Bars != null && Bars.Info != null) symbol = Bars.Info.Name; } catch { }
-			}
-			return isTraceStampReady(t, symbol);
+			return isTraceStampReadyForWrite(onCalc, barsTime, barsName, LastCalcBarTime, m_traceSymbol);
 		}
 
 		private bool onCalcThread()
@@ -6250,6 +6249,48 @@ namespace PowerLanguage.Strategy
 		public static bool isTraceStampReady(DateTime barTime, string symbol)
 		{
 			return isTraceStampTime(barTime) && !string.IsNullOrEmpty(symbol);
+		}
+
+		/// <summary>#176: the values trace() will actually stamp. StartCalc is never on the calc thread; Bars.Time[0] and
+		/// Bars.Info.Name may already be set, but off-thread trace() still writes LastCalcBarTime (0001-01-01) and a blank symbol.</summary>
+		public static bool isTraceStampReadyForWrite(bool onCalcThread, DateTime barsTime, string barsName, DateTime lastCalcBarTime, string cachedSymbol)
+		{
+			DateTime t = DateTime.MinValue;
+			string symbol = null;
+			if (onCalcThread)
+			{
+				t = barsTime;
+				symbol = barsName;
+			}
+			if (!isTraceStampTime(t)) t = lastCalcBarTime;
+			if (string.IsNullOrEmpty(symbol)) symbol = cachedSymbol;
+			return isTraceStampReady(t, symbol);
+		}
+
+		/// <summary>#176: StartCalc-deferred trace lines. Note() always queues; Flush() writes only when the stamp is ready (first CalcBar after RUN).</summary>
+		public class DeferredTraceLog
+		{
+			string m_queued;
+			int m_queuedCount;
+			public int WrittenCount;
+			public string Written;
+
+			public void Note(string message)
+			{
+				if (m_queuedCount == 0) m_queued = message;
+				else m_queued = m_queued + "\n" + message;
+				m_queuedCount++;
+			}
+
+			public void Flush(bool stampReady)
+			{
+				if (!stampReady || m_queuedCount == 0) return;
+				if (WrittenCount == 0) Written = m_queued;
+				else Written = Written + "\n" + m_queued;
+				WrittenCount += m_queuedCount;
+				m_queued = null;
+				m_queuedCount = 0;
+			}
 		}
 		// </rb-pure>
 

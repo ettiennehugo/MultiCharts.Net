@@ -3391,13 +3391,11 @@ namespace PowerLanguage.Strategy
 			validateInstructions();
 		}
 
-		/// <summary>#176: StartCalc has no bar stamp (0001-01-01, symbol '?'). Hold the line until the first stamped CalcBar.</summary>
+		/// <summary>#176: always queue. StartCalc must not write: even when Bars.Time[0] is already set, off-thread trace()
+		/// stamps 0001-01-01 and symbol '?'. flushDeferredTraces writes on the first stamped CalcBar, after RUN (base.CalcBar).</summary>
 		internal void noteInstructionTrace(ETraceLevel level, string message)
 		{
-			if (traceStampReady())
-				trace(level, message);
-			else
-				m_deferredTraces.Add(new KeyValuePair<ETraceLevel, string>(level, message));
+			m_deferredTraces.Add(new KeyValuePair<ETraceLevel, string>(level, message));
 		}
 
 		private void flushDeferredTraces()

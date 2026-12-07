@@ -910,8 +910,26 @@ static class Program
 		int iSkip = tlCalc.IndexOf("if (!instruction.Inert) instruction.CalcBar();");
 		Check(iTlBase >= 0 && iTlFlush > iTlBase && iSkip > iTlFlush,
 			"#176 CalcBar flushes the deferred Warning after the bar is stamped, then runs only non-inert instructions");
-		Check((Body(tlSrc, "internal void noteInstructionTrace(") ?? "").Contains("if (traceStampReady())") && (Body(tlSrc, "private void flushDeferredTraces()") ?? "").Contains("if (!traceStampReady()) return"),
-			"#176 missing-trendline Warning is not written at 0001-01-01 / symbol '?'");
+		string noteTl = Body(tlSrc, "internal void noteInstructionTrace(") ?? "";
+		Check(!noteTl.Contains("trace(") && noteTl.Contains("m_deferredTraces.Add(") && (Body(tlSrc, "private void flushDeferredTraces()") ?? "").Contains("if (!traceStampReady()) return"),
+			"#176 noteInstructionTrace always queues; only flushDeferredTraces writes, and only when the stamp is ready");
+
+		// StartCalc first, then CalcBar — this is the order that stamped 0001-01-01 / '?' before the deferral was fixed.
+		{
+			DateTime bar = new DateTime(2024, 11, 3);
+			string warning = "EntryLine, trendline missing - EntryLine id(el2) lineId(9999)";
+			// live chart at StartCalc: Bars.Time[0] and Name are already set, but no CalcBar has run (not on the calc thread, cache empty)
+			bool startReady = Cs.isTraceStampReadyForWrite(false, bar, "@ES", DateTime.MinValue, null);
+			Check(!startReady, "#176 StartCalc is not stamp-ready even when Bars.Time[0] and Name are already set");
+			var log = new Cs.DeferredTraceLog();
+			log.Note(warning);
+			Check(log.WrittenCount == 0 && log.Written == null, "#176 nothing is written before the stamp is ready");
+			// first CalcBar: noteCalcThread, RUN line (base.CalcBar), then flush
+			bool calcReady = Cs.isTraceStampReadyForWrite(true, bar, "@ES", bar, "@ES");
+			Check(calcReady, "#176 first CalcBar after noteCalcThread is stamp-ready");
+			log.Flush(calcReady);
+			Check(log.WrittenCount == 1 && log.Written == warning, "#176 exactly one warning is written after the stamp is ready");
+		}
 		string elValid = Body(Body(tlSrc, "internal class EntryLine") ?? "", "public override Tuple<bool, string> IsValid()") ?? "";
 		string xlValid = Body(Body(tlSrc, "internal class ExitLine") ?? "", "public override Tuple<bool, string> IsValid()") ?? "";
 		Check(elValid.Contains("if (Inert) return Tuple.Create(true, string.Empty)") && xlValid.Contains("if (Inert) return Tuple.Create(true, string.Empty)") && !elValid.Contains("trendline with id {LineId} not found") && !xlValid.Contains("trendline with id {LineId} not found"),
@@ -979,8 +997,8 @@ static class Program
 			"#176 default / year-1 times are not a chart stamp; 2024-11-03 is");
 		Check(!Cs.isTraceStampReady(DateTime.MinValue, "@ES") && !Cs.isTraceStampReady(new DateTime(2024, 11, 3), "") && !Cs.isTraceStampReady(new DateTime(2024, 11, 3), null) && Cs.isTraceStampReady(new DateTime(2024, 11, 3), "@ES"),
 			"#176 stamp is ready only with a real time and a non-empty symbol");
-		Check((Body(csSrcB3, "protected bool traceStampReady()") ?? "").Contains("isTraceStampReady(t, symbol)") && (Body(csSrcB3, "protected override void StopCalc()") ?? "").Contains("if (traceStampReady()) flushFilterTally()"),
-			"#176 CustomSignal.traceStampReady backs the StopCalc skip/filter flushes");
+		Check((Body(csSrcB3, "protected bool traceStampReady()") ?? "").Contains("isTraceStampReadyForWrite(") && (Body(csSrcB3, "protected override void StopCalc()") ?? "").Contains("if (traceStampReady()) flushFilterTally()"),
+			"#176 CustomSignal.traceStampReady uses isTraceStampReadyForWrite and backs the StopCalc skip/filter flushes");
 		Check((Body(csSrcB3, "protected void gxResolveFlatBy(") ?? "").Contains("if (traceStampReady()) trace(ETraceLevel.Error, \"EXIT Error: GX flat-by has no regular session")
 			&& (Body(csSrcB3, "protected void gxAttachFlatCalendar(") ?? "").Contains("if (traceStampReady() && traceOn(ETraceLevel.Info))"),
 			"#176 GX FLATBY no-regular-session Error and calendar Info require a stamped bar");
