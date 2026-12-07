@@ -443,6 +443,23 @@ namespace PowerLanguage.Strategy
 		/// <summary>Last bar time seen on the calc thread (MinValue before the first CalcBar).</summary>
 		protected DateTime LastCalcBarTime { get { return new DateTime(System.Threading.Volatile.Read(ref m_lastCalcBarTicks)); } }
 
+		/// <summary>#176 / #170-b recheck: true once trace() would stamp a real bar time and a symbol.
+		/// StartCalc is never on the calc thread (m_calcThreadId is 0 until noteCalcThread). Bars.Time[0] and Bars.Info.Name may already
+		/// be set on a live chart, but off-thread trace() still writes LastCalcBarTime (0001-01-01), zone '?', and an empty symbol.
+		/// Only the cached last-calc stamp, or Bars on the calc thread after noteCalcThread, counts as ready.</summary>
+		protected bool traceStampReady()
+		{
+			DateTime barsTime = DateTime.MinValue;
+			string barsName = null;
+			bool onCalc = onCalcThread();
+			if (onCalc)
+			{
+				try { if (Bars != null) barsTime = Bars.Time[0]; } catch { }
+				try { if (Bars != null && Bars.Info != null) barsName = Bars.Info.Name; } catch { }
+			}
+			return isTraceStampReadyForWrite(onCalc, barsTime, barsName, LastCalcBarTime, m_traceSymbol);
+		}
+
 		private bool onCalcThread()
 		{
 			return m_calcThreadId != 0 && System.Threading.Thread.CurrentThread.ManagedThreadId == m_calcThreadId;
@@ -4057,13 +4074,13 @@ namespace PowerLanguage.Strategy
 
 		protected override void StopCalc()
 		{
-			flushFilterTally();   // RB-43/diag: last day + run totals
+			if (traceStampReady()) flushFilterTally();   // RB-43/diag: last day + run totals. #176: a stub/design-time instance never calculated, so do not stamp 0001-01-01.
 			if (flowStepsInCustomSignal) flowStopCalc();   // T-OF1: F-OF flush / end loads first (the futures base calls it in its own StopCalc)
 			stopEngines();   // §0.1 rule 6: re-calc starts clean
 			// skip log: the RUN-END flush already wrote the day and run lines. A derived class that skips after base.CalcBar() on the last bar (the
 			// DeltaDiv LELX Data2 check) re-dirties the tally, and a second flush here printed "skip summary (run)" twice. Flush only when the run
-			// never reached RUN-END (stopped early).
-			if (!m_runEndLogged) flushSkipLog();
+			// never reached RUN-END (stopped early). #176: also require a real bar stamp (stub instances have none).
+			if (!m_runEndLogged && traceStampReady()) flushSkipLog();
 			m_levelStudy = null;
 			m_portOn = false;
 			m_instr = null;   // M-INSTR PR-M4: no stale Data1 profile tick before the next pass builds profiles
@@ -4872,6 +4889,29 @@ namespace PowerLanguage.Strategy
 			}
 		}
 
+		/// <summary>Unscaled equity base for logs only (account equity in auto-trade, otherwise InitialCapital + net profit).
+		/// Do not use for sizing. In Portfolio Trader, equityAvailable() with no argument multiplies this base by
+		/// Portfolio.MaxRiskEquityPerPosPercent/100, so a skip log of that value is not the real equity base.</summary>
+		protected double equityBase()
+		{
+			double equity = 0.0d;
+			if (Environment.IsAutoTradingMode)
+			{
+				foreach (var account in tradingData.Accounts.Items)
+				{
+					if (account.Name == this.Account)
+					{
+						equity = account.Equity ?? 0;
+						break;
+					}
+				}
+			}
+			if (equity != 0.0d) return equity;
+			if (Environment.ApplicationCode == EApplicationCode.Portfolio)
+				return this.InitialCapital + this.Portfolio.NetProfit;
+			return this.InitialCapital + this.NetProfit;
+		}
+
 		/// <summary>
 		/// Determines the equity available for trading a position based on some custom risk equity per position percentage. If
 		/// the strategy is run on a chart the whole equity is used if no custom equity percentage is given. If the strategy is
@@ -5077,6 +5117,7 @@ namespace PowerLanguage.Strategy
 		private void setRowNote(ETraceLevel level, string note) { m_rowNote = note; m_rowNoteLevel = level; }
 		private void emitRegularRowNote()
 		{
+			if (!traceStampReady()) return;   // #176: keep the note until a real bar stamp exists
 			string note = m_rowNote; m_rowNote = null;
 			if (note != null && traceOn(m_rowNoteLevel)) trace(m_rowNoteLevel, note);
 		}
@@ -6032,11 +6073,16 @@ namespace PowerLanguage.Strategy
 			return Math.Max(0, Math.Min(length, available));
 		}
 
+		/// <summary>One MaxBarsBack Warning per tag per run (the set is cleared in StartCalc). True when the caller should write the line.</summary>
+		protected bool warnMbbOnce(string tag)
+		{
+			return m_mbbWarnedTags.Add(tag ?? "");
+		}
+
 		private void warnMbbLimited(IInstrument bars, int length, int offset, string tag)
 		{
 			int needed = length + Math.Max(0, offset) - 1;
-			if (needed <= ExecInfo.MaxBarsBack || m_mbbWarnedTags.Contains(tag ?? "")) return;   //short history: normal during warm-up, no warning
-			m_mbbWarnedTags.Add(tag ?? "");
+			if (needed <= ExecInfo.MaxBarsBack || !warnMbbOnce(tag)) return;   //short history: normal during warm-up, no warning
 			trace(ETraceLevel.Warning, $"{tag} - needs {needed} bars back (length {length}, offset {offset}) but MaxBarsBack is {ExecInfo.MaxBarsBack}; the read is skipped. Raise MaxBarsBack to at least {needed} to use it.");
 		}
 
@@ -6192,6 +6238,36 @@ namespace PowerLanguage.Strategy
 		}
 		// </rb-pure>
 
+		// <rb-pure> #176 stub-instance stamp
+		/// <summary>#176: a default DateTime (0001-01-01 / MinValue) is not a chart bar stamp.</summary>
+		public static bool isTraceStampTime(DateTime t)
+		{
+			return t != DateTime.MinValue && t.Year > 1;
+		}
+
+		/// <summary>#176: a trace may be written only when the bar time is real and the symbol is non-empty. Stub or design-time instances fail this.</summary>
+		public static bool isTraceStampReady(DateTime barTime, string symbol)
+		{
+			return isTraceStampTime(barTime) && !string.IsNullOrEmpty(symbol);
+		}
+
+		/// <summary>#176: the values trace() will actually stamp. StartCalc is never on the calc thread; Bars.Time[0] and
+		/// Bars.Info.Name may already be set, but off-thread trace() still writes LastCalcBarTime (0001-01-01) and a blank symbol.</summary>
+		public static bool isTraceStampReadyForWrite(bool onCalcThread, DateTime barsTime, string barsName, DateTime lastCalcBarTime, string cachedSymbol)
+		{
+			DateTime t = DateTime.MinValue;
+			string symbol = null;
+			if (onCalcThread)
+			{
+				t = barsTime;
+				symbol = barsName;
+			}
+			if (!isTraceStampTime(t)) t = lastCalcBarTime;
+			if (string.IsNullOrEmpty(symbol)) symbol = cachedSymbol;
+			return isTraceStampReady(t, symbol);
+		}
+		// </rb-pure>
+
 		/// <summary>
 		/// Calculates the number of trading days between two dates using the US stock market calendar.
 		/// NOTE: This will not work correctly for non-US markets and non-equities that trade over the weekends, e.g. Forex.
@@ -6260,7 +6336,7 @@ namespace PowerLanguage.Strategy
 
 				if (i == ExecInfo.MaxBarsBack - 1)
 				{
-					if (traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, $"recentLow - Reached MaxBarsBack looking {daysBack} days back at index {i} with low {low} that might be incorrect.");
+					if (warnMbbOnce("recentLow") && traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, $"recentLow - Reached MaxBarsBack looking {daysBack} days back at index {i} with low {low} that might be incorrect.");
 					break;
 				}
 			}
@@ -6302,7 +6378,7 @@ namespace PowerLanguage.Strategy
 
 				if (i == ExecInfo.MaxBarsBack - 1)
 				{
-					if (traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, $"recentHigh - Reached MaxBarsBack looking {daysBack} days back at index {i} with high {high} that might be incorrect.");
+					if (warnMbbOnce("recentHigh") && traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, $"recentHigh - Reached MaxBarsBack looking {daysBack} days back at index {i} with high {high} that might be incorrect.");
 					break;
 				}
 			}
@@ -6850,9 +6926,9 @@ namespace PowerLanguage.Strategy
 			if (choice.Source == "fallback" && !m_gxFlatWarned)
 			{
 				m_gxFlatWarned = true;
-				trace(ETraceLevel.Error, "EXIT Error: GX flat-by has no regular session - using 15:55 exchange time");
+				if (traceStampReady()) trace(ETraceLevel.Error, "EXIT Error: GX flat-by has no regular session - using 15:55 exchange time");
 			}
-			if (traceOn(ETraceLevel.Info) && m_gxFlatLog.ShouldLog(choice.Hhmm, tz, choice.Source)) trace(ETraceLevel.Info, "GX FLATBY resolved(" + choice.Hhmm.ToString("0000", CultureInfo.InvariantCulture) + ") tz(" + tz + ") source(" + choice.Source + ")");
+			if (traceStampReady() && traceOn(ETraceLevel.Info) && m_gxFlatLog.ShouldLog(choice.Hhmm, tz, choice.Source)) trace(ETraceLevel.Info, "GX FLATBY resolved(" + choice.Hhmm.ToString("0000", CultureInfo.InvariantCulture) + ") tz(" + tz + ") source(" + choice.Source + ")");
 		}
 
 		void gxApplyFlatBy()
@@ -6883,7 +6959,7 @@ namespace PowerLanguage.Strategy
 				if (p != null) cal = InstrumentText.CalendarName(p.calendar);
 			}
 			catch (Exception) { }
-			if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, "GX FLATBY calendar(" + cal + ") - early closes and holiday halts move that day's cutoff to its session end minus 5");
+			if (traceStampReady() && traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, "GX FLATBY calendar(" + cal + ") - early closes and holiday halts move that day's cutoff to its session end minus 5");
 		}
 
 		/// <summary>ExitSession.TradingDate (owner 2026-11-22 11:53 CT, MaxHoldDays counts sessions). CME calendars open the next Globex

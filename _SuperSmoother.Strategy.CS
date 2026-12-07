@@ -137,8 +137,8 @@ namespace PowerLanguage.Strategy
 			{
 				double riskPerContract = dist * Bars.Info.BigPointValue;
 				double equity = 0;
-				try { equity = equityAvailable(); } catch (Exception) { }
-				logSkip("size 0 (risk too small for min stop)", "close(" + close.ToString("0.####") + ") ma(" + ma.ToString("0.####") + ") atr(" + atr.ToString("0.####") + ") dist(" + dist.ToString("0.####") + ") riskPerContract(" + riskPerContract.ToString("0.##") + ") equity(" + equity.ToString("0.00") + ") MaxRiskEquityPerPosPercent(" + MaxRiskEquityPerPosPercent + ")");
+				try { equity = equityBase(); } catch (Exception) { }
+				logSkip("size 0 (risk too small for min stop)", "close(" + close.ToString("0.####") + ") ma(" + ma.ToString("0.####") + ") atr(" + atr.ToString("0.####") + ") dist(" + dist.ToString("0.####") + ") riskPerContract(" + riskPerContract.ToString("0.##") + ") " + skipEquityFields(equity, MaxRiskEquityPerPosPercent));
 			}
 			else if (traceOn(ETraceLevel.Debug) && dist > Math.Abs(close - ma))
 				trace(ETraceLevel.Debug, $"riskSizeWithMinStop - ATR floor applied close({close}) ma({ma}) atr({atr}) dist({dist}) size({size})");
@@ -156,6 +156,19 @@ namespace PowerLanguage.Strategy
 		}
 
 		public const string SIZE_ZERO_SKIP_REASON = "size 0 (risk too small for min stop)";
+
+		/// <summary>Skip-log fields: the unscaled equity base and the risk fraction, named separately so a Portfolio skip is not
+		/// mistaken for equityAvailable() (which scales the base by Portfolio.MaxRiskEquityPerPosPercent/100).</summary>
+		public static string skipEquityFields(double equityBase, double riskFraction)
+		{
+			return "equityBase(" + equityBase.ToString("0.00") + ") riskFraction(" + riskFraction.ToString("0.####") + ")";
+		}
+
+		/// <summary>What equityAvailable() with no argument would return in Portfolio for a given base and Portfolio.MaxRiskEquityPerPosPercent (a percent, e.g. 10 = 10%).</summary>
+		public static double portfolioScaledEquity(double equityBase, double portfolioMaxRiskPercent)
+		{
+			return equityBase * (portfolioMaxRiskPercent / 100.0);
+		}
 
 		/// <summary>RB-48: contracts from equity × risk fraction and dollar risk per contract (stop distance × BigPointValue).
 		/// No equity-notional cap (Ettienne 2026-12-03: size from the acceptable input risk only).</summary>

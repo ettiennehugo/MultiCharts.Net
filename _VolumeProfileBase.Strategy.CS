@@ -2644,6 +2644,7 @@ namespace PowerLanguage.Strategy
 
 		private void flushHookLines()
 		{
+			if (!traceStampReady()) return;   // #176: stub/design-time instances have no bar stamp — do not emit 0001-01-01 / blank symbol
 			m_hookBarSeen = true;
 			foreach (KeyValuePair<ETraceLevel, string> line in m_hookLines) trace(line.Key, line.Value);
 			m_hookLines.Clear();
@@ -2658,6 +2659,7 @@ namespace PowerLanguage.Strategy
 		// volume are counted (Warning on the first); on the last bar one Info line reports empty profiles skipped and the count.
 		private void vpConnectionDiagnostics()
 		{
+			if (!traceStampReady()) return;   // #176: wait for a stamped bar (symbol + time) before hook, retry, or run summary
 			if (!m_hookBarSeen) flushHookLines();   // the StartCalc hook lines, now with a real bar stamp
 			if (!m_hookRetried)
 			{
@@ -2686,6 +2688,7 @@ namespace PowerLanguage.Strategy
 		private void emitVpRunSummary(string when)
 		{
 			if (m_vpDiagSummaryDone) return;
+			if (!traceStampReady()) return;   // #176: a stub that never calculated must not emit "VP run summary" at 0001-01-01
 			m_vpDiagSummaryDone = true;
 			if (!traceOn(ETraceLevel.Info)) return;
 			var sb = new System.Text.StringBuilder();
@@ -2701,8 +2704,8 @@ namespace PowerLanguage.Strategy
 
 		protected override void StopCalc()
 		{
-			try { if (!m_hookBarSeen) flushHookLines(); } catch { }   // the run stopped before its first bar: still report the hook outcome
-			try { emitVpRunSummary("stopCalc"); } catch { }
+			try { if (!m_hookBarSeen) flushHookLines(); } catch { }   // #176: flushHookLines is a no-op until a stamped bar exists (stub instances stay silent)
+			try { emitVpRunSummary("stopCalc"); } catch { }   // emitVpRunSummary also requires traceStampReady()
 			base.StopCalc();
 		}
 

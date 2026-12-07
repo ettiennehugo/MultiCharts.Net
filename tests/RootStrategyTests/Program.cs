@@ -337,20 +337,19 @@ static class Program
 		// RB-21: dollar risk per unit is price distance * BigPointValue
 		Check(Near(Bb.dollarRiskPerUnit(2, 50), 100), "RB-21 BPV 50 distance 2 -> 100");
 		Check(Near(Bb.dollarRiskPerUnit(2, 1), 2), "RB-21 BPV 1 (stock) distance 2 -> 2");
-		Check(Near(AutoBb.dollarRiskPerUnit(2, 50), 100), "RB-21 AutoBase same helper");
+		Check(Near(Bb.dollarRiskPerUnit(2, 50), 100), "RB-21 AutoBase inherits the helper from BreakoutBase (RB-44)");
 
 		// RB-19/20: target qty is a percent of the original size, capped by the current open (not a sum of EntryOrder.Contracts)
 		Check(Bb.targetExitQty(100, 0.5, 100) == 50, "RB-20 first target 50% of 100");
 		Check(Bb.targetExitQty(100, 0.5, 50) == 50, "RB-20 second target still 50% of original, not 25");
 		Check(Bb.targetExitQty(100, 0.5, 40) == 40, "RB-20 never exits more than the open size");
 		Check(Bb.targetExitQty(0, 0.5, 10) == 0, "RB-20 original 0 -> no exit qty");
-		Check(AutoBb.targetExitQty(100, 0.5, 50) == 50, "RB-20 AutoBase same helper");
+		Check(Bb.targetExitQty(100, 0.5, 50) == 50, "RB-20 AutoBase inherits the helper from BreakoutBase (RB-44)");
 
 		string bb2 = Src("_BreakoutBase.Strategy.CS");
 		string autoBase = Src("_BreakoutAutoBase.Strategy.CS");
-		foreach (var pair in new[] { ("_BreakoutBase", bb2), ("_BreakoutAutoBase", autoBase) })
 		{
-			string name = pair.Item1; string src = pair.Item2;
+			string name = "_BreakoutBase"; string src = bb2;
 			string proc = Body(src, "private void processExit(");
 			Check(proc != null && proc.Contains("targetExitQty(") && proc.Contains("order.Send(targetPrice, qtyToExit)") && !proc.Contains("Close[0] >=") && !proc.Contains("Close[0] <="),
 				"RB-19 " + name + " sends the target every bar while in the position");
@@ -362,11 +361,13 @@ static class Program
 			string sl = Body(src, "private void sendStopLoss()");
 			Check(sl != null && sl.Contains("m_stopLossPrice > 0"), "RB-23 " + name + " arms the stop only when m_stopLossPrice > 0");
 		}
+		Check(autoBase.Contains(": _BreakoutBase") && !autoBase.Contains("private void processExit(") && !autoBase.Contains("private void sendStopLoss(") && !autoBase.Contains("private void sendBreakEvenStop(") && !autoBase.Contains("m_originalSize ="),
+			"RB-44 AutoBase inherits trade/exit logic from BreakoutBase and does not reimplement it");
 
-		// AutoBase entry-day extreme (same dailyBarForDate fix as _BreakoutBase / RB-15)
-		string autoExtreme = Body(autoBase, "private void processEntryDayExtremeExit()");
-		Check(autoExtreme != null && autoExtreme.Contains("dailyBarForDate(m_dailyTimeframe, entryDate, out entryDayAgo)") && !autoExtreme.Contains("[daysCount]"),
-			"AutoBase entry-day extreme uses dailyBarForDate, not High/Low[daysCount]");
+		// entry-day extreme (same dailyBarForDate fix / RB-15) lives on BreakoutBase; AutoBase inherits it
+		string autoExtreme = Body(bb2, "private void processEntryDayExtremeExit()");
+		Check(autoExtreme != null && autoExtreme.Contains("dailyBarForDate(m_dailyTimeframe, entryDate, out entryDayAgo)") && !autoExtreme.Contains("[daysCount]") && !autoBase.Contains("processEntryDayExtremeExit"),
+			"RB-15 entry-day extreme uses dailyBarForDate on BreakoutBase; AutoBase inherits it (RB-44)");
 
 		// RB-43: the market MA previous/current values are kept per Data3 bar by hand (see the 2026-12-02 follow-up: a VariableSeries bound to stream 3 makes MC require Data3)
 		string autoCreate = Body(autoBase, "override void Create()");
@@ -374,7 +375,7 @@ static class Program
 		Check(Body(autoBase, "void updateMarketIndicators()") != null && Body(autoBase, "void updateMarketIndicators()").Contains("m_marketDailyTimeframe.CurrentBar"), "RB-43 AutoBase tracks the market MA per Data3 bar");
 
 		// RB-24: Exchange time zone — trace(Error) and a flag; no throw; entries gated
-		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_BreakoutAutoBase.Strategy.CS", "_EpisodicPivotBase.Strategy.CS", "_ParabolicShortSESX.Strategy.CS" })
+		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_EpisodicPivotBase.Strategy.CS", "_ParabolicShortSESX.Strategy.CS" })
 		{
 			string s = Src(f);
 			string start = Body(s, "override void StartCalc()");
@@ -606,10 +607,9 @@ static class Program
 		}
 		string autoLelxSend = Body(Src("_BreakoutAutoLELX.Strategy.CS"), "override void sendEntry()") ?? "";
 		Check(Regex.Matches(autoLelxSend, @"hasBarsBack\(m_dailyTimeframe, (21|63|126), y,").Count == 3 && autoLelxSend.Contains("hasBarsBack(m_dailyTimeframe, 3, y,"), "RB-43/MBB AutoLELX guards the 3/21/63/126 daily lookbacks");
-		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_BreakoutAutoBase.Strategy.CS" })
 		{
-			string raw = Src(f);
-			Check(raw.Contains("hasBarsBack(m_dailyTimeframe, LookBack, 0,") && Regex.Matches(raw, @"clampedBarsBack\(m_dailyTimeframe, LookBack, 0,").Count == 2, "RB-43/MBB " + f + " guards updatePercentChange and the XDay stops");
+			string raw = Src("_BreakoutBase.Strategy.CS");
+			Check(raw.Contains("hasBarsBack(m_dailyTimeframe, LookBack, 0,") && Regex.Matches(raw, @"clampedBarsBack\(m_dailyTimeframe, LookBack, 0,").Count == 2, "RB-43/MBB _BreakoutBase guards updatePercentChange and the XDay stops (AutoBase inherits, RB-44)");
 		}
 		string parab = Src("_ParabolicShortSESX.Strategy.CS");
 		Check(Regex.Matches(parab, @"hasBarsBack\(m_dailyTimeFrame, 1, ParabolicGrowthLength,").Count == 2, "RB-43/MBB Parabolic guards Close[ParabolicGrowthLength] in both entries");
@@ -737,13 +737,36 @@ static class Program
 			Check(g >= 0 && se.IndexOf("range expansion detected", g) > g, "skip-log-2 " + f + " entry Info line is only written when size > 0");
 		}
 		string autoBase2 = Src("_BreakoutAutoBase.Strategy.CS");
-		string procExit = Body(autoBase2, "void processExit(") ?? "";
-		Check(procExit.Contains("m_processExitLogKeys") && procExit.Contains("ETraceLevel.Debug") && autoBase2.Contains("m_processExitLogKeys.Clear()"),
+		string bbProcExit = Body(Src("_BreakoutBase.Strategy.CS"), "void processExit(") ?? "";
+		Check(bbProcExit.Contains("m_processExitLogKeys") && bbProcExit.Contains("ETraceLevel.Debug") && Src("_BreakoutBase.Strategy.CS").Contains("m_processExitLogKeys.Clear()"),
 			"skip-log-2 processExit Info is state-change-only (repeat sends are Debug); keys clear when flat");
-		Check(Body(Src("_BreakoutBase.Strategy.CS"), "void processExit(").Contains("m_processExitLogKeys"),
-			"skip-log-2 BreakoutBase processExit is also state-change-only");
-		Check((Body(autoBase2, "override void StartCalc()") ?? "").Contains("m_marketFilterLogPending = true") && (Body(autoBase2, "override void CalcBar()") ?? "").Contains("if (m_marketFilterLogPending)") && ! (Body(autoBase2, "override void StartCalc()") ?? "").Contains("trace(ETraceLevel.Info, m_marketFilterLog)"),
-			"skip-log-2 market filter ON/OFF is deferred from StartCalc to the first CalcBar (StartCalc has no bar stamp)");
+		Check(!autoBase2.Contains("void processExit(") && autoBase2.Contains(": _BreakoutBase"),
+			"skip-log-2 AutoBase inherits processExit from BreakoutBase (RB-44)");
+		Check((Body(autoBase2, "override void StartCalc()") ?? "").Contains("m_marketFilterLogPending = true") && (Body(autoBase2, "void onCalcBarReady()") ?? "").Contains("if (m_marketFilterLogPending)") && ! (Body(autoBase2, "override void StartCalc()") ?? "").Contains("trace(ETraceLevel.Info, m_marketFilterLog)") && !autoBase2.Contains("override void CalcBar("),
+			"skip-log-2 market filter ON/OFF is deferred from StartCalc to onCalcBarReady (first stamped CalcBar; AutoBase does not override CalcBar, RB-44)");
+
+		// RB-44: _BreakoutAutoBase : _BreakoutBase, keep only MarketMode
+		Check(autoBase2.Contains("class _BreakoutAutoBase : _BreakoutBase") && !autoBase2.Contains(": _CustomSignal"),
+			"RB-44 AutoBase extends _BreakoutBase, not _CustomSignal");
+		Check(autoBase2.Contains("enum EMarketMode") && autoBase2.Contains("public EMarketMode MarketMode") && autoBase2.Contains("void updateMarketIndicators()") && autoBase2.Contains("DEFAULT_MARKET_MA_FAST") && autoBase2.Contains("DEFAULT_MARKET_MA_SLOW"),
+			"RB-44 AutoBase keeps MarketMode, EMarketMode, and the Data3 SuperSmoothers");
+		Check(!autoBase2.Contains("enum EStopLossPlacement") && !autoBase2.Contains("void updatePercentChange(") && !autoBase2.Contains("void sendStopLoss(") && !autoBase2.Contains("void flattenIfMaxPeriodReached("),
+			"RB-44 AutoBase no longer duplicates BreakoutBase trade/exit members");
+		Check(FirstStatement(Body(autoBase2, "protected override void Create()")) == "base.Create()" && FirstStatement(Body(autoBase2, "protected override void StartCalc()")) == "base.StartCalc()",
+			"RB-44 AutoBase Create/StartCalc call the BreakoutBase method first");
+		string bbCalc = Body(Src("_BreakoutBase.Strategy.CS"), "override void CalcBar()") ?? "";
+		int iBase = bbCalc.IndexOf("base.CalcBar();");
+		int iReady = bbCalc.IndexOf("onCalcBarReady();");
+		int iPct = bbCalc.IndexOf("updatePercentChange();");
+		int iExtra = bbCalc.IndexOf("updateExtraIndicators();");
+		Check(iBase >= 0 && iReady > iBase && iPct > iReady && iExtra > iPct,
+			"RB-44 BreakoutBase CalcBar order: CustomSignal.CalcBar, onCalcBarReady, updatePercentChange, updateExtraIndicators");
+		Check((Body(autoBase2, "void onCalcBarReady()") ?? "").Contains("m_marketFilterLogPending") && (Body(autoBase2, "void updateExtraIndicators()") ?? "").Contains("updateMarketIndicators()"),
+			"RB-44 AutoBase hooks flush the market-filter log then refresh MarketMode before sendEntry");
+		Check(Src("_BreakoutAutoLELX.Strategy.CS").Contains("MarketMode") && Src("_BreakoutAutoLELX.Strategy.CS").Contains("EMarketMode"),
+			"RB-44 AutoLELX still reads MarketMode from AutoBase");
+		Check((Body(Src("_BreakoutAutoBase.Strategy.CS"), "override void StartCalc()") ?? "").Contains("base.StartCalc()"),
+			"RB-24 AutoBase StartCalc calls base.StartCalc() so the Exchange flag is still set");
 		var tOn = new Cs.RejectTally();
 		DateTime dOn = new DateTime(2024, 3, 4);
 		Check(tOn.Add(dOn, "momentum") == null && tOn.LastWasFirst, "skip-log-2 RejectTally.LastWasFirst is true on the first count of a key that day");
@@ -813,9 +836,12 @@ static class Program
 		// RB-51: the header no longer claims a daily timeframe is monitored
 		Check(!File.ReadAllText(Path.Combine(s_root, "_SineWave.Strategy.CS")).Contains("daily timeframe is monitored"), "RB-51 _SineWave header: no daily-timeframe claim");
 
-		// RB-52: _EhlersFilter FixedRatioSizing starts from the net profit, not the position size
-		string eh = Src("_EhlersFilter.Strategy.CS");
-		Check(eh.Contains("[Input] public int MMStartNetProfit") && eh.Contains("fixedRatioSizing.StartNetProfit = MMStartNetProfit;") && !eh.Contains("StartNetProfit = MMStartPosSize"), "RB-52 StartNetProfit = MMStartNetProfit (both int; the input type matches the field)");
+		// RB-52: FixedRatioSizing starts from the net profit, not the position size (_EhlersFilter in batch 3; _EconomicCalendar leftover)
+		foreach (string f52 in new[] { "_EhlersFilter.Strategy.CS", "_EconomicCalendar.Strategy.CS" })
+		{
+			string eh = Src(f52);
+			Check(eh.Contains("[Input] public int MMStartNetProfit") && eh.Contains("fixedRatioSizing.StartNetProfit = MMStartNetProfit;") && !eh.Contains("StartNetProfit = MMStartPosSize"), "RB-52 " + f52 + " StartNetProfit = MMStartNetProfit (both int; the input type matches the field)");
+		}
 
 		// RB-53 (D-1): _PriceActionPullback follows the documented rules, with the outside-bar filter
 		string pa = Src("_PriceActionPullback.Strategy.CS");
@@ -859,8 +885,45 @@ static class Program
 		string beCalc = Body(beBody, "public override void CalcBar()") ?? "";
 		Check(beCalc.Length > 100 && !beCalc.Contains("CalcReason"), "RB-57 ExitBreakeven.CalcBar has no CalcReason gate");
 		Check(beCalc.Contains("m_orderLxStp.Send(") && beCalc.Contains("m_orderSxStp.Send("), "RB-57 ExitBreakeven.CalcBar still sends both stop orders");
+		Check(TlBe.missingTrendLineMessage("EntryLine", "el2", 9999) == "EntryLine id(el2): trendline with id 9999 not found" && TlBe.missingTrendLineMessage("ExitLine", "sl1", 4) == "ExitLine id(sl1): trendline with id 4 not found",
+			"#176 missing-line exception names the instruction and the LineId");
+		try { TlBe.throwIfLineMissing(true, "EntryLine", "el1", 1); Check(true, "#176 a present line does not throw"); }
+		catch (Exception ex) { Check(false, "#176 a present line must not throw: " + ex.Message); }
+		try
+		{
+			TlBe.throwIfLineMissing(false, "EntryLine", "el2", 9999);
+			Check(false, "#176 a missing line at start must throw");
+		}
+		catch (ArgumentException ex)
+		{
+			Check(ex.Message == "EntryLine id(el2): trendline with id 9999 not found", "#176 missing line at start throws a clear message (" + ex.Message + ")");
+		}
+		try { TlBe.throwIfLineMissing(true, "EntryLine", "el1", 1); }
+		catch (Exception ex) { Check(false, "#176 mid-run setup must not throw: " + ex.Message); }
+		try
+		{
+			TlBe.throwIfLineMissing(false, "EntryLine", "el1", 1);
+			Check(false, "#176 a line deleted mid-run must throw");
+		}
+		catch (ArgumentException ex)
+		{
+			Check(ex.Message == "EntryLine id(el1): trendline with id 1 not found", "#176 a line deleted mid-run throws a clear message (" + ex.Message + ")");
+		}
 		string tlSrc = Src("_TrendLine.Strategy.CS");
-		Check(tlSrc.Contains("throw new ArgumentException(\"trendline with id \"") && tlSrc.Contains("requireTrendLine(LineId)") && tlSrc.Contains("requireTrendLine(LimitOrderLineId)") && !tlSrc.Contains("getTrendLine(LineId)") && !tlSrc.Contains("getTrendLine(LimitOrderLineId)"), "EntryLine/ExitLine StartCalc throws when a LineId > 0 trendline is missing");
+		Check(tlSrc.Contains("requireTrendLine(LineId)") && tlSrc.Contains("requireTrendLine(LimitOrderLineId)") && tlSrc.Contains("missingTrendLineMessage(InstructionTypeName, Id,") && !tlSrc.Contains("getTrendLine(LineId)") && !tlSrc.Contains("getTrendLine(LimitOrderLineId)"),
+			"#176 EntryLine/ExitLine StartCalc require the LineId trendline (clear exception, not a silent skip)");
+		Check(tlSrc.Contains("requireLinePrice(") && !tlSrc.Contains("tryLinePrice(") && !tlSrc.Contains("warnMissingTrendLine(") && !tlSrc.Contains("m_inert") && !tlSrc.Contains("instruction.Inert"),
+			"#176 CalcBar uses requireLinePrice; the inert/warn-and-continue path is gone");
+		string reqPrice = Body(tlSrc, "protected double requireLinePrice(") ?? "";
+		Check(reqPrice.Contains("getTrendLine(lineId)") && reqPrice.Contains("throw new ArgumentException(missingTrendLineMessage(") && reqPrice.Contains("catch (NullReferenceException)"),
+			"#176 requireLinePrice re-resolves a LineId > 0 each bar and throws if the line was deleted mid-run");
+		string elValid = Body(Body(tlSrc, "internal class EntryLine") ?? "", "public override Tuple<bool, string> IsValid()") ?? "";
+		string xlValid = Body(Body(tlSrc, "internal class ExitLine") ?? "", "public override Tuple<bool, string> IsValid()") ?? "";
+		Check(elValid.Contains("missingTrendLineMessage(InstructionTypeName, Id, LineId)") && xlValid.Contains("missingTrendLineMessage(InstructionTypeName, Id, LineId)"),
+			"#176 EntryLine/ExitLine IsValid still fails StartCalc validation when the trendline is missing");
+		Check((Body(tlSrc, "protected override void CalcBar()") ?? "").Contains("foreach (var instruction in Instructions) instruction.CalcBar();"),
+			"#176 valid instructions still run CalcBar as before");
+
 		// RB-58: the percent trigger is in currency (point value applied)
 		Check(Near(TlBe.breakEvenTrigger(2, 5000, 0.01, 0, 50), 2 * 5000 * 0.01 * 50), "RB-58 futures: qty x price x percent x BigPointValue");
 		Check(Near(TlBe.breakEvenTrigger(100, 20, 0.05, 0, 1), 100.0), "RB-58 stocks (BigPointValue 1): unchanged");
@@ -901,18 +964,62 @@ static class Program
 		// Log fixes from the #170 native check
 		// (a) the run skip summary prints once: StopCalc flushes only when RUN-END was not reached
 		string csSrcB3 = Src("_CustomSignal.Strategy.CS");
-		Check(Body(csSrcB3, "protected override void StopCalc()").Contains("if (!m_runEndLogged) flushSkipLog();"), "#170-a StopCalc flushes the skip log only when RUN-END was not logged");
+		Check(Body(csSrcB3, "protected override void StopCalc()").Contains("if (!m_runEndLogged && traceStampReady()) flushSkipLog();"), "#170-a StopCalc flushes the skip log only when RUN-END was not logged and a stamped bar exists (#176)");
 		// (b) the VP hook lines wait for the first CalcBar
 		string vp = Src("_VolumeProfileBase.Strategy.CS");
 		string hook = Body(vp, "private void hookStreams()") ?? "";
 		Check(hook.Contains("hookLog(") && !hook.Contains("trace("), "#170-b hookStreams writes only through hookLog (held until the first bar)");
-		Check((Body(vp, "private void vpConnectionDiagnostics()") ?? "").TrimStart('{').Trim().StartsWith("if (!m_hookBarSeen) flushHookLines();"), "#170-b the first CalcBar flushes the held hook lines before the retry");
-		Check(Body(vp, "private void flushHookLines()").Contains("m_hookBarSeen = true") && Body(vp, "protected override void StopCalc()").Contains("flushHookLines()"), "#170-b a run that stops before its first bar still reports the hook outcome");
+		string vpDiag = Body(vp, "private void vpConnectionDiagnostics()") ?? "";
+		int iStamp = vpDiag.IndexOf("if (!traceStampReady()) return");
+		int iFlush = vpDiag.IndexOf("if (!m_hookBarSeen) flushHookLines();");
+		int iRetry = vpDiag.IndexOf("if (!m_hookRetried)");
+		Check(iStamp >= 0 && iFlush > iStamp && iRetry > iFlush, "#170-b/#176 the first stamped CalcBar flushes the held hook lines before the retry");
+		Check((Body(vp, "private void flushHookLines()") ?? "").Contains("if (!traceStampReady()) return") && (Body(vp, "private void flushHookLines()") ?? "").Contains("m_hookBarSeen = true"), "#176 flushHookLines does not emit until a stamped bar exists");
+		Check((Body(vp, "protected override void StopCalc()") ?? "").Contains("flushHookLines()") && (Body(vp, "private void emitVpRunSummary(") ?? "").Contains("if (!traceStampReady()) return"), "#176 StopCalc still calls flushHookLines/emitVpRunSummary, which stay silent without a stamp");
+		Check((Body(vp, "private void vpConnectionDiagnostics()") ?? "").Contains("if (!traceStampReady()) return"), "#176 VP diagnostics wait for a stamped bar before hook retry or run summary");
 		Check(Body(vp, "protected override void StartCalc()").Contains("m_hookBarSeen = false; m_hookLines.Clear();"), "#170-b StartCalc resets the held lines");
+
+		// #176 / #170-b recheck: stub or design-time instances must not emit VP hook, run summary, or StartCalc-deferred Info at 0001-01-01
+		Check(!Cs.isTraceStampTime(DateTime.MinValue) && !Cs.isTraceStampTime(default(DateTime)) && !Cs.isTraceStampTime(new DateTime(1, 1, 1)) && Cs.isTraceStampTime(new DateTime(2024, 11, 3)),
+			"#176 default / year-1 times are not a chart stamp; 2024-11-03 is");
+		Check(!Cs.isTraceStampReady(DateTime.MinValue, "@ES") && !Cs.isTraceStampReady(new DateTime(2024, 11, 3), "") && !Cs.isTraceStampReady(new DateTime(2024, 11, 3), null) && Cs.isTraceStampReady(new DateTime(2024, 11, 3), "@ES"),
+			"#176 stamp is ready only with a real time and a non-empty symbol");
+		Check(!Cs.isTraceStampReadyForWrite(false, new DateTime(2024, 11, 3), "@ES", DateTime.MinValue, null) && Cs.isTraceStampReadyForWrite(true, new DateTime(2024, 11, 3), "@ES", new DateTime(2024, 11, 3), "@ES"),
+			"#176 StartCalc is not stamp-ready even when Bars.Time[0] and Name are set; first CalcBar after noteCalcThread is");
+		Check((Body(csSrcB3, "protected bool traceStampReady()") ?? "").Contains("isTraceStampReadyForWrite(") && (Body(csSrcB3, "protected override void StopCalc()") ?? "").Contains("if (traceStampReady()) flushFilterTally()"),
+			"#176 CustomSignal.traceStampReady uses isTraceStampReadyForWrite and backs the StopCalc skip/filter flushes");
+		Check((Body(csSrcB3, "protected void gxResolveFlatBy(") ?? "").Contains("if (traceStampReady()) trace(ETraceLevel.Error, \"EXIT Error: GX flat-by has no regular session")
+			&& (Body(csSrcB3, "protected void gxAttachFlatCalendar(") ?? "").Contains("if (traceStampReady() && traceOn(ETraceLevel.Info))"),
+			"#176 GX FLATBY no-regular-session Error and calendar Info require a stamped bar");
+		string autoHook = Body(Src("_BreakoutAutoBase.Strategy.CS"), "void onCalcBarReady()") ?? "";
+		Check(autoHook.Contains("if (!traceStampReady()) return") && autoHook.Contains("m_marketFilterLogPending"),
+			"#176 market-filter Info stays pending until a stamped bar exists");
 		// (c) lookbacks that cannot be read are their own filter key, not momentum
 		Check(AutoLx.momentumRejectKey(0).StartsWith("momentum: no 21/63/126-day low is 1.3x below yesterday's close"), "#170-c all lookbacks readable: a reject is momentum");
 		Check(AutoLx.momentumRejectKey(6) == "lookbacksUnreadable: 63,126-day (history/MaxBarsBack)" && AutoLx.momentumRejectKey(4) == "lookbacksUnreadable: 126-day (history/MaxBarsBack)", "#170-c unreadable 63/126-day lookbacks are tallied as lookbacksUnreadable");
 		Check(!AutoLx.momentumRejectKey(6).StartsWith("momentum"), "#170-c the key no longer starts with momentum");
+
+		// ================= Batch 4 leftovers / log fixes =================
+		// recentLow / recentHigh MaxBarsBack Warning is once per run (was once per bar once the lookback hit the wall)
+		{
+			string cs4 = Src("_CustomSignal.Strategy.CS");
+			Check(cs4.Contains("protected bool warnMbbOnce(string tag)") && (Body(cs4, "protected override void StartCalc()") ?? "").Contains("m_mbbWarnedTags.Clear()"), "recentLow spam: warnMbbOnce is cleared in StartCalc");
+			string low = Body(cs4, "protected Tuple<DateTime, double> recentLow(") ?? "";
+			string high = Body(cs4, "protected Tuple<DateTime, double> recentHigh(") ?? "";
+			Check(low.Contains("warnMbbOnce(\"recentLow\")") && high.Contains("warnMbbOnce(\"recentHigh\")"), "recentLow spam: CustomSignal recentLow/recentHigh warn once per run");
+			string tl4 = Src("_TrendLine.Strategy.CS");
+			Check(tl4.Contains("m_studyControl.warnMbbOnce(\"recentLow\")") && tl4.Contains("m_studyControl.warnMbbOnce(\"recentHigh\")"), "recentLow spam: _TrendLine copies use the same once-per-run gate");
+		}
+		// Portfolio skip logs: log the unscaled equity base and the risk fraction separately (do not change sizing)
+		Check(AssLE.skipEquityFields(100000, 0.01) == "equityBase(100000.00) riskFraction(0.01)", "equity skip log names equityBase and riskFraction separately");
+		Check(AssLE.portfolioScaledEquity(100000, 10) == 10000 && AssLE.portfolioScaledEquity(100000, 10) != 100000, "equityAvailable() with no arg in Portfolio at 10% would show $10,000, not the $100,000 base");
+		Check(SS.skipEquityFields(50000, 0.01) == AssCross.skipEquityFields(50000, 0.01), "the same skip-log fields live on _SuperSmoother and _AdaptiveSuperSmootherCross");
+		foreach (string fEq in new[] { "_AdaptiveSuperSmootherLE.Strategy.CS", "_SuperSmoother.Strategy.CS", "_AdaptiveSuperSmootherCross.Strategy.CS" })
+		{
+			string bodyEq = Body(Src(fEq), "private int riskSizeWithMinStop(double ma, bool isLong)") ?? "";
+			Check(bodyEq.Contains("equityBase()") && bodyEq.Contains("skipEquityFields(") && !bodyEq.Contains("equityAvailable()"), "equity skip log " + fEq + " uses equityBase, not equityAvailable()");
+		}
+		Check(Src("_CustomSignal.Strategy.CS").Contains("protected double equityBase()"), "equityBase is on _CustomSignal and is not used for sizing");
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;

@@ -88,7 +88,7 @@ namespace PowerLanguage.Strategy {
     [Input] public double MMProfitDelta { get; set; }           //money management profit delta at which new positions are added, e.g. 500 adds a new position when 500-curreny unit profit is made
     [Input] public double MMPercentRiskPerTrade { get; set; }   //percentage allowable risk per trade
     [Input] public int MMStaticPositionSize { get; set; }       //default trade size for static position sizing
-    [Input] public double MMStartNetProfit { get; set; }        //money management start profit if the strategy was shut down between runs
+    [Input] public int MMStartNetProfit { get; set; }           //money management start profit if the strategy was shut down between runs (int: FixedRatioSizing.StartNetProfit is int; default 0 is unchanged)
     [Input] public bool Debug { get; set; }
 
     //Properties:
@@ -171,12 +171,11 @@ namespace PowerLanguage.Strategy {
       EventFile = "";
       LoadFutureEventsOnly = true;
       Debug = false;
-      MMStartNetProfit = 0.0;
       MMStaticPositionSize = 100000;
       MMStartPosSize = 0;
       MMPercentRiskPerTrade = 1.0;
       MMProfitDelta = 0.0;
-      MMStartNetProfit = 0.0;
+      MMStartNetProfit = 0;             //start net profit between restarts of the strategy
 
       //create the orders used to enter/exit positions
       _Stop1LE = OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, "S1LE", EOrderAction.Buy));
@@ -212,7 +211,7 @@ namespace PowerLanguage.Strategy {
 
       if (MMStartPosSize > 0 && MMProfitDelta > 0) {
         FixedRatioSizing fixedRatioSizing = new FixedRatioSizing(this);
-        fixedRatioSizing.StartNetProfit = MMStartPosSize;
+        fixedRatioSizing.StartNetProfit = MMStartNetProfit;   //RB-52: was MMStartPosSize (a contract count used as the starting net profit). Both are int (FixedRatioSizing.StartNetProfit); the input type matches the field so the default 0 stays exact.
         fixedRatioSizing.BasePositionSize = MMStartPosSize;
         fixedRatioSizing.ProfitDelta = MMProfitDelta;
         _RiskManager.PositionSizing = fixedRatioSizing;

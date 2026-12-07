@@ -456,8 +456,15 @@ namespace PowerLanguage.Strategy
 
 			protected ITrendLineObject getTrendLine(int id)
 			{
-				foreach (ITrendLineObject line in m_studyControl.DrwTrendLine.GetTrendLineObjects(EDrawingSource.AnyTechOrManual))
-					if (line.ID == id) return line;
+				try
+				{
+					if (m_studyControl == null || m_studyControl.DrwTrendLine == null) return null;
+					var drawn = m_studyControl.DrwTrendLine.GetTrendLineObjects(EDrawingSource.AnyTechOrManual);
+					if (drawn == null) return null;
+					foreach (ITrendLineObject line in drawn)
+						if (line != null && line.ID == id) return line;
+				}
+				catch (Exception) { }
 				return null;
 			}
 
@@ -465,9 +472,44 @@ namespace PowerLanguage.Strategy
 			protected ITrendLineObject requireTrendLine(int id)
 			{
 				ITrendLineObject line = getTrendLine(id);
-				if (line == null) throw new ArgumentException("trendline with id " + id + " not found");
+				if (line == null) throw new ArgumentException(missingTrendLineMessage(InstructionTypeName, Id, id));
 				return line;
 			}
+
+			/// <summary>#176: the line price, or a clear ArgumentException if the line is missing or was deleted mid-run.</summary>
+			protected double requireLinePrice(ITrendLineObject line, int lineId)
+			{
+				ITrendLineObject current = line;
+				if (lineId > 0)
+				{
+					current = getTrendLine(lineId);
+					if (current == null) throw new ArgumentException(missingTrendLineMessage(InstructionTypeName, Id, lineId));
+				}
+				else if (current == null)
+					throw new ArgumentException(missingTrendLineMessage(InstructionTypeName, Id, lineId));
+				try
+				{
+					return current.PriceValue(m_studyControl.Bars.Time[0]);
+				}
+				catch (NullReferenceException)
+				{
+					throw new ArgumentException(missingTrendLineMessage(InstructionTypeName, Id, lineId));
+				}
+			}
+
+			// <rb-pure> #176 missing trendline
+			/// <summary>#176: exception text when a required chart trendline is missing or was deleted. Names the instruction and the LineId.</summary>
+			public static string missingTrendLineMessage(string instructionType, string id, int lineId)
+			{
+				return instructionType + " id(" + (id ?? "") + "): trendline with id " + lineId + " not found";
+			}
+
+			/// <summary>#176: a missing or mid-run-deleted line is a hard failure.</summary>
+			public static void throwIfLineMissing(bool present, string instructionType, string id, int lineId)
+			{
+				if (!present) throw new ArgumentException(missingTrendLineMessage(instructionType, id, lineId));
+			}
+			// </rb-pure>
 
 			/// <summary>
 			/// Determine the current open position size.
@@ -575,7 +617,8 @@ namespace PowerLanguage.Strategy
 
 					if (i == m_studyControl.ExecInfo.MaxBarsBack - 1)
 					{
-						trace(ETraceLevel.Warning, $"recentLow: Reached MaxBarsBack looking {daysBack} days back at index {i} with low {low} that might be incorrect.");
+						if (m_studyControl.warnMbbOnce("recentLow"))
+							trace(ETraceLevel.Warning, $"recentLow: Reached MaxBarsBack looking {daysBack} days back at index {i} with low {low} that might be incorrect.");
 						break;
 					}
 				}
@@ -615,7 +658,8 @@ namespace PowerLanguage.Strategy
 
 					if (i == m_studyControl.ExecInfo.MaxBarsBack - 1)
 					{
-						trace(ETraceLevel.Warning, $"recentHigh: Reached MaxBarsBack looking {daysBack} days back at index {i} with high {high} that might be incorrect.");
+						if (m_studyControl.warnMbbOnce("recentHigh"))
+							trace(ETraceLevel.Warning, $"recentHigh: Reached MaxBarsBack looking {daysBack} days back at index {i} with high {high} that might be incorrect.");
 						break;
 					}
 				}
@@ -1733,7 +1777,7 @@ namespace PowerLanguage.Strategy
 			public override Tuple<bool, string> IsValid()
 			{
 				if (LineId != 0 && m_line == null)
-					return Tuple.Create(false, $"{InstructionTypeName} - trendline with id {LineId} not found");
+					return Tuple.Create(false, missingTrendLineMessage(InstructionTypeName, Id, LineId));
 				else if (LineStartTime == DateTime.MinValue || LineEndTime == DateTime.MinValue || LineStartPrice == 0.0 || LineEndPrice == 0.0)
 					return Tuple.Create(false, $"{InstructionTypeName} - LineId is not specified and LineStartTime/LineStartPrice and LineEndTime/LineEndPrice is not specified");
 				if (LineStartTime != DateTime.MinValue && LineEndTime != DateTime.MinValue && LineStartTime == LineEndTime)
@@ -1742,7 +1786,7 @@ namespace PowerLanguage.Strategy
 				if (EquityPercent <= 0 || EquityPercent > 1.0) return Tuple.Create(false, $"{InstructionTypeName} - EntryPercent must be between 0 and 1");
 				if (RequireDailyClosePercentile < 0 || RequireDailyClosePercentile > 1.0) return Tuple.Create(false, $"{InstructionTypeName} - RequireDailyClosePercentile must be between 0 and 1");
 				if (LimitOrderLineId > 0 && m_limitOrderLine == null)
-					return Tuple.Create(false, $"{InstructionTypeName} - trendline with id {LimitOrderLineId} not found for limit order {OrderName}");
+					return Tuple.Create(false, missingTrendLineMessage(InstructionTypeName, Id, LimitOrderLineId));
 				return base.IsValid();
 			}
 
@@ -1796,7 +1840,7 @@ namespace PowerLanguage.Strategy
 
 			private void longEntry()
 			{
-				double linePrice = m_line.PriceValue(m_studyControl.Bars.Time[0]);
+				double linePrice = requireLinePrice(m_line, LineId);
 				switch (Criteria)
 				{
 					case EEntryExitCriteria.Close:
@@ -1834,7 +1878,7 @@ namespace PowerLanguage.Strategy
 									(!double.IsInfinity(LimitOrderOffset) || m_limitOrderLine != null))
 							{
 								double stopPrice = m_studyControl.Bars.Close[0];
-								double limitPrice = m_limitOrderLine != null ? m_limitOrderLine.PriceValue(m_studyControl.Bars.Time[0]) : stopPrice + LimitOrderOffset;
+								double limitPrice = m_limitOrderLine != null ? requireLinePrice(m_limitOrderLine, LimitOrderLineId) : stopPrice + LimitOrderOffset;
 								int size = entrySize(limitPrice);
 								trace(ETraceLevel.Verbose, $"Sending {OrderName} of size {size} at stop price {stopPrice} and limit price {limitPrice}");
 								m_orderLeStpLmt.Send(OrderName, stopPrice, limitPrice, size);
@@ -1855,7 +1899,7 @@ namespace PowerLanguage.Strategy
 			/// </summary>
 			private void shortEntry()
 			{
-				double linePrice = m_line.PriceValue(m_studyControl.Bars.Time[0]);
+				double linePrice = requireLinePrice(m_line, LineId);
 				switch (Criteria)
 				{
 					case EEntryExitCriteria.Close:
@@ -1891,7 +1935,7 @@ namespace PowerLanguage.Strategy
 									(!double.IsInfinity(LimitOrderOffset) || m_limitOrderLine != null))
 							{
 								double stopPrice = m_studyControl.Bars.Close[0];
-								double limitPrice = m_limitOrderLine != null ? m_limitOrderLine.PriceValue(m_studyControl.Bars.Time[0]) : stopPrice + LimitOrderOffset;
+								double limitPrice = m_limitOrderLine != null ? requireLinePrice(m_limitOrderLine, LimitOrderLineId) : stopPrice + LimitOrderOffset;
 								int size = entrySize(limitPrice);
 								trace(ETraceLevel.Verbose, $"Sending {OrderName} of size {size} at stop price {stopPrice} and limit price {limitPrice}");
 								m_orderSeStpLmt.Send(OrderName, stopPrice, limitPrice, size);
@@ -1970,7 +2014,7 @@ namespace PowerLanguage.Strategy
 			public override Tuple<bool, string> IsValid()
 			{
 				if (LineId != 0 && m_line == null)
-					return Tuple.Create(false, $"{InstructionTypeName} - trendline with id {LineId} not found");
+					return Tuple.Create(false, missingTrendLineMessage(InstructionTypeName, Id, LineId));
 				else if (LineStartTime == DateTime.MinValue || LineEndTime == DateTime.MinValue || LineStartPrice == 0.0 || LineEndPrice == 0.0)
 					return Tuple.Create(false, $"{InstructionTypeName} - LineId is not specified and LineStartTime/LineStartPrice and LineEndTime/LineEndPrice is not specified");
 				if (LineStartTime != DateTime.MinValue && LineEndTime != DateTime.MinValue && LineStartTime == LineEndTime)
@@ -2012,17 +2056,17 @@ namespace PowerLanguage.Strategy
 
 			public override double EstimateExitPrice(EEntryDirection direction, EEntryExitCriteria criteria)
 			{
-				return m_line.PriceValue(m_studyControl.Bars.Time[0]);
+				return requireLinePrice(m_line, LineId);
 			}
 
 			protected override double exitPrice()
 			{
-				return m_line.PriceValue(m_studyControl.Bars.Time[0]);
+				return requireLinePrice(m_line, LineId);
 			}
 
 			protected void longExit()
 			{
-				double linePrice = m_line.PriceValue(m_studyControl.Bars.Time[0]);
+				double linePrice = requireLinePrice(m_line, LineId);
 
 				switch (OrderType)
 				{
@@ -2045,7 +2089,7 @@ namespace PowerLanguage.Strategy
 
 			protected void shortExit()
 			{
-				double linePrice = m_line.PriceValue(m_studyControl.Bars.Time[0]);
+				double linePrice = requireLinePrice(m_line, LineId);
 
 				switch (OrderType)
 				{
