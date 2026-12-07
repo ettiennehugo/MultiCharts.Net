@@ -469,6 +469,167 @@ static class Program
 		}
 	}
 
+
+	// ---------------- #159 shared sizer (_PortSize) ----------------
+	// Instruments: margin rows (maintenance, cents) as in InstrumentConfig.margins (InstrumentTests pins the rows themselves).
+	struct Ins { public string name; public bool fut, stk; public double bpv; public long marginCents; }
+	static readonly Ins ES = new Ins { name = "ES", fut = true, bpv = 50, marginCents = 2607600 };
+	static readonly Ins NQ = new Ins { name = "NQ", fut = true, bpv = 20, marginCents = 4317600 };
+	static readonly Ins MES = new Ins { name = "MES", fut = true, bpv = 5, marginCents = 261200 };
+	static readonly Ins MNQ = new Ins { name = "MNQ", fut = true, bpv = 2, marginCents = 430800 };
+	static readonly Ins E6 = new Ins { name = "6E", fut = true, bpv = 125000, marginCents = 210000 };
+	static readonly Ins CL = new Ins { name = "CL", fut = true, bpv = 1000, marginCents = 684200 };
+	static readonly Ins AAPL = new Ins { name = "AAPL", stk = true, bpv = 1, marginCents = -1 };
+	static readonly Ins SPY = new Ins { name = "SPY", stk = true, bpv = 1, marginCents = -1 };   // ETF: MC category Stock
+
+	static SizeProposal P3(Ins i, double e, int side, double entry, double stop, double adv, double widened = double.NaN, double alloc = 0, double risk = 1, double maxAdv = 20)
+	{
+		double a = _PortSize.ResolveAllocationPct(alloc, i.fut, i.stk);
+		return _PortSize.Propose(ESizingMode.ThreeCap, 2, e, a, risk, maxAdv, side, entry, stop, widened, i.bpv, _PortSize.UnitCost(i.fut, i.stk, i.marginCents, entry, i.bpv), adv);
+	}
+	static bool Is(SizeProposal p, int qA, int qR, int qV, int q, ESizeBind b) { return p.qA == qA && p.qR == qR && p.qV == qV && p.q == q && p.bind == b; }
+
+	static void Sizer()
+	{
+		// confirmed constants (Ettienne 2026-12-07) and decided defaults (overview §7.8.1)
+		Check(_PortSize.AdvDays == 20 && _PortSize.FixedContractsDefault == 2 && _PortSize.AllocationPctClassDefault == 0 && _PortSize.RiskPctDefault == 1 && _PortSize.MaxAdvPctDefault == 20, "sizer: defaults 20 days / 2 contracts / alloc 0 / risk 1 / adv 20");
+		Check(_PortSize.ResolveAllocationPct(0, true, false) == 50 && _PortSize.ResolveAllocationPct(0, false, true) == 30 && double.IsNaN(_PortSize.ResolveAllocationPct(0, false, false))
+			&& _PortSize.ResolveAllocationPct(25, true, false) == 25 && _PortSize.ResolveAllocationPct(100, false, true) == 100 && double.IsNaN(_PortSize.ResolveAllocationPct(101, true, false)), "sizer: AllocationPct 0 = class default (50 future, 30 stock/ETF)");
+		// floor (item 3)
+		Check(_PortSize.Floor(1.999999) == 1 && _PortSize.Floor(2 - 1e-12) == 2 && _PortSize.Floor(0.9999) == 0 && _PortSize.Floor(double.NaN) == 0 && _PortSize.Floor(-3) == 0
+			&& _PortSize.Floor(double.PositiveInfinity) == int.MaxValue && _PortSize.Floor(1e20) == int.MaxValue, "sizer: Floor never rounds up past a cap");
+		// unit cost
+		Check(_PortSize.UnitCost(true, false, 2607600, 5000, 50) == 26076 && double.IsNaN(_PortSize.UnitCost(true, false, -1, 5000, 50)) && _PortSize.UnitCost(false, true, -1, 190.5, 1) == 190.5
+			&& double.IsNaN(_PortSize.UnitCost(false, false, 100, 50, 1)), "sizer: unit cost = maintenance margin (future), price x BPV (stock), NaN otherwise");
+
+		// ES: allocation binds at $100k (qA 1 = floor(50000 / 26076)); risk binds at $1m; zero size at $20k
+		var p = P3(ES, 100000, 1, 5000, 4990, 1.5e6);
+		Check(Is(p, 1, 2, 300000, 1, ESizeBind.Allocation) && !p.widened && Near(p.riskDistance, 10), "ES $100k: qA 1 qR 2 qV 300000 -> 1 Allocation");
+		p = P3(ES, 1e6, 1, 5000, 4980, 1.5e6);
+		Check(Is(p, 19, 10, 300000, 10, ESizeBind.Risk), "ES $1m: qA 19 qR 10 -> 10 Risk");
+		p = P3(ES, 20000, 1, 5000, 4990, 1.5e6);
+		Check(Is(p, 0, 0, 300000, 0, ESizeBind.Allocation) && p.Skipped, "ES $20k: zero size skip, bind Allocation (first of the tie)");
+		p = P3(ES, 100000, -1, 5000, 5010, 1.5e6);
+		Check(Is(p, 1, 2, 300000, 1, ESizeBind.Allocation), "ES short mirrors long");
+		// NQ: tie Allocation / Risk -> Allocation; wider stop -> Risk
+		p = P3(NQ, 200000, 1, 18000, 17950, 5e5);
+		Check(Is(p, 2, 2, 100000, 2, ESizeBind.Allocation), "NQ tie qA = qR = 2 -> bind Allocation (PROPOSED order)");
+		p = P3(NQ, 200000, 1, 18000, 17900, 5e5);
+		Check(Is(p, 2, 1, 100000, 1, ESizeBind.Risk), "NQ 100-pt stop: Risk binds at 1");
+		p = P3(NQ, 40000, -1, 18000, 18030, 5e5);
+		Check(Is(p, 0, 0, 100000, 0, ESizeBind.Allocation) && p.Skipped, "NQ $40k: margin 43176 > 50% -> zero size");
+		// MES: ADV binds on a thin ADV
+		p = P3(MES, 100000, 1, 5000, 4990, 50);
+		Check(Is(p, 19, 20, 10, 10, ESizeBind.Adv), "MES thin ADV 50: qV 10 binds");
+		p = P3(MES, 100000, 1, 5000, 4990, 4);
+		Check(Is(p, 19, 20, 0, 0, ESizeBind.Adv) && p.Skipped, "MES ADV 4: qV 0 -> skip bind Adv");
+		// MNQ: risk binds; widened stop resizes (item 6), never skips unless floored to 0
+		p = P3(MNQ, 100000, 1, 20000, 19950, 1e5);
+		Check(Is(p, 11, 10, 20000, 10, ESizeBind.Risk) && !p.widened, "MNQ: qA 11 qR 10 -> 10 Risk");
+		p = P3(MNQ, 100000, 1, 20000, 19950, 1e5, 19900);
+		Check(Is(p, 11, 5, 20000, 5, ESizeBind.Risk) && p.widened && Near(p.riskDistance, 100), "MNQ widened stop 100 pts: resized to qR 5, not skipped");
+		p = P3(MNQ, 100000, 1, 20000, 19950, 1e5, 19970);
+		Check(Is(p, 11, 10, 20000, 10, ESizeBind.Risk) && !p.widened, "MNQ widened closer than structural: ignored");
+		p = P3(MNQ, 100000, 1, 20000, 19950, 1e5, 15000);
+		Check(Is(p, 11, 0, 20000, 0, ESizeBind.Risk) && p.widened && p.Skipped, "MNQ very wide widened stop: floored q 0 -> skip bind Risk");
+		// 6E: risk binds, then zero
+		p = P3(E6, 100000, 1, 1.1, 1.095, 2e5);
+		Check(Is(p, 23, 1, 40000, 1, ESizeBind.Risk), "6E: 50-pip stop = $625 -> qR 1");
+		p = P3(E6, 50000, -1, 1.1, 1.105, 2e5);
+		Check(Is(p, 11, 0, 40000, 0, ESizeBind.Risk) && p.Skipped, "6E $50k: qR 0 -> skip bind Risk");
+		// CL: ADV warm-up (item 2)
+		p = P3(CL, 100000, 1, 75, 74, double.NaN);
+		Check(Is(p, 7, 1, 0, 0, ESizeBind.AdvWarmup) && p.Skipped, "CL ADV warm-up: q 0 bind AdvWarmup even though qA, qR > 0");
+		p = P3(CL, 100000, 1, 75, 74, 3e5);
+		Check(Is(p, 7, 1, 60000, 1, ESizeBind.Risk), "CL after warm-up: Risk binds at 1");
+		// stock and ETF
+		p = P3(AAPL, 100000, 1, 190, 188, 1e6);
+		Check(Is(p, 157, 500, 200000, 157, ESizeBind.Allocation), "AAPL: 30% of $100k / $190 = 157 Allocation");
+		p = P3(AAPL, 100000, 1, 190, 188, 500);
+		Check(Is(p, 157, 500, 100, 100, ESizeBind.Adv), "AAPL thin ADV 500: qV 100 binds");
+		p = P3(AAPL, 100000, -1, 190, 200, 1e6);
+		Check(Is(p, 157, 100, 200000, 100, ESizeBind.Risk), "AAPL short $10 stop: Risk 100");
+		p = P3(SPY, 1e6, 1, 500, 495, 6e7);
+		Check(Is(p, 600, 2000, 12000000, 600, ESizeBind.Allocation), "SPY $1m: 600 Allocation");
+		p = P3(SPY, 1e6, 1, 500, 495, 6e7, double.NaN, 80);
+		Check(Is(p, 1600, 2000, 12000000, 1600, ESizeBind.Allocation), "SPY AllocationPct 80 overrides the class default");
+		p = P3(SPY, 1000, 1, 500, 495, 6e7);
+		Check(Is(p, 0, 2, 12000000, 0, ESizeBind.Allocation) && p.Skipped, "SPY $1k: one share > 30% -> zero size");
+		// exact-integer floors: 50% of $104304 / 26076 = 2 exactly
+		p = P3(ES, 104304, 1, 5000, 4990, 1.5e6, double.NaN, 0, 1);
+		Check(p.qA == 2, "ES exact multiple floors to 2, not 1");
+
+		// invalid inputs (stop wrong side = Error + skip, §7.8.1 item 5)
+		p = P3(ES, 100000, 1, 5000, 5010, 1.5e6);
+		Check(p.bind == ESizeBind.Invalid && p.Skipped && p.invalid.Contains("wrong side"), "long stop above entry -> Invalid");
+		p = P3(ES, 100000, -1, 5000, 4990, 1.5e6);
+		Check(p.bind == ESizeBind.Invalid && p.invalid.Contains("wrong side"), "short stop below entry -> Invalid");
+		p = P3(ES, 100000, 1, 5000, 5000, 1.5e6);
+		Check(p.bind == ESizeBind.Invalid, "stop at entry -> Invalid");
+		p = P3(ES, 100000, 0, 5000, 4990, 1.5e6);
+		Check(p.bind == ESizeBind.Invalid && p.invalid.Contains("side"), "side 0 -> Invalid");
+		p = P3(ES, 0, 1, 5000, 4990, 1.5e6);
+		Check(p.bind == ESizeBind.Invalid && p.invalid.Contains("equity"), "equity 0 -> Invalid");
+		p = P3(new Ins { name = "ZZ", fut = true, bpv = 50, marginCents = -1 }, 100000, 1, 5000, 4990, 1.5e6);
+		Check(p.bind == ESizeBind.Invalid && p.invalid.Contains("unitCost"), "future with no margin row -> Invalid unitCost (StartCalc fails first)");
+		p = _PortSize.Propose(ESizingMode.ThreeCap, 2, 100000, double.NaN, 1, 20, 1, 50, 49, double.NaN, 1, 50, 1e6);
+		Check(p.bind == ESizeBind.Invalid && p.invalid.Contains("AllocationPct"), "unresolved AllocationPct -> Invalid");
+
+		// FixedContracts: q = FixedContracts, no caps; skip (never reduce) over 1% of E (PROPOSED fraction)
+		p = _PortSize.Propose(ESizingMode.FixedContracts, 2, 100000, double.NaN, 1, 20, 1, 5000, 4990, double.NaN, 50, double.NaN, double.NaN);
+		Check(Is(p, -1, -1, -1, 2, ESizeBind.Fixed), "Fixed ES 2 x $500 = 1% -> 2, no margin or ADV needed");
+		p = _PortSize.Propose(ESizingMode.FixedContracts, 2, 100000, double.NaN, 1, 20, 1, 5000, 4989, double.NaN, 50, double.NaN, double.NaN);
+		Check(Is(p, -1, -1, -1, 0, ESizeBind.FixedRisk) && p.Skipped, "Fixed ES 2 x $550 > 1% -> skip FixedRisk");
+		p = _PortSize.Propose(ESizingMode.FixedContracts, 0, 100000, double.NaN, 1, 20, -1, 20000, 20010, double.NaN, 2, double.NaN, double.NaN);
+		Check(p.q == 2 && p.bind == ESizeBind.Fixed, "Fixed MNQ: 0 contracts -> default 2");
+		p = _PortSize.Propose(ESizingMode.FixedContracts, 3, 50000, double.NaN, 1, 20, 1, 1.1, 1.0995, 1.098, 125000, double.NaN, double.NaN);
+		Check(p.q == 0 && p.bind == ESizeBind.FixedRisk && p.widened, "Fixed 6E: widened stop counted in the risk check (3 x $250 > $500; structural 3 x $62.5 would pass)");
+
+		// validation (§7.8.1 item 5: Warning + default)
+		double al = 0, rk = 1, mx = 20; int fx = 2;
+		Check(_PortSize.Validate(ref al, ref rk, ref mx, ref fx) == null, "Validate: defaults valid");
+		al = -5; rk = 2; mx = 0; fx = 0;
+		string w = _PortSize.Validate(ref al, ref rk, ref mx, ref fx);
+		Check(w != null && w.Contains("AllocationPct(-5)") && w.Contains("RiskPct(2)") && w.Contains("MaxAdvPct(0)") && w.Contains("FixedContracts(0)") && al == 0 && rk == 1 && mx == 20 && fx == 2, "Validate: names each bad input and restores the default");
+		al = double.NaN; rk = double.NaN; mx = 150; fx = 5;
+		w = _PortSize.Validate(ref al, ref rk, ref mx, ref fx);
+		Check(w != null && al == 0 && rk == 1 && mx == 20 && fx == 5, "Validate: NaN / > 100 replaced, valid FixedContracts kept");
+
+		// SIZE lines and skip reasons
+		p = P3(ES, 100000, 1, 5000, 4990, 1.5e6);
+		string ln = _PortSize.Line("S@ES", 1, p, ESizingMode.ThreeCap, 100000, "chart", 26076, 1.5e6, 20);
+		Check(ln.StartsWith("SIZE Info: S@ES side(+1) qA(1) qR(2) qV(300000) q(1) bind(Allocation) mode(ThreeCap) E(100000.00 src=chart) unit(26076.00) stop(structural 10) adv(1500000)", StringComparison.Ordinal), "SIZE sized line: " + ln);
+		p = P3(CL, 100000, -1, 75, 76, double.NaN);
+		ln = _PortSize.Line("S@CL", -1, p, ESizingMode.ThreeCap, 100000, "pm.book", 6842, double.NaN, 7);
+		Check(ln.StartsWith("SIZE Info: S@CL skipped side(-1) qA(7) qR(1) qV(0) bind(AdvWarmup)", StringComparison.Ordinal) && !ln.Contains(" q(") && ln.Contains("adv(warmup 7/20)") && ln.Contains("src=pm.book"), "SIZE skip line names ADV warm-up: " + ln);
+		Check(_PortSize.SkipReason(ESizeBind.AdvWarmup) == "size 0 (AdvWarmup)" && _PortSize.SkipReason(ESizeBind.Allocation) == "size 0 (Allocation)" && _PortSize.SkipReason(ESizeBind.Risk) == "size 0 (Risk)"
+			&& _PortSize.SkipReason(ESizeBind.Adv) == "size 0 (Adv)" && _PortSize.SkipReason(ESizeBind.FixedRisk) == "size 0 (FixedRisk)", "skip reasons name the binding cap (fixed keys for the rate limit)");
+		p = P3(ES, 100000, 1, 5000, 5010, 1.5e6);
+		ln = _PortSize.Line("S@ES", 1, p, ESizingMode.ThreeCap, 100000, "chart", 26076, 1.5e6, 20);
+		Check(ln.Contains("bind(Invalid) invalid(stop(5010) on the wrong side of entry(5000) for side(+1))"), "Invalid line names the reason: " + ln);
+		p = P3(MNQ, 100000, 1, 20000, 19950, 1e5, 19900);
+		ln = _PortSize.Line("S@MNQ", 1, p, ESizingMode.ThreeCap, 100000, "chart", 4308, 1e5, 20);
+		Check(ln.Contains("q(5) bind(Risk)") && ln.Contains("stop(widened 100)"), "widened stop shown: " + ln);
+
+		// a cap is never exceeded across a sweep (item 3), every instrument
+		var all = new[] { ES, NQ, MES, MNQ, E6, CL, AAPL, SPY };
+		var rng = new Random(159); bool ok = true; int n = 0;
+		foreach (var i in all)
+			for (int k = 0; k < 400; k++)
+			{
+				double e = 5000 + rng.NextDouble() * 5e6, entry = i.fut && i.bpv > 1000 ? 0.5 + rng.NextDouble() : 10 + rng.NextDouble() * 20000;
+				double d = entry * (0.0005 + rng.NextDouble() * 0.05); int side = k % 2 == 0 ? 1 : -1;
+				double adv = k % 5 == 0 ? double.NaN : rng.NextDouble() * 1e6;
+				var q = P3(i, e, side, entry, entry - side * d, adv);
+				double unit = _PortSize.UnitCost(i.fut, i.stk, i.marginCents, entry, i.bpv), alloc = i.fut ? 50 : 30;
+				bool capsOk = q.q >= 0 && q.q * unit <= alloc / 100 * e + 1e-6 && q.q * d * i.bpv <= 0.01 * e + 1e-6 && (double.IsNaN(adv) ? q.q == 0 : q.q <= 0.2 * adv + 1e-9);
+				bool tight = q.qA == _PortSize.Floor(alloc / 100 * e / unit) && q.q == Math.Min(q.qA, Math.Min(q.qR, q.qV));
+				if (!capsOk || !tight) { ok = false; Console.WriteLine("  sweep " + i.name + " e " + e + " q " + q.q); }
+				n++;
+			}
+		Check(ok && n == 3200, "sweep: q x unit <= alloc, q x risk <= 1%, q <= 20% ADV, warm-up = 0 (8 instruments x 400)");
+	}
+
 	static void Main()
 	{
 		// config
@@ -1194,6 +1355,7 @@ static class Program
 		M6fCluster();
 		MinOfProposedTests();
 		NativeCheckTests();
+		Sizer();
 		Console.WriteLine($"PortMMTests: {s_pass} passed, {s_fail} failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}

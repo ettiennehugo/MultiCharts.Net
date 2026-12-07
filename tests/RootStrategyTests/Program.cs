@@ -1021,6 +1021,32 @@ static class Program
 		}
 		Check(Src("_CustomSignal.Strategy.CS").Contains("protected double equityBase()"), "equityBase is on _CustomSignal and is not used for sizing");
 
+		// #159 shared sizer: nothing calls it yet (hosts keep ScaleQty until T-SR2), so no strategy's trades change in this PR
+		{
+			var callers = Directory.GetFiles(s_root, "*.CS").Select(Path.GetFileName)
+				.Where(f => f != "_CustomSignal.Strategy.CS" && (Src(f).Contains("proposeSize(") || Src(f).Contains("sizerNeeds("))).ToList();
+			Check(callers.Count == 0, "#159 no study calls proposeSize / sizerNeeds yet: " + string.Join(", ", callers));
+			string szCs = Src("_CustomSignal.Strategy.CS");
+			string start = Body(szCs, "private void startSizer()") ?? "";
+			Check(start.StartsWith("{") && start.Contains("if (!m_sizerOn) return;") && start.IndexOf("if (!m_sizerOn) return;") < start.IndexOf("_PortSize.Validate("), "#159 startSizer is a no-op unless sizerNeeds was called");
+			Check(start.Contains("InstrumentError.Fail(") && start.Contains("InstrumentReason.UnknownField(\"margin\")") && start.Contains("maintenanceMarginCents"), "#159 ThreeCap future with no margin row: Error, then unknown-field:margin");
+			Check(start.Contains("r.Type != EResolution.Day") && start.Contains("IsExist(ds)") && start.Contains("ds == 1"), "#159 ADV series: missing / not daily / Data1 fail loudly (typed EResolution)");
+			Check(start.Contains("ESizingMode.ThreeCap") && start.IndexOf("InstrumentError.Fail(") > start.IndexOf("if (s.mode == ESizingMode.ThreeCap)"), "#159 FixedContracts reads neither margin nor ADV");
+			string fail = Body(szCs, "private void sizerFail(string detail)") ?? "";
+			Check(fail.IndexOf("traceAlways(ETraceLevel.Error") >= 0 && fail.IndexOf("throw new ArgumentException") > fail.IndexOf("traceAlways(ETraceLevel.Error"), "#159 sizerFail: Error line, then throw");
+			string szPs = Body(szCs, "protected int proposeSize(int side, double entry, double structuralStop, double widenedStop = double.NaN)") ?? "";
+			Check(szPs.Contains("throw new InvalidOperationException") && szPs.Contains("logSkip(") && szPs.Contains("_PortSize.SkipReason(pr.bind)") && szPs.Contains("_PortSize.Line(") && szPs.Contains("portfolioArm(side, entry, structuralStop, pr.q, widenedStop, unit, m_sizerAllocPct)"),
+				"#159 proposeSize: rate-limited skip naming the cap, SIZE line, arms MinOfProposed with unit cost and AllocationPct");
+			string eq = Body(szCs, "private double sizerEquity(out string source)") ?? "";
+			Check(eq.Contains("_PortKeys.Book") && eq.Contains("equityBase()"), "#159 equity: pm.book in Portfolio Trader, equityBase on a chart");
+			Check(Src("_PortfolioRiskManager.Strategy.CS").Contains("CommonPortfolioData[_PortKeys.Book] = m_mm.Book;"), "#159 _PortfolioRiskManager publishes pm.book");
+			Check((Body(szCs, "private void stepSizerAdv()") ?? "").Contains("HtfClosedIndex("), "#159 ADV reads closed daily bars only");
+			string sc = Body(szCs, "protected override void StartCalc()") ?? "";
+			Check(sc.IndexOf("startSizer();") > sc.IndexOf("buildProfiles();") && sc.IndexOf("buildProfiles();") > 0, "#159 startSizer runs after buildProfiles (margin row from the profile)");
+			string szAll = start + fail + szPs + eq + (Body(szCs, "private void stepSizerAdv()") ?? "") + Src("_PortMM.Function.CS");
+			Check(!szAll.Contains("Enum.Parse") && !szAll.Contains("Enum.GetName") && !szAll.Contains("Reflection"), "#159 sizer code: no enum parsing or reflection");
+		}
+
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;
 	}

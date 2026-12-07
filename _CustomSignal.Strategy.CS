@@ -3285,7 +3285,7 @@ namespace PowerLanguage.Strategy
 		/// not finite or closer than stop). pm.R$ stays the structural $/contract. rev 2.7 (PR-E): a valid widenedStop is also the
 		/// active stop (pm.riskOpen right after the fill); otherwise the structural stop is.
 		/// unitCost (rev 2.9, M-PORT §5.3b, optional) = capital one contract or share commits for the book allocation under sizing
-		/// MinOfProposed: the initial margin per contract for a future, the entry price per share for a stock. Published as pm.unitCost
+		/// MinOfProposed: the maintenance margin per contract for a future (#159, Ettienne 2026-12-07 item 7), the entry price per share for a stock. Published as pm.unitCost
 		/// (NaN when not given, not finite or &lt;= 0; the MM then denies "no unitCost" under MinOfProposed only).
 		/// allocPct (rev 2.9, §5.3b item 1, optional) = the strategy's AllocationPct in percent (0, 100], published as pm.allocPct. When not
 		/// given, the overview §7.8.1 default for Data1's class is published: 50 for a future, 30 for a stock or ETF, NaN otherwise.
@@ -4050,6 +4050,7 @@ namespace PowerLanguage.Strategy
 			if (m_tickStream != null) stepTick();
 			if (m_xmkt != null) stepXmkt();
 			if (m_daily != null) stepDaily();   // before AVWAP: GapOpen reads the previous day's ATR
+			if (m_adv != null) stepSizerAdv();   // #159: ADV20 from the separate daily series (closed daily bars only)
 			if (m_regime != null) stepRegime();   // G-R: after M-DAILY, before portfolioBar publishes pm.regime
 			if (m_event != null) stepEvent();     // M-EVENT (EV-6.2): right after stepRegime, before portfolioBar
 			if (m_tod != null) stepTod();       // before AVWAP: VolumeClimax reads this bar's clock-minute z
@@ -4167,6 +4168,7 @@ namespace PowerLanguage.Strategy
 			startEngines();   // lazy engines (§0.1); null unless enabled
 			startLevelStudy();   // A2-33 harness (off by default)
 			startPortfolio();   // M-PORT publisher (Portfolio Trader only)
+			startSizer();   // #159 shared sizer: validation + loud failures (margin row, daily ADV series); nothing unless sizerNeeds was called
 			gxResetRun();
 			if (flowStepsInCustomSignal) startOrderFlow();   // T-OF1: F-OF (OrderFlowEnabled = false by default: nothing allocated or requested)
 		}
@@ -4238,6 +4240,7 @@ namespace PowerLanguage.Strategy
 				if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, runLine());
 			}
 			if (m_portOnLogPending) portOnLine();   // PR-M4: after the RUN line, on the calc thread (real bar date + zone)
+			if (m_sizerLinePending != null) { if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, m_sizerLinePending); m_sizerLinePending = null; }   // #159
 
 			//ensure latest account equity is available, this method seems to kick off async internal processes
 			//to update interface elements like the Accounts etc, this can be deduced from how the interface looks
@@ -5701,6 +5704,190 @@ namespace PowerLanguage.Strategy
 			}
 			if (qty > 0 && willArm) portfolioArm(entry > stop ? 1 : -1, entry, stop, qty, widenedStop);   // M-PORT: the code size of the pending entry
 			return qty;
+		}
+
+		// ---------------- #159 shared sizer (programme overview rev 1.12 §7.8.1; M-INSTR §9.3; Ettienne 2026-12-07) ----------------
+		// No strategy calls sizerNeeds / proposeSize yet: hosts keep ScaleQty until T-SR2 migrates them, so no trade changes here.
+
+		/// <summary>#159: the per-strategy sizing inputs (§7.8.1 item 9: each strategy declares AllocationPct, RiskPct, MaxAdvPct, SizingMode,
+		/// FixedContracts and AdvDataStream as its own [Input]s and passes them to sizerNeeds in StartCalc).</summary>
+		public struct SizerInputs
+		{
+			public ESizingMode mode;
+			/// <summary>Percent of equity per position; 0 = the asset-class default (Confirmed by Ettienne 2026-12-07 item 5).</summary>
+			public double allocationPct;
+			/// <summary>Percent of equity at risk per trade, (0, 1].</summary>
+			public double riskPct;
+			/// <summary>Percent of ADV20, (0, 100].</summary>
+			public double maxAdvPct;
+			/// <summary>FixedContracts mode size (Confirmed by Ettienne 2026-12-07 item 4: default 2).</summary>
+			public int fixedContracts;
+			/// <summary>The separate DAILY data series ADV20 is read from (Confirmed by Ettienne 2026-12-07 item 1). ThreeCap only.</summary>
+			public int advDataStream;
+
+			public static SizerInputs Defaults()
+			{
+				return new SizerInputs
+				{
+					mode = ESizingMode.ThreeCap,
+					allocationPct = _PortSize.AllocationPctClassDefault,
+					riskPct = _PortSize.RiskPctDefault,
+					maxAdvPct = _PortSize.MaxAdvPctDefault,
+					fixedContracts = _PortSize.FixedContractsDefault,
+					advDataStream = _PortSize.AdvDataStreamDefault,
+				};
+			}
+		}
+
+		private bool m_sizerOn;
+		private SizerInputs m_sizerIn;
+		private double m_sizerAllocPct = double.NaN;
+		private long m_sizerMarginCents = -1;
+		private bool m_sizerIsFuture, m_sizerIsStock, m_sizerBookWarned;
+		private _DailyAdv m_adv;
+		private int m_advLastBar;
+		private string m_sizerLinePending, m_sizerLastKey;
+
+		/// <summary>#159: a host that sizes with proposeSize calls this at the top of StartCalc, BEFORE base.StartCalc() (validation and the
+		/// loud failures run there).</summary>
+		protected void sizerNeeds(SizerInputs inputs) { m_sizerOn = true; m_sizerIn = inputs; }
+
+		/// <summary>#159: validation (Warning + default, §7.8.1 item 5) and the loud failures: ThreeCap on a future with no margin row
+		/// (M-INSTR §9.3: Error, then unknown-field:margin), a missing or non-daily ADV series (Ettienne 2026-12-07 item 1), a class with no
+		/// allocation default. FixedContracts reads neither the margin row nor ADV.</summary>
+		private void startSizer()
+		{
+			m_adv = null; m_sizerLinePending = null; m_sizerLastKey = null; m_sizerBookWarned = false;
+			m_sizerAllocPct = double.NaN; m_sizerMarginCents = -1;
+			if (!m_sizerOn) return;
+			SizerInputs s = m_sizerIn;
+			string warn = _PortSize.Validate(ref s.allocationPct, ref s.riskPct, ref s.maxAdvPct, ref s.fixedContracts);
+			m_sizerIn = s;
+			if (warn != null) traceAlways(ETraceLevel.Warning, null, "SIZE Warning: " + warn);
+			ESymbolCategory cat = Bars.Info.Category;
+			m_sizerIsFuture = isFuturesCategory(cat);
+			m_sizerIsStock = cat == ESymbolCategory.Stock;
+			m_sizerAllocPct = _PortSize.ResolveAllocationPct(s.allocationPct, m_sizerIsFuture, m_sizerIsStock);
+			InstrumentProfile p = InstrumentProfileOf(1);
+			string src = null;
+			if (s.mode == ESizingMode.ThreeCap)
+			{
+				// PROPOSED (#159 §7.8): confirm with Ettienne. ThreeCap covers futures, stocks and ETFs only (the classes with an allocation
+				// default and a unit cost); any other Data1 class fails loudly. Alternative: allow it in FixedContracts only (as now).
+				if (!m_sizerIsFuture && !m_sizerIsStock)
+					sizerFail("Data1 " + Bars.Info.Name + " is not a future, stock or ETF: ThreeCap has no allocation default or unit cost (use FixedContracts)");
+				if (m_sizerIsFuture)
+				{
+					m_sizerMarginCents = p != null ? p.maintenanceMarginCents : -1;
+					if (m_sizerMarginCents <= 0)
+					{
+						string root = p != null && !string.IsNullOrEmpty(p.root) ? p.root : "?";
+						InstrumentError.Fail(msg => traceAlways(ETraceLevel.Error, p == null ? null : p.name, msg),
+							p != null ? p.Subject("SIZE") : new InstrumentSubject("SIZE", Bars.Info.Name, EAssetClass.Future, root, ""),
+							InstrumentReason.UnknownField("margin"),
+							"ThreeCap needs the maintenance margin row " + InstrumentConfig.CostKey(EAssetClass.Future, root) + (p == null ? " (no instrument profile)" : ""),
+							"add InstrumentConfig.margins[" + InstrumentConfig.CostKey(EAssetClass.Future, root) + "] with its source, or use FixedContracts");
+					}
+					src = p.marginSource;
+				}
+				int ds = s.advDataStream;
+				if (ds < 1 || ds > MaxDataStream || !IsExist(ds))
+					sizerFail("AdvDataStream(" + ds.ToString(CultureInfo.InvariantCulture) + ") is not a data series on the chart: ThreeCap reads ADV20 from a separate daily series");
+				Resolution r = BarsOfData(ds).Info.Resolution;
+				if (r.Type != EResolution.Day || r.Size != 1)
+					sizerFail("AdvDataStream(Data" + ds.ToString(CultureInfo.InvariantCulture) + ") is not a 1-day series: ADV20 is never built from intraday bars");
+				if (ds == 1)
+					sizerFail("AdvDataStream(Data1) is the traded series: ADV20 needs a separate daily series");
+				m_adv = new _DailyAdv(_PortSize.AdvDays);
+				m_advLastBar = int.MinValue;
+			}
+			m_sizerLinePending = "SIZE Info: config mode(" + (s.mode == ESizingMode.FixedContracts ? "Fixed" : "ThreeCap") + ")"
+				+ " AllocationPct(" + s.allocationPct.ToString("0.##", CultureInfo.InvariantCulture) + (s.allocationPct == _PortSize.AllocationPctClassDefault ? " class default" : "")
+				+ " -> " + (double.IsNaN(m_sizerAllocPct) ? "NaN" : m_sizerAllocPct.ToString("0.##", CultureInfo.InvariantCulture)) + ")"
+				+ " RiskPct(" + s.riskPct.ToString("0.###", CultureInfo.InvariantCulture) + ") MaxAdvPct(" + s.maxAdvPct.ToString("0.##", CultureInfo.InvariantCulture) + ")"
+				+ " FixedContracts(" + s.fixedContracts.ToString(CultureInfo.InvariantCulture) + ")"
+				+ (m_adv != null ? " adv(Data" + s.advDataStream.ToString(CultureInfo.InvariantCulture) + " daily, " + _PortSize.AdvDays.ToString(CultureInfo.InvariantCulture) + " days)" : "")
+				+ (m_sizerMarginCents > 0 ? " margin(" + (m_sizerMarginCents / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + " maintenance src=" + (src ?? "?") + ")" : "")
+				+ " equity(" + (Environment.ApplicationCode == EApplicationCode.Portfolio ? "pm.book" : "chart") + ")";
+		}
+
+		private void sizerFail(string detail)
+		{
+			string msg = "SIZE Error: " + detail;
+			traceAlways(ETraceLevel.Error, null, msg);
+			throw new ArgumentException(msg);
+		}
+
+		/// <summary>#159: feed each closed daily bar of the ADV series once (the forming day is never added).</summary>
+		private void stepSizerAdv()
+		{
+			IInstrument d = BarsOfData(m_sizerIn.advDataStream);
+			int idx = HtfClosedIndex(m_sizerIn.advDataStream);
+			int barNo = d.CurrentBar - idx;
+			if (barNo < 1 || barNo <= m_advLastBar) return;
+			m_advLastBar = barNo;
+			m_adv.Add(d.Time[idx], d.Volume[idx]);
+		}
+
+		/// <summary>#159: ADV20 in contracts or shares, NaN in warm-up or when the sizer is off.</summary>
+		protected double SizerAdv { get { return m_adv != null ? m_adv.Adv : double.NaN; } }
+
+		/// <summary>#159: E for the caps. Chart and auto-trade: equityBase(). Portfolio Trader: the shared book equity pm.book (Confirmed by
+		/// Ettienne 2026-12-07 item 8), written by _PortfolioRiskManager after each step.</summary>
+		private double sizerEquity(out string source)
+		{
+			if (Environment.ApplicationCode == EApplicationCode.Portfolio)
+			{
+				object b = CommonPortfolioData.ContainsKey(_PortKeys.Book) ? CommonPortfolioData[_PortKeys.Book] : null;
+				if (b is double && (double)b > 0 && !double.IsInfinity((double)b)) { source = "pm.book"; return (double)b; }
+				if (!m_sizerBookWarned)
+				{
+					m_sizerBookWarned = true;
+					traceAlways(ETraceLevel.Warning, null, "SIZE Warning: no pm.book yet (no _PortfolioRiskManager step): sizing from InitialCapital + Portfolio.NetProfit");
+				}
+				source = _PortSize.EquityFallbackPortfolio;
+				return InitialCapital + Portfolio.NetProfit;
+			}
+			source = Environment.IsAutoTradingMode ? "account" : "chart";
+			return equityBase();
+		}
+
+		/// <summary>
+		/// #159 shared sizer: q = min(qA, qR, qV) (ThreeCap) or FixedContracts, for an entry at `entry` with the structural stop and an
+		/// optional widened stop (the cost-floor stop when InstrumentConfig.applyCostFloor and none is given). Returns 0 to skip: the
+		/// rate-limited skip line names the binding cap (AdvWarmup in warm-up; Invalid as an Error). A sized proposal writes one SIZE Info
+		/// line when its numbers change. In Portfolio Trader it arms the M-PORT publish (portfolioArm with the margin / price unit cost and
+		/// the resolved AllocationPct) so the MM's MinOfProposed takes min(q, nBook, nAlloc).
+		/// </summary>
+		protected int proposeSize(int side, double entry, double structuralStop, double widenedStop = double.NaN)
+		{
+			if (!m_sizerOn) throw new InvalidOperationException("proposeSize: call sizerNeeds(SizerInputs) at the top of StartCalc first");
+			if (InstrumentConfig.applyCostFloor && double.IsNaN(widenedStop) && !double.IsNaN(structuralStop))
+				widenedStop = CostModel.WidenedStop(entry, structuralStop, costFloorDistance(Bars));
+			double bpv = Bars.Info.BigPointValue;
+			string eqSrc;
+			double e = sizerEquity(out eqSrc);
+			double unit = _PortSize.UnitCost(m_sizerIsFuture, m_sizerIsStock, m_sizerMarginCents, entry, bpv);
+			double adv = m_adv != null ? m_adv.Adv : double.NaN;
+			SizeProposal pr = _PortSize.Propose(m_sizerIn.mode, m_sizerIn.fixedContracts, e, m_sizerAllocPct, m_sizerIn.riskPct, m_sizerIn.maxAdvPct,
+				side, entry, structuralStop, widenedStop, bpv, unit, adv);
+			string id = Name + "@" + Bars.Info.Name;
+			if (pr.Skipped)
+			{
+				logSkip(pr.bind == ESizeBind.Invalid ? ETraceLevel.Error : ETraceLevel.Info, _PortSize.SkipReason(pr.bind),
+					_PortSize.Line(id, side, pr, m_sizerIn.mode, e, eqSrc, unit, adv, m_adv != null ? m_adv.Days : 0));
+				return 0;
+			}
+			string key = side.ToString(CultureInfo.InvariantCulture) + "|" + pr.qA.ToString(CultureInfo.InvariantCulture) + "|" + pr.qR.ToString(CultureInfo.InvariantCulture)
+				+ "|" + pr.qV.ToString(CultureInfo.InvariantCulture) + "|" + pr.q.ToString(CultureInfo.InvariantCulture) + "|" + _PortSize.BindName(pr.bind);
+			// PROPOSED (#159 §7.8): confirm with Ettienne. The sized line is written when (side, qA, qR, qV, q, bind) changes, not on every call.
+			if (key != m_sizerLastKey && traceOn(ETraceLevel.Info))
+			{
+				m_sizerLastKey = key;
+				trace(ETraceLevel.Info, _PortSize.Line(id, side, pr, m_sizerIn.mode, e, eqSrc, unit, adv, m_adv != null ? m_adv.Days : 0));
+			}
+			portfolioArm(side, entry, structuralStop, pr.q, widenedStop, unit, m_sizerAllocPct);   // no-op off Portfolio Trader
+			return pr.q;
 		}
 
 		/// <summary>M7. Default notional uses the profile big point value. No profile, or a non-positive value, keeps Bars.Info.BigPointValue. An explicit SizingLimits.unitNotional still wins.</summary>

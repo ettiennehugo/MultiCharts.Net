@@ -27,9 +27,31 @@ static class Program
 
 	static void Main()
 	{
-		Validation(); Indicators(); Roll(); OnRollIntraday(); Weeks(); OutOfOrder(); S2Hv(); S2Lbr(); S2Roll(); S2Pct(); S2HalfDay(); EveningSplice(); RollCarryAtr(); M6cYear();
+		Validation(); Indicators(); Roll(); OnRollIntraday(); Weeks(); OutOfOrder(); S2Hv(); S2Lbr(); S2Roll(); S2Pct(); S2HalfDay(); EveningSplice(); RollCarryAtr(); M6cYear(); Adv20();
 		Console.WriteLine($"DailyTests: {s_pass} passed, {s_fail} failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
+	}
+
+	// #159: ADV20 from a separate daily series (Ettienne 2026-12-07 items 1, 2): completed days only, NaN until 20 days (warm-up).
+	static void Adv20()
+	{
+		var a = new _DailyAdv(20);
+		Check(double.IsNaN(a.Adv) && a.Days == 0 && a.Length == 20, "ADV: empty = warm-up (NaN)");
+		for (int i = 0; i < 19; i++) Check(a.Add(D0.AddDays(i), 1000 + i), "ADV: day " + i + " accepted");
+		Check(double.IsNaN(a.Adv) && a.Days == 19, "ADV: 19 days = still warm-up");
+		Check(a.Add(D0.AddDays(19).AddHours(17), 1019) && a.Days == 20, "ADV: day 20 (time of day ignored)");
+		Check(Near(a.Adv, 1009.5), "ADV: mean of days 1000..1019 = 1009.5");
+		Check(!a.Add(D0.AddDays(19), 99999) && !a.Add(D0.AddDays(5), 99999) && Near(a.Adv, 1009.5), "ADV: duplicate / out-of-order day refused");
+		Check(!a.Add(D0.AddDays(20), double.NaN) && !a.Add(D0.AddDays(20), -1) && !a.Add(D0.AddDays(20), double.PositiveInfinity) && a.DaysSeen == 20, "ADV: NaN / negative / infinite volume refused");
+		Check(a.Add(D0.AddDays(22), 2000) && Near(a.Adv, (20190 - 1000 + 2000) / 20.0) && a.Days == 20, "ADV: rolls (oldest day out), gaps allowed");
+		var z = new _DailyAdv(20); for (int i = 0; i < 20; i++) z.Add(D0.AddDays(i), 0);
+		Check(z.Adv == 0, "ADV: zero-volume days count (qV = 0)");
+		var big = new _DailyAdv(20); for (int i = 0; i < 2000; i++) big.Add(D0.AddDays(i), 1e6 + (i % 7) * 0.1);
+		double exp = 0; for (int i = 1980; i < 2000; i++) exp += 1e6 + (i % 7) * 0.1;
+		Check(Near(big.Adv, exp / 20, 1e-6), "ADV: running sum stays exact over 2000 days");
+		a.Reset(); Check(double.IsNaN(a.Adv) && a.Days == 0 && a.DaysSeen == 0 && a.LastDay == DateTime.MinValue && a.Add(D0, 5), "ADV: Reset = warm-up again");
+		bool threw = false; try { new _DailyAdv(0); } catch (ArgumentException) { threw = true; }
+		Check(threw, "ADV: length < 1 throws");
 	}
 
 	static void M6cYear()
