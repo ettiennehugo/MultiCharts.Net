@@ -477,6 +477,8 @@ static class Program
 	static readonly Ins NQ = new Ins { name = "NQ", fut = true, bpv = 20, marginLong = 4809887, marginShort = 4805030 };
 	static readonly Ins MES = new Ins { name = "MES", fut = true, bpv = 5, marginLong = 255240, marginShort = 255240 };
 	static readonly Ins MNQ = new Ins { name = "MNQ", fut = true, bpv = 2, marginLong = 480989, marginShort = 480503 };
+	static readonly Ins NES = new Ins { name = "NES", fut = true, bpv = 0.5, marginLong = 25524, marginShort = 25524 };
+	static readonly Ins NNQ = new Ins { name = "NNQ", fut = true, bpv = 0.2, marginLong = 48099, marginShort = 48050 };
 	static readonly Ins E6 = new Ins { name = "6E", fut = true, bpv = 125000, marginLong = 290592, marginShort = 290592 };
 	static readonly Ins CL = new Ins { name = "CL", fut = true, bpv = 1000, marginLong = 1500000, marginShort = 1500000 };
 	static readonly Ins AAPL = new Ins { name = "AAPL", stk = true, bpv = 1, marginLong = -1, marginShort = -1 };
@@ -495,6 +497,8 @@ static class Program
 		Check(_PortSize.AdvDays == 20 && _PortSize.FixedContractsDefault == 2 && _PortSize.AllocationPctClassDefault == 0 && _PortSize.RiskPctDefault == 1 && _PortSize.MaxAdvPctDefault == 20, "sizer: defaults 20 days / 2 contracts / alloc 0 / risk 1 / adv 20");
 		Check(_PortSize.ResolveAllocationPct(0, true, false) == 50 && _PortSize.ResolveAllocationPct(0, false, true) == 30 && double.IsNaN(_PortSize.ResolveAllocationPct(0, false, false))
 			&& _PortSize.ResolveAllocationPct(25, true, false) == 25 && _PortSize.ResolveAllocationPct(100, false, true) == 100 && double.IsNaN(_PortSize.ResolveAllocationPct(101, true, false)), "sizer: AllocationPct 0 = class default (50 future, 30 stock/ETF)");
+		Check(_PortArm.AllocPctSpotFx == 30 && _PortArm.AllocPctCrypto == 30 && _PortSize.ResolveAllocationPct(0, false, false, true, false) == 30 && _PortSize.ResolveAllocationPct(0, false, false, false, true) == 30
+			&& double.IsNaN(_PortSize.ResolveAllocationPct(0, false, false, false, false)), "sizer: AllocationPct 0 = 30 for spot FX and crypto (P16), still NaN for other classes");
 		// floor (item 3)
 		Check(_PortSize.Floor(1.999999) == 1 && _PortSize.Floor(2 - 1e-12) == 2 && _PortSize.Floor(0.9999) == 0 && _PortSize.Floor(double.NaN) == 0 && _PortSize.Floor(-3) == 0
 			&& _PortSize.Floor(double.PositiveInfinity) == int.MaxValue && _PortSize.Floor(1e20) == int.MaxValue, "sizer: Floor never rounds up past a cap");
@@ -523,6 +527,23 @@ static class Program
 		Check(Is(p, 19, 20, 10, 10, ESizeBind.Adv), "MES thin ADV 50: qV 10 binds");
 		p = P3(MES, 100000, 1, 5000, 4990, 4);
 		Check(Is(p, 19, 20, 0, 0, ESizeBind.Adv) && p.Skipped, "MES ADV 4: qV 0 -> skip bind Adv");
+		// NES (E-nano S&P, 1/100 of ES): allocation binds at $100k; ADV binds on a thin book — mirrors MES
+		p = P3(NES, 100000, 1, 5000, 4990, 1.5e6);
+		Check(Is(p, 195, 200, 300000, 195, ESizeBind.Allocation) && !p.widened, "NES $100k: qA 195 qR 200 -> 195 Allocation (10x MES)");
+		p = P3(NES, 100000, 1, 5000, 4990, 50);
+		Check(Is(p, 195, 200, 10, 10, ESizeBind.Adv), "NES thin ADV 50: qV 10 binds");
+		p = P3(NES, 100000, 1, 5000, 4990, 4);
+		Check(Is(p, 195, 200, 0, 0, ESizeBind.Adv) && p.Skipped, "NES ADV 4: qV 0 -> skip bind Adv");
+		p = P3(NES, 100000, -1, 5000, 5010, 1.5e6);
+		Check(Is(p, 195, 200, 300000, 195, ESizeBind.Allocation) && NES.marginLong == NES.marginShort, "NES short = long row, same size");
+		// NNQ (E-nano Nasdaq, 1/100 of NQ): risk binds; long vs short rows differ — mirrors MNQ
+		p = P3(NNQ, 100000, 1, 20000, 19940, 1e5);
+		Check(Is(p, 103, 83, 20000, 83, ESizeBind.Risk) && !p.widened, "NNQ: qA 103 qR 83 -> 83 Risk");
+		p = P3(NNQ, 100000, 1, 20000, 19940, 1e5, 19900);
+		Check(Is(p, 103, 50, 20000, 50, ESizeBind.Risk) && p.widened && Near(p.riskDistance, 100), "NNQ widened stop 100 pts: resized to qR 50, not skipped");
+		p = P3(NNQ, 961, 1, 20000, 19990, 1e5); var nnqS = P3(NNQ, 961, -1, 20000, 20010, 1e5);
+		Check(p.qA == 0 && nnqS.qA == 1, "NNQ long 480.99 vs short 480.50 at $961: qA 0 long, 1 short (1/100 of the NQ row split)");
+		Check(NES.marginLong == (long)Math.Round(ES.marginLong / 100.0) && NNQ.marginLong == (long)Math.Round(NQ.marginLong / 100.0) && NNQ.marginShort == (long)Math.Round(NQ.marginShort / 100.0), "NES/NNQ margins are Round(ES/NQ / 100) cents");
 		// MNQ: risk binds; widened stop resizes (item 6), never skips unless floored to 0
 		p = P3(MNQ, 100000, 1, 20000, 19940, 1e5);
 		Check(Is(p, 10, 8, 20000, 8, ESizeBind.Risk) && !p.widened, "MNQ: qA 10 qR 8 -> 8 Risk");
@@ -586,7 +607,11 @@ static class Program
 		Check(p.qA == 13 && p.q == p.qR && p.bind != ESizeBind.Invalid, "spot FX with a margin row (3000.00) and an explicit AllocationPct 40: qA 13");
 		p = P3(new Ins { name = "BTCUSD", fut = true, bpv = 1, marginLong = -1, marginShort = -1 }, 100000, 1, 60000, 59000, 1e6, double.NaN, 40);
 		Check(p.bind == ESizeBind.Invalid && p.invalid.Contains("unitCost"), "crypto with no margin row: unit cost unknown -> Invalid");
-		Check(double.IsNaN(_PortSize.ResolveAllocationPct(0, false, false)), "no class default allocation for spot FX / crypto: AllocationPct must be explicit");
+		Check(_PortSize.ResolveAllocationPct(0, false, false, true, false) == 30, "P16: spot FX AllocationPct 0 resolves to 30");
+		p = _PortSize.Propose(ESizingMode.ThreeCap, 2, 100000, 30, 1, 20, 1, 1.1, 1.095, double.NaN, 100000, 3000, 1e6);
+		var pFx0 = _PortSize.Propose(ESizingMode.ThreeCap, 2, 100000, _PortSize.ResolveAllocationPct(0, false, false, true, false), 1, 20, 1, 1.1, 1.095, double.NaN, 100000, 3000, 1e6);
+		Check(pFx0.qA == p.qA && pFx0.qA == 10 && pFx0.bind != ESizeBind.Invalid, "P16: AllocationPct 0 on spot FX sizes at 30%, same as an explicit 30");
+
 
 		// P6 (Ettienne 2026-12-07): usable pm.book only when a finite positive double
 		Check(_PortSize.BookEquity(123456.78) == 123456.78 && double.IsNaN(_PortSize.BookEquity(null)) && double.IsNaN(_PortSize.BookEquity("x")) && double.IsNaN(_PortSize.BookEquity(0.0))
@@ -651,7 +676,7 @@ static class Program
 		Check(ln.Contains("q(5) bind(Risk)") && ln.Contains("stop(widened 100)"), "widened stop shown: " + ln);
 
 		// a cap is never exceeded across a sweep (item 3), every instrument
-		var all = new[] { ES, NQ, MES, MNQ, E6, CL, AAPL, SPY };
+		var all = new[] { ES, NQ, MES, MNQ, NES, NNQ, E6, CL, AAPL, SPY };
 		var rng = new Random(159); bool ok = true; int n = 0;
 		foreach (var i in all)
 			for (int k = 0; k < 400; k++)
@@ -666,7 +691,7 @@ static class Program
 				if (!capsOk || !tight) { ok = false; Console.WriteLine("  sweep " + i.name + " e " + e + " q " + q.q); }
 				n++;
 			}
-		Check(ok && n == 3200, "sweep: q x unit <= alloc, q x risk <= 1%, q <= 20% ADV, warm-up = 0 (8 instruments x 400)");
+		Check(ok && n == 4000, "sweep: q x unit <= alloc, q x risk <= 1%, q <= 20% ADV, warm-up = 0 (10 instruments x 400)");
 	}
 
 	static void Main()

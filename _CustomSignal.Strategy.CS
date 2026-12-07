@@ -5754,9 +5754,9 @@ namespace PowerLanguage.Strategy
 
 		/// <summary>#159: validation (Warning + default, §7.8.1 item 5) and the loud failures (every one names the strategy and instrument):
 		/// ThreeCap on a future, spot FX or crypto with no margin row for a direction (M-INSTR §9.3: Error, then unknown-field:margin), a
-		/// stock / ETF needs none; AdvDataStream unset, missing, not daily or Data1 (Ettienne 2026-12-07 item 1, P5); a class with no
-		/// allocation default and AllocationPct 0; a class ThreeCap cannot size (index and others). FixedContracts reads neither the margin
-		/// rows nor ADV.</summary>
+		/// stock / ETF needs none; AdvDataStream unset, missing, not daily or Data1 (Ettienne 2026-12-07 item 1, P5); a class ThreeCap
+		/// cannot size (index and others). AllocationPct 0 uses the class default (50 future, 30 stock / ETF / spot FX / crypto; P16).
+		/// FixedContracts reads neither the margin rows nor ADV.</summary>
 		private void startSizer()
 		{
 			m_adv = null; m_sizerLinePending = null; m_sizerLastKey = null; m_sizerBookWarned = false;
@@ -5769,7 +5769,7 @@ namespace PowerLanguage.Strategy
 			EAssetClass cls = ClassOf(Bars.Info.Category);
 			m_sizerMarginBased = InstrumentConfig.MarginClass(cls);
 			m_sizerIsStock = cls == EAssetClass.Stock;
-			m_sizerAllocPct = _PortSize.ResolveAllocationPct(s.allocationPct, cls == EAssetClass.Future, m_sizerIsStock);
+			m_sizerAllocPct = _PortSize.ResolveAllocationPct(s.allocationPct, cls == EAssetClass.Future, m_sizerIsStock, cls == EAssetClass.SpotFx, cls == EAssetClass.Crypto);
 			InstrumentProfile p = InstrumentProfileOf(1);
 			string src = null;
 			if (s.mode == ESizingMode.ThreeCap)
@@ -5794,9 +5794,6 @@ namespace PowerLanguage.Strategy
 							"add InstrumentConfig.marginsLong[" + key + "] and marginsShort[" + key + "] with a source, or use FixedContracts");
 					}
 					src = p.marginSource;
-					// no class default allocation for spot FX / crypto: the strategy must name its AllocationPct (no new default without Ettienne)
-					if (double.IsNaN(m_sizerAllocPct))
-						sizerFail(sizerId() + ": AllocationPct 0 (class default) has no default for " + InstrumentText.ClassName(cls) + "; set AllocationPct in (0, 100]");
 				}
 				int ds = s.advDataStream;
 				if (ds == _PortSize.AdvDataStreamDefault)

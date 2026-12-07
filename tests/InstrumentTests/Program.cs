@@ -1314,16 +1314,19 @@ static class Program
 		var cfg = new InstrumentConfig();
 		Check(cfg.Validate() == null, "#159 default config (with margin rows) valid");
 		// Ettienne 2026-12-07 P1/P2: IBKR overnight maintenance (long) and short overnight maintenance, cents, read 2026-12-07
-		var wantL = new Dictionary<string, long> { { "ES", 2552404 }, { "MES", 255240 }, { "NQ", 4809887 }, { "MNQ", 480989 }, { "CL", 1500000 }, { "GC", 3811476 }, { "ZN", 187505 }, { "6E", 290592 } };
-		var wantS = new Dictionary<string, long> { { "ES", 2552404 }, { "MES", 255240 }, { "NQ", 4805030 }, { "MNQ", 480503 }, { "CL", 1500000 }, { "GC", 3811476 }, { "ZN", 187505 }, { "6E", 290592 } };
+		var wantL = new Dictionary<string, long> { { "ES", 2552404 }, { "MES", 255240 }, { "NQ", 4809887 }, { "MNQ", 480989 }, { "NES", 25524 }, { "NNQ", 48099 }, { "CL", 1500000 }, { "GC", 3811476 }, { "ZN", 187505 }, { "6E", 290592 } };
+		var wantS = new Dictionary<string, long> { { "ES", 2552404 }, { "MES", 255240 }, { "NQ", 4805030 }, { "MNQ", 480503 }, { "NES", 25524 }, { "NNQ", 48050 }, { "CL", 1500000 }, { "GC", 3811476 }, { "ZN", 187505 }, { "6E", 290592 } };
 		foreach (var kv in wantL)
 		{
 			Check(cfg.MarginCentsFor(EAssetClass.Future, kv.Key, 1) == kv.Value, "#159 long row Future:" + kv.Key + " = " + kv.Value);
 			Check(cfg.MarginCentsFor(EAssetClass.Future, kv.Key, -1) == wantS[kv.Key], "#159 short row Future:" + kv.Key + " = " + wantS[kv.Key]);
 			string src = cfg.MarginSourceFor(EAssetClass.Future, kv.Key);
-			Check(src != null && src.StartsWith("IBKR Futures & FOPs Margin Requirements", StringComparison.Ordinal) && src.Contains("2026-12-07") && src.Contains("https://www.interactivebrokers.com/en/trading/margin-futures-fops.php"), "#159 Future:" + kv.Key + " cites the IBKR page and date: " + src);
+			if (kv.Key == "NES" || kv.Key == "NNQ")
+				Check(src == "Estimate: 1/100 of ES/NQ per Ettienne 2026-12-07", "#159 Future:" + kv.Key + " cites the 1/100 estimate, not IBKR: " + src);
+			else
+				Check(src != null && src.StartsWith("IBKR Futures & FOPs Margin Requirements", StringComparison.Ordinal) && src.Contains("2026-12-07") && src.Contains("https://www.interactivebrokers.com/en/trading/margin-futures-fops.php"), "#159 Future:" + kv.Key + " cites the IBKR page and date: " + src);
 		}
-		Check(cfg.marginsLong.Count == 8 && cfg.marginsShort.Count == 8 && cfg.marginSources.Count == 8, "#159 eight roots: long, short and source rows, no extras");
+		Check(cfg.marginsLong.Count == 10 && cfg.marginsShort.Count == 10 && cfg.marginSources.Count == 10, "#159 ten roots (including NES/NNQ): long, short and source rows, no extras");
 		Check(cfg.MarginCentsFor(EAssetClass.Future, "NQ", 1) != cfg.MarginCentsFor(EAssetClass.Future, "NQ", -1) && cfg.MarginCentsFor(EAssetClass.Future, "MNQ", 1) != cfg.MarginCentsFor(EAssetClass.Future, "MNQ", -1), "#159 NQ / MNQ long and short differ (IBKR lists them separately)");
 		Check(cfg.MarginCentsFor(EAssetClass.Future, "ES", 1) == cfg.MarginCentsFor(EAssetClass.Future, "ES", -1) && cfg.marginsLong.ContainsKey("Future:ES") && cfg.marginsShort.ContainsKey("Future:ES"), "#159 equal long / short figures are stored in both tables");
 		Check(cfg.MarginCentsFor(EAssetClass.Future, "ZB", 1) == -1 && cfg.MarginCentsFor(EAssetClass.Future, "ZB", -1) == -1 && cfg.MarginSourceFor(EAssetClass.Future, "ZB") == null, "#159 missing row -> -1 (sizer fails loudly at StartCalc)");
@@ -1331,19 +1334,34 @@ static class Program
 		Check(cfg.MarginCentsFor(EAssetClass.SpotFx, "ES", 1) == -1 && cfg.MarginCentsFor(EAssetClass.Crypto, "6E", 1) == -1, "#159 a row is per class: Future:ES does not answer for SpotFx / Crypto");
 		Check(InstrumentConfig.MarginClass(EAssetClass.Future) && InstrumentConfig.MarginClass(EAssetClass.SpotFx) && InstrumentConfig.MarginClass(EAssetClass.Crypto)
 			&& !InstrumentConfig.MarginClass(EAssetClass.Stock) && !InstrumentConfig.MarginClass(EAssetClass.Index) && !InstrumentConfig.MarginClass(EAssetClass.Unsupported), "#159 margin classes: future, spot FX, crypto");
-		Check(cfg.MarginCentsFor(EAssetClass.Future, "MES", 1) != cfg.MarginCentsFor(EAssetClass.Future, "ES", 1), "#159 a micro has its own row");
+		Check(cfg.MarginCentsFor(EAssetClass.Future, "MES", 1) != cfg.MarginCentsFor(EAssetClass.Future, "ES", 1)
+			&& cfg.MarginCentsFor(EAssetClass.Future, "NES", 1) != cfg.MarginCentsFor(EAssetClass.Future, "MES", 1)
+			&& cfg.MarginCentsFor(EAssetClass.Future, "NNQ", 1) != cfg.MarginCentsFor(EAssetClass.Future, "MNQ", 1), "#159 a micro and a nano have their own rows");
+		Check(cfg.MarginCentsFor(EAssetClass.Future, "NES", 1) == 25524 && cfg.MarginCentsFor(EAssetClass.Future, "NES", -1) == 25524
+			&& cfg.MarginCentsFor(EAssetClass.Future, "NNQ", 1) == 48099 && cfg.MarginCentsFor(EAssetClass.Future, "NNQ", -1) == 48050, "#159 NES / NNQ are 1/100 of ES / NQ IBKR overnight maintenance, rounded to cents");
+		Check(cfg.MarginCentsFor(EAssetClass.Future, "NES", 1) == (long)Math.Round(cfg.MarginCentsFor(EAssetClass.Future, "ES", 1) / 100.0)
+			&& cfg.MarginCentsFor(EAssetClass.Future, "NES", -1) == (long)Math.Round(cfg.MarginCentsFor(EAssetClass.Future, "ES", -1) / 100.0)
+			&& cfg.MarginCentsFor(EAssetClass.Future, "NNQ", 1) == (long)Math.Round(cfg.MarginCentsFor(EAssetClass.Future, "NQ", 1) / 100.0)
+			&& cfg.MarginCentsFor(EAssetClass.Future, "NNQ", -1) == (long)Math.Round(cfg.MarginCentsFor(EAssetClass.Future, "NQ", -1) / 100.0), "#159 nano cents = Round(ES or NQ cents / 100)");
 		// profile carries the rows (not hashed, not printed)
 		var es = InstrumentProfile.Build(In("@ES", EAssetClass.Future, "ES", 25, 100, 50), null, null);
 		var nq = InstrumentProfile.Build(In("@NQ", EAssetClass.Future, "NQ", 25, 100, 20), null, null);
 		var mes = InstrumentProfile.Build(In("@MES", EAssetClass.Future, "MES", 25, 100, 5), null, null);
 		var mnq = InstrumentProfile.Build(In("@MNQ", EAssetClass.Future, "MNQ", 25, 100, 2), null, null);
+		var nes = InstrumentProfile.Build(In("@NES", EAssetClass.Future, "NES", 50, 100, 0.5), null, null);
+		var nnq = InstrumentProfile.Build(In("@NNQ", EAssetClass.Future, "NNQ", 50, 100, 0.2), null, null);
 		var six = InstrumentProfile.Build(In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000), null, null);
 		var cl = InstrumentProfile.Build(In("@CL", EAssetClass.Future, "CL", 1, 100, 1000), null, null);
 		var aapl = InstrumentProfile.Build(In("AAPL", EAssetClass.Stock, "AAPL", 1, 100, 1), null, null);
 		var spy = InstrumentProfile.Build(In("SPY", EAssetClass.Stock, "SPY", 1, 100, 1), null, null);
 		Check(es.maintenanceMarginLongCents == 2552404 && es.maintenanceMarginShortCents == 2552404 && nq.maintenanceMarginLongCents == 4809887 && nq.maintenanceMarginShortCents == 4805030
 			&& mes.maintenanceMarginLongCents == 255240 && mnq.maintenanceMarginLongCents == 480989 && mnq.maintenanceMarginShortCents == 480503
-			&& six.maintenanceMarginLongCents == 290592 && cl.maintenanceMarginShortCents == 1500000, "#159 profiles carry their long and short rows");
+			&& six.maintenanceMarginLongCents == 290592 && cl.maintenanceMarginShortCents == 1500000
+			&& nes.maintenanceMarginLongCents == 25524 && nes.maintenanceMarginShortCents == 25524 && nnq.maintenanceMarginLongCents == 48099 && nnq.maintenanceMarginShortCents == 48050, "#159 profiles carry their long and short rows");
+		Check(nes.tick == 0.5 && nes.bigPointValue == 0.5 && nnq.tick == 0.5 && nnq.bigPointValue == 0.2
+			&& nes.expiry == EExpiryRule.ThirdFridaySoq && nnq.roll == ERollRule.EquityIndexCustomary && nes.calendar == ECalendar.CmeEquityIndex && nes.cluster == "EQIDX" && nnq.cluster == "EQIDX",
+			"#159 NES / NNQ presets: CME E-nano specs (tick 0.5, $0.50 / $0.20), same expiry / roll / calendar / cluster as ES / MES");
+		Check(nes.marginSource == "Estimate: 1/100 of ES/NQ per Ettienne 2026-12-07" && nnq.marginSource == nes.marginSource, "#159 NES / NNQ profile source is the 1/100 estimate");
 		Check(es.marginSource != null && es.marginSource.Contains("IBKR"), "#159 ES profile source names IBKR");
 		Check(aapl.maintenanceMarginLongCents == -1 && spy.maintenanceMarginShortCents == -1 && aapl.marginSource == null, "#159 stock / ETF profiles: no margin (price per share)");
 		var noRow = new InstrumentConfig();

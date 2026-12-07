@@ -599,6 +599,8 @@ namespace PowerLanguage.Function
 
 		/// <summary>Overview §7.8.1 AllocationPct defaults (Decided by Ettienne 2026-11-29 20:51 CT): futures 50%, stocks and ETFs 30%.</summary>
 		public const double AllocPctFuture = 50, AllocPctStock = 30;
+		/// <summary>Confirmed by Ettienne 2026-12-07 (P16): spot FX and crypto use the same AllocationPct default as stocks and ETFs (30%).</summary>
+		public const double AllocPctSpotFx = 30, AllocPctCrypto = 30;
 
 		/// <summary>pm.allocPct as published: the percent when in (0, 100], else NaN (the MM then caps by the book remainder only).</summary>
 		public static double AllocPctOrNaN(double allocPct)
@@ -657,7 +659,7 @@ namespace PowerLanguage.Function
 		public const int AdvDays = 20;
 		/// <summary>Confirmed by Ettienne 2026-12-07 (item 4).</summary>
 		public const int FixedContractsDefault = 2;
-		/// <summary>Confirmed by Ettienne 2026-12-07 (item 5): AllocationPct 0 = the asset-class default (_PortArm.AllocPctFuture 50, AllocPctStock 30).</summary>
+		/// <summary>Confirmed by Ettienne 2026-12-07 (item 5, P16): AllocationPct 0 = the asset-class default (_PortArm.AllocPctFuture 50, AllocPctStock / AllocPctSpotFx / AllocPctCrypto 30).</summary>
 		public const double AllocationPctClassDefault = 0;
 		/// <summary>Decided 2026-11-29 (overview §7.8.1): RiskPct 1, MaxAdvPct 20.</summary>
 		public const double RiskPctDefault = 1, MaxAdvPctDefault = 20;
@@ -686,11 +688,24 @@ namespace PowerLanguage.Function
 			return (int)Math.Floor(x + FloorEpsilon);
 		}
 
-		/// <summary>Confirmed by Ettienne 2026-12-07 (item 5): input 0 = the class default; a value in (0, 100] is used as is. NaN for a class
-		/// with no default (not a future, stock or ETF) or an out-of-range input (the caller validates first).</summary>
+		/// <summary>Confirmed by Ettienne 2026-12-07 (item 5, P16): input 0 = the class default (50 future, 30 stock / ETF / spot FX / crypto);
+		/// a value in (0, 100] is used as is. NaN for a class with no default (index and the rest) or an out-of-range input (the caller validates first).</summary>
 		public static double ResolveAllocationPct(double input, bool isFuture, bool isStock)
 		{
-			if (input == AllocationPctClassDefault) return _PortArm.DefaultAllocPct(isFuture, isStock);
+			return ResolveAllocationPct(input, isFuture, isStock, false, false);
+		}
+
+		/// <summary>Same as the two-flag overload, with explicit spot FX and crypto class flags (P16).</summary>
+		public static double ResolveAllocationPct(double input, bool isFuture, bool isStock, bool isSpotFx, bool isCrypto)
+		{
+			if (input == AllocationPctClassDefault)
+			{
+				if (isFuture) return _PortArm.AllocPctFuture;
+				if (isStock) return _PortArm.AllocPctStock;
+				if (isSpotFx) return _PortArm.AllocPctSpotFx;
+				if (isCrypto) return _PortArm.AllocPctCrypto;
+				return double.NaN;
+			}
 			return input > 0 && input <= 100 ? input : double.NaN;
 		}
 

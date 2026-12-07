@@ -1045,12 +1045,13 @@ static class Program
 			Check(sc.IndexOf("startSizer();") > sc.IndexOf("buildProfiles();") && sc.IndexOf("buildProfiles();") > 0, "#159 startSizer runs after buildProfiles (margin row from the profile)");
 			// Ettienne 2026-12-07 P5: AdvDataStream unset refuses to run, naming strategy and instrument
 			Check(start.Contains("ds == _PortSize.AdvDataStreamDefault") && start.Contains("AdvDataStream is not set (0)") && start.IndexOf("ds == _PortSize.AdvDataStreamDefault") < start.IndexOf("IsExist(ds)")
-				&& (Body(szCs, "private string sizerId()") ?? "").Contains("Name + \"@\" + Bars.Info.Name") && start.Split(new[] { "sizerFail(sizerId()" }, StringSplitOptions.None).Length - 1 >= 6 && !start.Contains("sizerFail(\""),
+				&& (Body(szCs, "private string sizerId()") ?? "").Contains("Name + \"@\" + Bars.Info.Name") && start.Split(new[] { "sizerFail(sizerId()" }, StringSplitOptions.None).Length - 1 >= 5 && !start.Contains("sizerFail(\""),
 				"#159 P5: unset AdvDataStream throws at StartCalc; every sizer failure names strategy@instrument");
 			Check(!szCs.Contains("last data stream") && !szCs.Contains("MaxDataStream; ds >= 1; ds--"), "#159 P5: no fallback to another series");
 			// P10: spot FX / crypto accepted with a margin row, refused without
 			Check(start.Contains("InstrumentConfig.MarginClass(cls)") && start.Contains("!m_sizerMarginBased && !m_sizerIsStock") && start.Contains("m_sizerMarginLongCents <= 0 || m_sizerMarginShortCents <= 0"), "#159 P10: margin classes need rows, others refused");
 			Check(!start.Contains("isFuturesCategory"), "#159 P10: the class gate is the typed asset class, not futures only");
+			Check(start.Contains("cls == EAssetClass.SpotFx, cls == EAssetClass.Crypto") && !start.Contains("has no default for"), "#159 P16: AllocationPct 0 on spot FX / crypto uses the 30 class default, no loud failure");
 			// P2: the row for the trade direction
 			Check(szPs.Contains("side > 0 ? m_sizerMarginLongCents : m_sizerMarginShortCents"), "#159 P2: proposeSize uses the long or short row by direction");
 			// P6: one warning per run

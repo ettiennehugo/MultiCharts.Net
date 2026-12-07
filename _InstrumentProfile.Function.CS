@@ -454,7 +454,7 @@ namespace PowerLanguage.Function
 		/// every test year): $ per contract (or per unit of quantity) in integer cents, keyed by CostKey(Future | SpotFx | Crypto, root). The
 		/// shared sizer's allocation cap divides by the row that matches the trade direction (marginsLong for a long, marginsShort for a short).
 		/// ThreeCap on a class that needs a row (future, spot FX, crypto) with no row fails loudly at StartCalc; never a fallback to price,
-		/// notional or a default. A micro has its own row. Stocks and ETFs have no row (entry price per share). Both rows are stored even
+		/// notional or a default. A micro and a nano have their own rows. Stocks and ETFs have no row (entry price per share). Both rows are stored even
 		/// when equal. Not part of Canon() or profileHash (PROPOSED P4), so no pin moves while nothing calls the sizer.
 		/// </summary>
 		/// <remarks>Source of the figures: Interactive Brokers "Futures &amp; FOPs Margin Requirements" (US residents, risk-based), column
@@ -462,13 +462,15 @@ namespace PowerLanguage.Function
 		/// https://www.interactivebrokers.com/en/trading/margin-futures-fops.php?ex=us&amp;hm=us&amp;pm=0&amp;rgt=0&amp;rsk=1&amp;rst=101004100808080101
 		/// The page carries no as-of date and IBKR says the figures change frequently. The overnight (not the intraday) column is used
 		/// because intraday margin reverts to overnight before the close and is not offered on every product.</remarks>
-		// PROPOSED (#159 §7.8): confirm with Ettienne. Overnight (not intraday) maintenance column is the one stored (P15 in the PR table).
+		// Confirmed by Ettienne 2026-12-07 (P15): Overnight (not intraday) maintenance is the column stored.
 		public Dictionary<string, long> marginsLong = new Dictionary<string, long>(StringComparer.Ordinal)
 		{
 			{ CostKey(EAssetClass.Future, "ES"), 2552404 },
 			{ CostKey(EAssetClass.Future, "MES"), 255240 },
 			{ CostKey(EAssetClass.Future, "NQ"), 4809887 },
 			{ CostKey(EAssetClass.Future, "MNQ"), 480989 },
+			{ CostKey(EAssetClass.Future, "NES"), 25524 },
+			{ CostKey(EAssetClass.Future, "NNQ"), 48099 },
 			{ CostKey(EAssetClass.Future, "CL"), 1500000 },
 			{ CostKey(EAssetClass.Future, "GC"), 3811476 },
 			{ CostKey(EAssetClass.Future, "ZN"), 187505 },
@@ -482,6 +484,8 @@ namespace PowerLanguage.Function
 			{ CostKey(EAssetClass.Future, "MES"), 255240 },
 			{ CostKey(EAssetClass.Future, "NQ"), 4805030 },
 			{ CostKey(EAssetClass.Future, "MNQ"), 480503 },
+			{ CostKey(EAssetClass.Future, "NES"), 25524 },
+			{ CostKey(EAssetClass.Future, "NNQ"), 48050 },
 			{ CostKey(EAssetClass.Future, "CL"), 1500000 },
 			{ CostKey(EAssetClass.Future, "GC"), 3811476 },
 			{ CostKey(EAssetClass.Future, "ZN"), 187505 },
@@ -489,6 +493,8 @@ namespace PowerLanguage.Function
 		};
 
 		const string IbkrMarginSource = "IBKR Futures & FOPs Margin Requirements, Overnight Maintenance / Short Overnight Maintenance, read 2026-12-07 (https://www.interactivebrokers.com/en/trading/margin-futures-fops.php)";
+		/// <summary>Confirmed by Ettienne 2026-12-07 (estimate): NES / NNQ margins are 1/100 of the ES / NQ IBKR overnight maintenance rows, rounded to cents. Not taken from the IBKR NES / NNQ lines.</summary>
+		const string NanoMarginSource = "Estimate: 1/100 of ES/NQ per Ettienne 2026-12-07";
 
 		/// <summary>#159: the source of each margin key (printed on the sizer's start line, not hashed). Every key in marginsLong / marginsShort needs one.</summary>
 		public Dictionary<string, string> marginSources = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -497,6 +503,8 @@ namespace PowerLanguage.Function
 			{ CostKey(EAssetClass.Future, "MES"), IbkrMarginSource },
 			{ CostKey(EAssetClass.Future, "NQ"), IbkrMarginSource },
 			{ CostKey(EAssetClass.Future, "MNQ"), IbkrMarginSource },
+			{ CostKey(EAssetClass.Future, "NES"), NanoMarginSource },
+			{ CostKey(EAssetClass.Future, "NNQ"), NanoMarginSource },
 			{ CostKey(EAssetClass.Future, "CL"), IbkrMarginSource },
 			{ CostKey(EAssetClass.Future, "GC"), IbkrMarginSource },
 			{ CostKey(EAssetClass.Future, "ZN"), IbkrMarginSource },
