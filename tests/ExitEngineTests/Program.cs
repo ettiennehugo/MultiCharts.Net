@@ -41,6 +41,7 @@ static class Program
 		FlatByAfterEntry();
 		FlatByExchangeClock();
 		FlatByFromRegularSession();
+		FlatByResolvedLogRateLimit();
 		FlatByEarlyClose(); EntryCutoffNextBar();
 		MaxHoldSessions();
 		EmbeddedFillAnchorsStop();
@@ -623,6 +624,39 @@ static class Program
 		Check(forced.Resolved && forced.Hhmm == 1555 && forced.Source == "explicit", "an explicit clock is kept once data is ready");
 		ExitSession.FlatByChoice none = ExitSession.ChooseFlatBy(-1, true, "", 0);
 		Check(none.Resolved && none.Hhmm == 1555 && none.Source == "fallback", "the 15:55 fallback is only after data is ready and no regular session exists");
+	}
+
+	// Owner 2026-12-06 (t603u): rate-limit the GX FLATBY resolved(...) Info line. _GX_00_TestHost calls
+	// gxConfigure on every new entry, which clears m_gxFlatResolved and would otherwise re-log ~once per trade.
+	static void FlatByResolvedLogRateLimit()
+	{
+		var log = new ExitSession.FlatByResolvedLog();
+		Check(log.ShouldLog(1455, "Central Standard Time", "rth"), "the first resolution of a run is logged");
+		Check(!log.ShouldLog(1455, "Central Standard Time", "rth"), "the same clock, zone and source are not logged again");
+		Check(!log.ShouldLog(1455, "Central Standard Time", "rth"), "a third identical resolve (gxConfigure on every entry) still does not log");
+		Check(log.ShouldLog(1555, "Central Standard Time", "rth"), "a changed clock is logged again");
+		Check(!log.ShouldLog(1555, "Central Standard Time", "rth"), "the new clock is not repeated");
+		Check(log.ShouldLog(1555, "Eastern Standard Time", "rth"), "a changed zone is logged again");
+		Check(log.ShouldLog(1555, "Eastern Standard Time", "explicit"), "a changed source is logged again");
+		Check(!log.ShouldLog(1555, "Eastern Standard Time", "explicit"), "the new source is not repeated");
+		Check(log.ShouldLog(1210, "Central Standard Time", "rth"), "a date-aware cutoff change (different resolved clock) is logged again");
+		log = default(ExitSession.FlatByResolvedLog);
+		Check(log.ShouldLog(1455, "Central Standard Time", "rth"), "a new run logs the first resolution again");
+		var unknown = new ExitSession.FlatByResolvedLog();
+		Check(unknown.ShouldLog(1455, "?", "rth"), "an unresolved zone still logs the first time");
+		Check(!unknown.ShouldLog(1455, "?", "rth"), "an unresolved zone is not repeated");
+		Check(unknown.ShouldLog(1455, "Central Standard Time", "rth"), "a zone appearing after unknown is a change");
+		string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+		string src = File.ReadAllText(Path.Combine(root, "_CustomSignal.Strategy.CS"));
+		string configure = MethodBody(src, "protected void gxConfigure(ExitConfig cfg)");
+		string resolve = MethodBody(src, "protected void gxResolveFlatBy(ExitConfig cfg, int requested)");
+		string reset = MethodBody(src, "private void gxResetRun()");
+		Check(resolve.IndexOf("m_gxFlatLog.ShouldLog(choice.Hhmm, tz, choice.Source)", StringComparison.Ordinal) >= 0
+			&& resolve.IndexOf("GX FLATBY resolved(", StringComparison.Ordinal) >= 0
+			&& resolve.IndexOf("source(\" + choice.Source + \")", StringComparison.Ordinal) >= 0, "gxResolveFlatBy keeps the resolved line text and rate-limits it");
+		Check(configure.IndexOf("m_gxFlatResolved = false", StringComparison.Ordinal) >= 0
+			&& configure.IndexOf("m_gxFlatLog", StringComparison.Ordinal) < 0, "gxConfigure re-resolves but does not clear the rate-limit state");
+		Check(reset.IndexOf("m_gxFlatLog = default(ExitSession.FlatByResolvedLog)", StringComparison.Ordinal) >= 0, "gxResetRun (from StartCalc) clears the rate-limit state for a new run");
 	}
 
 	// Owner 2026-11-22 "Yes, fix GX for early closes". The fake calendars carry the real exchange-zone ends that

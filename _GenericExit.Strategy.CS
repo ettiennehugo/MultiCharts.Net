@@ -1089,6 +1089,32 @@ namespace PowerLanguage.Function
 			public string Source;
 		}
 
+		/// <summary>Rate-limit for the GX FLATBY resolved(...) Info line. Emit on the first resolution of a
+		/// strategy instance, and again only when the resolved clock, zone or source changes (for example a
+		/// date-aware cutoff change). gxConfigure resets the resolved clock so a new entry can re-resolve, but
+		/// this state is not cleared then, so an unchanged line is not repeated.</summary>
+		public struct FlatByResolvedLog
+		{
+			public bool Logged;
+			public int Hhmm;
+			public string Tz;
+			public string Source;
+
+			public bool ShouldLog(int hhmm, string tz, string source)
+			{
+				if (Logged
+					&& Hhmm == hhmm
+					&& string.Equals(Tz, tz, StringComparison.Ordinal)
+					&& string.Equals(Source, source, StringComparison.Ordinal))
+					return false;
+				Logged = true;
+				Hhmm = hhmm;
+				Tz = tz;
+				Source = source;
+				return true;
+			}
+		}
+
 		/// <summary>dataReady is false in Create, StartCalc and any call before the first bar has sessions.
 		/// That call stays unresolved and does not fall back to 15:55. kind is rth or sessions once a regular end is known (SR-7: the CL / GC / ZN / 6E pit hours are M-INSTR RthRows now, so they come as rth).</summary>
 		public static FlatByChoice ChooseFlatBy(int requested, bool dataReady, string kind, int endHhmm)
