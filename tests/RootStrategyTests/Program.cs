@@ -886,7 +886,16 @@ static class Program
 		Check(beCalc.Length > 100 && !beCalc.Contains("CalcReason"), "RB-57 ExitBreakeven.CalcBar has no CalcReason gate");
 		Check(beCalc.Contains("m_orderLxStp.Send(") && beCalc.Contains("m_orderSxStp.Send("), "RB-57 ExitBreakeven.CalcBar still sends both stop orders");
 		string tlSrc = Src("_TrendLine.Strategy.CS");
-		Check(tlSrc.Contains("throw new ArgumentException(\"trendline with id \"") && tlSrc.Contains("requireTrendLine(LineId)") && tlSrc.Contains("requireTrendLine(LimitOrderLineId)") && !tlSrc.Contains("getTrendLine(LineId)") && !tlSrc.Contains("getTrendLine(LimitOrderLineId)"), "EntryLine/ExitLine StartCalc throws when a LineId > 0 trendline is missing");
+		Check(TlBe.missingTrendLineWarning("EntryLine", "EL1", 1) == "trendline missing - EntryLine id(EL1) lineId(1)" && TlBe.missingTrendLineWarning("ExitLine", null, 4) == "trendline missing - ExitLine id() lineId(4)",
+			"#176 missing-trendline Warning names the instruction and LineId");
+		Check(tlSrc.Contains("warnMissingTrendLine(") && tlSrc.Contains("tryLinePrice(") && tlSrc.Contains("warnMbbOnce(\"missingTrendLine:") && !tlSrc.Contains("requireTrendLine(") && !tlSrc.Contains("m_line.PriceValue") && !tlSrc.Contains("m_limitOrderLine.PriceValue"),
+			"#176 EntryLine/ExitLine skip a missing or removed trendline (null guard + rate-limited Warning; no PriceValue dereference)");
+		string getTl = Body(tlSrc, "protected ITrendLineObject getTrendLine(int id)") ?? "";
+		Check(getTl.Contains("DrwTrendLine == null") && getTl.Contains("if (drawn == null) return null") && getTl.Contains("line != null && line.ID == id"),
+			"#176 getTrendLine is null-safe when the drawing collection is missing");
+		string tryLp = Body(tlSrc, "protected bool tryLinePrice(") ?? "";
+		Check(tryLp.Contains("if (line == null)") && tryLp.Contains("catch (Exception)") && tryLp.Contains("warnMissingTrendLine(lineId)"),
+			"#176 tryLinePrice warns and returns false for a null or removed line");
 		// RB-58: the percent trigger is in currency (point value applied)
 		Check(Near(TlBe.breakEvenTrigger(2, 5000, 0.01, 0, 50), 2 * 5000 * 0.01 * 50), "RB-58 futures: qty x price x percent x BigPointValue");
 		Check(Near(TlBe.breakEvenTrigger(100, 20, 0.05, 0, 1), 100.0), "RB-58 stocks (BigPointValue 1): unchanged");
