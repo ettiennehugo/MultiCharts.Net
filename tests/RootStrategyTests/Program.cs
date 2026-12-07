@@ -885,58 +885,45 @@ static class Program
 		string beCalc = Body(beBody, "public override void CalcBar()") ?? "";
 		Check(beCalc.Length > 100 && !beCalc.Contains("CalcReason"), "RB-57 ExitBreakeven.CalcBar has no CalcReason gate");
 		Check(beCalc.Contains("m_orderLxStp.Send(") && beCalc.Contains("m_orderSxStp.Send("), "RB-57 ExitBreakeven.CalcBar still sends both stop orders");
-		string tlSrc = Src("_TrendLine.Strategy.CS");
-		Check(TlBe.missingTrendLineWarning("EntryLine", "EL1", 1) == "trendline missing - EntryLine id(EL1) lineId(1)" && TlBe.missingTrendLineWarning("ExitLine", null, 4) == "trendline missing - ExitLine id() lineId(4)",
-			"#176 missing-trendline Warning names the instruction and LineId");
-		Check(TlBe.validationContinues(true) && !TlBe.validationContinues(false),
-			"#176 a missing-line instruction is inert and does not fail StartCalc validation");
-		Check(tlSrc.Contains("warnMissingTrendLine(") && tlSrc.Contains("tryLinePrice(") && tlSrc.Contains("warnMbbOnce(\"missingTrendLine:") && !tlSrc.Contains("requireTrendLine(") && !tlSrc.Contains("m_line.PriceValue") && !tlSrc.Contains("m_limitOrderLine.PriceValue"),
-			"#176 EntryLine/ExitLine skip a missing or removed trendline (null guard + rate-limited Warning; no PriceValue dereference)");
-		string getTl = Body(tlSrc, "protected ITrendLineObject getTrendLine(int id)") ?? "";
-		Check(getTl.Contains("DrwTrendLine == null") && getTl.Contains("if (drawn == null) return null") && getTl.Contains("line != null && line.ID == id"),
-			"#176 getTrendLine is null-safe when the drawing collection is missing");
-		string tryLp = Body(tlSrc, "protected bool tryLinePrice(") ?? "";
-		Check(tryLp.Contains("if (line == null)") && tryLp.Contains("catch (Exception)") && tryLp.Contains("warnMissingTrendLine(lineId)"),
-			"#176 tryLinePrice warns and returns false for a null or removed line");
-		string warnTl = Body(tlSrc, "protected void warnMissingTrendLine(int lineId)") ?? "";
-		Check(warnTl.Contains("m_inert = true") && warnTl.Contains("noteInstructionTrace(") && !warnTl.Contains("trace(ETraceLevel.Warning"),
-			"#176 warnMissingTrendLine marks the instruction inert and defers the Warning through noteInstructionTrace");
-		string valTl = Body(tlSrc, "private void validateInstructions()") ?? "";
-		Check(valTl.Contains("if (instruction.Inert) continue") && valTl.Contains("throw new ArgumentException(result.Item2)"),
-			"#176 validateInstructions skips inert missing-line instructions and still throws on other IsValid failures");
-		string tlCalc = Body(tlSrc, "protected override void CalcBar()") ?? "";
-		int iTlBase = tlCalc.IndexOf("base.CalcBar();");
-		int iTlFlush = tlCalc.IndexOf("flushDeferredTraces();");
-		int iSkip = tlCalc.IndexOf("if (!instruction.Inert) instruction.CalcBar();");
-		Check(iTlBase >= 0 && iTlFlush > iTlBase && iSkip > iTlFlush,
-			"#176 CalcBar flushes the deferred Warning after the bar is stamped, then runs only non-inert instructions");
-		string noteTl = Body(tlSrc, "internal void noteInstructionTrace(") ?? "";
-		Check(!noteTl.Contains("trace(") && noteTl.Contains("m_deferredTraces.Add(") && (Body(tlSrc, "private void flushDeferredTraces()") ?? "").Contains("if (!traceStampReady()) return"),
-			"#176 noteInstructionTrace always queues; only flushDeferredTraces writes, and only when the stamp is ready");
-
-		// StartCalc first, then CalcBar — this is the order that stamped 0001-01-01 / '?' before the deferral was fixed.
+		Check(TlBe.missingTrendLineMessage("EntryLine", "el2", 9999) == "EntryLine id(el2): trendline with id 9999 not found" && TlBe.missingTrendLineMessage("ExitLine", "sl1", 4) == "ExitLine id(sl1): trendline with id 4 not found",
+			"#176 missing-line exception names the instruction and the LineId");
+		try { TlBe.throwIfLineMissing(true, "EntryLine", "el1", 1); Check(true, "#176 a present line does not throw"); }
+		catch (Exception ex) { Check(false, "#176 a present line must not throw: " + ex.Message); }
+		try
 		{
-			DateTime bar = new DateTime(2024, 11, 3);
-			string warning = "EntryLine, trendline missing - EntryLine id(el2) lineId(9999)";
-			// live chart at StartCalc: Bars.Time[0] and Name are already set, but no CalcBar has run (not on the calc thread, cache empty)
-			bool startReady = Cs.isTraceStampReadyForWrite(false, bar, "@ES", DateTime.MinValue, null);
-			Check(!startReady, "#176 StartCalc is not stamp-ready even when Bars.Time[0] and Name are already set");
-			var log = new Cs.DeferredTraceLog();
-			log.Note(warning);
-			Check(log.WrittenCount == 0 && log.Written == null, "#176 nothing is written before the stamp is ready");
-			// first CalcBar: noteCalcThread, RUN line (base.CalcBar), then flush
-			bool calcReady = Cs.isTraceStampReadyForWrite(true, bar, "@ES", bar, "@ES");
-			Check(calcReady, "#176 first CalcBar after noteCalcThread is stamp-ready");
-			log.Flush(calcReady);
-			Check(log.WrittenCount == 1 && log.Written == warning, "#176 exactly one warning is written after the stamp is ready");
+			TlBe.throwIfLineMissing(false, "EntryLine", "el2", 9999);
+			Check(false, "#176 a missing line at start must throw");
 		}
+		catch (ArgumentException ex)
+		{
+			Check(ex.Message == "EntryLine id(el2): trendline with id 9999 not found", "#176 missing line at start throws a clear message (" + ex.Message + ")");
+		}
+		try { TlBe.throwIfLineMissing(true, "EntryLine", "el1", 1); }
+		catch (Exception ex) { Check(false, "#176 mid-run setup must not throw: " + ex.Message); }
+		try
+		{
+			TlBe.throwIfLineMissing(false, "EntryLine", "el1", 1);
+			Check(false, "#176 a line deleted mid-run must throw");
+		}
+		catch (ArgumentException ex)
+		{
+			Check(ex.Message == "EntryLine id(el1): trendline with id 1 not found", "#176 a line deleted mid-run throws a clear message (" + ex.Message + ")");
+		}
+		string tlSrc = Src("_TrendLine.Strategy.CS");
+		Check(tlSrc.Contains("requireTrendLine(LineId)") && tlSrc.Contains("requireTrendLine(LimitOrderLineId)") && tlSrc.Contains("missingTrendLineMessage(InstructionTypeName, Id,") && !tlSrc.Contains("getTrendLine(LineId)") && !tlSrc.Contains("getTrendLine(LimitOrderLineId)"),
+			"#176 EntryLine/ExitLine StartCalc require the LineId trendline (clear exception, not a silent skip)");
+		Check(tlSrc.Contains("requireLinePrice(") && !tlSrc.Contains("tryLinePrice(") && !tlSrc.Contains("warnMissingTrendLine(") && !tlSrc.Contains("m_inert") && !tlSrc.Contains("instruction.Inert"),
+			"#176 CalcBar uses requireLinePrice; the inert/warn-and-continue path is gone");
+		string reqPrice = Body(tlSrc, "protected double requireLinePrice(") ?? "";
+		Check(reqPrice.Contains("getTrendLine(lineId)") && reqPrice.Contains("throw new ArgumentException(missingTrendLineMessage(") && reqPrice.Contains("catch (NullReferenceException)"),
+			"#176 requireLinePrice re-resolves a LineId > 0 each bar and throws if the line was deleted mid-run");
 		string elValid = Body(Body(tlSrc, "internal class EntryLine") ?? "", "public override Tuple<bool, string> IsValid()") ?? "";
 		string xlValid = Body(Body(tlSrc, "internal class ExitLine") ?? "", "public override Tuple<bool, string> IsValid()") ?? "";
-		Check(elValid.Contains("if (Inert) return Tuple.Create(true, string.Empty)") && xlValid.Contains("if (Inert) return Tuple.Create(true, string.Empty)") && !elValid.Contains("trendline with id {LineId} not found") && !xlValid.Contains("trendline with id {LineId} not found"),
-			"#176 EntryLine/ExitLine IsValid does not fail the study when the trendline is missing");
-		Check(tlSrc.Contains("DEFAULT_ENTRY1") && tlSrc.Contains("DEFAULT_ENTRY2") && tlSrc.Contains("DEFAULT_ENTRY3") && tlSrc.Contains("DEFAULT_EXIT4") && tlSrc.Contains("DEFAULT_EXIT5") && tlSrc.Contains("DEFAULT_EXIT6")
-			&& tlSrc.Contains("\\\"LineId\\\":1") && tlSrc.Contains("\\\"LineId\\\":2") && tlSrc.Contains("\\\"LineId\\\":3") && tlSrc.Contains("\\\"LineId\\\":4"),
-			"#176 default Entry1-3 / Exit4-6 LineIds are unchanged (they warn and go inert when the lines are absent)");
+		Check(elValid.Contains("missingTrendLineMessage(InstructionTypeName, Id, LineId)") && xlValid.Contains("missingTrendLineMessage(InstructionTypeName, Id, LineId)"),
+			"#176 EntryLine/ExitLine IsValid still fails StartCalc validation when the trendline is missing");
+		Check((Body(tlSrc, "protected override void CalcBar()") ?? "").Contains("foreach (var instruction in Instructions) instruction.CalcBar();"),
+			"#176 valid instructions still run CalcBar as before");
+
 		// RB-58: the percent trigger is in currency (point value applied)
 		Check(Near(TlBe.breakEvenTrigger(2, 5000, 0.01, 0, 50), 2 * 5000 * 0.01 * 50), "RB-58 futures: qty x price x percent x BigPointValue");
 		Check(Near(TlBe.breakEvenTrigger(100, 20, 0.05, 0, 1), 100.0), "RB-58 stocks (BigPointValue 1): unchanged");
@@ -997,6 +984,8 @@ static class Program
 			"#176 default / year-1 times are not a chart stamp; 2024-11-03 is");
 		Check(!Cs.isTraceStampReady(DateTime.MinValue, "@ES") && !Cs.isTraceStampReady(new DateTime(2024, 11, 3), "") && !Cs.isTraceStampReady(new DateTime(2024, 11, 3), null) && Cs.isTraceStampReady(new DateTime(2024, 11, 3), "@ES"),
 			"#176 stamp is ready only with a real time and a non-empty symbol");
+		Check(!Cs.isTraceStampReadyForWrite(false, new DateTime(2024, 11, 3), "@ES", DateTime.MinValue, null) && Cs.isTraceStampReadyForWrite(true, new DateTime(2024, 11, 3), "@ES", new DateTime(2024, 11, 3), "@ES"),
+			"#176 StartCalc is not stamp-ready even when Bars.Time[0] and Name are set; first CalcBar after noteCalcThread is");
 		Check((Body(csSrcB3, "protected bool traceStampReady()") ?? "").Contains("isTraceStampReadyForWrite(") && (Body(csSrcB3, "protected override void StopCalc()") ?? "").Contains("if (traceStampReady()) flushFilterTally()"),
 			"#176 CustomSignal.traceStampReady uses isTraceStampReadyForWrite and backs the StopCalc skip/filter flushes");
 		Check((Body(csSrcB3, "protected void gxResolveFlatBy(") ?? "").Contains("if (traceStampReady()) trace(ETraceLevel.Error, \"EXIT Error: GX flat-by has no regular session")

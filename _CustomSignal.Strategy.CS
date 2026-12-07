@@ -6266,32 +6266,6 @@ namespace PowerLanguage.Strategy
 			if (string.IsNullOrEmpty(symbol)) symbol = cachedSymbol;
 			return isTraceStampReady(t, symbol);
 		}
-
-		/// <summary>#176: StartCalc-deferred trace lines. Note() always queues; Flush() writes only when the stamp is ready (first CalcBar after RUN).</summary>
-		public class DeferredTraceLog
-		{
-			string m_queued;
-			int m_queuedCount;
-			public int WrittenCount;
-			public string Written;
-
-			public void Note(string message)
-			{
-				if (m_queuedCount == 0) m_queued = message;
-				else m_queued = m_queued + "\n" + message;
-				m_queuedCount++;
-			}
-
-			public void Flush(bool stampReady)
-			{
-				if (!stampReady || m_queuedCount == 0) return;
-				if (WrittenCount == 0) Written = m_queued;
-				else Written = Written + "\n" + m_queued;
-				WrittenCount += m_queuedCount;
-				m_queued = null;
-				m_queuedCount = 0;
-			}
-		}
 		// </rb-pure>
 
 		/// <summary>
