@@ -450,44 +450,68 @@ namespace PowerLanguage.Function
 		public Dictionary<string, string> dataNotes = new Dictionary<string, string>(StringComparer.Ordinal);
 
 		/// <summary>
-		/// #159 margin rows (M-INSTR §9.3; Ettienne 2026-12-07 item 7: MAINTENANCE margin, not initial): $ per contract in integer cents, keyed by
-		/// CostKey(Future, root). The shared sizer's allocation cap divides by it (ThreeCap on a future with no row fails loudly at StartCalc;
-		/// never a fallback to price, notional or a default). A micro has its own row. Stocks and ETFs have no row (entry price per share).
-		/// Not part of Canon() or profileHash (PROPOSED below), so no pin moves while nothing calls the sizer.
+		/// #159 margin rows (M-INSTR §9.3; Ettienne 2026-12-07: IBKR MAINTENANCE margin, separate long and short rows, one current figure for
+		/// every test year): $ per contract (or per unit of quantity) in integer cents, keyed by CostKey(Future | SpotFx | Crypto, root). The
+		/// shared sizer's allocation cap divides by the row that matches the trade direction (marginsLong for a long, marginsShort for a short).
+		/// ThreeCap on a class that needs a row (future, spot FX, crypto) with no row fails loudly at StartCalc; never a fallback to price,
+		/// notional or a default. A micro has its own row. Stocks and ETFs have no row (entry price per share). Both rows are stored even
+		/// when equal. Not part of Canon() or profileHash (PROPOSED P4), so no pin moves while nothing calls the sizer.
 		/// </summary>
-		// PROPOSED (#159 §7.8): confirm with Ettienne. The FIGURES are provisional exchange maintenance margins for the front contract, the
-		// higher of long and short where they differ, one figure for every test year (historical margins are not modelled). Sources per row:
-		// marginSources. Confirm each against the IBKR margin page before a ThreeCap futures run.
-		public Dictionary<string, long> margins = new Dictionary<string, long>(StringComparer.Ordinal)
+		/// <remarks>Source of the figures: Interactive Brokers "Futures &amp; FOPs Margin Requirements" (US residents, risk-based), column
+		/// "Overnight Maintenance" (long) and "Short Overnight Maintenance" (short), read 2026-12-07:
+		/// https://www.interactivebrokers.com/en/trading/margin-futures-fops.php?ex=us&amp;hm=us&amp;pm=0&amp;rgt=0&amp;rsk=1&amp;rst=101004100808080101
+		/// The page carries no as-of date and IBKR says the figures change frequently. The overnight (not the intraday) column is used
+		/// because intraday margin reverts to overnight before the close and is not offered on every product.</remarks>
+		// PROPOSED (#159 §7.8): confirm with Ettienne. Overnight (not intraday) maintenance column is the one stored (P15 in the PR table).
+		public Dictionary<string, long> marginsLong = new Dictionary<string, long>(StringComparer.Ordinal)
 		{
-			{ CostKey(EAssetClass.Future, "ES"), 2607600 },
-			{ CostKey(EAssetClass.Future, "MES"), 261200 },
-			{ CostKey(EAssetClass.Future, "NQ"), 4317600 },
-			{ CostKey(EAssetClass.Future, "MNQ"), 430800 },
-			{ CostKey(EAssetClass.Future, "CL"), 684200 },
-			{ CostKey(EAssetClass.Future, "GC"), 2101800 },
-			{ CostKey(EAssetClass.Future, "ZN"), 187500 },
-			{ CostKey(EAssetClass.Future, "6E"), 210000 },
+			{ CostKey(EAssetClass.Future, "ES"), 2552404 },
+			{ CostKey(EAssetClass.Future, "MES"), 255240 },
+			{ CostKey(EAssetClass.Future, "NQ"), 4809887 },
+			{ CostKey(EAssetClass.Future, "MNQ"), 480989 },
+			{ CostKey(EAssetClass.Future, "CL"), 1500000 },
+			{ CostKey(EAssetClass.Future, "GC"), 3811476 },
+			{ CostKey(EAssetClass.Future, "ZN"), 187505 },
+			{ CostKey(EAssetClass.Future, "6E"), 290592 },
 		};
 
-		/// <summary>#159: the source of each margin row (printed on the sizer's start line, not hashed).</summary>
+		/// <summary>#159: the short-side maintenance margin rows (same keys as marginsLong; see its remarks for the source).</summary>
+		public Dictionary<string, long> marginsShort = new Dictionary<string, long>(StringComparer.Ordinal)
+		{
+			{ CostKey(EAssetClass.Future, "ES"), 2552404 },
+			{ CostKey(EAssetClass.Future, "MES"), 255240 },
+			{ CostKey(EAssetClass.Future, "NQ"), 4805030 },
+			{ CostKey(EAssetClass.Future, "MNQ"), 480503 },
+			{ CostKey(EAssetClass.Future, "CL"), 1500000 },
+			{ CostKey(EAssetClass.Future, "GC"), 3811476 },
+			{ CostKey(EAssetClass.Future, "ZN"), 187505 },
+			{ CostKey(EAssetClass.Future, "6E"), 290592 },
+		};
+
+		const string IbkrMarginSource = "IBKR Futures & FOPs Margin Requirements, Overnight Maintenance / Short Overnight Maintenance, read 2026-12-07 (https://www.interactivebrokers.com/en/trading/margin-futures-fops.php)";
+
+		/// <summary>#159: the source of each margin key (printed on the sizer's start line, not hashed). Every key in marginsLong / marginsShort needs one.</summary>
 		public Dictionary<string, string> marginSources = new Dictionary<string, string>(StringComparer.Ordinal)
 		{
-			{ CostKey(EAssetClass.Future, "ES"), "CME Minimum Performance Bond Requirements ES-01 2026-09-30 long 26076 short 23279 (PROVISIONAL)" },
-			{ CostKey(EAssetClass.Future, "NQ"), "CME Minimum Performance Bond Requirements NQ-01 2026-09-30 long 43176 short 41199 (PROVISIONAL)" },
-			{ CostKey(EAssetClass.Future, "MES"), "FuturesSpecs margin ranking (CME maintenance, Dec 2026, higher of long/short) as of 2026-09-30 (PROVISIONAL)" },
-			{ CostKey(EAssetClass.Future, "MNQ"), "FuturesSpecs margin ranking (CME maintenance, Dec 2026, higher of long/short) as of 2026-09-30 (PROVISIONAL)" },
-			{ CostKey(EAssetClass.Future, "CL"), "FuturesSpecs margin ranking (NYMEX maintenance, Jan 2027, higher of long/short) as of 2026-09-30 (PROVISIONAL)" },
-			{ CostKey(EAssetClass.Future, "GC"), "FuturesSpecs margin ranking (COMEX maintenance, Feb 2027; % of contract value since Jan 2026) as of 2026-09-30 (PROVISIONAL)" },
-			{ CostKey(EAssetClass.Future, "ZN"), "FuturesSpecs margin ranking (CBOT maintenance, higher of long/short) as of 2026-09-30 (PROVISIONAL)" },
-			{ CostKey(EAssetClass.Future, "6E"), "FuturesSpecs margin ranking (CME maintenance, higher of long/short) as of 2026-09-30 (PROVISIONAL)" },
+			{ CostKey(EAssetClass.Future, "ES"), IbkrMarginSource },
+			{ CostKey(EAssetClass.Future, "MES"), IbkrMarginSource },
+			{ CostKey(EAssetClass.Future, "NQ"), IbkrMarginSource },
+			{ CostKey(EAssetClass.Future, "MNQ"), IbkrMarginSource },
+			{ CostKey(EAssetClass.Future, "CL"), IbkrMarginSource },
+			{ CostKey(EAssetClass.Future, "GC"), IbkrMarginSource },
+			{ CostKey(EAssetClass.Future, "ZN"), IbkrMarginSource },
+			{ CostKey(EAssetClass.Future, "6E"), IbkrMarginSource },
 		};
 
-		/// <summary>#159: the maintenance margin row for (cls, root) in cents, or -1 when there is none (only Future rows exist).</summary>
-		public long MarginCentsFor(EAssetClass cls, string root)
+		/// <summary>#159: classes that carry a margin row (stocks and ETFs size on price per share; Index is not tradable).</summary>
+		public static bool MarginClass(EAssetClass cls) { return cls == EAssetClass.Future || cls == EAssetClass.SpotFx || cls == EAssetClass.Crypto; }
+
+		/// <summary>#159: the maintenance margin row for (cls, root) in cents for the trade direction (side &gt; 0 long, else short), or -1 when there is none.</summary>
+		public long MarginCentsFor(EAssetClass cls, string root, int side)
 		{
 			long c;
-			return margins != null && root != null && cls == EAssetClass.Future && margins.TryGetValue(CostKey(cls, root), out c) ? c : -1;
+			var d = side > 0 ? marginsLong : marginsShort;
+			return d != null && root != null && MarginClass(cls) && d.TryGetValue(CostKey(cls, root), out c) ? c : -1;
 		}
 
 		/// <summary>#159: the source text of the row, or null.</summary>
@@ -528,14 +552,30 @@ namespace PowerLanguage.Function
 					if (kv.Value <= 0) e.Add("costs " + kv.Key + "=" + InstrumentText.Int(kv.Value));
 				}
 			if (dataNotes == null) e.Add("dataNotes null");
-			if (margins == null) e.Add("margins null");
-			else foreach (var kv in margins)
-				{   // #159: Future rows only (a stock / ETF sizes on its price per share)
-					if (!ValidCostKey(kv.Key) || !kv.Key.StartsWith(CostKey(EAssetClass.Future, ""), StringComparison.Ordinal)) e.Add("margins key " + (kv.Key ?? "null") + " (expected " + CostKey(EAssetClass.Future, "<ROOT>") + ")");
-					if (kv.Value <= 0) e.Add("margins " + kv.Key + "=" + InstrumentText.Int(kv.Value));
-				}
+			ValidateMargins(e, "marginsLong", marginsLong);
+			ValidateMargins(e, "marginsShort", marginsShort);
+			if (marginsLong != null && marginsShort != null)
+			{
+				foreach (var k in marginsLong.Keys) if (!marginsShort.ContainsKey(k)) e.Add("marginsShort missing " + k + " (a long row needs its short row; equal figures are stored twice)");
+				foreach (var k in marginsShort.Keys) if (!marginsLong.ContainsKey(k)) e.Add("marginsLong missing " + k + " (a short row needs its long row; equal figures are stored twice)");
+			}
+			if (marginSources == null) e.Add("marginSources null");
+			else foreach (var d in new[] { marginsLong, marginsShort })
+				if (d != null) foreach (var k in d.Keys) { string s; if (!marginSources.TryGetValue(k, out s) || string.IsNullOrWhiteSpace(s)) e.Add("marginSources missing " + k); }
 			if (overrides != null) { string o = overrides.Validate(); if (o != null) e.Add("overrides: " + o); }
 			return e.Count == 0 ? null : "InstrumentConfig: " + string.Join(", ", e);
+		}
+
+		static void ValidateMargins(List<string> e, string field, Dictionary<string, long> rows)
+		{
+			if (rows == null) { e.Add(field + " null"); return; }
+			foreach (var kv in rows)
+			{   // #159: Future / SpotFx / Crypto rows only (a stock / ETF sizes on its price per share)
+				bool ok = false;
+				foreach (var c in s_costClasses) if (MarginClass(c) && ValidCostKey(kv.Key) && kv.Key.StartsWith(CostKey(c, ""), StringComparison.Ordinal)) ok = true;
+				if (!ok) e.Add(field + " key " + (kv.Key ?? "null") + " (expected " + CostKey(EAssetClass.Future, "<ROOT>") + ", " + CostKey(EAssetClass.SpotFx, "<ROOT>") + " or " + CostKey(EAssetClass.Crypto, "<ROOT>") + ")");
+				if (kv.Value <= 0) e.Add(field + " " + kv.Key + "=" + InstrumentText.Int(kv.Value));
+			}
 		}
 
 		/// <summary>Canonical config string. profileHash is NOT part of it (rev-3 Q7: profile facts stay outside every configHash).</summary>
@@ -1266,9 +1306,9 @@ namespace PowerLanguage.Function
 		public string rootWarning;
 		public string floorSource;       // PR-M4: why costFloorTicks is -1 (FloorSource); null when the floor is known. Printed, not hashed
 		public string costMismatchKey;   // PR-M4 D1: the other-class cost row that was NOT used (e.g. Future:ES on a stock ES); null = none. Printed, not hashed
-		/// <summary>#159: InstrumentConfig.margins row for this future in cents (maintenance margin), -1 = no row (always -1 for a non-future).
-		/// Read by the shared sizer only. Not printed in the INSTR line and not hashed (PROPOSED: no pin moves).</summary>
-		public long maintenanceMarginCents = -1;
+		/// <summary>#159: InstrumentConfig.marginsLong / marginsShort row for this instrument in cents (IBKR maintenance margin), -1 = no row
+		/// (always -1 for a stock / ETF). Read by the shared sizer only. Not printed in the INSTR line and not hashed (PROPOSED P4: no pin moves).</summary>
+		public long maintenanceMarginLongCents = -1, maintenanceMarginShortCents = -1;
 		public string marginSource;
 		public Func<DateTime, bool> isBusinessDay;   // from calendar (InstrumentCalendars); not hashed (calendar is)
 
@@ -1356,8 +1396,9 @@ namespace PowerLanguage.Function
 			p.sizingUnit = InstrumentPresets.SizingUnit(i.assetClass);
 			p.cost = v == null ? cfg.CostFor(p.assetClass, p.root) : CostModel.Unknown;   // D1: own class row only; shown even without a preset
 			p.costMismatchKey = v == null && !p.cost.known ? cfg.OtherClassCostKey(p.assetClass, p.root) : null;
-			p.maintenanceMarginCents = v == null ? cfg.MarginCentsFor(p.assetClass, p.root) : -1;   // #159: not hashed, not printed
-			p.marginSource = p.maintenanceMarginCents > 0 ? cfg.MarginSourceFor(p.assetClass, p.root) : null;
+			p.maintenanceMarginLongCents = v == null ? cfg.MarginCentsFor(p.assetClass, p.root, 1) : -1;   // #159: not hashed, not printed
+			p.maintenanceMarginShortCents = v == null ? cfg.MarginCentsFor(p.assetClass, p.root, -1) : -1;
+			p.marginSource = p.maintenanceMarginLongCents > 0 || p.maintenanceMarginShortCents > 0 ? cfg.MarginSourceFor(p.assetClass, p.root) : null;
 			string note; p.dataNotes = cfg.dataNotes != null && cfg.dataNotes.TryGetValue(p.root, out note) ? note : null;
 			p.costFloorTicks = floor;
 			p.floorSource = floor >= 0 ? null : v != null ? FloorSource.ConfigInvalid : p.costMismatchKey != null ? FloorSource.CostClassMismatch

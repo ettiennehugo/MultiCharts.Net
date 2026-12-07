@@ -5742,8 +5742,8 @@ namespace PowerLanguage.Strategy
 		private bool m_sizerOn;
 		private SizerInputs m_sizerIn;
 		private double m_sizerAllocPct = double.NaN;
-		private long m_sizerMarginCents = -1;
-		private bool m_sizerIsFuture, m_sizerIsStock, m_sizerBookWarned;
+		private long m_sizerMarginLongCents = -1, m_sizerMarginShortCents = -1;
+		private bool m_sizerMarginBased, m_sizerIsStock, m_sizerBookWarned;
 		private _DailyAdv m_adv;
 		private int m_advLastBar;
 		private string m_sizerLinePending, m_sizerLastKey;
@@ -5752,64 +5752,77 @@ namespace PowerLanguage.Strategy
 		/// loud failures run there).</summary>
 		protected void sizerNeeds(SizerInputs inputs) { m_sizerOn = true; m_sizerIn = inputs; }
 
-		/// <summary>#159: validation (Warning + default, §7.8.1 item 5) and the loud failures: ThreeCap on a future with no margin row
-		/// (M-INSTR §9.3: Error, then unknown-field:margin), a missing or non-daily ADV series (Ettienne 2026-12-07 item 1), a class with no
-		/// allocation default. FixedContracts reads neither the margin row nor ADV.</summary>
+		/// <summary>#159: validation (Warning + default, §7.8.1 item 5) and the loud failures (every one names the strategy and instrument):
+		/// ThreeCap on a future, spot FX or crypto with no margin row for a direction (M-INSTR §9.3: Error, then unknown-field:margin), a
+		/// stock / ETF needs none; AdvDataStream unset, missing, not daily or Data1 (Ettienne 2026-12-07 item 1, P5); a class with no
+		/// allocation default and AllocationPct 0; a class ThreeCap cannot size (index and others). FixedContracts reads neither the margin
+		/// rows nor ADV.</summary>
 		private void startSizer()
 		{
 			m_adv = null; m_sizerLinePending = null; m_sizerLastKey = null; m_sizerBookWarned = false;
-			m_sizerAllocPct = double.NaN; m_sizerMarginCents = -1;
+			m_sizerAllocPct = double.NaN; m_sizerMarginLongCents = m_sizerMarginShortCents = -1;
 			if (!m_sizerOn) return;
 			SizerInputs s = m_sizerIn;
 			string warn = _PortSize.Validate(ref s.allocationPct, ref s.riskPct, ref s.maxAdvPct, ref s.fixedContracts);
 			m_sizerIn = s;
-			if (warn != null) traceAlways(ETraceLevel.Warning, null, "SIZE Warning: " + warn);
-			ESymbolCategory cat = Bars.Info.Category;
-			m_sizerIsFuture = isFuturesCategory(cat);
-			m_sizerIsStock = cat == ESymbolCategory.Stock;
-			m_sizerAllocPct = _PortSize.ResolveAllocationPct(s.allocationPct, m_sizerIsFuture, m_sizerIsStock);
+			if (warn != null) traceAlways(ETraceLevel.Warning, null, "SIZE Warning: " + sizerId() + ": " + warn);
+			EAssetClass cls = ClassOf(Bars.Info.Category);
+			m_sizerMarginBased = InstrumentConfig.MarginClass(cls);
+			m_sizerIsStock = cls == EAssetClass.Stock;
+			m_sizerAllocPct = _PortSize.ResolveAllocationPct(s.allocationPct, cls == EAssetClass.Future, m_sizerIsStock);
 			InstrumentProfile p = InstrumentProfileOf(1);
 			string src = null;
 			if (s.mode == ESizingMode.ThreeCap)
 			{
-				// PROPOSED (#159 §7.8): confirm with Ettienne. ThreeCap covers futures, stocks and ETFs only (the classes with an allocation
-				// default and a unit cost); any other Data1 class fails loudly. Alternative: allow it in FixedContracts only (as now).
-				if (!m_sizerIsFuture && !m_sizerIsStock)
-					sizerFail("Data1 " + Bars.Info.Name + " is not a future, stock or ETF: ThreeCap has no allocation default or unit cost (use FixedContracts)");
-				if (m_sizerIsFuture)
+				// Confirmed by Ettienne 2026-12-07 (P10): ThreeCap accepts spot FX and crypto when a margin row exists, and refuses them
+				// (clear error) when none does. Stocks / ETFs size on price, futures / FX / crypto on the margin rows. Index and the rest cannot.
+				if (!m_sizerMarginBased && !m_sizerIsStock)
+					sizerFail(sizerId() + ": Data1 class " + InstrumentText.ClassName(cls) + " has no ThreeCap unit cost (futures, spot FX, crypto and stocks / ETFs only); use FixedContracts");
+				if (m_sizerMarginBased)
 				{
-					m_sizerMarginCents = p != null ? p.maintenanceMarginCents : -1;
-					if (m_sizerMarginCents <= 0)
+					m_sizerMarginLongCents = p != null ? p.maintenanceMarginLongCents : -1;
+					m_sizerMarginShortCents = p != null ? p.maintenanceMarginShortCents : -1;
+					if (m_sizerMarginLongCents <= 0 || m_sizerMarginShortCents <= 0)
 					{
 						string root = p != null && !string.IsNullOrEmpty(p.root) ? p.root : "?";
+						string key = InstrumentConfig.CostKey(cls, root);
+						string missing = m_sizerMarginLongCents <= 0 && m_sizerMarginShortCents <= 0 ? "long and short" : m_sizerMarginLongCents <= 0 ? "long" : "short";
 						InstrumentError.Fail(msg => traceAlways(ETraceLevel.Error, p == null ? null : p.name, msg),
-							p != null ? p.Subject("SIZE") : new InstrumentSubject("SIZE", Bars.Info.Name, EAssetClass.Future, root, ""),
+							p != null ? p.Subject("SIZE") : new InstrumentSubject("SIZE", Bars.Info.Name, cls, root, ""),
 							InstrumentReason.UnknownField("margin"),
-							"ThreeCap needs the maintenance margin row " + InstrumentConfig.CostKey(EAssetClass.Future, root) + (p == null ? " (no instrument profile)" : ""),
-							"add InstrumentConfig.margins[" + InstrumentConfig.CostKey(EAssetClass.Future, root) + "] with its source, or use FixedContracts");
+							sizerId() + ": ThreeCap needs the maintenance margin row (" + missing + ") " + key + (p == null ? " (no instrument profile)" : ""),
+							"add InstrumentConfig.marginsLong[" + key + "] and marginsShort[" + key + "] with a source, or use FixedContracts");
 					}
 					src = p.marginSource;
+					// no class default allocation for spot FX / crypto: the strategy must name its AllocationPct (no new default without Ettienne)
+					if (double.IsNaN(m_sizerAllocPct))
+						sizerFail(sizerId() + ": AllocationPct 0 (class default) has no default for " + InstrumentText.ClassName(cls) + "; set AllocationPct in (0, 100]");
 				}
 				int ds = s.advDataStream;
+				if (ds == _PortSize.AdvDataStreamDefault)
+					sizerFail(sizerId() + ": AdvDataStream is not set (0). ThreeCap reads ADV20 from a separate daily data series; set AdvDataStream to its Data index");
 				if (ds < 1 || ds > MaxDataStream || !IsExist(ds))
-					sizerFail("AdvDataStream(" + ds.ToString(CultureInfo.InvariantCulture) + ") is not a data series on the chart: ThreeCap reads ADV20 from a separate daily series");
+					sizerFail(sizerId() + ": AdvDataStream(" + ds.ToString(CultureInfo.InvariantCulture) + ") is not a data series on the chart: ThreeCap reads ADV20 from a separate daily series");
 				Resolution r = BarsOfData(ds).Info.Resolution;
 				if (r.Type != EResolution.Day || r.Size != 1)
-					sizerFail("AdvDataStream(Data" + ds.ToString(CultureInfo.InvariantCulture) + ") is not a 1-day series: ADV20 is never built from intraday bars");
+					sizerFail(sizerId() + ": AdvDataStream(Data" + ds.ToString(CultureInfo.InvariantCulture) + ") is not a 1-day series: ADV20 is never built from intraday bars");
 				if (ds == 1)
-					sizerFail("AdvDataStream(Data1) is the traded series: ADV20 needs a separate daily series");
+					sizerFail(sizerId() + ": AdvDataStream(Data1) is the traded series: ADV20 needs a separate daily series");
 				m_adv = new _DailyAdv(_PortSize.AdvDays);
 				m_advLastBar = int.MinValue;
 			}
-			m_sizerLinePending = "SIZE Info: config mode(" + (s.mode == ESizingMode.FixedContracts ? "Fixed" : "ThreeCap") + ")"
+			m_sizerLinePending = "SIZE Info: config " + sizerId() + " mode(" + (s.mode == ESizingMode.FixedContracts ? "Fixed" : "ThreeCap") + ")"
 				+ " AllocationPct(" + s.allocationPct.ToString("0.##", CultureInfo.InvariantCulture) + (s.allocationPct == _PortSize.AllocationPctClassDefault ? " class default" : "")
 				+ " -> " + (double.IsNaN(m_sizerAllocPct) ? "NaN" : m_sizerAllocPct.ToString("0.##", CultureInfo.InvariantCulture)) + ")"
 				+ " RiskPct(" + s.riskPct.ToString("0.###", CultureInfo.InvariantCulture) + ") MaxAdvPct(" + s.maxAdvPct.ToString("0.##", CultureInfo.InvariantCulture) + ")"
 				+ " FixedContracts(" + s.fixedContracts.ToString(CultureInfo.InvariantCulture) + ")"
 				+ (m_adv != null ? " adv(Data" + s.advDataStream.ToString(CultureInfo.InvariantCulture) + " daily, " + _PortSize.AdvDays.ToString(CultureInfo.InvariantCulture) + " days)" : "")
-				+ (m_sizerMarginCents > 0 ? " margin(" + (m_sizerMarginCents / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + " maintenance src=" + (src ?? "?") + ")" : "")
+				+ (m_sizerMarginLongCents > 0 ? " margin(long " + (m_sizerMarginLongCents / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + " short " + (m_sizerMarginShortCents / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + " maintenance src=" + (src ?? "?") + ")" : "")
 				+ " equity(" + (Environment.ApplicationCode == EApplicationCode.Portfolio ? "pm.book" : "chart") + ")";
 		}
+
+		/// <summary>#159: "strategy@instrument", named in every sizer message.</summary>
+		private string sizerId() { return Name + "@" + Bars.Info.Name; }
 
 		private void sizerFail(string detail)
 		{
@@ -5838,12 +5851,12 @@ namespace PowerLanguage.Strategy
 		{
 			if (Environment.ApplicationCode == EApplicationCode.Portfolio)
 			{
-				object b = CommonPortfolioData.ContainsKey(_PortKeys.Book) ? CommonPortfolioData[_PortKeys.Book] : null;
-				if (b is double && (double)b > 0 && !double.IsInfinity((double)b)) { source = "pm.book"; return (double)b; }
+				double book = _PortSize.BookEquity(CommonPortfolioData.ContainsKey(_PortKeys.Book) ? CommonPortfolioData[_PortKeys.Book] : null);
+				if (!double.IsNaN(book)) { source = "pm.book"; return book; }
 				if (!m_sizerBookWarned)
-				{
+				{   // Confirmed by Ettienne 2026-12-07 (P6): one warning per run, not per bar
 					m_sizerBookWarned = true;
-					traceAlways(ETraceLevel.Warning, null, "SIZE Warning: no pm.book yet (no _PortfolioRiskManager step): sizing from InitialCapital + Portfolio.NetProfit");
+					traceAlways(ETraceLevel.Warning, null, "SIZE Warning: " + sizerId() + ": no pm.book yet (no _PortfolioRiskManager step): sizing from InitialCapital + Portfolio.NetProfit");
 				}
 				source = _PortSize.EquityFallbackPortfolio;
 				return InitialCapital + Portfolio.NetProfit;
@@ -5867,11 +5880,11 @@ namespace PowerLanguage.Strategy
 			double bpv = Bars.Info.BigPointValue;
 			string eqSrc;
 			double e = sizerEquity(out eqSrc);
-			double unit = _PortSize.UnitCost(m_sizerIsFuture, m_sizerIsStock, m_sizerMarginCents, entry, bpv);
+			double unit = _PortSize.UnitCost(m_sizerMarginBased, m_sizerIsStock, side > 0 ? m_sizerMarginLongCents : m_sizerMarginShortCents, entry, bpv);   // P2: the row for the trade direction
 			double adv = m_adv != null ? m_adv.Adv : double.NaN;
 			SizeProposal pr = _PortSize.Propose(m_sizerIn.mode, m_sizerIn.fixedContracts, e, m_sizerAllocPct, m_sizerIn.riskPct, m_sizerIn.maxAdvPct,
 				side, entry, structuralStop, widenedStop, bpv, unit, adv);
-			string id = Name + "@" + Bars.Info.Name;
+			string id = sizerId();
 			if (pr.Skipped)
 			{
 				logSkip(pr.bind == ESizeBind.Invalid ? ETraceLevel.Error : ETraceLevel.Info, _PortSize.SkipReason(pr.bind),

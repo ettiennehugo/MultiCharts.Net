@@ -628,8 +628,8 @@ namespace PowerLanguage.Function
 	public enum ESizingMode { ThreeCap = 0, FixedContracts = 1 }
 
 	/// <summary>#159: the cap that set q, or why q is 0. AdvWarmup = fewer than _PortSize.AdvDays completed daily bars of volume;
-	/// FixedRisk = FixedContracts size over the fixed-mode risk skip; Invalid = a bad input (named in SizeProposal.invalid).</summary>
-	public enum ESizeBind { Allocation = 0, Risk = 1, Adv = 2, AdvWarmup = 3, Fixed = 4, FixedRisk = 5, Invalid = 6 }
+	/// Fixed = FixedContracts (no caps, no risk check; Ettienne 2026-12-07 P9); Invalid = a bad input (named in SizeProposal.invalid).</summary>
+	public enum ESizeBind { Allocation = 0, Risk = 1, Adv = 2, AdvWarmup = 3, Fixed = 4, Invalid = 5 }
 
 	/// <summary>#159: one proposal. qA / qR / qV are -1 when not applied (FixedContracts, Invalid).</summary>
 	public struct SizeProposal
@@ -663,16 +663,20 @@ namespace PowerLanguage.Function
 		public const double RiskPctDefault = 1, MaxAdvPctDefault = 20;
 		/// <summary>Floor tolerance, the same as _PortMath.BookSize (a value one ulp under an integer still counts as that integer).</summary>
 		public const double FloorEpsilon = 1e-9;
-		// PROPOSED (#159 §7.8): confirm with Ettienne. FixedContracts mode keeps overview §7.8.1 item 8: the fixed size is skipped (never
-		// reduced) when fixed × stopDistance × BPV is above this fraction of E. Alternatives: RiskPct / 100, or no check in mechanics mode.
-		public const double FixedModeRiskSkipFraction = _PortArm.TradeBudgetFraction;
-		// PROPOSED (#159 §7.8): confirm with Ettienne. The AdvDataStream input (the separate daily series, item 1) has no usable default:
-		// 0 = not set, so ThreeCap fails loudly at StartCalc until the strategy names its daily series. Alternative: default to the last
-		// data stream on the chart (silent wrong series if it is not daily is still caught by the daily check).
+		/// <summary>Confirmed by Ettienne 2026-12-07 (P5): the AdvDataStream input has no default. 0 = not set, and ThreeCap refuses to run
+		/// (Error naming the strategy and instrument, then a throw at StartCalc) until the strategy names its daily series.</summary>
 		public const int AdvDataStreamDefault = 0;
-		// PROPOSED (#159 §7.8): confirm with Ettienne. In Portfolio Trader with no pm.book published yet (the first step, or no
-		// _PortfolioRiskManager in the portfolio), size from InitialCapital + Portfolio.NetProfit with one Warning per run. Alternative: skip.
+		/// <summary>Confirmed by Ettienne 2026-12-07 (P6): in Portfolio Trader before pm.book exists (the first step, or no _PortfolioRiskManager
+		/// in the portfolio), size from InitialCapital + Portfolio.NetProfit, with ONE warning per run (not per bar).</summary>
 		public const string EquityFallbackPortfolio = "portfolio";
+
+		/// <summary>The published pm.book as a usable equity: the value when it is a double, finite and &gt; 0, else NaN (use the fallback).</summary>
+		public static double BookEquity(object book)
+		{
+			if (!(book is double)) return double.NaN;
+			double b = (double)book;
+			return b > 0 && !double.IsInfinity(b) ? b : double.NaN;
+		}
 
 		/// <summary>Confirmed by Ettienne 2026-12-07 (item 3): floor, so a cap is never exceeded. 0 for NaN, infinity or a value below 1.</summary>
 		public static int Floor(double x)
@@ -702,11 +706,12 @@ namespace PowerLanguage.Function
 			return w.Count == 0 ? null : string.Join("; ", w);
 		}
 
-		/// <summary>Capital one unit commits (the allocation cap's divisor and pm.unitCost): a future's maintenance margin row in dollars
-		/// (Ettienne 2026-12-07 item 7), a stock's or ETF's entry price × BPV. NaN when unknown (no row, other classes).</summary>
-		public static double UnitCost(bool isFuture, bool isStock, long marginCents, double entry, double bpv)
+		/// <summary>Capital one unit commits (the allocation cap's divisor and pm.unitCost): the maintenance margin row in dollars for the
+		/// trade's direction (Ettienne 2026-12-07 item 7 and P2) for a future, spot FX or crypto (marginBased; a missing row is NaN, never a
+		/// fallback), a stock's or ETF's entry price × BPV on either side (P13: no short-sale margin). NaN for other classes.</summary>
+		public static double UnitCost(bool marginBased, bool isStock, long marginCents, double entry, double bpv)
 		{
-			if (isFuture) return marginCents > 0 ? marginCents / 100.0 : double.NaN;
+			if (marginBased) return marginCents > 0 ? marginCents / 100.0 : double.NaN;
 			if (isStock) { double u = entry * bpv; return u > 0 && !double.IsInfinity(u) ? u : double.NaN; }
 			return double.NaN;
 		}
@@ -731,10 +736,8 @@ namespace PowerLanguage.Function
 			p.widened = !double.IsNaN(rw) && Math.Abs(entry - widenedStop) > Math.Abs(entry - structuralStop);
 			p.riskDistance = p.widened ? Math.Abs(entry - widenedStop) : Math.Abs(entry - structuralStop);
 			if (mode == ESizingMode.FixedContracts)
-			{
-				int f = fixedContracts >= 1 ? fixedContracts : FixedContractsDefault;
-				bool over = (double)f * p.riskDistance * bpv > FixedModeRiskSkipFraction * equity;
-				p.q = over ? 0 : f; p.bind = over ? ESizeBind.FixedRisk : ESizeBind.Fixed;
+			{   // Confirmed by Ettienne 2026-12-07 (P9): no risk check, no caps; the size is always FixedContracts
+				p.q = fixedContracts >= 1 ? fixedContracts : FixedContractsDefault; p.bind = ESizeBind.Fixed;
 				return p;
 			}
 			if (!(unitCost > 0) || double.IsInfinity(unitCost)) { p.invalid = "unitCost(" + Num(unitCost) + ") unknown"; return p; }
@@ -767,7 +770,6 @@ namespace PowerLanguage.Function
 				case ESizeBind.Adv: return "Adv";
 				case ESizeBind.AdvWarmup: return "AdvWarmup";
 				case ESizeBind.Fixed: return "Fixed";
-				case ESizeBind.FixedRisk: return "FixedRisk";
 				default: return "Invalid";
 			}
 		}
