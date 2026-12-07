@@ -926,8 +926,18 @@ static class Program
 			string high = Body(cs4, "protected Tuple<DateTime, double> recentHigh(") ?? "";
 			Check(low.Contains("warnMbbOnce(\"recentLow\")") && high.Contains("warnMbbOnce(\"recentHigh\")"), "recentLow spam: CustomSignal recentLow/recentHigh warn once per run");
 			string tl4 = Src("_TrendLine.Strategy.CS");
-			Check(tl4.Contains("m_studyControl.warnMbbOnce(\"recentLow\")") && tl.Contains("m_studyControl.warnMbbOnce(\"recentHigh\")"), "recentLow spam: _TrendLine copies use the same once-per-run gate");
+			Check(tl4.Contains("m_studyControl.warnMbbOnce(\"recentLow\")") && tl4.Contains("m_studyControl.warnMbbOnce(\"recentHigh\")"), "recentLow spam: _TrendLine copies use the same once-per-run gate");
 		}
+		// Portfolio skip logs: log the unscaled equity base and the risk fraction separately (do not change sizing)
+		Check(AssLE.skipEquityFields(100000, 0.01) == "equityBase(100000.00) riskFraction(0.01)", "equity skip log names equityBase and riskFraction separately");
+		Check(AssLE.portfolioScaledEquity(100000, 10) == 10000 && AssLE.portfolioScaledEquity(100000, 10) != 100000, "equityAvailable() with no arg in Portfolio at 10% would show $10,000, not the $100,000 base");
+		Check(SS.skipEquityFields(50000, 0.01) == AssCross.skipEquityFields(50000, 0.01), "the same skip-log fields live on _SuperSmoother and _AdaptiveSuperSmootherCross");
+		foreach (string fEq in new[] { "_AdaptiveSuperSmootherLE.Strategy.CS", "_SuperSmoother.Strategy.CS", "_AdaptiveSuperSmootherCross.Strategy.CS" })
+		{
+			string bodyEq = Body(Src(fEq), "private int riskSizeWithMinStop(double ma, bool isLong)") ?? "";
+			Check(bodyEq.Contains("equityBase()") && bodyEq.Contains("skipEquityFields(") && !bodyEq.Contains("equityAvailable()"), "equity skip log " + fEq + " uses equityBase, not equityAvailable()");
+		}
+		Check(Src("_CustomSignal.Strategy.CS").Contains("protected double equityBase()"), "equityBase is on _CustomSignal and is not used for sizing");
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;

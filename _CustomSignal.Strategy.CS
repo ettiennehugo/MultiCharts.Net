@@ -4872,6 +4872,29 @@ namespace PowerLanguage.Strategy
 			}
 		}
 
+		/// <summary>Unscaled equity base for logs only (account equity in auto-trade, otherwise InitialCapital + net profit).
+		/// Do not use for sizing. In Portfolio Trader, equityAvailable() with no argument multiplies this base by
+		/// Portfolio.MaxRiskEquityPerPosPercent/100, so a skip log of that value is not the real equity base.</summary>
+		protected double equityBase()
+		{
+			double equity = 0.0d;
+			if (Environment.IsAutoTradingMode)
+			{
+				foreach (var account in tradingData.Accounts.Items)
+				{
+					if (account.Name == this.Account)
+					{
+						equity = account.Equity ?? 0;
+						break;
+					}
+				}
+			}
+			if (equity != 0.0d) return equity;
+			if (Environment.ApplicationCode == EApplicationCode.Portfolio)
+				return this.InitialCapital + this.Portfolio.NetProfit;
+			return this.InitialCapital + this.NetProfit;
+		}
+
 		/// <summary>
 		/// Determines the equity available for trading a position based on some custom risk equity per position percentage. If
 		/// the strategy is run on a chart the whole equity is used if no custom equity percentage is given. If the strategy is
