@@ -917,6 +917,18 @@ static class Program
 		Check(AutoLx.momentumRejectKey(6) == "lookbacksUnreadable: 63,126-day (history/MaxBarsBack)" && AutoLx.momentumRejectKey(4) == "lookbacksUnreadable: 126-day (history/MaxBarsBack)", "#170-c unreadable 63/126-day lookbacks are tallied as lookbacksUnreadable");
 		Check(!AutoLx.momentumRejectKey(6).StartsWith("momentum"), "#170-c the key no longer starts with momentum");
 
+		// ================= Batch 4 leftovers / log fixes =================
+		// recentLow / recentHigh MaxBarsBack Warning is once per run (was once per bar once the lookback hit the wall)
+		{
+			string cs4 = Src("_CustomSignal.Strategy.CS");
+			Check(cs4.Contains("protected bool warnMbbOnce(string tag)") && (Body(cs4, "protected override void StartCalc()") ?? "").Contains("m_mbbWarnedTags.Clear()"), "recentLow spam: warnMbbOnce is cleared in StartCalc");
+			string low = Body(cs4, "protected Tuple<DateTime, double> recentLow(") ?? "";
+			string high = Body(cs4, "protected Tuple<DateTime, double> recentHigh(") ?? "";
+			Check(low.Contains("warnMbbOnce(\"recentLow\")") && high.Contains("warnMbbOnce(\"recentHigh\")"), "recentLow spam: CustomSignal recentLow/recentHigh warn once per run");
+			string tl4 = Src("_TrendLine.Strategy.CS");
+			Check(tl4.Contains("m_studyControl.warnMbbOnce(\"recentLow\")") && tl.Contains("m_studyControl.warnMbbOnce(\"recentHigh\")"), "recentLow spam: _TrendLine copies use the same once-per-run gate");
+		}
+
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;
 	}

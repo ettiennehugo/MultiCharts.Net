@@ -6032,11 +6032,16 @@ namespace PowerLanguage.Strategy
 			return Math.Max(0, Math.Min(length, available));
 		}
 
+		/// <summary>One MaxBarsBack Warning per tag per run (the set is cleared in StartCalc). True when the caller should write the line.</summary>
+		protected bool warnMbbOnce(string tag)
+		{
+			return m_mbbWarnedTags.Add(tag ?? "");
+		}
+
 		private void warnMbbLimited(IInstrument bars, int length, int offset, string tag)
 		{
 			int needed = length + Math.Max(0, offset) - 1;
-			if (needed <= ExecInfo.MaxBarsBack || m_mbbWarnedTags.Contains(tag ?? "")) return;   //short history: normal during warm-up, no warning
-			m_mbbWarnedTags.Add(tag ?? "");
+			if (needed <= ExecInfo.MaxBarsBack || !warnMbbOnce(tag)) return;   //short history: normal during warm-up, no warning
 			trace(ETraceLevel.Warning, $"{tag} - needs {needed} bars back (length {length}, offset {offset}) but MaxBarsBack is {ExecInfo.MaxBarsBack}; the read is skipped. Raise MaxBarsBack to at least {needed} to use it.");
 		}
 
@@ -6260,7 +6265,7 @@ namespace PowerLanguage.Strategy
 
 				if (i == ExecInfo.MaxBarsBack - 1)
 				{
-					if (traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, $"recentLow - Reached MaxBarsBack looking {daysBack} days back at index {i} with low {low} that might be incorrect.");
+					if (warnMbbOnce("recentLow") && traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, $"recentLow - Reached MaxBarsBack looking {daysBack} days back at index {i} with low {low} that might be incorrect.");
 					break;
 				}
 			}
@@ -6302,7 +6307,7 @@ namespace PowerLanguage.Strategy
 
 				if (i == ExecInfo.MaxBarsBack - 1)
 				{
-					if (traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, $"recentHigh - Reached MaxBarsBack looking {daysBack} days back at index {i} with high {high} that might be incorrect.");
+					if (warnMbbOnce("recentHigh") && traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, $"recentHigh - Reached MaxBarsBack looking {daysBack} days back at index {i} with high {high} that might be incorrect.");
 					break;
 				}
 			}
