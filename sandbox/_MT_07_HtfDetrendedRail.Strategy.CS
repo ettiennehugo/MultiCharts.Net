@@ -172,7 +172,6 @@ namespace PowerLanguage.Strategy
 		public _MT_07_HtfDetrendedRail(object _ctx) : base(_ctx) { }
 		protected override void StartCalc()
 		{
-			_SandboxRules.ApplyPit(Bars.Info.Name, ref m_rthStart, ref m_rthEnd, ref m_rthValueEnd, Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero);
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 			m_htf = 0; m_htfLogState = -1; m_nativeTime = DateTime.MinValue;   // a recalc starts the 60-minute count again
 			DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc();

@@ -229,12 +229,14 @@ namespace PowerLanguage.Strategy
 
 		protected virtual void configureSessions()
 		{
-			TimeSpan pitStart, pitEnd, pitValue;
-			TimeSpan listed = Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero;
-			_SandboxRules.PitWindows(Bars.Info.Name, listed, out pitStart, out pitEnd, out pitValue);
-			Clock.RthStart = pitStart;
-			Clock.RthEnd = pitEnd;
-			Clock.RthValueEnd = pitValue;
+			// SR-7 (Ettienne 2026-12-06): the regular session is the root's M-INSTR row (RthRows, stored in exchange time, read here in Eastern); no sandbox pit table.
+			TimeSpan rowStart, rowValueEnd, rowEnd;
+			if (regularSessionRowEt(out rowStart, out rowValueEnd, out rowEnd))
+			{
+				Clock.RthStart = rowStart;
+				Clock.RthEnd = rowEnd;
+				Clock.RthValueEnd = rowValueEnd;
+			}
 		}
 
 		protected override void StartCalc()
@@ -255,7 +257,7 @@ namespace PowerLanguage.Strategy
 		// Coder 2026-11-22 (Analyst native retest of #152: entries filled after the flat-by cutoff): no entry order is sent on or after
 		// the cutoff bar (session end minus 5 minutes, early-close aware) until 18:00 ET; an order sent on that bar would fill after the cutoff.
 		// Coder 2026-11-22 (owner 22:50 CT): catalogue 2.1 "no new entries after 15:30" as the NoEntryMinutesBeforeFlat input (default 25; 0 = off).
-		private bool entryOpen() { return !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, Clock.RthValueEnd)), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
+		private bool entryOpen() { return !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Clock.RthValueEnd)), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
 		protected override void CalcBar()
 		{
 			base.CalcBar();

@@ -216,7 +216,7 @@ namespace PowerLanguage.Strategy
 		// Coder 2026-11-22 (Analyst native retest of #152: entries filled after the flat-by cutoff): no entry order is sent on or after
 		// the cutoff bar (session end minus 5 minutes, early-close aware) until 18:00 ET; an order sent on that bar would fill after the cutoff.
 		// Coder 2026-11-22 (owner 22:50 CT): catalogue 2.1 "no new entries after 15:30" as the NoEntryMinutesBeforeFlat input (default 25; 0 = off).
-		private bool entryOpen() { return !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
+		private bool entryOpen() { return !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
 		protected override void CalcBar()
 		{
 			base.CalcBar();
@@ -236,7 +236,7 @@ namespace PowerLanguage.Strategy
 			int pos = StrategyInfo.MarketPosition;
 			bool sendExits()
 			{
-				if ((mustFlatten() || flatByEarlyCloseDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, TimeSpan.Zero)))) || (tod >= new TimeSpan(10, 0, 0) && tod.Minutes % 5 == 0 && m_rthDen > 0 && Bars.Close[0] < m_rthNum / m_rthDen)) { m_lx.Send(); return true; }
+				if ((mustFlatten() || flatByEarlyCloseDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)))) || (tod >= new TimeSpan(10, 0, 0) && tod.Minutes % 5 == 0 && m_rthDen > 0 && Bars.Close[0] < m_rthNum / m_rthDen)) { m_lx.Send(); return true; }
 				// Coder 2026-11-22 (catalogue "runner trails at sVWAP from 10:00 (exit on a 5m close below)"): the trail tests 5-minute closes,
 				// the 1-minute bar ending on a 5-minute boundary (Data2 is 30-minute, so 5m closes come from Data1); it tested every 1-minute close.
 				// Coder 2026-11-22 (Analyst native retest of #152; catalogue "T1 1 R; runner trails at sVWAP"): T1 takes one of the two lots at

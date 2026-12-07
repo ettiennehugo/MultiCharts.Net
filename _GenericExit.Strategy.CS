@@ -1090,7 +1090,7 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>dataReady is false in Create, StartCalc and any call before the first bar has sessions.
-		/// That call stays unresolved and does not fall back to 15:55. kind is rth, pit or sessions once a regular end is known.</summary>
+		/// That call stays unresolved and does not fall back to 15:55. kind is rth or sessions once a regular end is known (SR-7: the CL / GC / ZN / 6E pit hours are M-INSTR RthRows now, so they come as rth).</summary>
 		public static FlatByChoice ChooseFlatBy(int requested, bool dataReady, string kind, int endHhmm)
 		{
 			var c = new FlatByChoice();
@@ -1109,7 +1109,7 @@ namespace PowerLanguage.Function
 				return c;
 			}
 			int hour, minute;
-			if ((kind == "rth" || kind == "pit" || kind == "sessions") && TryClock(endHhmm, out hour, out minute))
+			if ((kind == "rth" || kind == "sessions") && TryClock(endHhmm, out hour, out minute))
 			{
 				c.Hhmm = FlatByFromSessionEnd(endHhmm);
 				c.Source = kind;
@@ -1118,23 +1118,6 @@ namespace PowerLanguage.Function
 			c.Hhmm = 1555;
 			c.Source = "fallback";
 			return c;
-		}
-
-		/// <summary>Pit / RTH close in US Eastern, HHMM, for a 24-hour template that has no RTH split.
-		/// CL 14:30 (NYMEX WTI open outcry 9:00 a.m.–2:30 p.m. ET). GC 13:30 (COMEX gold 8:20 a.m.–1:30 p.m. ET).
-		/// ZN and 6E 15:00, which is the 2:00 p.m. Central pit close (CBOT rates, CME FX).</summary>
-		public static bool TryRegularCloseEt(string root, out int hhmm)
-		{
-			hhmm = 0;
-			if (string.IsNullOrEmpty(root)) return false;
-			switch (root)
-			{
-				case "CL": hhmm = 1430; return true;
-				case "GC": hhmm = 1330; return true;
-				case "ZN": hhmm = 1500; return true;
-				case "6E": hhmm = 1500; return true;
-				default: return false;
-			}
 		}
 
 		public static int MinusMinutes(int hhmm, int minutes)

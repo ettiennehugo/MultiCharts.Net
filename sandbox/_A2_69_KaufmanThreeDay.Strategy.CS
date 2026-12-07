@@ -232,12 +232,14 @@ namespace PowerLanguage.Strategy
 
 		protected virtual void configureSessions()
 		{
-			TimeSpan pitStart, pitEnd, pitValue;
-			TimeSpan listed = Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero;
-			_SandboxRules.PitWindows(Bars.Info.Name, listed, out pitStart, out pitEnd, out pitValue);
-			Clock.RthStart = pitStart;
-			Clock.RthEnd = pitEnd;
-			Clock.RthValueEnd = pitValue;
+			// SR-7 (Ettienne 2026-12-06): the regular session is the root's M-INSTR row (RthRows, stored in exchange time, read here in Eastern); no sandbox pit table.
+			TimeSpan rowStart, rowValueEnd, rowEnd;
+			if (regularSessionRowEt(out rowStart, out rowValueEnd, out rowEnd))
+			{
+				Clock.RthStart = rowStart;
+				Clock.RthEnd = rowEnd;
+				Clock.RthValueEnd = rowValueEnd;
+			}
 		}
 
 		protected override void StartCalc()

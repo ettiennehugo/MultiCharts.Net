@@ -39,8 +39,9 @@ namespace PowerLanguage.Function
 	/// <summary>§8.2 roll rules; the "(n)" parameter of BusinessDaysBeforeExpiry / BeforeFirstNotice is InstrumentPresetRow.rollDays.</summary>
 	public enum ERollRule { EquityIndexCustomary, BusinessDaysBeforeExpiry, BeforeFirstNotice, None }
 
-	/// <summary>§4.5 / §5.1 where the RTH segment comes from (N1).</summary>
-	public enum ERthSource { ChartDaySession, EquityIndexLegacy, None }
+	/// <summary>§4.5 / §5.1 where the RTH segment comes from (N1). RootTable (appended, so the older values keep their numbers) is the
+	/// SR-7 per-root regular-session row in RthRows, stored in the instrument's exchange zone (Ettienne 2026-12-06).</summary>
+	public enum ERthSource { ChartDaySession, EquityIndexLegacy, None, RootTable }
 
 	/// <summary>§5.1 sizing unit by class.</summary>
 	public enum ESizingUnit { Contracts, Shares, Units }
@@ -163,7 +164,7 @@ namespace PowerLanguage.Function
 		}
 		public static string RthSourceName(ERthSource s)
 		{
-			switch (s) { case ERthSource.ChartDaySession: return "ChartDaySession"; case ERthSource.EquityIndexLegacy: return "EquityIndexLegacy"; default: return "None"; }
+			switch (s) { case ERthSource.ChartDaySession: return "ChartDaySession"; case ERthSource.EquityIndexLegacy: return "EquityIndexLegacy"; case ERthSource.RootTable: return "RootTable"; default: return "None"; }
 		}
 		public static string SizingName(ESizingUnit u) { switch (u) { case ESizingUnit.Contracts: return "Contracts"; case ESizingUnit.Shares: return "Shares"; default: return "Units"; } }
 		public static string Day3(DayOfWeek d)
@@ -255,10 +256,20 @@ namespace PowerLanguage.Function
 				"CME Micro FAQ", "VERIFY roll vs vendor splice"),
 			new InstrumentPresetRow("MNQ", EAssetClass.Future, 0.25, 2, "USD", MonthMask.Of(Eq), EExpiryRule.ThirdFridaySoq, ERollRule.EquityIndexCustomary, 0, ECalendar.CmeEquityIndex, "EQIDX",
 				"CME Micro FAQ", "VERIFY roll as NQ"),
+			new InstrumentPresetRow("NES", EAssetClass.Future, 0.5, 0.5, "USD", MonthMask.Of(Eq), EExpiryRule.ThirdFridaySoq, ERollRule.EquityIndexCustomary, 0, ECalendar.CmeEquityIndex, "EQIDX",
+				"CME E-nano Equity Index FAQ (listed Aug 2026): $0.50 x S&P 500, tick 0.5 = $0.25", "VERIFY roll as ES; no 2024 data (listed Aug 2026)"),
+			new InstrumentPresetRow("NNQ", EAssetClass.Future, 0.5, 0.2, "USD", MonthMask.Of(Eq), EExpiryRule.ThirdFridaySoq, ERollRule.EquityIndexCustomary, 0, ECalendar.CmeEquityIndex, "EQIDX",
+				"CME E-nano Equity Index FAQ (listed Aug 2026): $0.20 x Nasdaq-100, tick 0.5 = $0.10", "VERIFY roll as NQ; no 2024 data (listed Aug 2026)"),
+			new InstrumentPresetRow("MYM", EAssetClass.Future, 1, 0.5, "USD", MonthMask.Of(Eq), EExpiryRule.ThirdFridaySoq, ERollRule.EquityIndexCustomary, 0, ECalendar.CmeEquityIndex, "EQIDX",
+				"CME Micro E-mini Dow (MYM) specs: $0.50/pt, tick 1.0 = $0.50", "VERIFY roll as YM (YM itself has no preset row; expiry / roll filled as the equity-index quarter)"),
 			new InstrumentPresetRow("CL", EAssetClass.Future, 0.01, 1000, "USD", MonthMask.All, EExpiryRule.CL25thMinus3Bd, ERollRule.BusinessDaysBeforeExpiry, 2, ECalendar.CmeEnergy, "ENERGY",
 				"CME CL specs; CME clearing notice chadv25-391 (CLF26 LTD 2025-12-19)", "VERIFY roll vs vendor splice"),
+			new InstrumentPresetRow("MCL", EAssetClass.Future, 0.01, 100, "USD", MonthMask.All, EExpiryRule.CL25thMinus3Bd, ERollRule.BusinessDaysBeforeExpiry, 2, ECalendar.CmeEnergy, "ENERGY",
+				"CME Micro WTI Crude Oil (MCL) specs: 100 bbl, tick 0.01 = $1.00", "VERIFY roll as CL"),
 			new InstrumentPresetRow("GC", EAssetClass.Future, 0.10, 100, "USD", MonthMask.Of("GJMQVZ"), EExpiryRule.ThirdLastBd, ERollRule.BeforeFirstNotice, 1, ECalendar.CmeMetals, "METALS",
 				"CME GC specs; CME GC fact card", "VERIFY roll (first notice = last business day of the prior month)"),
+			new InstrumentPresetRow("MGC", EAssetClass.Future, 0.10, 10, "USD", MonthMask.Of("GJMQVZ"), EExpiryRule.ThirdLastBd, ERollRule.BeforeFirstNotice, 1, ECalendar.CmeMetals, "METALS",
+				"CME Micro Gold (MGC) specs: 10 oz, tick 0.10 = $1.00", "VERIFY roll as GC"),
 			new InstrumentPresetRow("ZN", EAssetClass.Future, 0.015625, 1000, "USD", MonthMask.Of(Eq), EExpiryRule.LastBdMinus7Bd, ERollRule.BeforeFirstNotice, 1, ECalendar.CmeRates, "RATES",
 				"CME ZN specs; Barchart (ZNZ25 LTD 2025-12-19, FND 2025-11-28)", "VERIFY bigPointValue (not dumped)"),
 			new InstrumentPresetRow("6E", EAssetClass.Future, 0.00005, 125000, "USD", MonthMask.Of(Eq), EExpiryRule.ThirdWedMinus2Bd, ERollRule.BusinessDaysBeforeExpiry, 5, ECalendar.CmeFx, "FX_EUR",
@@ -964,7 +975,113 @@ namespace PowerLanguage.Function
 		}
 	}
 
-	/// <summary>§4.5 rthSplit (N1). Times are of day; EquityIndexLegacy values are ET (_CmeSessionClock defaults).</summary>
+	/// <summary>SR-7 (Ettienne 2026-12-06): one regular-session row. Times are of day in the INSTRUMENT'S EXCHANGE ZONE (the zone
+	/// exchangeTimeZoneId gives for Bars.Info.Exchange: Central for CME / CBOT / NYMEX / COMEX roots, Eastern for NYSE / Nasdaq / Arca
+	/// stocks and ETFs), never in a fixed offset. <c>end</c> is the session flag (InSession(Rth)), <c>valueEnd</c> the value window end.
+	/// Root "*" is the class-wide row (every Stock). source is RootTable, except the four equity-index roots, which stay
+	/// EquityIndexLegacy so their rth text, profileHash and Canon pins do not move.</summary>
+	public sealed class RthRow
+	{
+		public readonly EAssetClass assetClass;
+		public readonly string root;
+		public readonly TimeSpan start, valueEnd, end;
+		public readonly ERthSource source;
+		public RthRow(EAssetClass assetClass, string root, TimeSpan start, TimeSpan valueEnd, TimeSpan end, ERthSource source)
+		{ this.assetClass = assetClass; this.root = root; this.start = start; this.valueEnd = valueEnd; this.end = end; this.source = source; }
+		public string Text() { return InstrumentText.Hm(start) + "-" + InstrumentText.Hm(end) + " valueEnd " + InstrumentText.Hm(valueEnd); }
+	}
+
+	/// <summary>SR-7: the per-root regular-session rows (the one table; _SandboxRules.PitWindows / ApplyPit / RegularCloseEt /
+	/// DaytimeEnd and GX's pit table are gone). Exchange time. Spec rows are written in Eastern: CL 09:00-14:30 ET = 08:00-13:30 CT,
+	/// GC 08:20-13:30 ET = 07:20-12:30 CT, ZN and 6E 08:20-15:00 ET = 07:20-14:00 CT, ES / NQ / MES / MNQ / NES / NNQ / YM / MYM / RTY 09:30-16:00 ET
+	/// value end (flag 16:15 ET) = 08:30-15:00 CT (flag 15:15 CT), stocks and ETFs 09:30-16:00 ET (Eastern is their exchange zone).</summary>
+	public static class RthRows
+	{
+		public const string AnyRoot = "*";
+		static TimeSpan T(int h, int m) { return new TimeSpan(h, m, 0); }
+		static RthRow F(string root, TimeSpan start, TimeSpan valueEnd, TimeSpan end, ERthSource src) { return new RthRow(EAssetClass.Future, root, start, valueEnd, end, src); }
+
+		public static readonly RthRow[] Rows =
+		{
+			F("CL", T(8, 0), T(13, 30), T(13, 30), ERthSource.RootTable),
+			F("MCL", T(8, 0), T(13, 30), T(13, 30), ERthSource.RootTable),
+			F("GC", T(7, 20), T(12, 30), T(12, 30), ERthSource.RootTable),
+			F("MGC", T(7, 20), T(12, 30), T(12, 30), ERthSource.RootTable),
+			F("ZN", T(7, 20), T(14, 0), T(14, 0), ERthSource.RootTable),
+			F("6E", T(7, 20), T(14, 0), T(14, 0), ERthSource.RootTable),
+			F("ES", T(8, 30), T(15, 0), T(15, 15), ERthSource.EquityIndexLegacy),
+			F("NQ", T(8, 30), T(15, 0), T(15, 15), ERthSource.EquityIndexLegacy),
+			F("MES", T(8, 30), T(15, 0), T(15, 15), ERthSource.EquityIndexLegacy),
+			F("MNQ", T(8, 30), T(15, 0), T(15, 15), ERthSource.EquityIndexLegacy),
+			F("NES", T(8, 30), T(15, 0), T(15, 15), ERthSource.EquityIndexLegacy),
+			F("NNQ", T(8, 30), T(15, 0), T(15, 15), ERthSource.EquityIndexLegacy),
+			F("YM", T(8, 30), T(15, 0), T(15, 15), ERthSource.RootTable),
+			F("MYM", T(8, 30), T(15, 0), T(15, 15), ERthSource.RootTable),
+			F("RTY", T(8, 30), T(15, 0), T(15, 15), ERthSource.RootTable),
+			new RthRow(EAssetClass.Stock, AnyRoot, T(9, 30), T(16, 0), T(16, 0), ERthSource.RootTable)
+		};
+
+		/// <summary>The row for a class and root, or null (no row: the old rules stay). Stocks and ETFs share the class row.</summary>
+		public static RthRow Find(EAssetClass cls, string root)
+		{
+			if (cls != EAssetClass.Future && cls != EAssetClass.Stock) return null;
+			string r = root == null ? "" : root.Trim().ToUpperInvariant();
+			for (int i = 0; i < Rows.Length; i++)
+			{
+				RthRow w = Rows[i];
+				if (w.assetClass != cls) continue;
+				if (w.root == AnyRoot || w.root == r) return w;
+			}
+			return null;
+		}
+
+		/// <summary>Eastern zone for the ET equivalent printed next to a row ("Eastern Standard Time", then the IANA id); null when neither resolves.</summary>
+		public static TimeZoneInfo EasternZone()
+		{
+			try { return TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"); }
+			catch (TimeZoneNotFoundException) { }
+			catch (InvalidTimeZoneException) { }
+			try { return TimeZoneInfo.FindSystemTimeZoneById("America/New_York"); }
+			catch (TimeZoneNotFoundException) { }
+			catch (InvalidTimeZoneException) { }
+			return null;
+		}
+
+		/// <summary>A clock of day in <paramref name="from"/> expressed in <paramref name="to"/>, from the zones themselves (no hard-coded offset).
+		/// The conversion is tried on a January and a July date; when they disagree (a zone pair whose offset changes during the year) or the
+		/// clock lands on another day, nothing is returned and why names the condition. Chicago to New York is one hour all year.</summary>
+		public static bool TryConvert(TimeSpan clock, TimeZoneInfo from, TimeZoneInfo to, out TimeSpan converted, out string why)
+		{
+			converted = clock; why = null;
+			if (from == null || to == null) { why = "zone unresolved"; return false; }
+			if (from.Id == to.Id) return true;
+			DateTime winter = new DateTime(2024, 1, 15), summer = new DateTime(2024, 7, 15);
+			DateTime w, s;
+			try
+			{
+				w = TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(winter + clock, DateTimeKind.Unspecified), from, to);
+				s = TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(summer + clock, DateTimeKind.Unspecified), from, to);
+			}
+			catch (Exception ex) { why = "zone conversion failed (" + ex.GetType().Name + ")"; return false; }
+			if (w.Date != winter || s.Date != summer) { why = "the converted clock falls on another day"; return false; }
+			if (w.TimeOfDay != s.TimeOfDay) { why = "the offset between " + from.Id + " and " + to.Id + " changes during the year"; return false; }
+			converted = w.TimeOfDay;
+			return true;
+		}
+
+		/// <summary>The row as an Eastern-time row (what _CmeSessionClock and the VP futures base use), from the exchange zone. False with why when it cannot be converted.</summary>
+		public static bool TryToEastern(RthRow row, TimeZoneInfo exchangeZone, out TimeSpan start, out TimeSpan valueEnd, out TimeSpan end, out string why)
+		{
+			start = valueEnd = end = TimeSpan.Zero; why = null;
+			if (row == null) { why = "no row"; return false; }
+			TimeZoneInfo et = EasternZone();
+			if (et == null) { why = "Eastern zone unresolved"; return false; }
+			return TryConvert(row.start, exchangeZone, et, out start, out why) && TryConvert(row.valueEnd, exchangeZone, et, out valueEnd, out why) && TryConvert(row.end, exchangeZone, et, out end, out why);
+		}
+	}
+
+	/// <summary>§4.5 rthSplit (N1). Times are of day; EquityIndexLegacy values are ET (_CmeSessionClock defaults); RootTable values are the
+	/// RthRows row in exchange time (exchangeRth) or converted to the bar zone (rthSplit, SR-7).</summary>
 	public sealed class RthSplit
 	{
 		public readonly TimeSpan start, valueEnd, end;
@@ -972,13 +1089,30 @@ namespace PowerLanguage.Function
 		public RthSplit(TimeSpan start, TimeSpan valueEnd, TimeSpan end, ERthSource source) { this.start = start; this.valueEnd = valueEnd; this.end = end; this.source = source; }
 		public string Text() { return InstrumentText.Hm(start) + "-" + InstrumentText.Hm(end) + " src=" + InstrumentText.RthSourceName(source); }
 
-		static bool equityIndexRoot(string r) { return r == "ES" || r == "MES" || r == "NQ" || r == "MNQ"; }
+		static bool equityIndexRoot(string r) { RthRow w = RthRows.Find(EAssetClass.Future, r); return w != null && w.source == ERthSource.EquityIndexLegacy; }
 
-		/// <summary>Day-only chart (!hasOvernight) → the chart session (earliest start .. latest end); 24 h chart + ES/MES/NQ/MNQ futures →
-		/// EquityIndexLegacy (09:30, value end 16:00, flag 16:15 ET); else null (S7).</summary>
-		public static RthSplit Of(_MtfMath.Session[] sessions, EAssetClass cls, string root)
+		/// <summary>Exchange-time form (no conversion). See the long overload.</summary>
+		public static RthSplit Of(_MtfMath.Session[] sessions, EAssetClass cls, string root) { return Of(sessions, cls, root, null, null, DateTime.MinValue); }
+
+		/// <summary>SR-7: a RootTable row in RthRows wins on any chart (CL, MCL, GC, MGC, ZN, 6E, YM, MYM, RTY, stocks / ETFs): the row, in exchange time
+		/// (fromExchange or toBarZone null, or the same zone) or converted fromExchange to toBarZone on the date <paramref name="on"/>
+		/// (the profile's first bar); a conversion that fails keeps the exchange-time row. Otherwise, as before: day-only chart (!hasOvernight)
+		/// → the chart session (earliest start .. latest end); 24 h chart + ES/MES/NQ/MNQ/NES/NNQ futures → EquityIndexLegacy (09:30, value end
+		/// 16:00, flag 16:15 ET); else null (S7). The EquityIndexLegacy roots (ES / NQ / MES / MNQ / NES / NNQ) never read their row here, so the ES / NQ / MES / MNQ rth text and pins stay unchanged.</summary>
+		public static RthSplit Of(_MtfMath.Session[] sessions, EAssetClass cls, string root, TimeZoneInfo fromExchange, TimeZoneInfo toBarZone, DateTime on)
 		{
 			if (sessions == null || sessions.Length == 0) return null;
+			RthRow row = RthRows.Find(cls, root);
+			if (row != null && row.source == ERthSource.RootTable)
+			{
+				TimeSpan s0 = row.start, v0 = row.valueEnd, e0 = row.end, s1, v1, e1;
+				if (fromExchange != null && toBarZone != null && fromExchange.Id != toBarZone.Id)
+				{
+					DateTime d = on == DateTime.MinValue ? new DateTime(2024, 1, 15) : on.Date;
+					if (convertOn(s0, fromExchange, toBarZone, d, out s1) && convertOn(v0, fromExchange, toBarZone, d, out v1) && convertOn(e0, fromExchange, toBarZone, d, out e1)) { s0 = s1; v0 = v1; e0 = e1; }
+				}
+				return new RthSplit(s0, v0, e0, ERthSource.RootTable);
+			}
 			if (!InstrumentSessions.HasOvernight(sessions))
 			{
 				TimeSpan s = TimeSpan.MaxValue, e = TimeSpan.MinValue;
@@ -988,6 +1122,19 @@ namespace PowerLanguage.Function
 			if (cls == EAssetClass.Future && equityIndexRoot(root))
 				return new RthSplit(_CmeSessionClock.DefaultRthStart, _CmeSessionClock.DefaultRthValueEnd, _CmeSessionClock.DefaultRthEnd, ERthSource.EquityIndexLegacy);
 			return null;
+		}
+
+		static bool convertOn(TimeSpan clock, TimeZoneInfo from, TimeZoneInfo to, DateTime day, out TimeSpan r)
+		{
+			r = clock;
+			try
+			{
+				DateTime c = TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(day + clock, DateTimeKind.Unspecified), from, to);
+				if (c.Date != day) return false;
+				r = c.TimeOfDay;
+				return true;
+			}
+			catch (Exception) { return false; }
 		}
 	}
 
@@ -1168,7 +1315,7 @@ namespace PowerLanguage.Function
 			c.sessions = (_MtfMath.Session[])firstBar.Clone();
 			c.exchangeSessions = exch;
 			c.hasOvernight = InstrumentSessions.HasOvernight(c.sessions);
-			c.rthSplit = RthSplit.Of(c.sessions, assetClass, root);
+			c.rthSplit = RthSplit.Of(c.sessions, assetClass, root, exchangeZone, barZone, firstBarTime);   // SR-7: a RootTable row is converted exchange -> bar zone on the first bar's date
 			c.exchangeRth = RthSplit.Of(exch, assetClass, root);
 			return c;
 		}
@@ -1201,6 +1348,19 @@ namespace PowerLanguage.Function
 			return costMismatchKey == null ? null : "INSTR ds(" + InstrumentText.Int(ds) + ") cost row " + costMismatchKey + " not used: symbol class " + InstrumentText.ClassName(assetClass) + " root " + root;
 		}
 
+		/// <summary>SR-7: the Eastern-time equivalent of a RootTable row, for the INSTR line (readability only, not hashed): "09:00-14:30 valueEnd 14:30 from 08:00-13:30 valueEnd 13:30 exchange Central Standard Time".
+		/// null for every other rth source (ES / NQ / MES / MNQ keep their INSTR line exactly as before).</summary>
+		public string RthEtText()
+		{
+			if (exchangeRth == null || exchangeRth.source != ERthSource.RootTable) return null;
+			RthRow row = RthRows.Find(assetClass, root);
+			if (row == null) return null;
+			TimeSpan s, v, e; string why;
+			string ex = exchangeZone == null ? "?" : exchangeZone.Id;
+			if (!RthRows.TryToEastern(row, exchangeZone, out s, out v, out e, out why)) return "unavailable (" + why + ") from " + row.Text() + " exchange " + ex;
+			return InstrumentText.Hm(s) + "-" + InstrumentText.Hm(e) + " valueEnd " + InstrumentText.Hm(v) + " from " + row.Text() + " exchange " + ex;
+		}
+
 		/// <summary>§6.1 INSTR line (Info, once per stream after the first-bar session read). catLabel / tzLabel / bvoLabel are the host's
 		/// log formatting of the MC enums (printed only).</summary>
 		public string InstrLine(int ds, string catLabel, string tzLabel, string bvoLabel)
@@ -1220,6 +1380,8 @@ namespace PowerLanguage.Function
 			sb.Append(") sessionName(").Append(sessionName).Append(") sessions(").Append(InstrumentText.Sessions(sessions));
 			sb.Append(") xsessions(").Append(InstrumentSessions.XSessionsText(exchangeZone, exchangeSessions, exchangeRth)).Append(") dayKey(SessionEnd) dayOpen(").Append(dayOpen);
 			sb.Append(") sessionEnd(").Append(sessEnd).Append(") overnight(").Append(hasOvernight ? "yes" : "no").Append(") rth(").Append(rthSplit == null ? "none src=None" : rthSplit.Text());
+			string rthEt = RthEtText();
+			if (rthEt != null) sb.Append(") rthEt(").Append(rthEt);
 			sb.Append(") tick(").Append(InstrumentText.Fact(tick)).Append(") bpv(").Append(InstrumentText.Fact(bigPointValue)).Append(") tickValue(").Append(InstrumentText.Fact(tickValue));
 			sb.Append(") ccy(").Append(currency).Append(") bvo(").Append(bvoLabel).Append(") calendar(").Append(InstrumentText.CalendarName(calendar));
 			string calNote = InstrumentCalendars.Note(calendar);
