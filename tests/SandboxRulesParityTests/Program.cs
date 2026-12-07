@@ -11,7 +11,8 @@ using PowerLanguage.Strategy;
 // T-SR1 parity (specs/toolkit-orderflow-sandboxrules-spec.md §B.5.1): every _SandboxRules member T-SR1 promotes must give the
 // same outputs from its new home: SR-1 side (_EntryGates.SideAllows), SR-2 resting entry (RestingEntryState.Step), SR-3 gates
 // (_EntryGates.Gate*), SR-4 exit presets (ExitConfig.PresetParams / ApplyPreset), SR-6 ring (_BarRing.AgoOrNaN), SR-10 mid T1
-// (_ExitEngine.MidT1Points). SR-7/8/9 (pit hours, flat-by) are not in this PR, so their rows are not here yet.
+// (_ExitEngine.MidT1Points). SR-8 (flat-by out of _SandboxRules) is checked against the frozen LagMinutes / Shift below; the full
+// chain (SR-7 row, FlatByHHMM -1, exchangeTimeZoneId) is in tests/GxMcCompile (golden/flatby-old.csv, Sr8Parity).
 //  - golden/sandbox-rules.csv holds per-(function, gate, side) digests of the PRE-T-SR1 _SandboxRules over a generated
 //    input grid. It was written once with the old file (bcc80b0):
 //      git show bcc80b0:sandbox/_SandboxRules.Function.CS > /tmp/old.cs && RULES_SRC=/tmp/old.cs bash run.sh --write-golden
@@ -278,6 +279,7 @@ static class Program
 		Compare("_EntryGates vs golden (pre-T-SR1 _SandboxRules)", Table(new NewHome()), want);
 		EnumIdentity();
 		SkipLogDetails();
+		Sr8Pure();
 		Console.WriteLine("SandboxRulesParityTests: " + pass + " passed, " + fail + " failed");
 		return fail == 0 ? 0 : 1;
 	}
@@ -296,5 +298,49 @@ static class Program
 		Check(!_EntryGates.RiskOver(4, 1, 50, 0.01, f => 25000 * f, out d) && d == null, "RiskOver: 4 points ($200) fits the $250 limit");
 		string g = _EntryGates.GateDetail(EEntryGate.ValueMigration, true, 5001.5, double.NaN, 5002, 4999, 12.5, double.NaN, 4998, 0);
 		Check(g == "buy close(5001.5) priorPoc(NaN) sessionHigh(5002) sessionLow(4999) atr14(12.5) sma200(NaN) priorClose(4998) families(0)", "GateDetail: " + g);
+	}
+
+	// SR-8: the pure halves of the flat-by path that replace the removed _SandboxRules.FlatBy / EtToExchangeHhmm / LagMinutes / Shift.
+	// Frozen reference: Shift from bcc80b0 (minutes, wrapped inside the day) and the 60-minute ET to CT lag.
+	static int OldShift(int hhmm, int minutes)
+	{
+		int mins = (hhmm / 100) * 60 + (hhmm % 100) + minutes;
+		mins %= 24 * 60;
+		if (mins < 0) mins += 24 * 60;
+		return (mins / 60) * 100 + (mins % 60);
+	}
+	static TimeZoneInfo Tz(string windows, string iana)
+	{
+		try { return TimeZoneInfo.FindSystemTimeZoneById(windows); } catch (Exception) { return TimeZoneInfo.FindSystemTimeZoneById(iana); }
+	}
+	static void Sr8Pure()
+	{
+		// -1: GX flat-by is five minutes before the regular-session end, for every clock of the day from 00:05 (the old FlatBy subtracted 5 minutes with a wrap)
+		int bad = 0, n = 0;
+		for (int h = 0; h < 24; h++)
+			for (int m = 0; m < 60; m++)
+			{
+				int end = h * 100 + m; if (end < 5) continue; n++;
+				ExitSession.FlatByChoice c = ExitSession.ChooseFlatBy(-1, true, "rth", end);
+				if (!c.Resolved || c.Source != "rth" || c.Hhmm != OldShift(end, -5)) bad++;
+			}
+		Check(bad == 0, "SR-8 FlatByHHMM -1 resolves to the session end minus 5 minutes, source rth (" + n + " clocks, " + bad + " bad)");
+		Check(ExitSession.ChooseFlatBy(-1, true, "", -1).Hhmm == 1555 && ExitSession.ChooseFlatBy(-1, true, "", -1).Source == "fallback", "SR-8 no regular session: 15:55 exchange time, source fallback (logged as an Error by the host)");
+		Check(ExitSession.ChooseFlatBy(1130, true, "rth", 1500).Hhmm == 1130 && ExitSession.ChooseFlatBy(1130, true, "rth", 1500).Source == "explicit", "SR-8 an explicit exchange clock is kept as given");
+		// an explicit catalogue ET clock on a Central exchange: the zone conversion equals the removed 60-minute lag on every clock,
+		// except the DST-change Sunday hours where a constant lag was wrong (ET 03:00-03:59 in March, the ambiguous 01:00-01:59 in November)
+		TimeZoneInfo et = Tz("Eastern Standard Time", "America/New_York"), ct = Tz("Central Standard Time", "America/Chicago");
+		int diff = 0, dstHours = 0, total = 0;
+		foreach (DateTime d in new[] { new DateTime(2024, 1, 15), new DateTime(2024, 6, 3), new DateTime(2023, 3, 12), new DateTime(2023, 11, 5), new DateTime(2024, 3, 10), new DateTime(2024, 11, 3), new DateTime(2025, 3, 9), new DateTime(2025, 11, 2) })
+			for (int h = 0; h < 24; h++)
+				for (int m = 0; m < 60; m++)
+				{
+					int hhmm = h * 100 + m; total++;
+					if (ExitSession.ExchangeHhmm(d, hhmm, et, ct) == OldShift(hhmm, -60)) continue;
+					bool dst = d.DayOfWeek == DayOfWeek.Sunday && ((d.Month == 3 && hhmm >= 300 && hhmm <= 359) || (d.Month == 11 && hhmm >= 100 && hhmm <= 159));
+					if (dst) dstHours++; else diff++;
+				}
+		Check(diff == 0 && dstHours > 0, "SR-8 explicit ET clock on a Central exchange equals the removed 60-minute lag except on the DST-change Sunday hours (" + total + " checks, " + diff + " other diffs, " + dstHours + " in the DST hours)");
+		Check(ExitSession.ExchangeHhmm(new DateTime(2024, 6, 3), 1130, et, et) == 1130 && ExitSession.ExchangeHhmm(new DateTime(2024, 1, 15), 1555, et, et) == 1555, "SR-8 an Eastern exchange (stocks, ETFs) keeps the ET clock");
 	}
 }

@@ -46,6 +46,7 @@ static class Program
 		public bool Daily { get { return NeedsDaily; } set { NeedsDaily = value; } }
 		public bool DvpOn { get { return DvpConfig.enabled; } set { DvpConfig.enabled = value; } }
 		public int Et(int hhmm) { return etToExchangeHhmm(hhmm); }
+		public int FlatEx(int etOverride) { return flatByExchangeHhmm(etOverride); }
 		public void SetExchange(string e) { Bars.Info.Exchange = e; }
 		public bool Due(out string r) { return flatByDue(out r); }
 		public bool RowEt(string name, string exchange, ESymbolCategory cat, out string span)
@@ -153,25 +154,140 @@ static class Program
 	}
 
 
+
+	// ---- SR-8 parity (Ettienne 2026-12-06 SR-8: GX resolves flat-by from the SR-7 row in the exchange zone via exchangeTimeZoneId) ----
+	// Frozen reference: the removed _SandboxRules.LagMinutes / Token / Shift (bcc80b0), the hard-coded 60-minute ET to CT lag.
+	static bool OldToken(string exchange, string token)
+	{
+		int n = token.Length, i = 0;
+		while (i + n <= exchange.Length)
+		{
+			int at = exchange.IndexOf(token, i, StringComparison.Ordinal);
+			if (at < 0) return false;
+			bool left = at == 0 || !char.IsLetterOrDigit(exchange[at - 1]);
+			bool right = at + n == exchange.Length || !char.IsLetterOrDigit(exchange[at + n]);
+			if (left && right) return true;
+			i = at + 1;
+		}
+		return false;
+	}
+	static int OldLag(string exchange)
+	{
+		if (string.IsNullOrEmpty(exchange)) return 0;
+		string e = exchange.ToUpperInvariant();
+		string[] central = { "CME", "XCME", "GLOBEX", "CBOT", "ECBOT", "CBT", "XCBT", "CBOE", "NYMEX", "COMEX", "XNYM", "XCEC" };
+		for (int i = 0; i < central.Length; i++) if (OldToken(e, central[i])) return 60;
+		return 0;
+	}
+	static int OldShift(int hhmm, int minutes)
+	{
+		int mins = (hhmm / 100) * 60 + (hhmm % 100) + minutes;
+		mins %= 24 * 60;
+		if (mins < 0) mins += 24 * 60;
+		return (mins / 60) * 100 + (mins % 60);
+	}
+
+	static void Sr8Parity()
+	{
+		// 1. an explicit catalogue ET clock: the exchange-zone conversion (exchangeTimeZoneId) equals the removed 60-minute lag on every
+		// exchange the old table knew, for every clock of the day, on winter, summer and both DST change weeks
+		string[] exchanges = { "CME", "CME Globex", "XCME", "GLOBEX", "CBOT", "ECBOT", "CBT", "XCBT", "CBOE", "NYMEX", "COMEX", "XNYM", "XCEC", "NYSE", "NASDAQ", "ARCA", "", "IDEALPRO", "SMART" };
+		DateTime[] dates = { new DateTime(2024, 1, 15), new DateTime(2024, 6, 3), new DateTime(2023, 3, 12), new DateTime(2023, 11, 5), new DateTime(2024, 3, 10), new DateTime(2024, 11, 3), new DateTime(2026, 3, 8), new DateTime(2026, 11, 1) };
+		int n = 0, bad = 0, dstHour = 0; string first = null;
+		foreach (string ex in exchanges)
+			foreach (DateTime d in dates)
+				for (int h = 0; h < 24; h++)
+					for (int m = 0; m < 60; m++)
+					{
+						int hhmm = h * 100 + m; n++;
+						if (_CustomSignal.EtToExchangeHhmm(hhmm, ex, d) == OldShift(hhmm, -OldLag(ex))) continue;
+						// the only places the zones differ from a constant 60 minutes, both on a DST-change Sunday: ET 03:00-03:59 in March (01:00-01:59 CT, two
+						// hours behind) and the ambiguous ET 01:00-01:59 hour in November. No flat-by clock lives there (weekday cutoffs).
+						bool springHour = d.DayOfWeek == DayOfWeek.Sunday && OldLag(ex) == 60 && ((d.Month == 3 && hhmm >= 300 && hhmm <= 359) || (d.Month == 11 && hhmm >= 100 && hhmm <= 159));
+						if (springHour) dstHour++; else { bad++; if (first == null) first = ex + " " + hhmm + " " + d.ToString("yyyy-MM-dd"); }
+					}
+		Check(bad == 0, "SR-8 explicit ET clock: exchange-zone conversion equals the removed 60-minute lag on CT roots and is unchanged on Eastern / unknown exchanges, except ET 03:00-03:59 (March) and 01:00-01:59 (November) on a DST-change Sunday (" + n + " checks, " + dstHour + " in that hour, first other diff " + first + ")");
+		Check(dstHour > 0, "SR-8 the DST-change Sunday hours are a real difference of the old constant lag (the zone-based conversion is right there)");
+		var h2 = new ToolkitHost();
+		h2.SetExchange("CME");
+		Check(h2.FlatEx(1130) == 1030 && h2.FlatEx(1555) == 1455 && h2.FlatEx(1) == 2301 && h2.FlatEx(0) == -1 && h2.FlatEx(-5) == -1, "SR-8 flatByExchangeHhmm on CME: a positive ET clock is converted (11:30 ET = 10:30 CT), zero or less is -1");
+		h2.SetExchange("NYSE");
+		Check(h2.FlatEx(1130) == 1130 && h2.FlatEx(1555) == 1555 && h2.FlatEx(0) == -1, "SR-8 flatByExchangeHhmm on NYSE: Eastern stays as given, zero is -1");
+		// 2. -1: the regular-session row's value end minus the 5-minute lead, in the exchange zone, for every root in the SR-7 table
+		var roots = new List<string[]>();
+		foreach (RthRow r in RthRows.Rows)
+		{
+			if (r.assetClass == EAssetClass.Stock) { roots.Add(new[] { "SPY", "ARCA" }); roots.Add(new[] { "AMD", "NASDAQ" }); roots.Add(new[] { "PLTR", "NASDAQ" }); continue; }
+			string ex = r.root == "CL" || r.root == "MCL" ? "NYMEX" : r.root == "GC" || r.root == "MGC" ? "COMEX" : r.root == "ZN" || r.root == "YM" || r.root == "MYM" ? "CBOT" : "CME";
+			roots.Add(new[] { r.root, ex });
+		}
+		int rowBad = 0;
+		foreach (string[] rs in roots)
+		{
+			bool stock = rs[1] == "ARCA" || rs[1] == "NASDAQ";
+			RthRow row = RthRows.Find(stock ? EAssetClass.Stock : EAssetClass.Future, rs[0]);
+			string kind; int end = _CustomSignal.RegularEndOf(ProfileOf(rs[0], rs[1]), out kind);
+			int want = OldShift(row.valueEnd.Hours * 100 + row.valueEnd.Minutes, -5);   // the row is stored in exchange time
+			string src; int got = NewFlat(0, rs[0], rs[1], new DateTime(2024, 6, 3), out src);
+			if (kind != "rth" || got != want || src != "rth") { rowBad++; Console.WriteLine("FAIL: SR-8 -1 for " + rs[0] + "/" + rs[1] + " got " + got + " (" + src + "/" + kind + ") want " + want); }
+			TimeSpan es, ev, ee; string why;   // and it is the same clock the old path built: the row in Eastern, minus 5, shifted by the exchange lag
+			Check(RthRows.TryToEastern(row, _CustomSignal.ExchangeZoneFor(rs[1]), out es, out ev, out ee, out why), "SR-8 row " + rs[0] + " converts to Eastern");
+			int oldPath = OldShift(OldShift(ev.Hours * 100 + ev.Minutes, -5), -OldLag(rs[1]));
+			if (oldPath != got) { rowBad++; Console.WriteLine("FAIL: SR-8 -1 for " + rs[0] + "/" + rs[1] + " differs from the removed ET path: " + oldPath + " vs " + got); }
+		}
+		Check(rowBad == 0 && roots.Count >= 18, "SR-8 FlatByHHMM -1 equals row value end minus 5 minutes in exchange time, and the removed ET-then-lag path, for every SR-7 row (" + roots.Count + " roots)");
+		// the ES / NQ / MES / MNQ flat-by does not move: 14:55 CT
+		foreach (string r in new[] { "ES", "NQ", "MES", "MNQ", "NES", "NNQ" })
+		{
+			string src; Check(NewFlat(0, r, "CME", new DateTime(2024, 6, 3), out src) == 1455 && src == "rth", "SR-8 " + r + " flat-by stays 14:55 CT (15:55 ET)");
+		}
+		string s0; Check(NewFlat(0, "CL", "NYMEX", new DateTime(2024, 6, 3), out s0) == 1325 && NewFlat(0, "GC", "COMEX", new DateTime(2024, 6, 3), out s0) == 1225 && NewFlat(0, "ZN", "CBOT", new DateTime(2024, 6, 3), out s0) == 1355 && NewFlat(0, "6E", "CME", new DateTime(2024, 6, 3), out s0) == 1355 && NewFlat(0, "SPY", "ARCA", new DateTime(2024, 6, 3), out s0) == 1555, "SR-8 CL 13:25, GC 12:25, ZN and 6E 13:55 CT, SPY 15:55 ET");
+		// 3. a root with no row: GX takes the latest weekday session end (kind sessions), not the old 16:00 ET default
+		string nk; int ne = _CustomSignal.RegularEndOf(ProfileOf("NG", "NYMEX"), out nk);
+		Check(nk == "sessions" && ne == 1600, "SR-8 a root with no row resolves from its latest session end (NG on a Globex list: 16:00 CT, flat 15:55 CT), source sessions");
+	}
+
 	// ---- flat-by migration: the removed _SandboxRules.FlatBy / PastFlat / EarlyFlatDue / FlatByReason vs their replacements ----
 	// golden/flatby-old.csv holds the pre-T-SR1 outputs (bcc80b0; generator: golden/FlatByOldGen.cs.txt). The replacements are
-	// etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(..)) for FlatBy, and _CustomSignal.FlatByDueAt (the pure core of flatByDue /
+	// a host's FlatByHHMM -1 (GX: _CustomSignal.RegularEndOf over the SR-7 row, ExitSession.ChooseFlatBy) or etToExchangeHhmm(explicit ET clock) for FlatBy, and _CustomSignal.FlatByDueAt (the pure core of flatByDue /
 	// flatByEarlyCloseDue) for PastFlat / EarlyFlatDue, fed the exchange-zone clock and the instrument's calendar.
 	static ECalendar CalendarOf(string sym)
 	{
 		switch (sym) { case "CL": return ECalendar.CmeEnergy; case "GC": return ECalendar.CmeMetals; case "ZN": return ECalendar.CmeRates; case "6E": return ECalendar.CmeFx; case "SPY": return ECalendar.Nyse; case "YM": case "RTY": return ECalendar.Observed; default: return ECalendar.CmeEquityIndex; }
 	}
 
-	/// <summary>SR-7: the regular-session value end in Eastern that a host's m_rthValueEnd holds for a symbol on an exchange: the RthRows row
-	/// converted from the exchange zone (_CustomSignal.ExchangeZoneFor), or 16:00 ET for the equity-index roots (legacy constants) and for a root with no row.</summary>
-	static TimeSpan RegularEt(string sym, string exch)
+	/// <summary>SR-8: a profile for a symbol on an exchange the way a host has it at its first bar: the exchange zone from the built-in exchange table
+	/// (_CustomSignal.ExchangeZoneFor, no hard-coded offset), a Globex-shaped Sun-Thu 17:00-16:00 list for futures and a Mon-Fri 09:30-16:00 day
+	/// session for stocks, bar zone = exchange zone.</summary>
+	static InstrumentProfile ProfileOf(string sym, string exch)
 	{
-		EAssetClass cls = exch == "NYSE" || exch == "NASDAQ" || exch == "ARCA" ? EAssetClass.Stock : EAssetClass.Future;
-		RthRow row = RthRows.Find(cls, sym);
-		if (row == null || row.source == ERthSource.EquityIndexLegacy) return _CmeSessionClock.DefaultRthValueEnd;
-		TimeSpan s, v, e; string why;
-		if (!RthRows.TryToEastern(row, _CustomSignal.ExchangeZoneFor(exch), out s, out v, out e, out why)) throw new InvalidOperationException("row " + sym + "/" + exch + ": " + why);
-		return v;
+		bool stock = exch == "NYSE" || exch == "NASDAQ" || exch == "ARCA";
+		EAssetClass cls = stock ? EAssetClass.Stock : EAssetClass.Future;
+		TimeZoneInfo zone = _CustomSignal.ExchangeZoneFor(exch);
+		InstrumentPresetRow pr = InstrumentPresets.Find(sym, cls);
+		double tick = pr != null ? pr.tick : 1, bpv = pr != null ? pr.bigPointValue : 1;
+		var i = new InstrumentProfile.Inputs { name = (stock ? "" : "@") + sym, assetClass = cls, mcRoot = sym, minMove = tick * 100, infoPriceScale = 100, structPriceScale = 0.01,
+			infoBigPointValue = bpv, structBigPointValue = bpv, currency = "USD", exchange = exch, sessionName = "test", symbolExpiry = new DateTime(2038, 1, 1),
+			barZone = zone, exchangeZone = zone, barZoneSetting = "Exchange", exchangeZoneId = zone.Id };
+		var list = new List<_MtfMath.Session>();
+		if (stock) for (var d = DayOfWeek.Monday; d <= DayOfWeek.Friday; d++) list.Add(new _MtfMath.Session(d, new TimeSpan(9, 30, 0), d, new TimeSpan(16, 0, 0)));
+		else for (var d = DayOfWeek.Sunday; d <= DayOfWeek.Thursday; d++) list.Add(new _MtfMath.Session(d, new TimeSpan(17, 0, 0), d + 1, new TimeSpan(16, 0, 0)));
+		_MtfMath.Session[] ss = list.ToArray();
+		return InstrumentProfile.Build(i, null, null).WithSessions(ss, ss, new DateTime(2026, 1, 5, 17, 0, 0), null);
+	}
+
+	/// <summary>SR-8: the flat-by clock (exchange zone) a host gets from the new path: an explicit Eastern clock through the exchange-zone conversion
+	/// (etToExchangeHhmm), otherwise FlatByHHMM -1 resolved by GX: _CustomSignal.RegularEndOf over the profile (the SR-7 row), then
+	/// ExitSession.ChooseFlatBy (five minutes before it). source is the GX log source.</summary>
+	static int NewFlat(int etOverride, string sym, string exch, DateTime day, out string source)
+	{
+		source = "explicit";
+		if (etOverride > 0) return _CustomSignal.EtToExchangeHhmm(etOverride, exch, day);
+		string kind;
+		int end = _CustomSignal.RegularEndOf(ProfileOf(sym, exch), out kind);
+		ExitSession.FlatByChoice c = ExitSession.ChooseFlatBy(-1, true, kind, end);
+		source = c.Source;
+		return c.Hhmm;
 	}
 
 	static string Fmt(int count, int first, int last) { return count + "|" + first + "-" + last; }
@@ -196,11 +312,11 @@ static class Program
 				// SR-7 wanted fix (Ettienne 2026-12-06, ZN and 6E 08:20-15:00 ET): the removed Root() parsed "6E" as "E" (it skipped the leading
 				// digit), so the old sandbox table never matched 6E and 6E hosts flattened at 14:55 CT like an equity index. The row applies now: 13:55 CT.
 				if (f[1] == "6E" && ov == 0) { want = 1355; sr7SixEFixed++; }
-				TimeSpan le = f[2] == "NYSE" ? new TimeSpan(16, 0, 0) : TimeSpan.Zero;
 				foreach (DateTime d in new[] { new DateTime(2024, 1, 15), new DateTime(2024, 6, 3), new DateTime(2023, 3, 12), new DateTime(2023, 11, 5), new DateTime(2024, 3, 10), new DateTime(2024, 11, 3) })
 				{
 					flatChecks++;
-					if (_CustomSignal.EtToExchangeHhmm(_SandboxRules.FlatByEtHhmm(ov, RegularEt(f[1], f[2])), f[2], d) != want) flatBad++;
+					string src;
+					if (NewFlat(ov, f[1], f[2], d, out src) != want || src != (ov > 0 ? "explicit" : "rth")) flatBad++;
 				}
 			}
 			else if (f[0] == "regular") regular[f[1]] = f[2];
@@ -208,7 +324,7 @@ static class Program
 			else if (f[0] == "weekend") { /* handled below: weekend bars are never due on the new side */ }
 		}
 		Check(sr7SixEFixed == 1, "SR-7: exactly one golden row (6E, no override) is the wanted 6E fix");
-		Check(flatChecks > 0 && flatBad == 0, "FlatBy replacement clock equals the removed FlatBy for every golden (symbol, exchange, override) on winter, summer and DST dates (" + flatChecks + " checks, " + flatBad + " bad)");
+		Check(flatChecks > 0 && flatBad == 0, "FlatBy replacement clock (FlatByHHMM -1 via GX, or the explicit ET clock via etToExchangeHhmm) equals the removed FlatBy for every golden (symbol, exchange, override) on winter, summer and DST dates (" + flatChecks + " checks, " + flatBad + " bad)");
 
 		string[] roots = { "ES", "MES", "NQ", "MNQ", "YM", "RTY", "CL", "GC", "ZN", "6E", "SPY" };
 		var diffLog = new List<string>();
@@ -218,12 +334,12 @@ static class Program
 			bool central60 = sym != "SPY";
 			TimeZoneInfo zone = central60 ? central : eastern;
 			string exch = sym == "SPY" ? "NYSE" : sym == "CL" ? "NYMEX" : sym == "GC" ? "COMEX" : sym == "ZN" || sym == "YM" ? "CBOT" : "CME";
-			TimeSpan le = sym == "SPY" ? new TimeSpan(16, 0, 0) : TimeSpan.Zero;
 			int diffs = 0, closedDiffs = 0, dates = 0;
 			for (DateTime d = new DateTime(2016, 1, 1); d <= new DateTime(2024, 12, 31); d = d.AddDays(1))
 			{
 				if (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday) continue;
-				int flat = _CustomSignal.EtToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, RegularEt(sym, exch)), exch, d);
+				string flatSrc;
+				int flat = NewFlat(0, sym, exch, d, out flatSrc);
 				int pc = 0, pf = -1, pl = -1, ec = 0, ef = -1, el = -1;
 				for (int m = 0; m < 1440; m++)
 				{
@@ -391,6 +507,7 @@ static class Program
 			FlatByMigration();
 			PitMigration();
 			RegularRowHost();
+			Sr8Parity();
 		}
 		catch (Exception ex)
 		{

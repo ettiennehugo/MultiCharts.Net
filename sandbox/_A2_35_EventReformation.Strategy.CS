@@ -206,7 +206,7 @@ namespace PowerLanguage.Strategy
 			DateTime et = ToEastern(Bars.Time[0]);
 			if (day != m_day) { m_day = day; m_done = m_built = m_out = false; m_outCount = m_back = 0; m_event = findEvent(day); }
 			int posNow = StrategyInfo.MarketPosition;
-			if (posNow != 0 && (m_entryDay != day || flatByDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)), out _)))
+			if (posNow != 0 && (m_entryDay != day || flatByDue(-1, out _)))
 			{   // Analyst MC17: close any remaining contract at flat-by or the next day (Coder 2026-11-22: the GX plan now covers both contracts; this stays as a backstop)
 				if (journalOn()) trace(ETraceLevel.Journal, $"A2-35 {day:yyyy-MM-dd} flat: closing {Math.Abs(posNow)} remaining contract(s) from {m_entryDay:yyyy-MM-dd}");
 				if (posNow > 0) m_lxFlat.Send(posNow); else m_sxFlat.Send(-posNow);
@@ -223,7 +223,7 @@ namespace PowerLanguage.Strategy
 				if (journalOn()) trace(ETraceLevel.Journal, $"A2-35 {day:yyyy-MM-dd} event {m_event:HH:mm} profile VAL {prof.val:F2} POC {prof.poc:F2} VAH {prof.vah:F2}");
 				m_vah = prof.vah; m_val = prof.val; m_poc = prof.poc; m_built = true;
 			}
-			if (flatByDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)), out _)) return;   // Analyst MC17: no entry after that day's flat-by cutoff (Good Friday 2023 ended 09:15 ET)
+			if (flatByDue(-1, out _)) return;   // Analyst MC17: no entry after that day's flat-by cutoff (Good Friday 2023 ended 09:15 ET)
 			if (Arm == EArm.Acceptance) accept(et); else fail(et);
 		}
 
@@ -244,7 +244,7 @@ namespace PowerLanguage.Strategy
 			double floor = 14 * tick;
 			if ((longSide ? entry - stop : stop - entry) < floor) stop = entry - (longSide ? floor : -floor);
 			double target = longSide ? m_vah + height : m_val - height;
-			int flat = m_event.Hour < 12 ? etToExchangeHhmm(1130) : etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd));
+			int flat = m_event.Hour < 12 ? etToExchangeHhmm(1130) : -1;
 			if (!ok(entry, stop, target, longSide)) { m_done = true; return; }
 			plan(longSide, entry, stop, longSide ? m_vah + 0.5 * height : m_val - 0.5 * height, target, flat);   // Coder 2026-11-22 (catalogue: "T1 50% at 0.5x"): T1 1 lot at 0.5 x VA height beyond the edge
 			m_entryDay = m_day; if (longSide) { if (hostGate(true)) m_le.Send(2); } else { if (hostGate(false)) m_se.Send(2); }
@@ -263,7 +263,7 @@ namespace PowerLanguage.Strategy
 			double tick = tickSize();
 			double stop = longSide ? Bars.Low[0] - tick : Bars.High[0] + tick;
 			if (!ok(entry, stop, m_poc, longSide)) { m_done = true; return; }
-			plan(longSide, entry, stop, m_poc, m_poc, m_event.Hour < 12 ? etToExchangeHhmm(1130) : etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)));
+			plan(longSide, entry, stop, m_poc, m_poc, m_event.Hour < 12 ? etToExchangeHhmm(1130) : -1);
 			m_entryDay = m_day; if (longSide) { if (hostGate(true)) m_le.Send(2); } else { if (hostGate(false)) m_se.Send(2); }
 		}
 
@@ -317,9 +317,9 @@ namespace PowerLanguage.Strategy
 		// Coder 2026-11-22 (owner 22:50 CT): catalogue 2.1 "no new entries after 15:30" as the NoEntryMinutesBeforeFlat input (default 25; 0 = off).
 		private bool entryCutoff()
 		{
-			if (GxConfig.SessionExit == ESessionExit.HoldOvernight || !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)), NoEntryMinutesBeforeFlat)) return false;   // #146 date-aware cutoff
+			if (GxConfig.SessionExit == ESessionExit.HoldOvernight || !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat)) return false;   // #146 date-aware cutoff
 			DateTime day = GlobexDate(Bars.Time[0]);
-			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)), NoEntryMinutesBeforeFlat)); }
+			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(-1, NoEntryMinutesBeforeFlat)); }
 			noteSkip("entry window (flat-by)");
 			return true;
 		}
@@ -414,7 +414,7 @@ namespace PowerLanguage.Strategy
 		{
 			DateTime bookDay = tradingDayKey(Bars.Time[0]);   // Analyst MC17 (A2-32/A2-35): one trade per anchor per day, so a fill on an earlier
 			if (bookDay != m_bookDay) { m_bookDay = bookDay; m_resting.Filled = false; m_resting.SeenEntries = 0; }   // trading day never blocks today (Rest returned Done forever)
-			bool window = !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)));
+			bool window = !gxPastFlatCutoff(-1);
 			ERestStep step = m_resting.Step(0, window);
 			if (step == ERestStep.Done) { m_done = true; return true; }
 			if (step != ERestStep.Resend) return false;
