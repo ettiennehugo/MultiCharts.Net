@@ -1002,7 +1002,7 @@ namespace PowerLanguage.Strategy
 			GxConfig.TrailMode = ETrailMode.BarExtreme;
 			GxConfig.TrailStart = q == 1 && SingleLotMode == ESingleLotMode.RunnerOnly ? ETrailStart.Immediately : ETrailStart.AfterT1;
 			GxConfig.SessionExit = ESessionExit.FlatBy;
-			GxConfig.FlatByHHMM = etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(FlatHHMM, m_rthValueEnd));
+			GxConfig.FlatByHHMM = flatByExchangeHhmm(FlatHHMM);
 			GxConfig.MaxHoldDays = 0; GxConfig.TimeStopBars = 0; GxConfig.TimeStopMinutes = 0;
 			GxConfig.NewsExitMinutes = NewsExitMinutes > 0 ? NewsExitMinutes : 0;
 			GxConfig.ExitControl = EExitControl.None;
@@ -1221,11 +1221,11 @@ namespace PowerLanguage.Strategy
 		// moves the same window earlier.
 		private bool entryCutoff()
 		{
-			bool open = !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)), NoEntryMinutesBeforeFlat);   // #146 date-aware cutoff
-			if (open && FlatHHMM != _SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)) open = !gxPastFlatCutoff(etToExchangeHhmm(FlatHHMM), NoEntryMinutesBeforeFlat);
+			bool open = !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat);   // #146 date-aware cutoff
+			if (open && etToExchangeHhmm(FlatHHMM) != gxRegularFlatByHhmm()) open = !gxPastFlatCutoff(etToExchangeHhmm(FlatHHMM), NoEntryMinutesBeforeFlat);
 			if (GxConfig.SessionExit == ESessionExit.HoldOvernight || open) return false;
 			DateTime day = GlobexDate(Bars.Time[0]);
-			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(FlatHHMM, m_rthValueEnd)), NoEntryMinutesBeforeFlat)); }
+			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(flatByExchangeHhmm(FlatHHMM), NoEntryMinutesBeforeFlat)); }
 			noteSkip("entry window (flat-by)");
 			return true;
 		}

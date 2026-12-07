@@ -186,7 +186,7 @@ namespace PowerLanguage.Strategy
 				if (pos > 0) m_ls.Send(m_stop); else m_ss.Send(m_stop);
 				return;
 			}
-			if (IsRth() && flatByDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)), out _) && !double.IsNaN(vwap) && !m_counted)
+			if (IsRth() && flatByDue(-1, out _) && !double.IsNaN(vwap) && !m_counted)
 			{
 				m_counted = true;
 				m_prev = m_side; m_prevExt = m_ext;
@@ -227,7 +227,7 @@ namespace PowerLanguage.Strategy
 			GxConfig.FinalTargetValue = Math.Abs(target - entry);
 			GxConfig.BreakEven = EBreakEven.Off; GxConfig.TrailMode = ETrailMode.None;
 			GxConfig.SessionExit = ESessionExit.HoldOvernight;   /* owner 2026-11-22: multi-day idea, hold overnight */
-			GxConfig.FlatByHHMM = etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd));
+			GxConfig.FlatByHHMM = -1;
 			GxConfig.MaxHoldDays = hold ? 10 : 0;
 			GxConfig.TimeStopMinutes = 0; GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;
 			ExitMarket mkt = new ExitMarket(); mkt.Tick = tickSize();

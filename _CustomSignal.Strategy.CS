@@ -5118,6 +5118,25 @@ namespace PowerLanguage.Strategy
 		private Dictionary<long, int> m_etToExchangeCache;
 		private string m_etToExchangeCacheZone;
 
+		/// <summary>SR-8: the flat-by clock a host hands to GxConfig.FlatByHHMM, flatByDue and gxPastFlatCutoff. A positive etOverrideHhmm is an
+		/// explicit Eastern catalogue clock, returned in the exchange zone (etToExchangeHhmm). Zero or less is -1: GX resolves the flat-by
+		/// from the regular-session row (SR-7 RthRows, via the profile's exchangeRth) in the exchange zone, five minutes before its value end.
+		/// Replaces _SandboxRules.FlatByEtHhmm, which handed back an Eastern clock the host then shifted with etToExchangeHhmm.</summary>
+		protected int flatByExchangeHhmm(int etOverrideHhmm)
+		{
+			return etOverrideHhmm > 0 ? etToExchangeHhmm(etOverrideHhmm) : -1;
+		}
+
+		/// <summary>SR-8: the regular-session flat-by clock GX resolves for -1 (exchange zone), or -1 until the first bar has its sessions. Read only.
+		/// For a host that must tell whether an explicit clock differs from the regular one (PS-02).</summary>
+		protected int gxRegularFlatByHhmm()
+		{
+			if (!gxFlatByReady()) return -1;
+			string kind;
+			int end = gxRegularEndHhmm(out kind);
+			return ExitSession.ChooseFlatBy(-1, true, kind, end).Hhmm;   // no state change: the resolved GX clock and GxConfig stay as the host set them
+		}
+
 		/// <summary>SR-7: the TimeZoneInfo of the named exchange from the built-in exchange table (exchangeZoneIdOf, the same table
 		/// exchangeTimeZoneId uses), or null when the exchange is unknown or the id does not resolve. Used by tests.</summary>
 		public static TimeZoneInfo ExchangeZoneFor(string exchange)
@@ -6767,6 +6786,15 @@ namespace PowerLanguage.Strategy
 				trace(ETraceLevel.Error, "EXIT Error: GX flat-by session read failed - " + ex.Message);
 				throw;
 			}
+			return RegularEndOf(p, out kind);
+		}
+
+		/// <summary>The pure core of gxRegularEndHhmm: the profile's regular-session end in its exchange zone (HHMM), -1 with no profile or no
+		/// session. kind "rth": the RthRows value end (an EquityIndexLegacy split is Eastern and is converted to the exchange zone); "sessions":
+		/// the latest weekday session end. Public so tests drive the same code the hosts' FlatByHHMM = -1 runs.</summary>
+		public static int RegularEndOf(InstrumentProfile p, out string kind)
+		{
+			kind = "";
 			if (p == null) return -1;
 			if (p.exchangeRth != null)
 			{
