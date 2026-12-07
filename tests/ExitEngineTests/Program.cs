@@ -1565,7 +1565,8 @@ static class Program
 		Check(gx.IndexOf("m_wrapPos = null;", StringComparison.Ordinal) >= 0 && gx.IndexOf("m_exitReason = \"\";", StringComparison.Ordinal) >= 0, "wrapper StartCalc drops the previous position");
 		Check(host.IndexOf("m_wait = 0;", StringComparison.Ordinal) >= 0 && host.IndexOf("m_nextLong = true;", StringComparison.Ordinal) >= 0, "host alternation restarts on recalculation");
 		Check(host.IndexOf("gxArmEntry(", StringComparison.Ordinal) >= 0 && src.IndexOf("sizeForRisk(Bars, entry, structuralStop", StringComparison.Ordinal) >= 0, "wrapper mode arms through sizeForRisk before the entry");
-		Check(src.IndexOf("portfolioArm(longSide ? 1 : -1, plannedEntry, structuralStop, qty, stop)", StringComparison.Ordinal) >= 0, "embedded exitPlan arms in Portfolio Trader");
+		Check(src.IndexOf("portfolioArm(longSide ? 1 : -1, plannedEntry, structuralStop, qty, stop, sized ? m_sizerArmUnit : double.NaN, sized ? m_sizerAllocPct : double.NaN)", StringComparison.Ordinal) >= 0
+			&& src.Contains("bool sized = m_sizerOn && m_sizerArmBar == Bars.CurrentBar;"), "embedded exitPlan arms in Portfolio Trader (T-SR2: keeps the sizer's unit cost and AllocationPct when proposeSize armed this bar)");
 		Check(src.IndexOf("EXIT Journal: GX STOP-MOVE", StringComparison.Ordinal) >= 0, "portfolioStop logs the stop move and pm.riskOpen");
 		Check(src.IndexOf("OrdersAfter(", StringComparison.Ordinal) >= 0 && gx.IndexOf("OrdersAfter(", StringComparison.Ordinal) >= 0, "embedded and the wrapper keep a stop working after a partial T1");
 		Check(gx.IndexOf("bar.TimeEt = gxExchangeTime(Bars.Time[0])", StringComparison.Ordinal) >= 0 && gx.IndexOf("gxExchangeTime(Bars.Time[0]), 0)", StringComparison.Ordinal) >= 0, "the wrapper converts the bar and the entry to the exchange clock");

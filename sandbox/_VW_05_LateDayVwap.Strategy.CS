@@ -50,8 +50,8 @@
 // Skip when: the signs disagree or one is zero (logSignal false); the budget fails; a roll day (no line, the day is marked done).
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract.
-// Risk limit: skipped when the stop distance, floored at 14 ticks, exceeds 1% of equity.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
@@ -103,6 +103,15 @@
 // Effect: a longer length smooths the stop. The ROD-only and EMA-side controls are not inputs.
 // Interactions: Entry. A206At1529 uses the same length on 5-minute buckets built from Data1.
 // Fixed or research-tuned: fixed default
+//
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
 //
 // ## 18. Acceptance policy
 // Policy: catalogue-default
@@ -158,15 +167,20 @@ namespace PowerLanguage.Strategy
 		[Input] public EEntry Entry { get; set; }
 		/// <summary>ATR length. Default 14 is the previous trade list. Owner 2026-11-15. Used by the 30-minute stop and by the A2-06 5-minute buckets.</summary>
 		[Input] public int AtrLength { get; set; }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
 
 		protected sealed class Vw05Config
 		{
-			public int contracts = 1;
 			public TimeSpan entryAt = new TimeSpan(15, 0, 0), flat = new TimeSpan(15, 55, 0);
 			public TimeSpan halfDayExitBefore = new TimeSpan(0, 5, 0);
 			// AtrLength is the ATR length. It is an input, default 14.
 			public int costFloorTicks = 14;
-			public double riskBudgetFraction = 0.01;
 		}
 		protected Vw05Config Cfg { get; } = new Vw05Config();
 
@@ -176,7 +190,7 @@ namespace PowerLanguage.Strategy
 		private DateTime m_tradedDay = DateTime.MinValue;
 		private readonly List<double> m_vwap = new List<double>();
 
-		public _VW_05_LateDayVwap(object _ctx) : base(_ctx) { Entry = EEntry.At1500; AtrLength = 14; }
+		public _VW_05_LateDayVwap(object _ctx) : base(_ctx) { SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; Entry = EEntry.At1500; AtrLength = 14; }
 
 		private TimeSpan entryAt()
 		{
@@ -208,6 +222,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 			if (!Enum.IsDefined(typeof(EEntry), Entry)) throw new ArgumentException("_VW_05_LateDayVwap: Entry is not a defined EEntry");
 			if (AtrLength < 1) throw new ArgumentException("_VW_05_LateDayVwap: AtrLength must be at least 1");
@@ -267,9 +282,10 @@ namespace PowerLanguage.Strategy
 			}
 			if (double.IsNaN(atr)) return;
 			double r = Math.Max(atr, Cfg.costFloorTicks * tick);
-			if (overRiskBudget(r)) { if (journalOn()) trace(ETraceLevel.Journal, $"VW-05 {Bars.Time[0]:yyyy-MM-dd} skip: stop {r / tick:F0} ticks breaches risk budget {Cfg.riskBudgetFraction:P2}"); return; }
+			int q = entryOpen() ? proposeSize(a, px, px - a * r) : 0;   // #159 / T-SR2: the shared sizer (arms M-PORT); 0 logs "size 0 (<cap>)"
+			if (entryOpen() && q < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"VW-05 {Bars.Time[0]:yyyy-MM-dd} skip: stop {r / tick:F0} ticks, sizer q 0"); return; }
 			m_stop = px - a * r;
-			if (a > 0) { (entryOpen() ? m_le : null)?.Send(Cfg.contracts); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(Cfg.contracts); m_sxStp.Send(m_stop); }
+			if (a > 0) { (entryOpen() ? m_le : null)?.Send(q); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(q); m_sxStp.Send(m_stop); }
 			if (journalOn())
 			{
 				var ctx = new Dictionary<string, string> { { "vwap", vwap.ToString("F2") }, { "priorClose", s.priorRthClose.ToString("F2") }, { "atr30", atr.ToString("F2") } };
@@ -316,7 +332,6 @@ namespace PowerLanguage.Strategy
 			return sum / n;
 		}
 
-		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 
 		private TimeSpan flatAt(DateTime day, TimeSpan exitAt)
 		{

@@ -51,8 +51,8 @@
 // Entry cutoff: no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25) minutes of the date-aware flat-by cutoff, or after it (catalogue 2.1, early closes included); evening-session entries are allowed.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract where the example fixes size. journalArm records the planned entry.
-// Risk limit: skip when 1 contract times the widened stop times BigPointValue exceeds 1 percent of equity, when the example codes that check.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
@@ -99,6 +99,15 @@
 // Effect: an entry order is not sent when its fill bar (the next bar) would end at or after the cutoff minus N minutes. An early close moves it (ES 13:10 ET flat: none from 12:45 ET). Evening-session entries are not affected.
 // Interactions: the flat-by cutoff (FlatBy, early-close aware); entries GX holds overnight (SessionExit HoldOvernight) are not blocked.
 // Fixed or research-tuned: fixed
+//
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
 //
 // ## 18. Acceptance policy
 // Policy: catalogue-default
@@ -153,11 +162,10 @@ namespace PowerLanguage.Strategy
 	{
 		protected sealed class Ps01Config
 		{
-			public int contracts = 1, n = 3, deltaTicks = 2, acceptCloses = 2;
+			public int n = 3, deltaTicks = 2, acceptCloses = 2;
 			public double holdW = 0.25, targetW = 1.0, balanceOverlap = 0.6;
 			public TimeSpan from = new TimeSpan(9, 45, 0), to = new TimeSpan(14, 30, 0), flat = new TimeSpan(15, 55, 0);
 			public int costFloorTicks = 14;
-			public double riskBudgetFraction = 0.01;
 		}
 		protected Ps01Config Cfg { get; } = new Ps01Config();
 
@@ -171,13 +179,20 @@ namespace PowerLanguage.Strategy
 		protected DateTime m_acceptTime = DateTime.MinValue;
 		private double m_trigger = double.NaN, m_stop, m_target, m_entryRisk;
 
-		[Input] public ESandboxGate Gate { get; set; }
-		[Input] public ESandboxExit ExitMode { get; set; }
-		[Input] public ESandboxSide Side { get; set; }
+		[Input] public EEntryGate Gate { get; set; }
+		[Input] public EGxPreset ExitMode { get; set; }
+		[Input] public ETradeSide Side { get; set; }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
 		private readonly RestingEntry m_resting; private double m_restPx; private bool m_restBuy; private int m_restQty = 1;
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _PS_01_BalanceBreakPullback(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; Gate = ESandboxGate.Off; ExitMode = ESandboxExit.Off;  Side = ESandboxSide.Both; }
+		public _PS_01_BalanceBreakPullback(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; Gate = EEntryGate.Off; ExitMode = EGxPreset.Off; Side = ETradeSide.Both; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 
 		protected override void Create()
 		{
@@ -198,6 +213,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
 			applyGateNeeds();   // before base.StartCalc: the gate input decides which engines start
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 			DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;   /* Analyst MC17 (A2-13): DevelopingSource is an [Input]; the chart's saved value replaces the Create() value, so re-apply it */ DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc();
@@ -263,18 +279,19 @@ namespace PowerLanguage.Strategy
 					double stop = p.price - m_side * tick;
 					if (m_side * (m_trigger - stop) < Cfg.costFloorTicks * tick) stop = m_trigger - m_side * Cfg.costFloorTicks * tick;
 					m_entryRisk = Math.Abs(m_trigger - stop);
-					if (overRiskBudget(m_entryRisk)) { if (journalOn()) trace(ETraceLevel.Journal, $"PS-01 {day:yyyy-MM-dd} skip: stop {m_entryRisk / tick:F0} ticks breaches risk budget"); m_done = true; return; }
 					m_stop = stop; m_target = m_side > 0 ? m_vah + Cfg.targetW * m_w : m_val - Cfg.targetW * m_w;
 					if (journalOn()) journalArm(m_side > 0 ? "PS01LE" : "PS01SE", m_trigger, m_stop, m_target, null);
 				}
 			}
 			if (double.IsNaN(m_trigger)) return;
 			if (!legSkewAllows(m_side)) { if (journalOn()) trace(ETraceLevel.Journal, $"PS-01 {day:yyyy-MM-dd} skip: leg skew gate"); m_done = true; return; }
-			if (!sideAllows((ETradeSide)(int)Side, m_side > 0)) return;
+			if (!sideAllows(Side, m_side > 0)) return;
 			if (!hostGate(m_side > 0)) return;   // hostGate journals the decision
-			int qty = ExitMode == ESandboxExit.Partial1R || ExitMode == ESandboxExit.Partial15R ? 2 : Cfg.contracts;
-			if (qty > 1 && journalOn()) trace(ETraceLevel.Warning, "PS-01 multi-contract size " + qty);
-			if (qty > 1 && riskOverBudget(qty, m_entryRisk, 0.01)) { if (journalOn()) trace(ETraceLevel.Error, "PS-01 skipped: multi-contract risk exceeds 1 percent"); m_done = true; return; }
+			// #159 / T-SR2: the shared sizer's q on every bar the stop entry is pending (arms M-PORT); 0 logs "size 0 (<cap>)".
+			// It replaces the ExitMode 2-lot rule and the 1 percent budget: qR caps q x stop distance at RiskPct of equity.
+			int qty = proposeSize(m_side, m_trigger, m_stop);
+			if (qty < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"PS-01 {day:yyyy-MM-dd} skip: stop {m_entryRisk / tick:F0} ticks, sizer q 0"); m_done = true; return; }
+			m_restQty = qty;
 			if (m_side > 0) { { if (hostGate(true)) m_leStp.Send(m_trigger, qty); } m_lxStp.Send(m_stop); }
 			else { { if (hostGate(false)) m_seStp.Send(m_trigger, qty); } m_sxStp.Send(m_stop); }
 		}
@@ -297,7 +314,7 @@ namespace PowerLanguage.Strategy
 		private bool hostGate(bool buy)
 		{
 			if (entryCutoff()) return false;   // Coder 2026-11-22: no entry on or after the flat-by cutoff bar (it would fill after the cutoff)
-			if (Gate == ESandboxGate.Off) return true;
+			if (Gate == EEntryGate.Off) return true;
 			string notReady = null;
 			bool ok = false;
 			try
@@ -306,21 +323,21 @@ namespace PowerLanguage.Strategy
 				double atr = averageTrueRange(Bars, 14);
 				_DailyContext d = NeedsDaily ? DailyContext : null;
 				if (s == null) notReady = "session stats not ready";
-				else if (Gate == ESandboxGate.ValueMigration)
+				else if (Gate == EEntryGate.ValueMigration)
 				{
 					VpExtra prior = PriorRthProfile();
 					if (prior == null || !(prior.poc > 0)) notReady = "prior RTH profile not built yet";
 					else ok = buy ? Bars.Close[0] >= prior.poc : Bars.Close[0] <= prior.poc;
 				}
-				else if (Gate == ESandboxGate.Balance) { if (!(atr > 0)) notReady = "ATR(14) not ready"; else ok = (s.rthHigh - s.rthLow) < atr; }
-				else if (Gate == ESandboxGate.Noise) { if (!(atr > 0)) notReady = "ATR(14) not ready"; else ok = (Bars.High[0] - Bars.Low[0]) < atr; }
-				else if (Gate == ESandboxGate.Trend)
+				else if (Gate == EEntryGate.Balance) { if (!(atr > 0)) notReady = "ATR(14) not ready"; else ok = (s.rthHigh - s.rthLow) < atr; }
+				else if (Gate == EEntryGate.Noise) { if (!(atr > 0)) notReady = "ATR(14) not ready"; else ok = (Bars.High[0] - Bars.Low[0]) < atr; }
+				else if (Gate == EEntryGate.Trend)
 				{
 					double sma = d != null ? d.Sma200 : double.NaN;
 					if (double.IsNaN(sma)) notReady = "daily SMA200 not ready";
 					else ok = buy ? s.priorRthClose > sma : s.priorRthClose < sma;
 				}
-				else if (Gate == ESandboxGate.Compression)
+				else if (Gate == EEntryGate.Compression)
 				{
 					double atr20 = d != null ? d.Atr20d : double.NaN;
 					if (double.IsNaN(atr20)) notReady = "daily ATR20 not ready";
@@ -328,38 +345,26 @@ namespace PowerLanguage.Strategy
 				}
 				else
 				{
-					double sma = d != null && _EntryGates.GateReadsDaily((EEntryGate)(int)Gate) ? d.Sma200 : double.NaN;
+					double sma = d != null && _EntryGates.GateReadsDaily(Gate) ? d.Sma200 : double.NaN;
 					int fam = 0, ranges = 0;
-					if (Gate == ESandboxGate.ThreeFamily && DvpConfig.enabled) dvpFamiliesAt(1, Bars.Close[0], 0.3, out fam, out ranges);
-					notReady = _EntryGates.GateNotReady((EEntryGate)(int)Gate, double.NaN, sma, s.priorRthClose, atr, DvpConfig.enabled);
-					if (notReady == null) ok = _EntryGates.GateAllows((EEntryGate)(int)Gate, buy, Bars.Close[0], double.NaN, s.rthHigh, s.rthLow, atr, sma, s.priorRthClose, fam);
+					if (Gate == EEntryGate.ThreeFamily && DvpConfig.enabled) dvpFamiliesAt(1, Bars.Close[0], 0.3, out fam, out ranges);
+					notReady = _EntryGates.GateNotReady(Gate, double.NaN, sma, s.priorRthClose, atr, DvpConfig.enabled);
+					if (notReady == null) ok = _EntryGates.GateAllows(Gate, buy, Bars.Close[0], double.NaN, s.rthHigh, s.rthLow, atr, sma, s.priorRthClose, fam);
 				}
 			}
 			catch (Exception ex) { notReady = ex.GetType().Name; }
-			if (notReady != null) { gateWarn(notReady); logGateSkip((EEntryGate)(int)Gate, buy, notReady); return false; }
-			gateLog(ok, buy); if (!ok) logGateSkip((EEntryGate)(int)Gate, buy, null);
+			if (notReady != null) { gateWarn(notReady); logGateSkip(Gate, buy, notReady); return false; }
+			gateLog(ok, buy); if (!ok) logGateSkip(Gate, buy, null);
 			return ok;
 		}
 
 		// Gate dependencies (owner-approved follow-up to batch 1). Gate is an input, so what it reads is turned on in StartCalc,
 		// before base.StartCalc builds the engines. Gate = Off changes nothing; switching back to Off restores what was forced.
-		private bool m_gateOwnForced, m_gateDailyForced, m_gateDvpForced;
-		private EDevelopingSource m_gateSrcWas; private EOwnProfileWindow m_gateWinWas;
 		private DateTime m_gateWarnDay = DateTime.MinValue;
 		private void applyGateNeeds()
 		{
-			if (m_gateOwnForced) { DevelopingSource = m_gateSrcWas; OwnProfileWindow = m_gateWinWas; m_gateOwnForced = false; }
-			if (m_gateDailyForced) { NeedsDaily = false; m_gateDailyForced = false; }
-			if (m_gateDvpForced) { DvpConfig.enabled = false; m_gateDvpForced = false; }
 			m_gateWarnDay = m_gateLogDay = DateTime.MinValue;
-			bool own, daily, dvp;
-			_EntryGates.GateNeeds((EEntryGate)(int)Gate, true, out own, out daily, out dvp);
-			if (own && !(DevelopingSource == EDevelopingSource.Own && OwnProfileWindow == EOwnProfileWindow.Rth))
-			{ m_gateSrcWas = DevelopingSource; m_gateWinWas = OwnProfileWindow; DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth; m_gateOwnForced = true; }
-			if (daily && !NeedsDaily) { NeedsDaily = true; m_gateDailyForced = true; }
-			if (dvp && !DvpConfig.enabled) { DvpConfig.enabled = true; m_gateDvpForced = true; }
-			if (Gate != ESandboxGate.Off && traceOn(ETraceLevel.Info))
-				trace(ETraceLevel.Info, "gate " + Gate + " needs ownRth(" + own + ") daily(" + daily + ") dvp(" + dvp + ") forced(" + m_gateOwnForced + "," + m_gateDailyForced + "," + m_gateDvpForced + ")");
+			entryGateNeeds(Gate, true);   // T-SR1 SR-3: Own RTH / daily / DVP on (and restored) for the gate; PS-01's Compression reads daily
 		}
 
 		// The decision is journalled when it changes within a Globex day, not on every bar.
@@ -394,7 +399,6 @@ namespace PowerLanguage.Strategy
 		// A2-15 overrides this. The base returns true, so PS-01's orders are unchanged.
 		protected virtual bool legSkewAllows(int side) { return true; }
 
-		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 
 		private DateTime m_bookDay = DateTime.MinValue;
 		private bool sandboxBook()
@@ -406,7 +410,7 @@ namespace PowerLanguage.Strategy
 			ERestStep step = m_resting.Step(anchor, window);
 			if (step == ERestStep.Done) { m_done = true; return true; }
 			if (step != ERestStep.Resend) return false;
-			if (!sideAllows((ETradeSide)(int)Side, m_restBuy)) return true;
+			if (!sideAllows(Side, m_restBuy)) return true;
 			if (m_restBuy)
 			{
 				{ if (hostGate(true)) m_leStp.Send(m_restPx, m_restQty); }

@@ -53,8 +53,8 @@
 // Calendar coverage: a day with an event-calendar coverage gap still trades (EventConfig.allowPartialCoverage = true); a Warning, once per day, names the kinds with no coverage.
 //
 // ## 10. Position sizing and risk
-// Size (owner 2026-12-03): from the risk percentage only: qty = floor(equity x RiskFractionPct / 100 / (|entry - widened stop| x BigPointValue)). Chart: stopLossBasedPositionSize; Portfolio Trader: sizeForRisk (the strategy fraction is used, the portfolio supplies only the equity base). Quantity 0 skips with "size 0 (risk too small for stop)".
-// Risk limit: none beyond RiskFractionPct itself.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1; S7: RiskFractionPct is its RiskPct; the owner's rule allows only percent of equity, percent risk and percent of volume), or FixedContracts in the mechanics mode. qR uses the widened stop. Chart: chart equity; Portfolio Trader: the book equity pm.book. Quantity 0 skips with the sizer's rate-limited "size 0 (<cap>)" line and a journal SKIP "size 0 (sizer)".
+// Risk limit: qR keeps q x the widened stop distance x BigPointValue at or below RiskFractionPct (default 1, at most 1) percent of equity.
 // Size is never shrunk to fit a stop: yes. No other size cap or limit of any kind (owner rule: only percent of equity, percent risk and percent of volume).
 //
 // ## 11. Orders, execution, and costs
@@ -256,11 +256,11 @@
 // Fixed or research-tuned: fixed
 //
 // Input: RiskFractionPct
-// Purpose: risk per trade; the position size is floor(equity x RiskFractionPct / 100 / (|entry - widened stop| x BigPointValue))
+// Purpose: risk per trade: the sizer's RiskPct; qR = floor(equity x RiskFractionPct / 100 / (|entry - widened stop| x BigPointValue))
 // Default: 1.0 (1 percent, a 0.01 fraction; owner 2026-12-03)
 // Units: percent of equity
-// Range: above 0 and at most 100 (no other limit)
-// Effect: the size on the chart and in Portfolio Trader (Portfolio supplies only the equity base); T1 = floor(q / 2), the runner the rest
+// Range: above 0 and at most 1 (§7.8.1 item 5; the sizer logs a Warning and uses 1 otherwise)
+// Effect: the risk cap of the size on the chart and in Portfolio Trader (Portfolio supplies only the equity base); T1 = floor(q / 2), the runner the rest
 // Interactions: the stop distance (a wider stop gives fewer contracts); the MM may still resize or deny in Portfolio Trader
 // Fixed or research-tuned: fixed
 //
@@ -308,6 +308,15 @@
 // Effect: an entry order is not sent when its fill bar (the next bar) would end at or after the cutoff minus N minutes.
 // Interactions: FlatHHMM, the early-close cutoff
 // Fixed or research-tuned: fixed
+//
+// Input: SizingMode, AllocationPct, MaxAdvPct, FixedContracts, AdvDataStream (RiskPct is RiskFractionPct above)
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
 //
 // ## 18. Acceptance policy
 // Policy: catalogue-default
@@ -549,7 +558,7 @@ namespace PowerLanguage.Function
 			if (!ValidHhmm(startHhmm) || !ValidHhmm(endHhmm) || !ValidHhmm(flatHhmm) || !(Minutes(startHhmm) < Minutes(endHhmm) && Minutes(endHhmm) < Minutes(flatHhmm)))
 				e.Add("EntryStartHHMM(" + startHhmm + ") / EntryEndHHMM(" + endHhmm + ") / FlatHHMM(" + flatHhmm + ") not valid with start < end < flat");
 			if (newsExitMinutes > 120) e.Add("NewsExitMinutes(" + newsExitMinutes + ") above 120");
-			if (!(riskFractionPct > 0 && riskFractionPct <= 100)) e.Add("RiskFractionPct(" + Num(riskFractionPct) + ") not in (0, 100]");
+			if (!(riskFractionPct > 0 && riskFractionPct <= 1)) e.Add("RiskFractionPct(" + Num(riskFractionPct) + ") not in (0, 1]");   // #159 §7.8.1 item 5: it is the sizer's RiskPct
 			if (!(maxTradePct > 0 && maxTradePct <= 100)) e.Add("MaxSingleTradeNetProfitPct(" + Num(maxTradePct) + ") not in (0, 100]");
 			if (!(outlierPct > 0 && outlierPct <= 10)) e.Add("OutlierRemovalPct(" + Num(outlierPct) + ") not in (0, 10]");
 			return e;
@@ -582,7 +591,7 @@ namespace PowerLanguage.Strategy
 		private const string ID = "PS-02";
 		private const string RulesVersion = "spec01-rev1.6";
 		private const double BookSpecStopW = 0.30;       // A2-41
-		private const string SizeZeroReason = "size 0 (risk too small for stop)";
+		private const string SizeZeroReason = "size 0 (sizer)";
 		private const int DestOffsetTicks = 2;           // spec 01 section 5 (PROPOSED)
 
 		[Input] public EVariant Variant { get; set; }
@@ -612,6 +621,12 @@ namespace PowerLanguage.Strategy
 		[Input] public int FlatHHMM { get; set; }
 		[Input] public int NewsExitMinutes { get; set; }
 		[Input] public double RiskFractionPct { get; set; }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc; RiskFractionPct is the RiskPct (S7).
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
 		[Input] public EControlArm ControlArm { get; set; }
 		[Input] public EAcceptancePolicy AcceptancePolicy { get; set; }
 		[Input] public double MaxSingleTradeNetProfitPct { get; set; }
@@ -635,6 +650,7 @@ namespace PowerLanguage.Strategy
 			EntryStartHHMM = 945; EntryEndHHMM = 1430; FlatHHMM = 1555;
 			NewsExitMinutes = 0;
 			RiskFractionPct = 1.0;
+			SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault;
 			ControlArm = EControlArm.None; AcceptancePolicy = EAcceptancePolicy.CatalogueDefault;
 			MaxSingleTradeNetProfitPct = 10; OutlierRemovalPct = 1;
 		}
@@ -684,6 +700,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskFractionPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there); RiskFractionPct is the RiskPct (S7)
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 			NeedsDaily = true; DailyConfig.atrRestartOnRoll = false;   /* owner 2026-11-16: carry the 20-day ATR over the roll (PR #46); BookSpec reads Atr20d */
 			DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;   /* Analyst MC17 (A2-13): DevelopingSource is an [Input]; the chart's saved value replaces the Create() value, so re-apply it */
@@ -835,7 +852,7 @@ namespace PowerLanguage.Strategy
 
 		private double equityNow()
 		{
-			try { return equityAvailable(); } catch (Exception) { return double.NaN; }
+			try { return equityBase(); } catch (Exception) { return double.NaN; }   // journal only; the sizer reads pm.book in Portfolio Trader
 		}
 
 		private string vText() { return m_v.HasValue ? m_v.Value.ToString(CultureInfo.InvariantCulture) : "NaN"; }
@@ -939,17 +956,14 @@ namespace PowerLanguage.Strategy
 				}
 			}
 			if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { skip("side-off", "Side(" + Side + ") side(" + side + ")"); signal(side, c, widened, ctx, false); return; }
-			bool pt = Environment.ApplicationCode == EApplicationCode.Portfolio;
-			// Size from the risk percentage only (owner 2026-12-03): floor(equity x RiskFractionPct / 100 / (|entry - widened stop| x BPV)).
-			// The widened stop is the stop the order carries, so it is the risk. Portfolio Trader: sizeForRisk (the strategy fraction is used,
-			// the portfolio supplies the equity base). No other cap or limit.
-			int q = pt ? sizeForRisk(Bars, c, widened, RiskFractionPct / 100.0, new SizingLimits(), widened)
-				: stopLossBasedPositionSize(Bars, c, widened, RiskFractionPct / 100.0, false, false);
+			// #159 / T-SR2 (S7): the shared sizer, q = min(qA, qR, qV) with RiskFractionPct as RiskPct (percent of equity, percent risk and
+			// percent of volume only: the owner's rule). qR uses the widened stop, the stop the order carries. It arms M-PORT on the chart's
+			// equity or the Portfolio book (pm.book). A 0 logs the rate-limited "size 0 (<cap>)" skip; the journal line below adds PS-02's values.
+			int q = proposeSize(side, c, structural, widened);
 			if (q < 1)
 			{
-				double eq = equityNow();
-				skip(SizeZeroReason, "side(" + side + ") entry(" + _Ps02Rules.Num(c) + ") widenedStop(" + _Ps02Rules.Num(widened) + ") riskPerContract($" + _Ps02Rules.Num(Math.Abs(c - widened) * Bars.Info.BigPointValue)
-					+ ") equity($" + _Ps02Rules.Num(eq) + ") RiskFractionPct(" + _Ps02Rules.Num(RiskFractionPct) + ")");
+				if (journalOn()) trace(ETraceLevel.Journal, ID + " SKIP " + SizeZeroReason + ": side(" + side + ") entry(" + _Ps02Rules.Num(c) + ") widenedStop(" + _Ps02Rules.Num(widened) + ") riskPerContract($" + _Ps02Rules.Num(Math.Abs(c - widened) * Bars.Info.BigPointValue)
+					+ ") equity($" + _Ps02Rules.Num(equityNow()) + ") RiskFractionPct(" + _Ps02Rules.Num(RiskFractionPct) + ")");
 				signal(side, c, widened, ctx, false);
 				return;
 			}
@@ -1212,7 +1226,7 @@ namespace PowerLanguage.Strategy
 			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") variant(" + Variant + ") side(" + Side + ") policy(" + AcceptancePolicy + ") maxTradePct(" + _Ps02Rules.Num(MaxSingleTradeNetProfitPct)
 				+ ") outlierPct(" + _Ps02Rules.Num(OutlierRemovalPct) + ") costFloor(on) floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") evtCoverage(" + (EventConfig.allowPartialCoverage ? "partial" : "strict")
 				+ ") newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") holdoutCut(2025-01-01) holdoutMonths(n/a) detail(" + (m_sig == 1 ? "5m" : "1m")
-				+ ") signal(Data" + m_sig + " 5m) sizing(risk " + _Ps02Rules.Num(RiskFractionPct) + "% of equity: floor(equity x pct / (stop distance x BPV)), no other cap) trail(" + (Variant == EVariant.BookSpec ? "bookspec-30m" : "ex05-pivot") + ") runner(" + RunnerTarget + ") singleLot(" + SingleLotMode + ") failedBreak(" + (FailedBreakExit ? FailClosesLong + "/" + FailClosesShort : "off")
+				+ ") signal(Data" + m_sig + " 5m) sizing(sizer " + SizingMode + " risk " + _Ps02Rules.Num(RiskFractionPct) + "% of equity, allocation and ADV caps: see SIZE Info config) trail(" + (Variant == EVariant.BookSpec ? "bookspec-30m" : "ex05-pivot") + ") runner(" + RunnerTarget + ") singleLot(" + SingleLotMode + ") failedBreak(" + (FailedBreakExit ? FailClosesLong + "/" + FailClosesShort : "off")
 				+ ") entropy(" + (EntropyFilter ? "on" : "off") + ") flow(" + (AcceptFlowCheck ? "on" : "off") + ") control(" + ControlArm + ")");
 		}
 

@@ -51,8 +51,8 @@
 // Entry cutoff: no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25) minutes of the date-aware flat-by cutoff, or after it (catalogue 2.1, early closes included); evening-session entries are allowed.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract. journalArm records the planned entry.
-// Risk limit: skip when 1 contract times the widened stop times BigPointValue exceeds 1 percent of equity.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
@@ -107,6 +107,15 @@
 // Effect: an entry order is not sent when its fill bar (the next bar) would end at or after the cutoff minus N minutes. An early close moves it (ES 13:10 ET flat: none from 12:45 ET). Evening-session entries are not affected.
 // Interactions: the flat-by cutoff (FlatBy, early-close aware).
 // Fixed or research-tuned: fixed
+//
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
 //
 // ## 18. Acceptance policy
 // Policy: catalogue-default
@@ -165,11 +174,18 @@ namespace PowerLanguage.Strategy
 		private bool m_gapUp, m_tradable, m_gapChecked, m_failed, m_done, m_holdDead;
 		private double m_5c, m_prev5c, m_5h, m_5l, m_prevTr;
 
-		[Input] public ESandboxSide Side { get; set; }
+		[Input] public ETradeSide Side { get; set; }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
 		private double m_restPx; private bool m_restBuy, m_restOn, m_filledSetup; private int m_prevPos, m_fillAnchor, m_restQty = 1;
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _A2_13_GapAvwapOpen(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; Branch = EBranch.Hold;  Side = ESandboxSide.Both; }
+		public _A2_13_GapAvwapOpen(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; Branch = EBranch.Hold;  Side = ETradeSide.Both; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 
 		protected override void Create()
 		{
@@ -189,6 +205,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
 
 		if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 
@@ -269,11 +286,11 @@ namespace PowerLanguage.Strategy
 			double floor = 14 * tick;
 			if (side * (Bars.Close[0] - stop) < floor) stop = Bars.Close[0] - side * floor;
 			double risk = Math.Abs(Bars.Close[0] - stop);
-			if (riskOverBudget(2, risk, 0.01)) { if (journalOn()) trace(ETraceLevel.Error, "A2-13 skipped: multi-contract risk exceeds 1 percent"); m_done = true; return; }
-			if (!sideAllows((ETradeSide)(int)Side, side > 0)) return;
-			if (journalOn()) trace(ETraceLevel.Warning, "multi-contract size 2");
+			if (!sideAllows(Side, side > 0)) return;   // T-SR2: the side first, so a disallowed side never arms the sizer's proposal
+			int q = proposeSize(side, Bars.Close[0], stop);   // #159 / T-SR2: the shared sizer (arms M-PORT); 0 logs "size 0 (<cap>)"
+			if (q < 1) { if (journalOn()) trace(ETraceLevel.Journal, "A2-13 skip: sizer q 0 (risk " + risk + ")"); m_done = true; return; }
 			m_stop = stop; m_target = Bars.Close[0] + side * risk; m_done = true;
-			if (side > 0) { (entryOpen() ? m_le : null)?.Send(2); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(2); m_sxStp.Send(m_stop); }
+			if (side > 0) { (entryOpen() ? m_le : null)?.Send(q); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(q); m_sxStp.Send(m_stop); }
 			if (journalOn()) journalArm(side > 0 ? "A213LE" : "A213SE", Bars.Close[0], m_stop, m_target, null);
 		}
 
@@ -291,11 +308,11 @@ namespace PowerLanguage.Strategy
 			double target = prior != null ? (m_gapUp ? prior.vah : prior.val) : double.NaN;
 			double risk = Math.Abs(Bars.Close[0] - stop);
 			if (double.IsNaN(target) || side * (target - Bars.Close[0]) <= 0) { if (journalOn()) trace(ETraceLevel.Journal, "A2-13 skip: prior VA target missing or not ahead of the entry"); m_done = true; return; }
-			if (riskOverBudget(2, risk, 0.01)) { if (journalOn()) trace(ETraceLevel.Error, "A2-13 skipped: multi-contract risk exceeds 1 percent"); m_done = true; return; }
-			if (!sideAllows((ETradeSide)(int)Side, side > 0)) return;
-			if (journalOn()) trace(ETraceLevel.Warning, "multi-contract size 2");
+			if (!sideAllows(Side, side > 0)) return;   // T-SR2: the side first, so a disallowed side never arms the sizer's proposal
+			int q = proposeSize(side, Bars.Close[0], stop);   // #159 / T-SR2: the shared sizer (arms M-PORT); 0 logs "size 0 (<cap>)"
+			if (q < 1) { if (journalOn()) trace(ETraceLevel.Journal, "A2-13 skip: sizer q 0 (risk " + risk + ")"); m_done = true; return; }
 			m_stop = stop; m_target = target; m_done = true;
-			if (side > 0) { (entryOpen() ? m_le : null)?.Send(2); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(2); m_sxStp.Send(m_stop); }
+			if (side > 0) { (entryOpen() ? m_le : null)?.Send(q); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(q); m_sxStp.Send(m_stop); }
 			if (journalOn()) journalArm(side > 0 ? "A213LE" : "A213SE", Bars.Close[0], m_stop, m_target, null);
 		}
 

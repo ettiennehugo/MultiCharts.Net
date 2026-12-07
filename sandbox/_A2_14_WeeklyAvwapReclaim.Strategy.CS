@@ -50,8 +50,8 @@
 // Skip when: the budget fails, a required average is not ready, or the rule's filter fails.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract. journalArm records the planned entry.
-// Risk limit: skip when 1 contract times the widened stop times BigPointValue exceeds 1 percent of equity.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
@@ -97,6 +97,15 @@
 // Effect: selects the arm. It does not resize a position.
 // Interactions: the other settings stay in the protected config
 // Fixed or research-tuned: research-tuned where the catalogue names a sweep
+//
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
 //
 // ## 18. Acceptance policy
 // Policy: catalogue-default
@@ -146,6 +155,13 @@ namespace PowerLanguage.Strategy
 	{
 		public enum EDaysBelow { Two, Three }
 		[Input] public EDaysBelow DaysBelow { get; set; }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
 
 		private IOrderMarket m_le, m_lx;
 		private IOrderPriced m_lxStp, m_lxLmt;
@@ -158,13 +174,13 @@ namespace PowerLanguage.Strategy
 		private double m_dLow, m_dClose, m_dVwap = double.NaN;
 
 		private double m_restPx; private bool m_restBuy, m_restOn, m_filledSetup; private int m_prevPos, m_fillAnchor, m_restQty = 1;
-		public _A2_14_WeeklyAvwapReclaim(object _ctx) : base(_ctx) { DaysBelow = EDaysBelow.Two; }
+		public _A2_14_WeeklyAvwapReclaim(object _ctx) : base(_ctx) { SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; DaysBelow = EDaysBelow.Two; }
 
 		protected override void Create()
 		{
 			base.Create();
 			RollDetection = ERollDetection.Table; RollTableFromProfile = true;
-			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "A214LE", EOrderAction.Buy));
+			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "A214LE", EOrderAction.Buy));
 			m_lx = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "A214LX", EOrderAction.Sell));
 			m_lxStp = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "A214LS", EOrderAction.Sell, OrderExit.FromAll));
 			m_lxLmt = OrderCreator.Limit(new SOrderParameters(Contracts.Default, "A214LT", EOrderAction.Sell, OrderExit.FromAll));
@@ -172,6 +188,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
 		if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 
 			if (!Enum.IsDefined(typeof(EDaysBelow), DaysBelow)) throw new ArgumentException("_A2_14_WeeklyAvwapReclaim: DaysBelow is not a defined EDaysBelow");
@@ -232,8 +249,8 @@ namespace PowerLanguage.Strategy
 			double floor = 14 * tick;
 			if (close - stop < floor) stop = close - floor;
 			double risk = close - stop;
-			if (!(risk > 0) || riskOverBudget(1, risk, 0.01))
-			{ if (journalOn()) trace(ETraceLevel.Journal, "A2-14 skip: risk budget"); m_below = 0; m_ready = false; return; }
+			if (!(risk > 0))   // T-SR2: the size (and its risk cap) is set by the shared sizer at the RTH open entry, not at the signal
+			{ if (journalOn()) trace(ETraceLevel.Journal, "A2-14 skip: no risk"); m_below = 0; m_ready = false; return; }
 			m_stop = stop; m_target = close + 2 * risk; m_held = 0; m_below = 0; m_ready = false;
 			m_pending = true; m_pendingDay = DateTime.MinValue;   // the new trading date is set by CalcBar right after this call
 			if (journalOn()) trace(ETraceLevel.Journal, $"A2-14 {m_day:yyyy-MM-dd} signal: close {close} above the weekly AVWAP after the closes below; buy at the next RTH open, stop {m_stop}");
@@ -258,13 +275,14 @@ namespace PowerLanguage.Strategy
 				if (journalOn()) trace(ETraceLevel.Journal, $"A2-14 {day:yyyy-MM-dd} skip: the pre-open price {px} is at or below the stop {m_stop}");
 				return;
 			}
-			if (riskOverBudget(1, px - m_stop, 0.01))
+			int q = proposeSize(1, px, m_stop);   // #159 / T-SR2: the shared sizer (arms M-PORT); 0 logs "size 0 (<cap>)"
+			if (q < 1)
 			{
-				if (journalOn()) trace(ETraceLevel.Journal, $"A2-14 {day:yyyy-MM-dd} skip: risk budget at the RTH open ({px} - stop {m_stop})");
+				if (journalOn()) trace(ETraceLevel.Journal, $"A2-14 {day:yyyy-MM-dd} skip: sizer q 0 at the RTH open ({px} - stop {m_stop})");
 				return;
 			}
 			m_target = px + 2 * (px - m_stop);   // 2 R from the entry (the stop is the catalogue level)
-			m_le.Send(); m_lxStp.Send(m_stop);
+			m_le.Send(q); m_lxStp.Send(m_stop);
 			if (journalOn()) journalArm("A214LE", px, m_stop, m_target, null);
 		}
 
