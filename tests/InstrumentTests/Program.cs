@@ -1308,9 +1308,90 @@ static class Program
 		Check(spyLine.Contains(" rth(09:30-16:00 src=RootTable) rthEt(09:30-16:00 valueEnd 16:00 from 09:30-16:00 valueEnd 16:00 exchange Eastern Standard Time) tick("), "SR-7 SPY on a 04:15-20:00 chart: RTH is 09:30-16:00 ET: " + spyLine);
 	}
 
+	// ---------------------------------------------------------------- #159 maintenance margin rows (M-INSTR §9.3; Ettienne 2026-12-07 item 7)
+	static void Margins159()
+	{
+		var cfg = new InstrumentConfig();
+		Check(cfg.Validate() == null, "#159 default config (with margin rows) valid");
+		// Ettienne 2026-12-07 P1/P2: IBKR overnight maintenance (long) and short overnight maintenance, cents, read 2026-12-07
+		var wantL = new Dictionary<string, long> { { "ES", 2552404 }, { "MES", 255240 }, { "NQ", 4809887 }, { "MNQ", 480989 }, { "NES", 25524 }, { "NNQ", 48099 }, { "CL", 1500000 }, { "GC", 3811476 }, { "ZN", 187505 }, { "6E", 290592 } };
+		var wantS = new Dictionary<string, long> { { "ES", 2552404 }, { "MES", 255240 }, { "NQ", 4805030 }, { "MNQ", 480503 }, { "NES", 25524 }, { "NNQ", 48050 }, { "CL", 1500000 }, { "GC", 3811476 }, { "ZN", 187505 }, { "6E", 290592 } };
+		foreach (var kv in wantL)
+		{
+			Check(cfg.MarginCentsFor(EAssetClass.Future, kv.Key, 1) == kv.Value, "#159 long row Future:" + kv.Key + " = " + kv.Value);
+			Check(cfg.MarginCentsFor(EAssetClass.Future, kv.Key, -1) == wantS[kv.Key], "#159 short row Future:" + kv.Key + " = " + wantS[kv.Key]);
+			string src = cfg.MarginSourceFor(EAssetClass.Future, kv.Key);
+			if (kv.Key == "NES" || kv.Key == "NNQ")
+				Check(src == "Estimate: 1/100 of ES/NQ per Ettienne 2026-12-07", "#159 Future:" + kv.Key + " cites the 1/100 estimate, not IBKR: " + src);
+			else
+				Check(src != null && src.StartsWith("IBKR Futures & FOPs Margin Requirements", StringComparison.Ordinal) && src.Contains("2026-12-07") && src.Contains("https://www.interactivebrokers.com/en/trading/margin-futures-fops.php"), "#159 Future:" + kv.Key + " cites the IBKR page and date: " + src);
+		}
+		Check(cfg.marginsLong.Count == 10 && cfg.marginsShort.Count == 10 && cfg.marginSources.Count == 10, "#159 ten roots (including NES/NNQ): long, short and source rows, no extras");
+		Check(cfg.MarginCentsFor(EAssetClass.Future, "NQ", 1) != cfg.MarginCentsFor(EAssetClass.Future, "NQ", -1) && cfg.MarginCentsFor(EAssetClass.Future, "MNQ", 1) != cfg.MarginCentsFor(EAssetClass.Future, "MNQ", -1), "#159 NQ / MNQ long and short differ (IBKR lists them separately)");
+		Check(cfg.MarginCentsFor(EAssetClass.Future, "ES", 1) == cfg.MarginCentsFor(EAssetClass.Future, "ES", -1) && cfg.marginsLong.ContainsKey("Future:ES") && cfg.marginsShort.ContainsKey("Future:ES"), "#159 equal long / short figures are stored in both tables");
+		Check(cfg.MarginCentsFor(EAssetClass.Future, "ZB", 1) == -1 && cfg.MarginCentsFor(EAssetClass.Future, "ZB", -1) == -1 && cfg.MarginSourceFor(EAssetClass.Future, "ZB") == null, "#159 missing row -> -1 (sizer fails loudly at StartCalc)");
+		Check(cfg.MarginCentsFor(EAssetClass.Stock, "ES", 1) == -1 && cfg.MarginCentsFor(EAssetClass.Stock, "AAPL", -1) == -1 && cfg.MarginCentsFor(EAssetClass.Future, null, 1) == -1, "#159 stocks / ETFs have no margin row");
+		Check(cfg.MarginCentsFor(EAssetClass.SpotFx, "ES", 1) == -1 && cfg.MarginCentsFor(EAssetClass.Crypto, "6E", 1) == -1, "#159 a row is per class: Future:ES does not answer for SpotFx / Crypto");
+		Check(InstrumentConfig.MarginClass(EAssetClass.Future) && InstrumentConfig.MarginClass(EAssetClass.SpotFx) && InstrumentConfig.MarginClass(EAssetClass.Crypto)
+			&& !InstrumentConfig.MarginClass(EAssetClass.Stock) && !InstrumentConfig.MarginClass(EAssetClass.Index) && !InstrumentConfig.MarginClass(EAssetClass.Unsupported), "#159 margin classes: future, spot FX, crypto");
+		Check(cfg.MarginCentsFor(EAssetClass.Future, "MES", 1) != cfg.MarginCentsFor(EAssetClass.Future, "ES", 1)
+			&& cfg.MarginCentsFor(EAssetClass.Future, "NES", 1) != cfg.MarginCentsFor(EAssetClass.Future, "MES", 1)
+			&& cfg.MarginCentsFor(EAssetClass.Future, "NNQ", 1) != cfg.MarginCentsFor(EAssetClass.Future, "MNQ", 1), "#159 a micro and a nano have their own rows");
+		Check(cfg.MarginCentsFor(EAssetClass.Future, "NES", 1) == 25524 && cfg.MarginCentsFor(EAssetClass.Future, "NES", -1) == 25524
+			&& cfg.MarginCentsFor(EAssetClass.Future, "NNQ", 1) == 48099 && cfg.MarginCentsFor(EAssetClass.Future, "NNQ", -1) == 48050, "#159 NES / NNQ are 1/100 of ES / NQ IBKR overnight maintenance, rounded to cents");
+		Check(cfg.MarginCentsFor(EAssetClass.Future, "NES", 1) == (long)Math.Round(cfg.MarginCentsFor(EAssetClass.Future, "ES", 1) / 100.0)
+			&& cfg.MarginCentsFor(EAssetClass.Future, "NES", -1) == (long)Math.Round(cfg.MarginCentsFor(EAssetClass.Future, "ES", -1) / 100.0)
+			&& cfg.MarginCentsFor(EAssetClass.Future, "NNQ", 1) == (long)Math.Round(cfg.MarginCentsFor(EAssetClass.Future, "NQ", 1) / 100.0)
+			&& cfg.MarginCentsFor(EAssetClass.Future, "NNQ", -1) == (long)Math.Round(cfg.MarginCentsFor(EAssetClass.Future, "NQ", -1) / 100.0), "#159 nano cents = Round(ES or NQ cents / 100)");
+		// profile carries the rows (not hashed, not printed)
+		var es = InstrumentProfile.Build(In("@ES", EAssetClass.Future, "ES", 25, 100, 50), null, null);
+		var nq = InstrumentProfile.Build(In("@NQ", EAssetClass.Future, "NQ", 25, 100, 20), null, null);
+		var mes = InstrumentProfile.Build(In("@MES", EAssetClass.Future, "MES", 25, 100, 5), null, null);
+		var mnq = InstrumentProfile.Build(In("@MNQ", EAssetClass.Future, "MNQ", 25, 100, 2), null, null);
+		var nes = InstrumentProfile.Build(In("@NES", EAssetClass.Future, "NES", 50, 100, 0.5), null, null);
+		var nnq = InstrumentProfile.Build(In("@NNQ", EAssetClass.Future, "NNQ", 50, 100, 0.2), null, null);
+		var six = InstrumentProfile.Build(In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000), null, null);
+		var cl = InstrumentProfile.Build(In("@CL", EAssetClass.Future, "CL", 1, 100, 1000), null, null);
+		var aapl = InstrumentProfile.Build(In("AAPL", EAssetClass.Stock, "AAPL", 1, 100, 1), null, null);
+		var spy = InstrumentProfile.Build(In("SPY", EAssetClass.Stock, "SPY", 1, 100, 1), null, null);
+		Check(es.maintenanceMarginLongCents == 2552404 && es.maintenanceMarginShortCents == 2552404 && nq.maintenanceMarginLongCents == 4809887 && nq.maintenanceMarginShortCents == 4805030
+			&& mes.maintenanceMarginLongCents == 255240 && mnq.maintenanceMarginLongCents == 480989 && mnq.maintenanceMarginShortCents == 480503
+			&& six.maintenanceMarginLongCents == 290592 && cl.maintenanceMarginShortCents == 1500000
+			&& nes.maintenanceMarginLongCents == 25524 && nes.maintenanceMarginShortCents == 25524 && nnq.maintenanceMarginLongCents == 48099 && nnq.maintenanceMarginShortCents == 48050, "#159 profiles carry their long and short rows");
+		Check(nes.tick == 0.5 && nes.bigPointValue == 0.5 && nnq.tick == 0.5 && nnq.bigPointValue == 0.2
+			&& nes.expiry == EExpiryRule.ThirdFridaySoq && nnq.roll == ERollRule.EquityIndexCustomary && nes.calendar == ECalendar.CmeEquityIndex && nes.cluster == "EQIDX" && nnq.cluster == "EQIDX",
+			"#159 NES / NNQ presets: CME E-nano specs (tick 0.5, $0.50 / $0.20), same expiry / roll / calendar / cluster as ES / MES");
+		Check(nes.marginSource == "Estimate: 1/100 of ES/NQ per Ettienne 2026-12-07" && nnq.marginSource == nes.marginSource, "#159 NES / NNQ profile source is the 1/100 estimate");
+		Check(es.marginSource != null && es.marginSource.Contains("IBKR"), "#159 ES profile source names IBKR");
+		Check(aapl.maintenanceMarginLongCents == -1 && spy.maintenanceMarginShortCents == -1 && aapl.marginSource == null, "#159 stock / ETF profiles: no margin (price per share)");
+		var noRow = new InstrumentConfig();
+		noRow.marginsLong.Remove("Future:CL"); noRow.marginsShort.Remove("Future:CL"); noRow.marginSources.Remove("Future:CL");
+		var clNo = InstrumentProfile.Build(In("@CL", EAssetClass.Future, "CL", 1, 100, 1000), noRow, null);
+		Check(clNo != null && clNo.maintenanceMarginLongCents == -1 && clNo.maintenanceMarginShortCents == -1 && clNo.marginSource == null && noRow.Validate() == null, "#159 removed CL rows -> profile builds (only ThreeCap needs them), margin -1");
+		// P10: a spot FX / crypto row is accepted when present
+		var fxCfg = new InstrumentConfig();
+		fxCfg.marginsLong["SpotFx:EURUSD"] = 300000; fxCfg.marginsShort["SpotFx:EURUSD"] = 310000; fxCfg.marginSources["SpotFx:EURUSD"] = "test row";
+		fxCfg.marginsLong["Crypto:BTC"] = 500000; fxCfg.marginsShort["Crypto:BTC"] = 500000; fxCfg.marginSources["Crypto:BTC"] = "test row";
+		Check(fxCfg.Validate() == null && fxCfg.MarginCentsFor(EAssetClass.SpotFx, "EURUSD", 1) == 300000 && fxCfg.MarginCentsFor(EAssetClass.SpotFx, "EURUSD", -1) == 310000 && fxCfg.MarginCentsFor(EAssetClass.Crypto, "BTC", -1) == 500000, "#159 spot FX and crypto rows accepted and read per direction");
+		// not hashed / not printed: same profileHash and Canon with and without rows
+		Check(clNo.ProfileHash() == cl.ProfileHash() && noRow.Canon() == cfg.Canon() && fxCfg.Canon() == cfg.Canon() && !cfg.Canon().Contains("margin"), "#159 margins outside profileHash and configHash (no pin moves)");
+		// Validate rejects bad rows
+		var bad = new InstrumentConfig(); bad.marginsLong["Stock:AAPL"] = 100; bad.marginsLong["Future:XX"] = 0; bad.marginsShort["ES"] = 5; bad.marginsShort["Index:SPX"] = 5;
+		string v = bad.Validate();
+		Check(v != null && v.Contains("marginsLong key Stock:AAPL") && v.Contains("marginsLong Future:XX=0") && v.Contains("marginsShort key ES") && v.Contains("marginsShort key Index:SPX"), "#159 Validate: Future / SpotFx / Crypto keys only, value > 0: " + v);
+		var half = new InstrumentConfig(); half.marginsShort.Remove("Future:NQ"); half.marginsLong["Future:ZB"] = 100; half.marginsShort["Future:ZF"] = 100;
+		v = half.Validate();
+		Check(v != null && v.Contains("marginsShort missing Future:NQ") && v.Contains("marginsShort missing Future:ZB") && v.Contains("marginsLong missing Future:ZF"), "#159 Validate: a long row needs its short row and the reverse: " + v);
+		var noSrc = new InstrumentConfig(); noSrc.marginSources.Remove("Future:GC");
+		v = noSrc.Validate();
+		Check(v != null && v.Contains("marginSources missing Future:GC"), "#159 Validate: every row cites a source: " + v);
+		var nul = new InstrumentConfig { marginsLong = null };
+		Check(nul.Validate() != null && nul.Validate().Contains("marginsLong null") && nul.MarginCentsFor(EAssetClass.Future, "ES", 1) == -1 && nul.MarginCentsFor(EAssetClass.Future, "ES", -1) == 2552404, "#159 marginsLong null refused");
+	}
+
 	static int Main()
 	{
-		foreach (var t in new Action[] { T2Roots, T3Checks, T4Expiry, T5Digest, T6Windows, T7TradingDay, T8Derived, FxCrypto, T9Costs, T11Texts, T13Hash, T16SessionEnds, T12Lines, M3Wiring, D2ExchangeTime, M6aWindow, M6eWeekly, M6fCluster, M7Floor, FlatCalendar, Sr7Rows })
+		foreach (var t in new Action[] { T2Roots, T3Checks, T4Expiry, T5Digest, T6Windows, T7TradingDay, T8Derived, FxCrypto, T9Costs, T11Texts, T13Hash, T16SessionEnds, T12Lines, M3Wiring, D2ExchangeTime, M6aWindow, M6eWeekly, M6fCluster, M7Floor, FlatCalendar, Sr7Rows, Margins159 })
 		{
 			try { t(); } catch (Exception ex) { Check(false, t.Method.Name + " threw " + ex.GetType().Name + ": " + ex.Message + ex.StackTrace); }
 		}

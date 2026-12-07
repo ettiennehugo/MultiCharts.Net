@@ -41,7 +41,7 @@ namespace PowerLanguage.Function
 		/// <summary>GX-3 wrapper. Active stop and the owner tag, written only while a position is open.</summary>
 		public const string GxStop = "pm.gxStop";
 		public const string GxOwner = "pm.gxOwner";
-		/// <summary>M-PORT rev 2.9 §5.3b: capital one contract or share commits to the book (futures: initial margin per contract; stocks / ETFs:
+		/// <summary>M-PORT rev 2.9 §5.3b: capital one contract or share commits to the book (futures: the maintenance margin per contract, #159 / Ettienne 2026-12-07 item 7; stocks / ETFs:
 		/// entry price per share). Written by portfolioArm with pm.qtyCode on every arm (NaN when the host gave none, so no stale value survives).
 		/// The MM freezes it at the fill. Read only under EPortSizing.MinOfProposed.</summary>
 		public const string UnitCost = "pm.unitCost";
@@ -50,6 +50,9 @@ namespace PowerLanguage.Function
 		/// floor(allocPct/100 × current book / pm.unitCost) as well as by the book's remaining capital. NaN = not published (book remainder only).</summary>
 		public const string AllocPct = "pm.allocPct";
 		// book-level values written by the MM into CommonPortfolioData
+		/// <summary>#159 (Ettienne 2026-12-07, item 8): the shared portfolio book equity (initial capital plus every publisher's pm.pnl), written
+		/// by _PortfolioRiskManager after each Decide. The shared sizer reads it in Portfolio Trader.</summary>
+		public const string Book = "pm.book";
 		public const string Mult = "pm.mult", Heat = "pm.heat", Dd = "pm.dd", Rho = "pm.rho";
 		public const string Profile = "pm.profile", Uncorr = "pm.uncorr", Uncorr03 = "pm.uncorr03";
 	}
@@ -596,6 +599,8 @@ namespace PowerLanguage.Function
 
 		/// <summary>Overview §7.8.1 AllocationPct defaults (Decided by Ettienne 2026-11-29 20:51 CT): futures 50%, stocks and ETFs 30%.</summary>
 		public const double AllocPctFuture = 50, AllocPctStock = 30;
+		/// <summary>Confirmed by Ettienne 2026-12-07 (P16): spot FX and crypto use the same AllocationPct default as stocks and ETFs (30%).</summary>
+		public const double AllocPctSpotFx = 30, AllocPctCrypto = 30;
 
 		/// <summary>pm.allocPct as published: the percent when in (0, 100], else NaN (the MM then caps by the book remainder only).</summary>
 		public static double AllocPctOrNaN(double allocPct)
@@ -618,6 +623,195 @@ namespace PowerLanguage.Function
 
 		/// <summary>startPortfolio initialisation of pm.R$w and pm.unitCost.</summary>
 		public static void Init(Action<string, object> set) { set(_PortKeys.RDollarW, double.NaN); set(_PortKeys.UnitCost, double.NaN); set(_PortKeys.AllocPct, double.NaN); }
+	}
+
+	/// <summary>#159 shared sizer mode (programme overview rev 1.12 §7.8.1 item 8): ThreeCap = min(allocation, risk, ADV); FixedContracts =
+	/// a fixed size for mechanics tests (order routing, the T1 split, SingleLotMode); the three caps are not applied.</summary>
+	public enum ESizingMode { ThreeCap = 0, FixedContracts = 1 }
+
+	/// <summary>#159: the cap that set q, or why q is 0. AdvWarmup = fewer than _PortSize.AdvDays completed daily bars of volume;
+	/// Fixed = FixedContracts (no caps, no risk check; Ettienne 2026-12-07 P9); Invalid = a bad input (named in SizeProposal.invalid).</summary>
+	public enum ESizeBind { Allocation = 0, Risk = 1, Adv = 2, AdvWarmup = 3, Fixed = 4, Invalid = 5 }
+
+	/// <summary>#159: one proposal. qA / qR / qV are -1 when not applied (FixedContracts, Invalid).</summary>
+	public struct SizeProposal
+	{
+		public int qA, qR, qV, q;
+		public ESizeBind bind;
+		/// <summary>True when qR (or the fixed-mode risk check) used the widened stop distance.</summary>
+		public bool widened;
+		/// <summary>The stop distance in price used for the risk cap.</summary>
+		public double riskDistance;
+		public string invalid;
+		public bool Skipped { get { return q < 1; } }
+	}
+
+	/// <summary>
+	/// #159 shared sizer, pure C# (tests/PortMMTests). Programme overview rev 1.12 §7.8.1; M-INSTR §9.3; Ettienne 2026-12-07 confirmations.
+	/// q = min(qA, qR, qV), every cap floored, never forced to 1:
+	///   qA = floor(AllocationPct/100 × E / unitCost)   unitCost = maintenance margin per contract (future) or entry price × BPV (stock / ETF)
+	///   qR = floor(RiskPct/100 × E / (stopDistance × BPV))   stopDistance = the widened stop when it is valid, else the structural stop
+	///   qV = floor(MaxAdvPct/100 × ADV20)   ADV20 from a separate daily data series; warm-up (fewer than 20 completed days) gives q = 0
+	/// </summary>
+	public static class _PortSize
+	{
+		/// <summary>Confirmed by Ettienne 2026-12-07 (item 2): ADV is the mean of the last 20 completed daily bars; until 20 exist, q = 0 (AdvWarmup).</summary>
+		public const int AdvDays = 20;
+		/// <summary>Confirmed by Ettienne 2026-12-07 (item 4).</summary>
+		public const int FixedContractsDefault = 2;
+		/// <summary>Confirmed by Ettienne 2026-12-07 (item 5, P16): AllocationPct 0 = the asset-class default (_PortArm.AllocPctFuture 50, AllocPctStock / AllocPctSpotFx / AllocPctCrypto 30).</summary>
+		public const double AllocationPctClassDefault = 0;
+		/// <summary>Decided 2026-11-29 (overview §7.8.1): RiskPct 1, MaxAdvPct 20.</summary>
+		public const double RiskPctDefault = 1, MaxAdvPctDefault = 20;
+		/// <summary>Floor tolerance, the same as _PortMath.BookSize (a value one ulp under an integer still counts as that integer).</summary>
+		public const double FloorEpsilon = 1e-9;
+		/// <summary>Confirmed by Ettienne 2026-12-07 (P5): the AdvDataStream input has no default. 0 = not set, and ThreeCap refuses to run
+		/// (Error naming the strategy and instrument, then a throw at StartCalc) until the strategy names its daily series.</summary>
+		public const int AdvDataStreamDefault = 0;
+		/// <summary>Confirmed by Ettienne 2026-12-07 (P6): in Portfolio Trader before pm.book exists (the first step, or no _PortfolioRiskManager
+		/// in the portfolio), size from InitialCapital + Portfolio.NetProfit, with ONE warning per run (not per bar).</summary>
+		public const string EquityFallbackPortfolio = "portfolio";
+
+		/// <summary>The published pm.book as a usable equity: the value when it is a double, finite and &gt; 0, else NaN (use the fallback).</summary>
+		public static double BookEquity(object book)
+		{
+			if (!(book is double)) return double.NaN;
+			double b = (double)book;
+			return b > 0 && !double.IsInfinity(b) ? b : double.NaN;
+		}
+
+		/// <summary>Confirmed by Ettienne 2026-12-07 (item 3): floor, so a cap is never exceeded. 0 for NaN, infinity or a value below 1.</summary>
+		public static int Floor(double x)
+		{
+			if (double.IsNaN(x) || x <= 0) return 0;
+			if (x >= int.MaxValue) return int.MaxValue;
+			return (int)Math.Floor(x + FloorEpsilon);
+		}
+
+		/// <summary>Confirmed by Ettienne 2026-12-07 (item 5, P16): input 0 = the class default (50 future, 30 stock / ETF / spot FX / crypto);
+		/// a value in (0, 100] is used as is. NaN for a class with no default (index and the rest) or an out-of-range input (the caller validates first).</summary>
+		public static double ResolveAllocationPct(double input, bool isFuture, bool isStock)
+		{
+			return ResolveAllocationPct(input, isFuture, isStock, false, false);
+		}
+
+		/// <summary>Same as the two-flag overload, with explicit spot FX and crypto class flags (P16).</summary>
+		public static double ResolveAllocationPct(double input, bool isFuture, bool isStock, bool isSpotFx, bool isCrypto)
+		{
+			if (input == AllocationPctClassDefault)
+			{
+				if (isFuture) return _PortArm.AllocPctFuture;
+				if (isStock) return _PortArm.AllocPctStock;
+				if (isSpotFx) return _PortArm.AllocPctSpotFx;
+				if (isCrypto) return _PortArm.AllocPctCrypto;
+				return double.NaN;
+			}
+			return input > 0 && input <= 100 ? input : double.NaN;
+		}
+
+		/// <summary>Overview §7.8.1 item 5 validation: 0 &lt; RiskPct ≤ 1, AllocationPct 0 (class default) or in (0, 100], 0 &lt; MaxAdvPct ≤ 100,
+		/// FixedContracts ≥ 1. An invalid value is replaced by its default and named in the returned warning (null = all valid).</summary>
+		public static string Validate(ref double allocationPct, ref double riskPct, ref double maxAdvPct, ref int fixedContracts)
+		{
+			var w = new List<string>();
+			if (!(allocationPct == AllocationPctClassDefault || (allocationPct > 0 && allocationPct <= 100))) { w.Add("AllocationPct(" + Num(allocationPct) + ") not 0 or in (0, 100] -> 0 (class default)"); allocationPct = AllocationPctClassDefault; }
+			if (!(riskPct > 0 && riskPct <= 1)) { w.Add("RiskPct(" + Num(riskPct) + ") not in (0, 1] -> " + Num(RiskPctDefault)); riskPct = RiskPctDefault; }
+			if (!(maxAdvPct > 0 && maxAdvPct <= 100)) { w.Add("MaxAdvPct(" + Num(maxAdvPct) + ") not in (0, 100] -> " + Num(MaxAdvPctDefault)); maxAdvPct = MaxAdvPctDefault; }
+			if (fixedContracts < 1) { w.Add("FixedContracts(" + fixedContracts.ToString(CultureInfo.InvariantCulture) + ") < 1 -> " + FixedContractsDefault.ToString(CultureInfo.InvariantCulture)); fixedContracts = FixedContractsDefault; }
+			return w.Count == 0 ? null : string.Join("; ", w);
+		}
+
+		/// <summary>Capital one unit commits (the allocation cap's divisor and pm.unitCost): the maintenance margin row in dollars for the
+		/// trade's direction (Ettienne 2026-12-07 item 7 and P2) for a future, spot FX or crypto (marginBased; a missing row is NaN, never a
+		/// fallback), a stock's or ETF's entry price × BPV on either side (P13: no short-sale margin). NaN for other classes.</summary>
+		public static double UnitCost(bool marginBased, bool isStock, long marginCents, double entry, double bpv)
+		{
+			if (marginBased) return marginCents > 0 ? marginCents / 100.0 : double.NaN;
+			if (isStock) { double u = entry * bpv; return u > 0 && !double.IsInfinity(u) ? u : double.NaN; }
+			return double.NaN;
+		}
+
+		/// <summary>
+		/// One proposal. side +1 / -1; equity E (chart: InitialCapital + NetProfit; Portfolio Trader: pm.book); allocPct already resolved
+		/// (ResolveAllocationPct); adv = ADV20 or NaN in warm-up; widenedStop NaN = none. A stop on the wrong side of the entry is Invalid.
+		/// Confirmed by Ettienne 2026-12-07 (item 6): the risk cap is measured on the widened stop when it is valid (wider than the
+		/// structural stop), so the trade is resized to keep risk within RiskPct; it is skipped only when the floored q is 0.
+		/// </summary>
+		public static SizeProposal Propose(ESizingMode mode, int fixedContracts, double equity, double allocPct, double riskPct, double maxAdvPct,
+			int side, double entry, double structuralStop, double widenedStop, double bpv, double unitCost, double adv)
+		{
+			var p = new SizeProposal { qA = -1, qR = -1, qV = -1, q = 0, bind = ESizeBind.Invalid, riskDistance = double.NaN };
+			if (side != 1 && side != -1) { p.invalid = "side(" + side.ToString(CultureInfo.InvariantCulture) + ") not +1/-1"; return p; }
+			if (!(entry > 0) || double.IsInfinity(entry)) { p.invalid = "entry(" + Num(entry) + ") not > 0"; return p; }
+			if (!(bpv > 0) || double.IsInfinity(bpv)) { p.invalid = "BigPointValue(" + Num(bpv) + ") not > 0"; return p; }
+			if (double.IsNaN(structuralStop) || double.IsInfinity(structuralStop) || (side > 0 ? structuralStop >= entry : structuralStop <= entry))
+			{ p.invalid = "stop(" + Num(structuralStop) + ") on the wrong side of entry(" + Num(entry) + ") for side(" + (side > 0 ? "+1" : "-1") + ")"; return p; }
+			if (!(equity > 0) || double.IsInfinity(equity)) { p.invalid = "equity(" + Num(equity) + ") not > 0"; return p; }
+			double rw = _PortArm.RDollarW(entry, structuralStop, widenedStop, bpv);
+			p.widened = !double.IsNaN(rw) && Math.Abs(entry - widenedStop) > Math.Abs(entry - structuralStop);
+			p.riskDistance = p.widened ? Math.Abs(entry - widenedStop) : Math.Abs(entry - structuralStop);
+			if (mode == ESizingMode.FixedContracts)
+			{   // Confirmed by Ettienne 2026-12-07 (P9): no risk check, no caps; the size is always FixedContracts
+				p.q = fixedContracts >= 1 ? fixedContracts : FixedContractsDefault; p.bind = ESizeBind.Fixed;
+				return p;
+			}
+			if (!(unitCost > 0) || double.IsInfinity(unitCost)) { p.invalid = "unitCost(" + Num(unitCost) + ") unknown"; return p; }
+			if (!(allocPct > 0 && allocPct <= 100)) { p.invalid = "AllocationPct(" + Num(allocPct) + ") unresolved"; return p; }
+			if (!(riskPct > 0 && riskPct <= 1)) { p.invalid = "RiskPct(" + Num(riskPct) + ") not in (0, 1]"; return p; }
+			if (!(maxAdvPct > 0 && maxAdvPct <= 100)) { p.invalid = "MaxAdvPct(" + Num(maxAdvPct) + ") not in (0, 100]"; return p; }
+			p.qA = Floor(allocPct / 100.0 * equity / unitCost);
+			p.qR = Floor(riskPct / 100.0 * equity / (p.riskDistance * bpv));
+			bool warm = double.IsNaN(adv);
+			p.qV = warm ? 0 : Floor(maxAdvPct / 100.0 * adv);
+			p.q = Math.Min(p.qA, Math.Min(p.qR, p.qV));
+			p.bind = warm ? ESizeBind.AdvWarmup : BindOf(p.qA, p.qR, p.qV);
+			return p;
+		}
+
+		// PROPOSED (#159 §7.8): confirm with Ettienne. When two caps give the same q, bind names the first in the overview §7.8.1 table
+		// order: Allocation, then Risk, then Adv. Log text only; q does not depend on it.
+		public static ESizeBind BindOf(int qA, int qR, int qV)
+		{
+			int q = Math.Min(qA, Math.Min(qR, qV));
+			return qA == q ? ESizeBind.Allocation : qR == q ? ESizeBind.Risk : ESizeBind.Adv;
+		}
+
+		public static string BindName(ESizeBind b)
+		{
+			switch (b)
+			{
+				case ESizeBind.Allocation: return "Allocation";
+				case ESizeBind.Risk: return "Risk";
+				case ESizeBind.Adv: return "Adv";
+				case ESizeBind.AdvWarmup: return "AdvWarmup";
+				case ESizeBind.Fixed: return "Fixed";
+				default: return "Invalid";
+			}
+		}
+
+		/// <summary>The skip key for the rate-limited skip log: one fixed reason per bind ("size 0 (AdvWarmup)").</summary>
+		public static string SkipReason(ESizeBind b) { return "size 0 (" + BindName(b) + ")"; }
+
+		/// <summary>Overview §7.8.1 item 3 line, plus the inputs that explain it. skipped: "SIZE Info: &lt;id&gt; skipped side(…) qA(…) qR(…) qV(…) bind(…) …";
+		/// sized: "SIZE Info: &lt;id&gt; side(…) qA(…) qR(…) qV(…) q(…) bind(…) …".</summary>
+		public static string Line(string id, int side, SizeProposal p, ESizingMode mode, double equity, string equitySource, double unitCost, double adv, int advDays)
+		{
+			var sb = new System.Text.StringBuilder("SIZE Info: ");
+			sb.Append(id ?? "?").Append(p.Skipped ? " skipped" : "").Append(" side(").Append(side > 0 ? "+1" : side < 0 ? "-1" : "0").Append(')');
+			sb.Append(" qA(").Append(Int(p.qA)).Append(") qR(").Append(Int(p.qR)).Append(") qV(").Append(Int(p.qV)).Append(')');
+			if (!p.Skipped) sb.Append(" q(").Append(Int(p.q)).Append(')');
+			sb.Append(" bind(").Append(BindName(p.bind)).Append(')');
+			if (p.bind == ESizeBind.Invalid) sb.Append(" invalid(").Append(p.invalid ?? "?").Append(')');
+			sb.Append(" mode(").Append(mode == ESizingMode.FixedContracts ? "Fixed" : "ThreeCap").Append(')');
+			sb.Append(" E(").Append(Money(equity)).Append(" src=").Append(equitySource ?? "?").Append(')');
+			sb.Append(" unit(").Append(Money(unitCost)).Append(") stop(").Append(p.widened ? "widened" : "structural").Append(' ').Append(Num(p.riskDistance)).Append(')');
+			sb.Append(" adv(").Append(double.IsNaN(adv) ? "warmup " + Int(advDays) + "/" + Int(AdvDays) : Num(Math.Round(adv, 2))).Append(')');
+			return sb.ToString();
+		}
+
+		static string Int(int v) { return v.ToString(CultureInfo.InvariantCulture); }
+		static string Num(double v) { return double.IsNaN(v) ? "NaN" : v.ToString("0.########", CultureInfo.InvariantCulture); }
+		static string Money(double v) { return double.IsNaN(v) ? "NaN" : v.ToString("0.00", CultureInfo.InvariantCulture); }
 	}
 
 	/// <summary>CS-4 round lots under the hard caps (M-PORT rev 2.7, PR-E; Ettienne 2026-11-01: "roundLots should not override the maxQty

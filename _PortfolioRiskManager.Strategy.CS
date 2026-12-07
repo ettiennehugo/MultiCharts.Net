@@ -121,6 +121,7 @@ namespace PowerLanguage.Strategy
 			CommonPortfolioData[_PortKeys.Profile] = m_mm.config.profile.ToString();
 			CommonPortfolioData[_PortKeys.Uncorr] = m_mm.Uncorr;
 			CommonPortfolioData[_PortKeys.Uncorr03] = m_mm.Uncorr03;
+			CommonPortfolioData[_PortKeys.Book] = m_mm.Book;   // #159 (Ettienne 2026-12-07 item 8): the shared sizer's equity in Portfolio Trader
 
 			for (int i = 0; i < n; i++)
 			{

@@ -325,6 +325,50 @@ namespace PowerLanguage.Function
 		}
 	}
 
+	/// <summary>
+	/// #159 ADV20 (programme overview §7.8.1 item 2; Ettienne 2026-12-07 items 1 and 2): the mean volume of the last `length` COMPLETED bars
+	/// of a separate DAILY data series on the chart, in contracts or shares. The host feeds each closed daily bar once (Add); the forming
+	/// day is never added, so today is excluded. Never built from intraday bars. NaN until `length` days are in (warm-up: the sizer's qV is
+	/// then 0 and the entry is skipped, bind AdvWarmup). A day with a missing or negative volume is refused and does not count.
+	/// Volumes are not roll-adjusted (a continuous series' daily volume is that day's contract volume).
+	/// </summary>
+	internal sealed class _DailyAdv
+	{
+		private readonly double[] m_ring;
+		private int m_next, m_count, m_seen;
+		private double m_sum;
+		private DateTime m_last = DateTime.MinValue;
+
+		public _DailyAdv(int length) { if (length < 1) throw new ArgumentException("ADV length " + length + " < 1"); m_ring = new double[length]; }
+
+		public int Length { get { return m_ring.Length; } }
+		/// <summary>Completed days in the window (0..Length).</summary>
+		public int Days { get { return m_count; } }
+		/// <summary>Completed days accepted since Reset (not capped).</summary>
+		public int DaysSeen { get { return m_seen; } }
+		/// <summary>The last accepted day, MinValue before the first.</summary>
+		public DateTime LastDay { get { return m_last; } }
+		/// <summary>Mean volume of the last Length completed days; NaN in warm-up.</summary>
+		public double Adv { get { return m_count >= m_ring.Length ? m_sum / m_ring.Length : double.NaN; } }
+
+		/// <summary>One completed daily bar in date order. Returns false (ignored) for a day not after the last one, or a NaN / infinite /
+		/// negative volume.</summary>
+		public bool Add(DateTime day, double volume)
+		{
+			day = day.Date;
+			if (day <= m_last) return false;
+			if (double.IsNaN(volume) || double.IsInfinity(volume) || volume < 0) return false;
+			m_last = day;
+			if (m_count == m_ring.Length) m_sum -= m_ring[m_next]; else m_count++;
+			m_ring[m_next] = volume; m_sum += volume;
+			m_next = (m_next + 1) % m_ring.Length; m_seen++;
+			if (m_count == m_ring.Length && (m_seen % 512) == 0) { m_sum = 0; foreach (double v in m_ring) m_sum += v; }   // bound the running-sum drift
+			return true;
+		}
+
+		public void Reset() { Array.Clear(m_ring, 0, m_ring.Length); m_next = m_count = m_seen = 0; m_sum = 0; m_last = DateTime.MinValue; }
+	}
+
 	/// <summary>Spec S2: the day's RTH close = the close of the last bar stamped in the RTH value window (RthStart, RthValueEndEt],
 	/// which honours early closes; NaN for a day without RTH bars.</summary>
 	internal sealed class _RthCloseSelector
