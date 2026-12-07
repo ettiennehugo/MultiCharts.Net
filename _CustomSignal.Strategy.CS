@@ -4212,6 +4212,7 @@ namespace PowerLanguage.Strategy
 			noteCalcThread();   // cached for trace() off the calc thread (StopCalc runs on the UI thread)
 			if (flowStepsInCustomSignal) flowPreBar();   // T-OF1: DataLoader-thread messages -> journal on the calc thread
 			if (m_instrPending) profilesFirstBar();   // M-INSTR PR-M3/M4: S1 re-check (enforced) + INSTR lines, before the RUN line (profileHash)
+			if (m_rowNote != null) emitRegularRowNote();   // SR-7: the regular-session row this run applied (or why it did not), once per run
 			if (m_gx != null) gxApplyFlatBy();   // sessions exist on this bar; StartCalc must not resolve flat-by
 			// CS-3: one RUN line per run on the first calculated bar (Info level and above)
 			if (!m_runLogged)
@@ -5022,6 +5023,64 @@ namespace PowerLanguage.Strategy
 			return exchangeZoneIdOf(exchange);
 		}
 
+		/// <summary>SR-7 (Ettienne 2026-12-06): Data1's regular-session row (RthRows), as the Eastern-time clock that _CmeSessionClock and the
+		/// futures base use. The row is stored in the instrument's EXCHANGE zone; the zone comes from exchangeTimeZoneId(Bars.Info.Exchange)
+		/// (no hard-coded offset) and the conversion from the zones themselves. Replaces _SandboxRules.PitWindows / ApplyPit / RegularCloseEt /
+		/// DaytimeEnd. The futures base's configureSessions() calls it, and a host that owns a _CmeSessionClock calls it from its own
+		/// configureSessions. Returns false, leaving the caller's windows alone, when Bars.Info cannot be read yet (Create), the root has no
+		/// row, or the row cannot be converted; the last case is logged once per run as a Warning naming the condition. The four
+		/// equity-index roots return the legacy constants (_CmeSessionClock defaults), so ES / NQ / MES / MNQ cannot move (NES / NNQ use the same legacy constants).</summary>
+		protected bool regularSessionRowEt(out TimeSpan start, out TimeSpan valueEnd, out TimeSpan end)
+		{
+			start = valueEnd = end = TimeSpan.Zero;
+			RthRow row = null; string root = null, exchange = null, zoneId = null, reason = null;
+			TimeZoneInfo zone = null;
+			try
+			{
+				IInstrumentSettings info = Bars.Info;
+				EAssetClass cls = ClassOf(info.Category);
+				InstrumentProfile.Inputs i = InstrumentMcFields.Read(info, cls);
+				root = InstrumentRoot.Pick(i.name, cls, i.mcRoot, i.mcRootUnsupported).Root;
+				row = RthRows.Find(cls, root);
+				exchange = info.Exchange;
+				if (row != null && row.source != ERthSource.EquityIndexLegacy)
+				{
+					zoneId = exchangeTimeZoneId(exchange);
+					if (zoneId == null) reason = "exchange '" + exchange + "' is not in exchangeTimeZoneId";
+					else
+					{
+						zone = findTzStrict(zoneId);
+						if (zone == null) reason = "zone id '" + zoneId + "' does not resolve";
+					}
+				}
+			}
+			catch (Exception) { return false; }   // Bars.Info is not readable in Create; StartCalc calls again
+			if (row == null) { m_rowNote = null; return false; }
+			if (row.source == ERthSource.EquityIndexLegacy)
+			{
+				start = _CmeSessionClock.DefaultRthStart; valueEnd = _CmeSessionClock.DefaultRthValueEnd; end = _CmeSessionClock.DefaultRthEnd;
+				setRowNote(ETraceLevel.Info, "SESSIONS regular row root(" + root + ") src(EquityIndexLegacy) et(" + InstrumentText.Hm(start) + "-" + InstrumentText.Hm(end) + " valueEnd " + InstrumentText.Hm(valueEnd) + ") unchanged");
+				return true;
+			}
+			string why = reason;
+			if (why == null && !RthRows.TryToEastern(row, zone, out start, out valueEnd, out end, out why)) { }
+			if (why != null)
+			{
+				start = valueEnd = end = TimeSpan.Zero;
+				setRowNote(ETraceLevel.Warning, "SESSIONS regular row skipped root(" + root + ") exch(" + exchange + "): " + why + "; the base session defaults stay");
+				return false;
+			}
+			setRowNote(ETraceLevel.Info, "SESSIONS regular row root(" + root + ") src(RootTable) exchange(" + row.Text() + " zone " + zone.Id + ") et(" + InstrumentText.Hm(start) + "-" + InstrumentText.Hm(end) + " valueEnd " + InstrumentText.Hm(valueEnd) + ")");
+			return true;
+		}
+		private string m_rowNote; private ETraceLevel m_rowNoteLevel;
+		private void setRowNote(ETraceLevel level, string note) { m_rowNote = note; m_rowNoteLevel = level; }
+		private void emitRegularRowNote()
+		{
+			string note = m_rowNote; m_rowNote = null;
+			if (note != null && traceOn(m_rowNoteLevel)) trace(m_rowNoteLevel, note);
+		}
+
 		/// <summary>T-SR1 SR-8: an Eastern catalogue clock (HHMM) expressed in the exchange zone, via exchangeTimeZoneId.
 		/// Replaces the sandbox hard-coded 60-minute ET→CT lag. An unknown exchange, or a clock that does not resolve, is returned unchanged.
 		/// Cached per (clock, Eastern date): the answer only changes with the date through DST rules.</summary>
@@ -5058,6 +5117,14 @@ namespace PowerLanguage.Strategy
 		}
 		private Dictionary<long, int> m_etToExchangeCache;
 		private string m_etToExchangeCacheZone;
+
+		/// <summary>SR-7: the TimeZoneInfo of the named exchange from the built-in exchange table (exchangeZoneIdOf, the same table
+		/// exchangeTimeZoneId uses), or null when the exchange is unknown or the id does not resolve. Used by tests.</summary>
+		public static TimeZoneInfo ExchangeZoneFor(string exchange)
+		{
+			string id = exchangeZoneIdOf(exchange);
+			return id == null ? null : findTzStrict(id);
+		}
 
 		/// <summary>ET HHMM in the named exchange's zone on etDate (the date is only used for DST rules), for the built-in exchange
 		/// table (exchangeZoneIdOf). Used by tests. Unknown or unresolved exchanges leave the clock unchanged.</summary>
@@ -6689,7 +6756,7 @@ namespace PowerLanguage.Strategy
 			return true;
 		}
 
-		/// <summary>Regular-session end in the exchange zone, before the 5-minute lead. kind is rth, pit or sessions.</summary>
+		/// <summary>Regular-session end in the exchange zone, before the 5-minute lead. kind is rth (the profile's RthRows row, the legacy equity-index split or a day-only chart session) or sessions. SR-7: the CL / GC / ZN / 6E "pit" table is one of the RthRows now.</summary>
 		int gxRegularEndHhmm(out string kind)
 		{
 			kind = "";
@@ -6708,12 +6775,6 @@ namespace PowerLanguage.Strategy
 					end = ExitSession.ExchangeHhmm(new DateTime(2024, 6, 3), end, findTz("Eastern Standard Time"), p.exchangeZone);
 				kind = "rth";
 				return end;
-			}
-			int pitEt;
-			if (p.exchangeZone != null && ExitSession.TryRegularCloseEt(p.root, out pitEt))
-			{
-				kind = "pit";
-				return ExitSession.ExchangeHhmm(new DateTime(2024, 6, 3), pitEt, findTz("Eastern Standard Time"), p.exchangeZone);
 			}
 			if (p.exchangeSessions == null || p.exchangeSessions.Length == 0) return -1;
 			TimeSpan latest = TimeSpan.MinValue;

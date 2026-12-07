@@ -196,7 +196,6 @@ namespace PowerLanguage.Strategy
 		}
 
 		protected override void StartCalc() {
-			_SandboxRules.ApplyPit(Bars.Info.Name, ref m_rthStart, ref m_rthEnd, ref m_rthValueEnd, Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero);
 
 		if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
  DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc(); m_day = DateTime.MinValue; m_lastPos = 0; }
@@ -215,7 +214,7 @@ namespace PowerLanguage.Strategy
 		// Coder 2026-11-22 (Analyst native retest of #152: entries filled after the flat-by cutoff): no entry order is sent on or after
 		// the cutoff bar (session end minus 5 minutes, early-close aware) until 18:00 ET; an order sent on that bar would fill after the cutoff.
 		// Coder 2026-11-22 (owner 22:50 CT): catalogue 2.1 "no new entries after 15:30" as the NoEntryMinutesBeforeFlat input (default 25; 0 = off).
-		private bool entryOpen() { return !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
+		private bool entryOpen() { return !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
 		protected override void CalcBar()
 		{
 			base.CalcBar();
@@ -230,7 +229,7 @@ namespace PowerLanguage.Strategy
 			bool sendExits()
 			{
 				m_done = true;
-				bool flat = (mustFlatten() || flatByEarlyCloseDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, TimeSpan.Zero)))) || (Bars.Time[0] - m_entryTime).TotalMinutes >= Cfg.timeStopMin;
+				bool flat = (mustFlatten() || flatByEarlyCloseDue(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)))) || (Bars.Time[0] - m_entryTime).TotalMinutes >= Cfg.timeStopMin;
 				if (pos > 0)
 				{
 					if (flat) { m_lx.Send(); return true; }

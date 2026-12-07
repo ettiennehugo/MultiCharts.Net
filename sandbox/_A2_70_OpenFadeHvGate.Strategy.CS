@@ -227,9 +227,9 @@ namespace PowerLanguage.Strategy
 
 		private void applySymbolFlat()
 		{
-			TimeSpan pitStart, pitEnd, pitValue;
-			TimeSpan listed = Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero;
-			_SandboxRules.PitWindows(Bars.Info.Name, listed, out pitStart, out pitEnd, out pitValue);
+			// SR-7 (Ettienne 2026-12-06): the regular-session value end is the root's M-INSTR row (read in Eastern); a root with no row uses the 16:00 ET default.
+			TimeSpan rowStart, rowValueEnd, rowEnd;
+			TimeSpan pitValue = regularSessionRowEt(out rowStart, out rowValueEnd, out rowEnd) ? rowValueEnd : DefaultRthValueEnd;
 			Cfg.to = pitValue;
 			TimeSpan flat = pitValue - TimeSpan.FromMinutes(5);
 			if (flat < TimeSpan.Zero) flat += TimeSpan.FromDays(1);
@@ -239,7 +239,6 @@ namespace PowerLanguage.Strategy
 		protected override void StartCalc()
 		{
 			applySymbolFlat();
-			_SandboxRules.ApplyPit(Bars.Info.Name, ref m_rthStart, ref m_rthEnd, ref m_rthValueEnd, Bars.Sessions != null && Bars.Sessions.Count > 0 ? _SandboxRules.DaytimeEnd(Bars.Sessions[Bars.Sessions.Count - 1].EndTime) : TimeSpan.Zero);
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 
 			if (!Enum.IsDefined(typeof(EBandMultiple), Band)) throw new ArgumentException("_A2_70_OpenFadeHvGate: Band is not a defined EBandMultiple");
@@ -254,7 +253,7 @@ namespace PowerLanguage.Strategy
 		// Coder 2026-11-22 (Analyst native retest of #152: entries filled after the flat-by cutoff): no entry order is sent on or after
 		// the cutoff bar (session end minus 5 minutes, early-close aware) until 18:00 ET; an order sent on that bar would fill after the cutoff.
 		// Coder 2026-11-22 (owner 22:50 CT): catalogue 2.1 "no new entries after 15:30" as the NoEntryMinutesBeforeFlat input (default 25; 0 = off).
-		private bool entryOpen() { return !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, Bars.Info.Name, m_rthValueEnd)), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
+		private bool entryOpen() { return !gxPastFlatCutoff(etToExchangeHhmm(_SandboxRules.FlatByEtHhmm(0, m_rthValueEnd)), NoEntryMinutesBeforeFlat); }   // #146 date-aware cutoff
 		protected override void CalcBar()
 		{
 			base.CalcBar();

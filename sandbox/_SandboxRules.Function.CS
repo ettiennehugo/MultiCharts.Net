@@ -23,60 +23,17 @@ namespace PowerLanguage.Strategy
 
 	public static class _SandboxRules
 	{
-		/// <summary>Regular close in US Eastern. The named pits and index futures come from the sandbox table. Anything else uses a daytime session-template end, then 16:00 ET (a stock close).</summary>
-		public static TimeSpan RegularCloseEt(string symbol, TimeSpan listedSessionEnd)
-		{
-			string root = Root(symbol);
-			if (root == "CL") return new TimeSpan(14, 30, 0);
-			if (root == "GC") return new TimeSpan(13, 30, 0);
-			if (root == "ZN" || root == "6E") return new TimeSpan(15, 0, 0);
-			if (root == "ES" || root == "NQ" || root == "MES" || root == "MNQ" || root == "YM" || root == "RTY")
-				return new TimeSpan(16, 0, 0);
-			if (listedSessionEnd > new TimeSpan(12, 0, 0) && listedSessionEnd < new TimeSpan(17, 0, 0))
-				return listedSessionEnd;
-			return new TimeSpan(16, 0, 0);
-		}
-
-		public static TimeSpan DaytimeEnd(TimeSpan listedEnd)
-		{
-			if (listedEnd > new TimeSpan(12, 0, 0) && listedEnd < new TimeSpan(17, 0, 0)) return listedEnd;
-			return TimeSpan.Zero;
-		}
-
 		/// <summary>The sandbox half of a host's flat-by clock, in US Eastern (HHMM). A positive override is returned as given. Zero is five
-		/// minutes before RegularCloseEt (the SR-7 pit table, which stays here until SR-7 is decided). The host passes the result to
-		/// _CustomSignal.etToExchangeHhmm for its exchange-zone clock, so the clock is exactly what the removed FlatBy returned.</summary>
-		public static int FlatByEtHhmm(int etOverrideHhmm, string symbol, TimeSpan listedSessionEnd)
+		/// minutes before the host's regular-session value end, <paramref name="regularValueEndEt"/> (SR-7: the host's m_rthValueEnd, or its
+		/// Clock.RthValueEnd, which is the root's M-INSTR RthRows row read in Eastern, or the 16:00 ET default for a root with no row). The host
+		/// passes the result to _CustomSignal.etToExchangeHhmm for its exchange-zone clock. Before SR-7 this took the chart name and a
+		/// daytime session end and looked the root up in a sandbox pit table; the table is gone, so the name is not needed.</summary>
+		public static int FlatByEtHhmm(int etOverrideHhmm, TimeSpan regularValueEndEt)
 		{
 			if (etOverrideHhmm > 0) return etOverrideHhmm;
-			TimeSpan flat = RegularCloseEt(symbol, listedSessionEnd) - TimeSpan.FromMinutes(5);
+			TimeSpan flat = regularValueEndEt - TimeSpan.FromMinutes(5);
 			if (flat < TimeSpan.Zero) flat += TimeSpan.FromDays(1);
 			return flat.Hours * 100 + flat.Minutes;
-		}
-
-		/// <summary>Regular-session start, end, and value end. A futures base passes the three spans to ApplyPit.</summary>
-		public static void PitWindows(string symbol, TimeSpan listedEnd, out TimeSpan start, out TimeSpan end, out TimeSpan valueEnd)
-		{
-			valueEnd = RegularCloseEt(symbol, listedEnd);
-			end = valueEnd;
-			start = new TimeSpan(9, 30, 0);
-			string root = Root(symbol);
-			if (root == "CL") start = new TimeSpan(9, 0, 0);
-			else if (root == "GC" || root == "ZN" || root == "6E") start = new TimeSpan(8, 20, 0);
-		}
-
-		public static void ApplyPit(string name, ref TimeSpan start, ref TimeSpan end, ref TimeSpan valueEnd, TimeSpan listedEnd)
-		{
-			string root = Root(name);
-			if (root == "CL") { start = new TimeSpan(9, 0, 0); end = new TimeSpan(14, 30, 0); }
-			else if (root == "GC") { start = new TimeSpan(8, 20, 0); end = new TimeSpan(13, 30, 0); }
-			else if (root == "ZN" || root == "6E") { start = new TimeSpan(8, 20, 0); end = new TimeSpan(15, 0, 0); }
-			valueEnd = RegularCloseEt(name, listedEnd);
-		}
-
-		public static void ApplyPit(string name, ref TimeSpan start, ref TimeSpan end, ref TimeSpan valueEnd)
-		{
-			ApplyPit(name, ref start, ref end, ref valueEnd, valueEnd);
 		}
 
 		public static int ScaleQty(ESandboxExit mode, bool headingScales)
@@ -84,21 +41,6 @@ namespace PowerLanguage.Strategy
 			if (headingScales) return 2;
 			if (mode == ESandboxExit.Partial1R || mode == ESandboxExit.Partial15R || mode == ESandboxExit.FreeRoll) return 2;
 			return 1;
-		}
-
-		static string Root(string name)
-		{
-			if (string.IsNullOrEmpty(name)) return "";
-			int i = 0;
-			while (i < name.Length && !char.IsLetter(name[i])) i++;
-			int j = i;
-			while (j < name.Length && char.IsLetter(name[j])) j++;
-			if (j < name.Length && char.IsDigit(name[j]))
-			{
-				string with = name.Substring(i, j - i + 1).ToUpperInvariant();
-				if (with == "6E") return with;
-			}
-			return name.Substring(i, j - i).ToUpperInvariant();
 		}
 	}
 }

@@ -38,7 +38,7 @@ Suggested order: (2) the sizer and margin rows, then (3) the migration in batche
 6. The fill key is the day plus the swing anchor when the file has one. A new anchor the same day can trade. The same anchor can trade the next day.
 7. Files whose heading says the other side is a mirror take `ESandboxSide`, default Both. A2-27, AV-11 and OF-01 code the side that was missing.
 8. VX files do not trade. They log an Error that VIX data is unavailable. HV20 is not a substitute.
-9. CL, GC, ZN and 6E use the pit table in `_SandboxRules.ApplyPit` when the chart name matches. Other symbols keep the base session.
+9. CL, GC, ZN and 6E use the pit table in `_SandboxRules.ApplyPit` when the chart name matches. Other symbols keep the base session. **Superseded 2026-12-06 (SR-7):** `ApplyPit` is deleted. The same hours are M-INSTR per-root regular-session rows (`RthRows`, stored in exchange time) read by every signal on those roots, and YM, RTY, stocks and ETFs have rows too.
 10. A2-04, A2-13, A2-28, A2-32, A2-35, A2-45, A2-46 and PS-03 trade 2 contracts. A Warning is logged when that size is used, and an Error when the two-contract risk exceeds 1 percent. The same Warning and Error apply when a GX host's scale exit is on. **Rev 2 (S1, S5):** the fixed 2 contracts is now the `FixedContracts` mechanics setting for these eight files and for GX scale exits; research runs use the shared sizer. The 1-percent check stays as the widened-risk skip.
 11. A2-53 keeps a plain protective stop. The catalogue note says the sandbox does not stop-and-reverse.
 12. An own-exit file sends its protective stop on the same bar as the entry. GX hosts leave the stop to GX.

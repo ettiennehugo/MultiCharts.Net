@@ -1,0 +1,16 @@
+using System;
+using PowerLanguage.Strategy;
+static class P {
+ static string H(TimeSpan t){ return t.Hours.ToString("00")+t.Minutes.ToString("00"); }
+ static void Main(){
+  Console.WriteLine("# Old _SandboxRules.PitWindows / ApplyPit / RegularCloseEt outputs (origin/main 40d8b2e), US Eastern HHMM. Generator: tests/GxMcCompile/golden/PitOldGen.cs.txt. Do not hand-edit.");
+  Console.WriteLine("# pit,name,listedEnd,windowsStart,windowsEnd,windowsValueEnd,applyStart,applyEnd,applyValueEnd,regularClose");
+  foreach (var n in new[]{"@ES","ES","@NQ","@MES","@MNQ","@YM","YM","@RTY","@CL","CL","@GC","GC","@ZN","ZN","@6E","6E","6EH4","CLZ4","SPY","AAPL","@NG"})
+   foreach (var le in new[]{TimeSpan.Zero,new TimeSpan(16,0,0),new TimeSpan(14,30,0),new TimeSpan(20,0,0)}) {
+    TimeSpan s,e,v; _SandboxRules.PitWindows(n, le, out s, out e, out v);
+    TimeSpan s2=new TimeSpan(9,30,0), e2=new TimeSpan(16,15,0), v2=new TimeSpan(16,0,0);
+    _SandboxRules.ApplyPit(n, ref s2, ref e2, ref v2, le);
+    Console.WriteLine("pit,"+n+","+H(le)+","+H(s)+","+H(e)+","+H(v)+","+H(s2)+","+H(e2)+","+H(v2)+","+H(_SandboxRules.RegularCloseEt(n,le)));
+   }
+ }
+}

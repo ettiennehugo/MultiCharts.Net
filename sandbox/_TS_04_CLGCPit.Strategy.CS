@@ -12,7 +12,7 @@
 // ## 2. Provenance
 // Source: specs/trading-idea-catalogue.md, the TS-04 heading and its Analyst 2 specification.
 // Taken from the source: the entry, the filters, the stop, the target and the time exit named there.
-// Research assumption: ASSUMPTION: This file runs the PS-01 balance-break rules on the pit clock that _SandboxRules.ApplyPit picks from the chart name: CL 09:00 to 14:30 Eastern, GC 08:20 to 13:30 Eastern (coding-plan decision 9). The value end comes from the session calendar. PS-24 is not a second base.
+// Research assumption: ASSUMPTION: This file runs the PS-01 balance-break rules on the pit clock that the base reads from the root's M-INSTR regular-session row (SR-7, stored in exchange time): CL 08:00 to 13:30 Central (09:00 to 14:30 Eastern), GC 07:20 to 12:30 Central (08:20 to 13:30 Eastern) (coding-plan decision 9). Early closes follow the session calendar. PS-24 is not a second base.
 //
 // ## 3. Hypothesis
 // Mechanism: the catalogue entry. This file does not add a claim beyond that entry.
@@ -85,7 +85,7 @@
 // Survivorship: Not applicable
 // Rolls: RollDetection Table (CME roll-date table), inherited from _PS_01_BalanceBreakPullback.
 // Data quality: Not yet verified on a chart.
-// Other: ASSUMPTION: This file runs the PS-01 balance-break rules on the pit clock that _SandboxRules.ApplyPit picks from the chart name: CL 09:00 to 14:30 Eastern, GC 08:20 to 13:30 Eastern (coding-plan decision 9). The value end comes from the session calendar. PS-24 is not a second base.
+// Other: ASSUMPTION: This file runs the PS-01 balance-break rules on the pit clock that the base reads from the root's M-INSTR regular-session row (SR-7, stored in exchange time): CL 08:00 to 13:30 Central (09:00 to 14:30 Eastern), GC 07:20 to 12:30 Central (08:20 to 13:30 Eastern) (coding-plan decision 9). Early closes follow the session calendar. PS-24 is not a second base.
 //
 // ## 17. Parameters
 // This file declares no strategy [Input] besides the inherited TraceLevel.
@@ -132,7 +132,7 @@
 // ## 22. Notes
 // Slot copy: rename the public class, its constructor, and any ArgumentException text that names the class, to _TestNN. Order names stay.
 // Market tag: futures-only
-// ASSUMPTION: This file runs the PS-01 balance-break rules on the pit clock that _SandboxRules.ApplyPit picks from the chart name: CL 09:00 to 14:30 Eastern, GC 08:20 to 13:30 Eastern (coding-plan decision 9). The value end comes from the session calendar. PS-24 is not a second base.
+// ASSUMPTION: This file runs the PS-01 balance-break rules on the pit clock that the base reads from the root's M-INSTR regular-session row (SR-7, stored in exchange time): CL 08:00 to 13:30 Central (09:00 to 14:30 Eastern), GC 07:20 to 12:30 Central (08:20 to 13:30 Eastern) (coding-plan decision 9). Early closes follow the session calendar. PS-24 is not a second base.
 // IOG is disabled.
 
 
@@ -145,8 +145,8 @@ namespace PowerLanguage.Strategy
 	public class _TS_04_CLGCPit : _PS_01_BalanceBreakPullback
 	{
 		public _TS_04_CLGCPit(object _ctx) : base(_ctx) { }
-		// Coder 2026-11-22 (coding-plan decision 9): no hard-coded CL clock. PS-01's StartCalc applies _SandboxRules.ApplyPit by chart
-		// name (CL 09:00-14:30 ET, GC 08:20-13:30 ET) and takes the value end from the session calendar (RegularCloseEt), so the GC arm
-		// is the same file on a GC chart and early closes follow the calendar.
+		// Coder 2026-11-22 (coding-plan decision 9): no hard-coded CL clock. SR-7 (Ettienne 2026-12-06): PS-01's base (_VolumeProfileFuturesBase)
+		// applies the root's M-INSTR regular-session row in configureSessions, which StartCalc calls: CL 08:00-13:30 CT (09:00-14:30 ET),
+		// GC 07:20-12:30 CT (08:20-13:30 ET). The same file is the CL and the GC arm, and every other host on those roots reads the same row.
 	}
 }
