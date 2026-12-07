@@ -93,6 +93,7 @@ namespace PowerLanguage.Strategy
 		{
 			if (m_marketFilterLogPending)
 			{
+				if (!traceStampReady()) return;   // #176: keep pending until a real bar stamp exists
 				m_marketFilterLogPending = false;
 				if (m_marketFilterLog != null) trace(ETraceLevel.Info, m_marketFilterLog);
 			}

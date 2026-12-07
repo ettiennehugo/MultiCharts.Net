@@ -927,14 +927,34 @@ static class Program
 		// Log fixes from the #170 native check
 		// (a) the run skip summary prints once: StopCalc flushes only when RUN-END was not reached
 		string csSrcB3 = Src("_CustomSignal.Strategy.CS");
-		Check(Body(csSrcB3, "protected override void StopCalc()").Contains("if (!m_runEndLogged) flushSkipLog();"), "#170-a StopCalc flushes the skip log only when RUN-END was not logged");
+		Check(Body(csSrcB3, "protected override void StopCalc()").Contains("if (!m_runEndLogged && traceStampReady()) flushSkipLog();"), "#170-a StopCalc flushes the skip log only when RUN-END was not logged and a stamped bar exists (#176)");
 		// (b) the VP hook lines wait for the first CalcBar
 		string vp = Src("_VolumeProfileBase.Strategy.CS");
 		string hook = Body(vp, "private void hookStreams()") ?? "";
 		Check(hook.Contains("hookLog(") && !hook.Contains("trace("), "#170-b hookStreams writes only through hookLog (held until the first bar)");
-		Check((Body(vp, "private void vpConnectionDiagnostics()") ?? "").TrimStart('{').Trim().StartsWith("if (!m_hookBarSeen) flushHookLines();"), "#170-b the first CalcBar flushes the held hook lines before the retry");
-		Check(Body(vp, "private void flushHookLines()").Contains("m_hookBarSeen = true") && Body(vp, "protected override void StopCalc()").Contains("flushHookLines()"), "#170-b a run that stops before its first bar still reports the hook outcome");
+		string vpDiag = Body(vp, "private void vpConnectionDiagnostics()") ?? "";
+		int iStamp = vpDiag.IndexOf("if (!traceStampReady()) return");
+		int iFlush = vpDiag.IndexOf("if (!m_hookBarSeen) flushHookLines();");
+		int iRetry = vpDiag.IndexOf("if (!m_hookRetried)");
+		Check(iStamp >= 0 && iFlush > iStamp && iRetry > iFlush, "#170-b/#176 the first stamped CalcBar flushes the held hook lines before the retry");
+		Check((Body(vp, "private void flushHookLines()") ?? "").Contains("if (!traceStampReady()) return") && (Body(vp, "private void flushHookLines()") ?? "").Contains("m_hookBarSeen = true"), "#176 flushHookLines does not emit until a stamped bar exists");
+		Check((Body(vp, "protected override void StopCalc()") ?? "").Contains("flushHookLines()") && (Body(vp, "private void emitVpRunSummary(") ?? "").Contains("if (!traceStampReady()) return"), "#176 StopCalc still calls flushHookLines/emitVpRunSummary, which stay silent without a stamp");
+		Check((Body(vp, "private void vpConnectionDiagnostics()") ?? "").Contains("if (!traceStampReady()) return"), "#176 VP diagnostics wait for a stamped bar before hook retry or run summary");
 		Check(Body(vp, "protected override void StartCalc()").Contains("m_hookBarSeen = false; m_hookLines.Clear();"), "#170-b StartCalc resets the held lines");
+
+		// #176 / #170-b recheck: stub or design-time instances must not emit VP hook, run summary, or StartCalc-deferred Info at 0001-01-01
+		Check(!Cs.isTraceStampTime(DateTime.MinValue) && !Cs.isTraceStampTime(default(DateTime)) && !Cs.isTraceStampTime(new DateTime(1, 1, 1)) && Cs.isTraceStampTime(new DateTime(2024, 11, 3)),
+			"#176 default / year-1 times are not a chart stamp; 2024-11-03 is");
+		Check(!Cs.isTraceStampReady(DateTime.MinValue, "@ES") && !Cs.isTraceStampReady(new DateTime(2024, 11, 3), "") && !Cs.isTraceStampReady(new DateTime(2024, 11, 3), null) && Cs.isTraceStampReady(new DateTime(2024, 11, 3), "@ES"),
+			"#176 stamp is ready only with a real time and a non-empty symbol");
+		Check((Body(csSrcB3, "protected bool traceStampReady()") ?? "").Contains("isTraceStampReady(t, symbol)") && (Body(csSrcB3, "protected override void StopCalc()") ?? "").Contains("if (traceStampReady()) flushFilterTally()"),
+			"#176 CustomSignal.traceStampReady backs the StopCalc skip/filter flushes");
+		Check((Body(csSrcB3, "protected void gxResolveFlatBy(") ?? "").Contains("if (traceStampReady()) trace(ETraceLevel.Error, \"EXIT Error: GX flat-by has no regular session")
+			&& (Body(csSrcB3, "protected void gxAttachFlatCalendar(") ?? "").Contains("if (traceStampReady() && traceOn(ETraceLevel.Info))"),
+			"#176 GX FLATBY no-regular-session Error and calendar Info require a stamped bar");
+		string autoHook = Body(Src("_BreakoutAutoBase.Strategy.CS"), "void onCalcBarReady()") ?? "";
+		Check(autoHook.Contains("if (!traceStampReady()) return") && autoHook.Contains("m_marketFilterLogPending"),
+			"#176 market-filter Info stays pending until a stamped bar exists");
 		// (c) lookbacks that cannot be read are their own filter key, not momentum
 		Check(AutoLx.momentumRejectKey(0).StartsWith("momentum: no 21/63/126-day low is 1.3x below yesterday's close"), "#170-c all lookbacks readable: a reject is momentum");
 		Check(AutoLx.momentumRejectKey(6) == "lookbacksUnreadable: 63,126-day (history/MaxBarsBack)" && AutoLx.momentumRejectKey(4) == "lookbacksUnreadable: 126-day (history/MaxBarsBack)", "#170-c unreadable 63/126-day lookbacks are tallied as lookbacksUnreadable");
