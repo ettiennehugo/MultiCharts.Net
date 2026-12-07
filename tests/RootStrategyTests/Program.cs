@@ -888,6 +888,8 @@ static class Program
 		string tlSrc = Src("_TrendLine.Strategy.CS");
 		Check(TlBe.missingTrendLineWarning("EntryLine", "EL1", 1) == "trendline missing - EntryLine id(EL1) lineId(1)" && TlBe.missingTrendLineWarning("ExitLine", null, 4) == "trendline missing - ExitLine id() lineId(4)",
 			"#176 missing-trendline Warning names the instruction and LineId");
+		Check(TlBe.validationContinues(true) && !TlBe.validationContinues(false),
+			"#176 a missing-line instruction is inert and does not fail StartCalc validation");
 		Check(tlSrc.Contains("warnMissingTrendLine(") && tlSrc.Contains("tryLinePrice(") && tlSrc.Contains("warnMbbOnce(\"missingTrendLine:") && !tlSrc.Contains("requireTrendLine(") && !tlSrc.Contains("m_line.PriceValue") && !tlSrc.Contains("m_limitOrderLine.PriceValue"),
 			"#176 EntryLine/ExitLine skip a missing or removed trendline (null guard + rate-limited Warning; no PriceValue dereference)");
 		string getTl = Body(tlSrc, "protected ITrendLineObject getTrendLine(int id)") ?? "";
@@ -896,6 +898,27 @@ static class Program
 		string tryLp = Body(tlSrc, "protected bool tryLinePrice(") ?? "";
 		Check(tryLp.Contains("if (line == null)") && tryLp.Contains("catch (Exception)") && tryLp.Contains("warnMissingTrendLine(lineId)"),
 			"#176 tryLinePrice warns and returns false for a null or removed line");
+		string warnTl = Body(tlSrc, "protected void warnMissingTrendLine(int lineId)") ?? "";
+		Check(warnTl.Contains("m_inert = true") && warnTl.Contains("noteInstructionTrace(") && !warnTl.Contains("trace(ETraceLevel.Warning"),
+			"#176 warnMissingTrendLine marks the instruction inert and defers the Warning through noteInstructionTrace");
+		string valTl = Body(tlSrc, "private void validateInstructions()") ?? "";
+		Check(valTl.Contains("if (instruction.Inert) continue") && valTl.Contains("throw new ArgumentException(result.Item2)"),
+			"#176 validateInstructions skips inert missing-line instructions and still throws on other IsValid failures");
+		string tlCalc = Body(tlSrc, "protected override void CalcBar()") ?? "";
+		int iTlBase = tlCalc.IndexOf("base.CalcBar();");
+		int iTlFlush = tlCalc.IndexOf("flushDeferredTraces();");
+		int iSkip = tlCalc.IndexOf("if (!instruction.Inert) instruction.CalcBar();");
+		Check(iTlBase >= 0 && iTlFlush > iTlBase && iSkip > iTlFlush,
+			"#176 CalcBar flushes the deferred Warning after the bar is stamped, then runs only non-inert instructions");
+		Check((Body(tlSrc, "internal void noteInstructionTrace(") ?? "").Contains("if (traceStampReady())") && (Body(tlSrc, "private void flushDeferredTraces()") ?? "").Contains("if (!traceStampReady()) return"),
+			"#176 missing-trendline Warning is not written at 0001-01-01 / symbol '?'");
+		string elValid = Body(Body(tlSrc, "internal class EntryLine") ?? "", "public override Tuple<bool, string> IsValid()") ?? "";
+		string xlValid = Body(Body(tlSrc, "internal class ExitLine") ?? "", "public override Tuple<bool, string> IsValid()") ?? "";
+		Check(elValid.Contains("if (Inert) return Tuple.Create(true, string.Empty)") && xlValid.Contains("if (Inert) return Tuple.Create(true, string.Empty)") && !elValid.Contains("trendline with id {LineId} not found") && !xlValid.Contains("trendline with id {LineId} not found"),
+			"#176 EntryLine/ExitLine IsValid does not fail the study when the trendline is missing");
+		Check(tlSrc.Contains("DEFAULT_ENTRY1") && tlSrc.Contains("DEFAULT_ENTRY2") && tlSrc.Contains("DEFAULT_ENTRY3") && tlSrc.Contains("DEFAULT_EXIT4") && tlSrc.Contains("DEFAULT_EXIT5") && tlSrc.Contains("DEFAULT_EXIT6")
+			&& tlSrc.Contains("\\\"LineId\\\":1") && tlSrc.Contains("\\\"LineId\\\":2") && tlSrc.Contains("\\\"LineId\\\":3") && tlSrc.Contains("\\\"LineId\\\":4"),
+			"#176 default Entry1-3 / Exit4-6 LineIds are unchanged (they warn and go inert when the lines are absent)");
 		// RB-58: the percent trigger is in currency (point value applied)
 		Check(Near(TlBe.breakEvenTrigger(2, 5000, 0.01, 0, 50), 2 * 5000 * 0.01 * 50), "RB-58 futures: qty x price x percent x BigPointValue");
 		Check(Near(TlBe.breakEvenTrigger(100, 20, 0.05, 0, 1), 100.0), "RB-58 stocks (BigPointValue 1): unchanged");

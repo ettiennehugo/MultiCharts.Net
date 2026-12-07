@@ -376,6 +376,9 @@ namespace PowerLanguage.Strategy
 			public string InstructionTypeName { get { return this.GetType().Name; } }
 			public abstract string OrderName { get; }
 			public List<TimeFilter> TimeFilters { get; set; }
+			/// <summary>#176: a missing or removed trendline makes this instruction inert (no entry/exit); other instructions still run.</summary>
+			public bool Inert { get { return m_inert; } }
+			private bool m_inert;
 
 			public Instruction(_TrendLine control)
 			{
@@ -386,6 +389,7 @@ namespace PowerLanguage.Strategy
 				TimeFilters = new List<TimeFilter>();
 				Code = string.Empty;
 				TraceLevel = ETraceLevel.None;
+				m_inert = false;
 			}
 
 			public virtual bool Parse(JProperty property)
@@ -449,6 +453,7 @@ namespace PowerLanguage.Strategy
 			public abstract bool Active { get; }
 			public virtual void StartCalc()
 			{
+				m_inert = false;
 				if (Id == string.Empty) Id = "Instruction" + Index.ToString();
 			}
 			public virtual void StopCalc() { }
@@ -468,11 +473,15 @@ namespace PowerLanguage.Strategy
 				return null;
 			}
 
-			/// <summary>#176: rate-limited Warning when a chart trendline is missing or was removed. Named so logs show the instruction and LineId.</summary>
+			/// <summary>#176: rate-limited Warning when a chart trendline is missing or was removed. Named so logs show the instruction and LineId.
+			/// Marks the instruction inert so validateInstructions does not abort the study. The Warning is deferred until a stamped bar exists.</summary>
 			protected void warnMissingTrendLine(int lineId)
 			{
-				if (m_studyControl.warnMbbOnce("missingTrendLine:" + InstructionTypeName + ":" + (Id ?? "") + ":" + lineId))
-					trace(ETraceLevel.Warning, missingTrendLineWarning(InstructionTypeName, Id, lineId));
+				m_inert = true;
+				if (!m_studyControl.warnMbbOnce("missingTrendLine:" + InstructionTypeName + ":" + (Id ?? "") + ":" + lineId))
+					return;
+				// Always go through the study (not Instruction.trace, whose TraceLevel defaults to None) and defer if StartCalc has no stamp.
+				m_studyControl.noteInstructionTrace(ETraceLevel.Warning, InstructionTypeName + ", " + missingTrendLineWarning(InstructionTypeName, Id, lineId));
 			}
 
 			/// <summary>#176: read the line price; on a null or removed trendline, warn once and return false instead of throwing NullReferenceException.</summary>
@@ -501,6 +510,12 @@ namespace PowerLanguage.Strategy
 			public static string missingTrendLineWarning(string instructionType, string id, int lineId)
 			{
 				return "trendline missing - " + instructionType + " id(" + (id ?? "") + ") lineId(" + lineId + ")";
+			}
+
+			/// <summary>#176: a missing LineId does not fail StartCalc validation; that instruction is inert and the others still run.</summary>
+			public static bool validationContinues(bool inert)
+			{
+				return inert;
 			}
 			// </rb-pure>
 
@@ -1769,9 +1784,10 @@ namespace PowerLanguage.Strategy
 
 			public override Tuple<bool, string> IsValid()
 			{
+				if (Inert) return Tuple.Create(true, string.Empty);   // #176: missing/removed trendline — instruction is inert, do not abort the study
 				if (LineId != 0 && m_line == null)
-					return Tuple.Create(false, $"{InstructionTypeName} - trendline with id {LineId} not found");
-				else if (LineStartTime == DateTime.MinValue || LineEndTime == DateTime.MinValue || LineStartPrice == 0.0 || LineEndPrice == 0.0)
+					return Tuple.Create(true, string.Empty);
+				if (LineStartTime == DateTime.MinValue || LineEndTime == DateTime.MinValue || LineStartPrice == 0.0 || LineEndPrice == 0.0)
 					return Tuple.Create(false, $"{InstructionTypeName} - LineId is not specified and LineStartTime/LineStartPrice and LineEndTime/LineEndPrice is not specified");
 				if (LineStartTime != DateTime.MinValue && LineEndTime != DateTime.MinValue && LineStartTime == LineEndTime)
 					return Tuple.Create(false, $"{InstructionTypeName} - LineStartTime and LineEndTime can not be the same");
@@ -1779,7 +1795,7 @@ namespace PowerLanguage.Strategy
 				if (EquityPercent <= 0 || EquityPercent > 1.0) return Tuple.Create(false, $"{InstructionTypeName} - EntryPercent must be between 0 and 1");
 				if (RequireDailyClosePercentile < 0 || RequireDailyClosePercentile > 1.0) return Tuple.Create(false, $"{InstructionTypeName} - RequireDailyClosePercentile must be between 0 and 1");
 				if (LimitOrderLineId > 0 && m_limitOrderLine == null)
-					return Tuple.Create(false, $"{InstructionTypeName} - trendline with id {LimitOrderLineId} not found for limit order {OrderName}");
+					return Tuple.Create(true, string.Empty);
 				return base.IsValid();
 			}
 
@@ -2043,9 +2059,10 @@ namespace PowerLanguage.Strategy
 
 			public override Tuple<bool, string> IsValid()
 			{
+				if (Inert) return Tuple.Create(true, string.Empty);   // #176: missing/removed trendline — instruction is inert, do not abort the study
 				if (LineId != 0 && m_line == null)
-					return Tuple.Create(false, $"{InstructionTypeName} - trendline with id {LineId} not found");
-				else if (LineStartTime == DateTime.MinValue || LineEndTime == DateTime.MinValue || LineStartPrice == 0.0 || LineEndPrice == 0.0)
+					return Tuple.Create(true, string.Empty);
+				if (LineStartTime == DateTime.MinValue || LineEndTime == DateTime.MinValue || LineStartPrice == 0.0 || LineEndPrice == 0.0)
 					return Tuple.Create(false, $"{InstructionTypeName} - LineId is not specified and LineStartTime/LineStartPrice and LineEndTime/LineEndPrice is not specified");
 				if (LineStartTime != DateTime.MinValue && LineEndTime != DateTime.MinValue && LineStartTime == LineEndTime)
 					return Tuple.Create(false, $"{InstructionTypeName} - LineStartTime and LineEndTime can not be the same");
@@ -3347,6 +3364,7 @@ namespace PowerLanguage.Strategy
 		private int m_atrAllocated;
 		private List<PowerLanguage.Function._VolumePercentile> m_volumePercentile;
 		private int m_volumePercentileAllocated;
+		private readonly List<KeyValuePair<ETraceLevel, string>> m_deferredTraces = new List<KeyValuePair<ETraceLevel, string>>();
 
 		//interface methods
 		public _TrendLine(object _ctx) : base(_ctx) { }
@@ -3364,12 +3382,31 @@ namespace PowerLanguage.Strategy
 		protected override void StartCalc()
 		{
 			base.StartCalc();
+			m_deferredTraces.Clear();
 			base.TraceLevel = TraceLevel = ETraceLevel.Verbose;  // log everything when trace is called, tracing level is overridden in the Instruction base class above
 			resetOrders();
 			resetIndicators();
 			parseInstructions();
 			foreach (var instruction in Instructions) instruction.StartCalc();
 			validateInstructions();
+		}
+
+		/// <summary>#176: StartCalc has no bar stamp (0001-01-01, symbol '?'). Hold the line until the first stamped CalcBar.</summary>
+		internal void noteInstructionTrace(ETraceLevel level, string message)
+		{
+			if (traceStampReady())
+				trace(level, message);
+			else
+				m_deferredTraces.Add(new KeyValuePair<ETraceLevel, string>(level, message));
+		}
+
+		private void flushDeferredTraces()
+		{
+			if (m_deferredTraces.Count == 0) return;
+			if (!traceStampReady()) return;
+			foreach (KeyValuePair<ETraceLevel, string> line in m_deferredTraces)
+				trace(line.Key, line.Value);
+			m_deferredTraces.Clear();
 		}
 
 		protected override void StopCalc()
@@ -3381,8 +3418,10 @@ namespace PowerLanguage.Strategy
 		protected override void CalcBar()
 		{
 			base.CalcBar();
+			flushDeferredTraces();   // #176: missing-trendline Warning now has a real bar stamp and symbol
 			evaluateIndicators();
-			foreach (var instruction in Instructions) instruction.CalcBar();
+			foreach (var instruction in Instructions)
+				if (!instruction.Inert) instruction.CalcBar();
 		}
 
 		public IOrderMarket AllocateLeMrk()
@@ -3913,6 +3952,9 @@ namespace PowerLanguage.Strategy
 			{
 				if (instructionIds.Contains(instruction.Id)) throw new ArgumentException($"Duplicate instruction Id found - {instruction.Id}");
 				instructionIds.Add(instruction.Id);
+
+				// #176: a missing LineId already warned and marked the instruction inert; do not abort the study
+				if (instruction.Inert) continue;
 
 				var result = instruction.IsValid();
 				if (!result.Item1) throw new ArgumentException(result.Item2);
