@@ -813,9 +813,12 @@ static class Program
 		// RB-51: the header no longer claims a daily timeframe is monitored
 		Check(!File.ReadAllText(Path.Combine(s_root, "_SineWave.Strategy.CS")).Contains("daily timeframe is monitored"), "RB-51 _SineWave header: no daily-timeframe claim");
 
-		// RB-52: _EhlersFilter FixedRatioSizing starts from the net profit, not the position size
-		string eh = Src("_EhlersFilter.Strategy.CS");
-		Check(eh.Contains("[Input] public int MMStartNetProfit") && eh.Contains("fixedRatioSizing.StartNetProfit = MMStartNetProfit;") && !eh.Contains("StartNetProfit = MMStartPosSize"), "RB-52 StartNetProfit = MMStartNetProfit (both int; the input type matches the field)");
+		// RB-52: FixedRatioSizing starts from the net profit, not the position size (_EhlersFilter in batch 3; _EconomicCalendar leftover)
+		foreach (string f52 in new[] { "_EhlersFilter.Strategy.CS", "_EconomicCalendar.Strategy.CS" })
+		{
+			string eh = Src(f52);
+			Check(eh.Contains("[Input] public int MMStartNetProfit") && eh.Contains("fixedRatioSizing.StartNetProfit = MMStartNetProfit;") && !eh.Contains("StartNetProfit = MMStartPosSize"), "RB-52 " + f52 + " StartNetProfit = MMStartNetProfit (both int; the input type matches the field)");
+		}
 
 		// RB-53 (D-1): _PriceActionPullback follows the documented rules, with the outside-bar filter
 		string pa = Src("_PriceActionPullback.Strategy.CS");
