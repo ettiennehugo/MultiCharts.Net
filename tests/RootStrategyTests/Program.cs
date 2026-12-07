@@ -337,20 +337,19 @@ static class Program
 		// RB-21: dollar risk per unit is price distance * BigPointValue
 		Check(Near(Bb.dollarRiskPerUnit(2, 50), 100), "RB-21 BPV 50 distance 2 -> 100");
 		Check(Near(Bb.dollarRiskPerUnit(2, 1), 2), "RB-21 BPV 1 (stock) distance 2 -> 2");
-		Check(Near(AutoBb.dollarRiskPerUnit(2, 50), 100), "RB-21 AutoBase same helper");
+		Check(Near(Bb.dollarRiskPerUnit(2, 50), 100), "RB-21 AutoBase inherits the helper from BreakoutBase (RB-44)");
 
 		// RB-19/20: target qty is a percent of the original size, capped by the current open (not a sum of EntryOrder.Contracts)
 		Check(Bb.targetExitQty(100, 0.5, 100) == 50, "RB-20 first target 50% of 100");
 		Check(Bb.targetExitQty(100, 0.5, 50) == 50, "RB-20 second target still 50% of original, not 25");
 		Check(Bb.targetExitQty(100, 0.5, 40) == 40, "RB-20 never exits more than the open size");
 		Check(Bb.targetExitQty(0, 0.5, 10) == 0, "RB-20 original 0 -> no exit qty");
-		Check(AutoBb.targetExitQty(100, 0.5, 50) == 50, "RB-20 AutoBase same helper");
+		Check(Bb.targetExitQty(100, 0.5, 50) == 50, "RB-20 AutoBase inherits the helper from BreakoutBase (RB-44)");
 
 		string bb2 = Src("_BreakoutBase.Strategy.CS");
 		string autoBase = Src("_BreakoutAutoBase.Strategy.CS");
-		foreach (var pair in new[] { ("_BreakoutBase", bb2), ("_BreakoutAutoBase", autoBase) })
 		{
-			string name = pair.Item1; string src = pair.Item2;
+			string name = "_BreakoutBase"; string src = bb2;
 			string proc = Body(src, "private void processExit(");
 			Check(proc != null && proc.Contains("targetExitQty(") && proc.Contains("order.Send(targetPrice, qtyToExit)") && !proc.Contains("Close[0] >=") && !proc.Contains("Close[0] <="),
 				"RB-19 " + name + " sends the target every bar while in the position");
@@ -362,11 +361,13 @@ static class Program
 			string sl = Body(src, "private void sendStopLoss()");
 			Check(sl != null && sl.Contains("m_stopLossPrice > 0"), "RB-23 " + name + " arms the stop only when m_stopLossPrice > 0");
 		}
+		Check(autoBase.Contains(": _BreakoutBase") && !autoBase.Contains("private void processExit(") && !autoBase.Contains("private void sendStopLoss(") && !autoBase.Contains("private void sendBreakEvenStop(") && !autoBase.Contains("m_originalSize ="),
+			"RB-44 AutoBase inherits trade/exit logic from BreakoutBase and does not reimplement it");
 
-		// AutoBase entry-day extreme (same dailyBarForDate fix as _BreakoutBase / RB-15)
-		string autoExtreme = Body(autoBase, "private void processEntryDayExtremeExit()");
-		Check(autoExtreme != null && autoExtreme.Contains("dailyBarForDate(m_dailyTimeframe, entryDate, out entryDayAgo)") && !autoExtreme.Contains("[daysCount]"),
-			"AutoBase entry-day extreme uses dailyBarForDate, not High/Low[daysCount]");
+		// entry-day extreme (same dailyBarForDate fix / RB-15) lives on BreakoutBase; AutoBase inherits it
+		string autoExtreme = Body(bb2, "private void processEntryDayExtremeExit()");
+		Check(autoExtreme != null && autoExtreme.Contains("dailyBarForDate(m_dailyTimeframe, entryDate, out entryDayAgo)") && !autoExtreme.Contains("[daysCount]") && !autoBase.Contains("processEntryDayExtremeExit"),
+			"RB-15 entry-day extreme uses dailyBarForDate on BreakoutBase; AutoBase inherits it (RB-44)");
 
 		// RB-43: the market MA previous/current values are kept per Data3 bar by hand (see the 2026-12-02 follow-up: a VariableSeries bound to stream 3 makes MC require Data3)
 		string autoCreate = Body(autoBase, "override void Create()");
@@ -374,7 +375,7 @@ static class Program
 		Check(Body(autoBase, "void updateMarketIndicators()") != null && Body(autoBase, "void updateMarketIndicators()").Contains("m_marketDailyTimeframe.CurrentBar"), "RB-43 AutoBase tracks the market MA per Data3 bar");
 
 		// RB-24: Exchange time zone — trace(Error) and a flag; no throw; entries gated
-		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_BreakoutAutoBase.Strategy.CS", "_EpisodicPivotBase.Strategy.CS", "_ParabolicShortSESX.Strategy.CS" })
+		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_EpisodicPivotBase.Strategy.CS", "_ParabolicShortSESX.Strategy.CS" })
 		{
 			string s = Src(f);
 			string start = Body(s, "override void StartCalc()");
@@ -606,10 +607,9 @@ static class Program
 		}
 		string autoLelxSend = Body(Src("_BreakoutAutoLELX.Strategy.CS"), "override void sendEntry()") ?? "";
 		Check(Regex.Matches(autoLelxSend, @"hasBarsBack\(m_dailyTimeframe, (21|63|126), y,").Count == 3 && autoLelxSend.Contains("hasBarsBack(m_dailyTimeframe, 3, y,"), "RB-43/MBB AutoLELX guards the 3/21/63/126 daily lookbacks");
-		foreach (string f in new[] { "_BreakoutBase.Strategy.CS", "_BreakoutAutoBase.Strategy.CS" })
 		{
-			string raw = Src(f);
-			Check(raw.Contains("hasBarsBack(m_dailyTimeframe, LookBack, 0,") && Regex.Matches(raw, @"clampedBarsBack\(m_dailyTimeframe, LookBack, 0,").Count == 2, "RB-43/MBB " + f + " guards updatePercentChange and the XDay stops");
+			string raw = Src("_BreakoutBase.Strategy.CS");
+			Check(raw.Contains("hasBarsBack(m_dailyTimeframe, LookBack, 0,") && Regex.Matches(raw, @"clampedBarsBack\(m_dailyTimeframe, LookBack, 0,").Count == 2, "RB-43/MBB _BreakoutBase guards updatePercentChange and the XDay stops (AutoBase inherits, RB-44)");
 		}
 		string parab = Src("_ParabolicShortSESX.Strategy.CS");
 		Check(Regex.Matches(parab, @"hasBarsBack\(m_dailyTimeFrame, 1, ParabolicGrowthLength,").Count == 2, "RB-43/MBB Parabolic guards Close[ParabolicGrowthLength] in both entries");
@@ -737,13 +737,36 @@ static class Program
 			Check(g >= 0 && se.IndexOf("range expansion detected", g) > g, "skip-log-2 " + f + " entry Info line is only written when size > 0");
 		}
 		string autoBase2 = Src("_BreakoutAutoBase.Strategy.CS");
-		string procExit = Body(autoBase2, "void processExit(") ?? "";
-		Check(procExit.Contains("m_processExitLogKeys") && procExit.Contains("ETraceLevel.Debug") && autoBase2.Contains("m_processExitLogKeys.Clear()"),
+		string bbProcExit = Body(Src("_BreakoutBase.Strategy.CS"), "void processExit(") ?? "";
+		Check(bbProcExit.Contains("m_processExitLogKeys") && bbProcExit.Contains("ETraceLevel.Debug") && Src("_BreakoutBase.Strategy.CS").Contains("m_processExitLogKeys.Clear()"),
 			"skip-log-2 processExit Info is state-change-only (repeat sends are Debug); keys clear when flat");
-		Check(Body(Src("_BreakoutBase.Strategy.CS"), "void processExit(").Contains("m_processExitLogKeys"),
-			"skip-log-2 BreakoutBase processExit is also state-change-only");
-		Check((Body(autoBase2, "override void StartCalc()") ?? "").Contains("m_marketFilterLogPending = true") && (Body(autoBase2, "override void CalcBar()") ?? "").Contains("if (m_marketFilterLogPending)") && ! (Body(autoBase2, "override void StartCalc()") ?? "").Contains("trace(ETraceLevel.Info, m_marketFilterLog)"),
-			"skip-log-2 market filter ON/OFF is deferred from StartCalc to the first CalcBar (StartCalc has no bar stamp)");
+		Check(!autoBase2.Contains("void processExit(") && autoBase2.Contains(": _BreakoutBase"),
+			"skip-log-2 AutoBase inherits processExit from BreakoutBase (RB-44)");
+		Check((Body(autoBase2, "override void StartCalc()") ?? "").Contains("m_marketFilterLogPending = true") && (Body(autoBase2, "void onCalcBarReady()") ?? "").Contains("if (m_marketFilterLogPending)") && ! (Body(autoBase2, "override void StartCalc()") ?? "").Contains("trace(ETraceLevel.Info, m_marketFilterLog)") && !autoBase2.Contains("override void CalcBar("),
+			"skip-log-2 market filter ON/OFF is deferred from StartCalc to onCalcBarReady (first stamped CalcBar; AutoBase does not override CalcBar, RB-44)");
+
+		// RB-44: _BreakoutAutoBase : _BreakoutBase, keep only MarketMode
+		Check(autoBase2.Contains("class _BreakoutAutoBase : _BreakoutBase") && !autoBase2.Contains(": _CustomSignal"),
+			"RB-44 AutoBase extends _BreakoutBase, not _CustomSignal");
+		Check(autoBase2.Contains("enum EMarketMode") && autoBase2.Contains("public EMarketMode MarketMode") && autoBase2.Contains("void updateMarketIndicators()") && autoBase2.Contains("DEFAULT_MARKET_MA_FAST") && autoBase2.Contains("DEFAULT_MARKET_MA_SLOW"),
+			"RB-44 AutoBase keeps MarketMode, EMarketMode, and the Data3 SuperSmoothers");
+		Check(!autoBase2.Contains("enum EStopLossPlacement") && !autoBase2.Contains("void updatePercentChange(") && !autoBase2.Contains("void sendStopLoss(") && !autoBase2.Contains("void flattenIfMaxPeriodReached("),
+			"RB-44 AutoBase no longer duplicates BreakoutBase trade/exit members");
+		Check(FirstStatement(Body(autoBase2, "protected override void Create()")) == "base.Create()" && FirstStatement(Body(autoBase2, "protected override void StartCalc()")) == "base.StartCalc()",
+			"RB-44 AutoBase Create/StartCalc call the BreakoutBase method first");
+		string bbCalc = Body(Src("_BreakoutBase.Strategy.CS"), "override void CalcBar()") ?? "";
+		int iBase = bbCalc.IndexOf("base.CalcBar();");
+		int iReady = bbCalc.IndexOf("onCalcBarReady();");
+		int iPct = bbCalc.IndexOf("updatePercentChange();");
+		int iExtra = bbCalc.IndexOf("updateExtraIndicators();");
+		Check(iBase >= 0 && iReady > iBase && iPct > iReady && iExtra > iPct,
+			"RB-44 BreakoutBase CalcBar order: CustomSignal.CalcBar, onCalcBarReady, updatePercentChange, updateExtraIndicators");
+		Check((Body(autoBase2, "void onCalcBarReady()") ?? "").Contains("m_marketFilterLogPending") && (Body(autoBase2, "void updateExtraIndicators()") ?? "").Contains("updateMarketIndicators()"),
+			"RB-44 AutoBase hooks flush the market-filter log then refresh MarketMode before sendEntry");
+		Check(Src("_BreakoutAutoLELX.Strategy.CS").Contains("MarketMode") && Src("_BreakoutAutoLELX.Strategy.CS").Contains("EMarketMode"),
+			"RB-44 AutoLELX still reads MarketMode from AutoBase");
+		Check((Body(Src("_BreakoutAutoBase.Strategy.CS"), "override void StartCalc()") ?? "").Contains("base.StartCalc()"),
+			"RB-24 AutoBase StartCalc calls base.StartCalc() so the Exchange flag is still set");
 		var tOn = new Cs.RejectTally();
 		DateTime dOn = new DateTime(2024, 3, 4);
 		Check(tOn.Add(dOn, "momentum") == null && tOn.LastWasFirst, "skip-log-2 RejectTally.LastWasFirst is true on the first count of a key that day");

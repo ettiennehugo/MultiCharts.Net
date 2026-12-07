@@ -204,15 +204,23 @@ namespace PowerLanguage.Strategy
 
 		//static DateTime testDateTime = DateTime.Parse("04/23/2026");
 
+		/// <summary>RB-44: after CustomSignal.CalcBar (the bar time is stamped) and before range/entry logic. _BreakoutAutoBase flushes the deferred market-filter Info line here.</summary>
+		protected virtual void onCalcBarReady() { }
+
+		/// <summary>RB-44: after updatePercentChange and before entry/exit logic. _BreakoutAutoBase refreshes the Data3 market MAs here so sendEntry sees the current MarketMode.</summary>
+		protected virtual void updateExtraIndicators() { }
+
 		protected override void CalcBar()
 		{
 			base.CalcBar();
+			onCalcBarReady();
 
 			//if (testDateTime.Date == m_tradingTimeframe.Time[0].Date)
 			//	Output.WriteLine("Test output");
 
 			//update general indicators
 			updatePercentChange();
+			updateExtraIndicators();
 
 			//update actions when a new day if detected
 			if (m_previousBarDateTime.Date != m_tradingTimeframe.Time[0].Date)
