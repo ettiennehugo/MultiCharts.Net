@@ -49,8 +49,8 @@
 // Skip when: the example journals a skip, a roll day when the example skips rolls, or the risk budget fails.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract where the example fixes size. journalArm records the planned entry when the example calls it.
-// Risk limit: skip when 1 contract times the widened stop times BigPointValue exceeds 1 percent of equity, when the example codes that check.
+// Size: inherited from _PS_08_NarrowIbBreak: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), with that file's six sizer Inputs (SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream; T-SR2 batch 2).
+// Risk limit: inherited: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity; q < 1 skips with a rate-limited "size 0 (<cap>)" line.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
@@ -148,7 +148,7 @@ namespace PowerLanguage.Strategy
 	public class _MT_03_CompositeValueGate : _PS_08_NarrowIbBreak
 	{
 		private const int N = 20;
-		public _MT_03_CompositeValueGate(object _ctx) : base(_ctx) { Side = ESandboxSide.Both; }
+		public _MT_03_CompositeValueGate(object _ctx) : base(_ctx) { Side = ETradeSide.Both; }   // T-SR2: sizes through _PS_08 (sizerNeeds / proposeSize; batch 2)
 
 		protected override void Create()
 		{

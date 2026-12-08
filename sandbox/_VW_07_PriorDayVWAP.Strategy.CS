@@ -47,12 +47,12 @@
 // Warmup: the average or profile the rule names.
 //
 // ## 9. Entry and filters
-// All of these must be true: the catalogue trigger and the 1 percent budget when an order is sent.
-// Skip when: rollOn on a futures profile idea, the profile or average is not ready, or the budget fails.
+// All of these must be true: the catalogue trigger and a sizer q of at least 1 when an order is sent.
+// Skip when: rollOn on a futures profile idea, the profile or average is not ready, or the sizer returns q 0.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract when this file trades.
-// Risk limit: skip when 1 contract times the widened stop times BigPointValue exceeds 1 percent of equity.
+// Size: none: this module sends no order (a journal / veto layer). Its unused arm() template takes q from the caller; a trading version calls sizerNeeds in StartCalc and sizes with the #159 shared sizer's proposeSize (programme overview §7.8.1, §7.8.4).
+// Risk limit: none (no order). The 1 percent budget template is retired with T-SR2 (the sizer's qR is that measure).
 // Size is never shrunk to fit a stop: yes. The floor is InstrumentProfile.costFloorTicks times tickSize().
 //
 // ## 11. Orders, execution, and costs
@@ -173,8 +173,7 @@ namespace PowerLanguage.Strategy
 			if (!buy && stop - entry < floor) return entry + floor;
 			return stop;
 		}
-		private bool budget(double a, double b) { return riskBudgetOk(a, b); }
-		private void arm(bool buy, double entry, double stop, double target, string name)
+		private void arm(bool buy, double entry, double stop, double target, string name, int qty)
 		{
 			GxConfig.InitialStop = EInitialStop.EntryProvided;
 			bool has = Math.Abs(target - entry) > tickSize();
@@ -190,7 +189,7 @@ namespace PowerLanguage.Strategy
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = stop; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = 1;
-			exitPlan(buy, entry, stop, 1, mkt, name);
+			exitPlan(buy, entry, stop, qty, mkt, name);   // T-SR2: qty is proposeSize's q
 		}
 	}
 }
