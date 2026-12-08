@@ -42,7 +42,6 @@ namespace PowerLanguage
 			private double m_c1;
 			private double m_c2;
 			private double m_c3;
-			private int m_periodDelta;
 
 			//interface methods
 			public _AdaptiveSuperSmoother(CStudyControl _master) : base(_master) { }
@@ -63,41 +62,84 @@ namespace PowerLanguage
 					throw new Exception("AdaptiveSuperSmoother requires a positive integer for SlowPeriod and it needs to be larger than FastPeriod.");
 				if (EfficiencyRatioPeriod <= 0)
 					throw new Exception("AdaptiveSuperSmoother efficiency ratio period must be a positive integer.");
-				m_periodDelta = SlowPeriod - FastPeriod;
 			}
 
 			protected override double CalcBar()
 			{
 				if (Instrument.Status == EBarState.Close)
 				{
-					if (Instrument.CurrentBar < SlowPeriod || Instrument.CurrentBar < EfficiencyRatioPeriod || Instrument.CurrentBar < 4) // 4 bars needed at least for supersmoother
+					//warm-up: the efficiency ratio reads Close[EfficiencyRatioPeriod] and the filter Close[1], so more than EfficiencyRatioPeriod bars are needed (SS-OVF: was >= and read one bar too deep)
+					if (Instrument.CurrentBar < SlowPeriod || Instrument.CurrentBar <= EfficiencyRatioPeriod || Instrument.CurrentBar < 4) // 4 bars needed at least for supersmoother
 						return Instrument.Close[0];
 					else
 					{
 						//compute efficiency ratio to determine noise level
-						EfficiencyRatio = 0;
+						double path = 0;
 						for (int i = 0; i < EfficiencyRatioPeriod; i++)
-							EfficiencyRatio += Math.Abs(Instrument.Close[i] - Instrument.Close[i + 1]);
-						EfficiencyRatio = Math.Abs(Instrument.Close[0] - Instrument.Close[EfficiencyRatioPeriod - 1]) / EfficiencyRatio;
+							path += Math.Abs(Instrument.Close[i] - Instrument.Close[i + 1]);
+						EfficiencyRatio = efficiencyRatio(Math.Abs(Instrument.Close[0] - Instrument.Close[EfficiencyRatioPeriod - 1]), path);   //SS-OVF: flat closes gave 0/0 = NaN
 
 						//compute the smoothing constant
-						SmoothingPeriod = (EfficiencyRatio * m_periodDelta) + FastPeriod;
+						SmoothingPeriod = smoothingPeriod(EfficiencyRatio, FastPeriod, SlowPeriod);
 
 						//compute the coefficients of the SuperSmoother based on the current smoothing length
-						m_result = 0;
-						m_a1 = Math.Exp(-SQRT_2 * Math.PI / SmoothingPeriod);
-						m_b1 = 2.0d * m_a1 * Math.Cos(SQRT_2 * Math.PI / SmoothingPeriod);
-						m_c2 = m_b1;
-						m_c3 = -m_a1 * m_a1;
-						m_c1 = 1.0d - m_c2 - m_c3;
-						m_result = m_c1 * (Instrument.Close[0] + Instrument.Close[1]) / 2.0d + m_c2 * this[1] + m_c3 * this[2];
+						if (!coefficients(SmoothingPeriod, out m_a1, out m_b1, out m_c1, out m_c2, out m_c3))
+							throw new InvalidOperationException("AdaptiveSuperSmoother smoothing period(" + SmoothingPeriod + ") is not a positive finite number: FastPeriod(" + FastPeriod + ") SlowPeriod(" + SlowPeriod + ") EfficiencyRatio(" + EfficiencyRatio + ")");
+
+						//the recursion feeds on its own output, so one NaN or Infinity would poison every later bar: reseed from the close
+						double prev1 = seedIfInvalid(this[1], Instrument.Close[0]);
+						double prev2 = seedIfInvalid(this[2], Instrument.Close[0]);
+						m_result = filterStep(m_c1, m_c2, m_c3, Instrument.Close[0], Instrument.Close[1], prev1, prev2);
 					}
 				}
 
 				return m_result;
 			}
-			
+
 			//methods
+
+			// <rb-pure> SS-OVF
+			/// <summary>SS-OVF: Kaufman efficiency ratio net / path, kept in [0, 1]. 0 (the noisiest, FastPeriod) when the path is zero (flat closes) or an input is NaN or Infinity,
+			/// instead of 0/0 = NaN, which made every coefficient and then every later filter value NaN.</summary>
+			public static double efficiencyRatio(double net, double path)
+			{
+				if (double.IsNaN(net) || double.IsInfinity(net) || double.IsNaN(path) || double.IsInfinity(path) || path <= 0) return 0;
+				double er = net / path;
+				return er < 0 ? 0 : (er > 1 ? 1 : er);
+			}
+
+			/// <summary>SS-OVF: adaptive period = fast + er x (slow - fast); the ratio is clamped to [0, 1] so the period stays inside [fast, slow].</summary>
+			public static double smoothingPeriod(double er, int fast, int slow)
+			{
+				double r = double.IsNaN(er) ? 0 : (er < 0 ? 0 : (er > 1 ? 1 : er));
+				return fast + r * ((double)slow - fast);
+			}
+
+			/// <summary>SS-OVF: Ehlers two-pole coefficients for a period. False (outputs 0) when the period is not a positive finite number, where exp(-sqrt2 pi / period) and the cosine are undefined.</summary>
+			public static bool coefficients(double period, out double a1, out double b1, out double c1, out double c2, out double c3)
+			{
+				a1 = b1 = c1 = c2 = c3 = 0;
+				if (double.IsNaN(period) || double.IsInfinity(period) || period <= 0) return false;
+				a1 = Math.Exp(-SQRT_2 * Math.PI / period);
+				b1 = 2.0d * a1 * Math.Cos(SQRT_2 * Math.PI / period);
+				c2 = b1;
+				c3 = -a1 * a1;
+				c1 = 1.0d - c2 - c3;
+				return true;
+			}
+
+			/// <summary>SS-OVF: the previous filter value, or the close when it is NaN or Infinity (poisoned recursion).</summary>
+			public static double seedIfInvalid(double previous, double close)
+			{
+				return double.IsNaN(previous) || double.IsInfinity(previous) ? close : previous;
+			}
+
+			/// <summary>SS-OVF: one filter step c1 x (close0 + close1) / 2 + c2 x prev1 + c3 x prev2.</summary>
+			public static double filterStep(double c1, double c2, double c3, double close0, double close1, double prev1, double prev2)
+			{
+				return c1 * (close0 + close1) / 2.0d + c2 * prev1 + c3 * prev2;
+			}
+			// </rb-pure>
 
 
 		}

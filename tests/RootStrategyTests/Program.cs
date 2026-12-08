@@ -11,6 +11,9 @@ using Cs = Extracted.CustomSignal;
 using AssCross = Extracted.AssCross;
 using AssLE = Extracted.AssLE;
 using AssSE = Extracted.AssSE;
+using SsCross = Extracted.SsCross;
+using AdaptiveSS = Extracted.AdaptiveSS;
+using EffRatio = Extracted.EffRatio;
 using SS = Extracted.SuperSmoother;
 using Bb = Extracted.BreakoutBase;
 using AutoBb = Extracted.BreakoutAutoBase;
@@ -813,7 +816,7 @@ static class Program
 			Check(se.Contains("private PowerLanguage.Function._ATR m_minStopAtr;") && se.Contains("m_minStopAtr = new PowerLanguage.Function._ATR(this);") && se.Contains("m_minStopAtr.Instrument = Bars;") && se.Contains("m_minStopAtr.Length = MIN_STOP_ATR_LENGTH;"), "RB-48 SE creates and starts the ATR(14) floor like _AdaptiveSuperSmootherLE");
 			Check(se.Contains("int size = RiskBasedPositionSizing ? riskSizeWithMinStop(m_adaptiveSuperSmoother[0], false) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);"), "RB-48 SE risk sizing goes through riskSizeWithMinStop on the short side (isLong false)");
 			string seBody = Body(se, "private int riskSizeWithMinStop(double ma, bool isLong)") ?? "";
-			Check(seBody.Contains("double stop = isLong ? close - dist : close + dist;") && seBody.Contains("double dist = minStopDistance(close, ma, atr, MinStopAtrMult);"), "RB-48 SE short stop sits dist above the close, dist = max(|close-MA|, mult×ATR)");
+			Check(seBody.Contains("double stop = isLong ? close - dist : close + dist;") && seBody.Contains("double dist = atrWarm(Bars.CurrentBar, MIN_STOP_ATR_LENGTH) ? minStopDistance(close, ma, atr, MinStopAtrMult) : 0;"), "RB-48 SE short stop sits dist above the close, dist = max(|close-MA|, mult×ATR)");
 			Check(se.Contains("if (size > 0) m_se.Send(size);") && Regex.Matches(se, @"m_se\.Send\(").Count == 1, "RB-48 SE sends the short entry only when size > 0 (no zero-size order)");
 			Check(Regex.IsMatch(le, @"if \(size > 0\) m_le\.Send\(size\);"), "RB-48 LE sends the long entry only when size > 0 (same guard as SE)");
 		}
@@ -822,7 +825,7 @@ static class Program
 			string eqBars = Body(cs48, "protected int equityBasedPositionSize(IInstrument bars,") ?? "";
 			string riskSz = Body(cs48, "protected int riskBasedPositionSize(double risk,") ?? "";
 			Check(cs48.Contains("protected int equityBasedPositionSize(IInstrument bars, double maxEquityPerPosPercent = 0.0d, bool useRoundLots = false, bool log = true)") && cs48.Contains("protected int riskBasedPositionSize(double risk, double maxRiskEquityPerPosPercent, bool useRoundLots = false, bool log = true)"), "RB-48 sizing helpers take log (default true) so a host can stay quiet");
-			Check(eqBars.Contains("if (log && result <= 0) logSizeZero(\"equityBasedPositionSize\"") && riskSz.Contains("if (log && result <= 0) logSizeZero(\"riskBasedPositionSize\""), "RB-48 sizing helpers only logSizeZero when log is true");
+			Check(eqBars.Contains("if (log && result <= 0 && sizeProblem == null) logSizeZero(\"equityBasedPositionSize\"") && eqBars.Contains("if (sizeProblem != null && log) logSizeZero(\"equityBasedPositionSize\"") && riskSz.Contains("if (log && result <= 0) logSizeZero(\"riskBasedPositionSize\""), "RB-48 sizing helpers only logSizeZero when log is true");
 			Check(eqBars.Contains("if (log && traceOn(ETraceLevel.Debug))") && riskSz.Contains("if (log && traceOn(ETraceLevel.Debug))"), "RB-48 sizing helpers only Debug-trace when log is true");
 		}
 
@@ -1076,6 +1079,106 @@ static class Program
 			Check(!Src("_PortMM.Function.CS").Contains("FixedRisk") && !Src("_PortMM.Function.CS").Contains("FixedModeRiskSkipFraction"), "#159 P9: the FixedContracts risk check is gone");
 			string szAll = start + fail + szPs + eq + (Body(szCs, "private void stepSizerAdv()") ?? "") + Src("_PortMM.Function.CS");
 			Check(!szAll.Contains("Enum.Parse") && !szAll.Contains("Enum.GetName") && !szAll.Contains("Reflection"), "#159 sizer code: no enum parsing or reflection");
+		}
+
+
+		// ---- SS-OVF: numeric overflow / NaN in the super smoother studies and strategies (Ettienne 2026-12-08: "numeric overflow/underflow errors in the _AdaptiveSuperSmoother... and other super smoother strategies") ----
+		{
+			// 1. Adaptive SuperSmoother: flat closes made the efficiency ratio 0/0 = NaN, and the recursion then kept NaN on every later bar
+			double legacyEr = 0.0 / (0.0 * 1.0 + 0.0);   // |Close[0]-Close[n-1]| / sum|dClose| with 10 flat closes
+			Check(double.IsNaN(legacyEr), "SS-OVF legacy: a flat window gives 0/0 = NaN");
+			Check(AdaptiveSS.efficiencyRatio(0, 0) == 0 && AdaptiveSS.efficiencyRatio(double.NaN, 5) == 0 && AdaptiveSS.efficiencyRatio(5, double.PositiveInfinity) == 0, "SS-OVF ER: flat / NaN / Infinity -> 0, not NaN");
+			Check(Near(AdaptiveSS.efficiencyRatio(5, 10), 0.5) && AdaptiveSS.efficiencyRatio(12, 10) == 1 && AdaptiveSS.efficiencyRatio(-1, 10) == 0, "SS-OVF ER stays in [0, 1]");
+			foreach (double er in new[] { double.NaN, -3.0, 0.0, 0.25, 1.0, 7.0 })
+			{
+				double p = AdaptiveSS.smoothingPeriod(er, 20, 50);
+				Check(p >= 20 && p <= 50, "SS-OVF smoothing period inside [fast, slow] for ER " + er);
+			}
+			double a1, b1, c1, c2, c3;
+			foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+				Check(!AdaptiveSS.coefficients(bad, out a1, out b1, out c1, out c2, out c3) && a1 == 0 && c1 == 0 && c3 == 0, "SS-OVF coefficients refuse period " + bad);
+			// legacy: a period of 0 gives exp(-Infinity)... and a NaN period gives NaN coefficients with no guard
+			Check(double.IsNaN(Math.Exp(-1.414213562373095 * Math.PI / double.NaN)), "SS-OVF legacy: NaN period -> NaN coefficients");
+			// the recursion over a long MNQ-like history with flat stretches stays finite and tracks the price (legacy: NaN from the first flat window on)
+			{
+				var rnd = new Random(7); const int n = 5000; var close = new double[n]; close[0] = 20000;
+				for (int i = 1; i < n; i++) close[i] = (i / 300) % 2 == 1 ? close[i - 1] : Math.Round((close[i - 1] + (rnd.NextDouble() - 0.5) * 8) * 4) / 4;   // every other 300 bars flat (illiquid overnight)
+				const int fast = 20, slow = 50, erp = 10;
+				var f = new double[n]; var legacy = new double[n]; bool poisoned = false; int flatWindows = 0, coefBad = 0;
+				for (int i = 0; i < n; i++)
+				{
+					if (i < slow || i <= erp || i < 4) { f[i] = close[i]; legacy[i] = close[i]; continue; }
+					double path = 0; for (int k = 0; k < erp; k++) path += Math.Abs(close[i - k] - close[i - k - 1]);
+					double net = Math.Abs(close[i] - close[i - (erp - 1)]);
+					if (path == 0) flatWindows++;
+					double er = AdaptiveSS.efficiencyRatio(net, path);
+					if (!AdaptiveSS.coefficients(AdaptiveSS.smoothingPeriod(er, fast, slow), out a1, out b1, out c1, out c2, out c3)) coefBad++;
+					f[i] = AdaptiveSS.filterStep(c1, c2, c3, close[i], close[i - 1], AdaptiveSS.seedIfInvalid(f[i - 1], close[i]), AdaptiveSS.seedIfInvalid(f[i - 2], close[i]));
+					double lerEr = net / path;   // legacy
+					double lp = lerEr * (slow - fast) + fast, la = Math.Exp(-1.414213562373095 * Math.PI / lp), lb = 2 * la * Math.Cos(1.414213562373095 * Math.PI / lp);
+					legacy[i] = (1 - lb + la * la) * (close[i] + close[i - 1]) / 2 + lb * legacy[i - 1] - la * la * legacy[i - 2];
+					if (double.IsNaN(legacy[i])) poisoned = true;
+				}
+				Check(coefBad == 0, "SS-OVF coefficients valid on every bar of the 5000-bar run");
+				Check(flatWindows > 100, "SS-OVF test data has flat windows (" + flatWindows + ")");
+				Check(poisoned && double.IsNaN(legacy[n - 1]), "SS-OVF legacy recursion is NaN for the rest of the run once a flat window occurs");
+				Check(f.All(v => !double.IsNaN(v) && !double.IsInfinity(v)) && Math.Abs(f[n - 1] - close[n - 1]) < 100, "SS-OVF fixed recursion stays finite and tracks the close over 5000 bars");
+			}
+			// a poisoned previous value is reseeded instead of carried
+			Check(AdaptiveSS.seedIfInvalid(double.NaN, 123.5) == 123.5 && AdaptiveSS.seedIfInvalid(double.PositiveInfinity, 9) == 9 && AdaptiveSS.seedIfInvalid(77.25, 9) == 77.25, "SS-OVF seedIfInvalid");
+			// extreme periods stay finite (no Exp/Cos blow-up) over the whole valid range
+			foreach (double per in new[] { 1.0, 1.5, 20.0, 50.0, 500.0, 1e6, 1e12 })
+			{
+				Check(AdaptiveSS.coefficients(per, out a1, out b1, out c1, out c2, out c3) && !double.IsNaN(c1 + c2 + c3) && !double.IsInfinity(c1 + c2 + c3) && Math.Abs(c3) <= 1, "SS-OVF coefficients finite for period " + per);
+			}
+			string fn = Src("_AdaptiveSuperSmoother.Function.CS");
+			string fnCalc = Body(fn, "protected override double CalcBar()") ?? "";
+			Check(fnCalc.Contains("Instrument.CurrentBar <= EfficiencyRatioPeriod") && fnCalc.Contains("efficiencyRatio(") && fnCalc.Contains("seedIfInvalid(this[1]") && fnCalc.Contains("seedIfInvalid(this[2]") && fnCalc.Contains("coefficients(SmoothingPeriod")
+				&& !fnCalc.Contains("Math.Exp(") && !fnCalc.Contains("EfficiencyRatio /="), "SS-OVF function CalcBar: warm-up reads Close[ERP] safely, guarded ratio, guarded coefficients, reseeded recursion");
+			Check(fnCalc.Contains("throw new InvalidOperationException(\"AdaptiveSuperSmoother smoothing period("), "SS-OVF an unusable period throws a message naming the values (no silent NaN)");
+
+			// 2. _EfficiencyRatio: the path started at -1.0 price unit
+			double legacyPath = -1.0 + 0.75, netMove = 0.5;   // MNQ: 3 ticks of path, 2 ticks net
+			Check(netMove / legacyPath < 0, "SS-OVF legacy: the -1.0 start made the ratio negative on a small-range symbol");
+			Check(Near(EffRatio.efficiencyRatio(0.5, 0.75), 0.5 / 0.75) && EffRatio.efficiencyRatio(0.5, 0) == 0 && EffRatio.efficiencyRatio(2, 1) == 1 && EffRatio.efficiencyRatio(double.NaN, 1) == 0, "SS-OVF _EfficiencyRatio in [0, 1], 0 on no path");
+			string er0 = Src("_EfficiencyRatio.Function.CS");
+			Check(er0.Contains("Double totalPriceMove = 0.0;") && !er0.Contains("totalPriceMove = -1.0") && er0.Contains("efficiencyRatio(Math.Abs(end - start), totalPriceMove)"), "SS-OVF _EfficiencyRatio path starts at 0");
+
+			// 3. shared sizing: (int) of a quotient is a checked cast in MultiCharts
+			string prob;
+			Check(Throws<OverflowException>(() => { checked { int x = (int)Math.Truncate(1000.0 / 1e-9); } }), "SS-OVF legacy: (int) of cash / tiny price throws OverflowException");
+			Check(Throws<OverflowException>(() => { checked { int x = (int)Math.Truncate(double.NaN); } }), "SS-OVF legacy: (int) of NaN throws OverflowException");
+			Check(Cs.unitsFromCash(1000.0, 1e-9, out prob) == 0 && prob != null && prob.Contains("beyond the int range"), "SS-OVF unitsFromCash: huge quotient -> 0 + reason");
+			Check(Cs.unitsFromCash(double.NaN, 5, out prob) == 0 && prob.Contains("not a finite number") && Cs.unitsFromCash(5, double.NaN, out prob) == 0 && Cs.unitsFromCash(5, double.PositiveInfinity, out prob) == 0, "SS-OVF unitsFromCash: NaN / Infinity -> 0");
+			Check(Cs.unitsFromCash(1000.0, -3, out prob) == 0 && prob.Contains("price") && Cs.unitsFromCash(-1000.0, 3, out prob) == 0 && prob.Contains("cash") && Cs.unitsFromCash(1000, 0, out prob) == 0, "SS-OVF unitsFromCash: non-positive price or cash -> 0");
+			Check(Cs.unitsFromCash(1000.0, 20000.0, out prob) == 0 && prob == null, "SS-OVF unitsFromCash: MNQ 1% of 100k at 20000 = 0 units, no error");
+			Check(Cs.unitsFromCash(500000.0, 25.0, out prob) == 20000 && prob == null && Cs.unitsFromCash(2147483647.0, 1.0, out prob) == int.MaxValue && Cs.unitsFromCash(2147483648.0, 1.0, out prob) == 0, "SS-OVF unitsFromCash: exact int boundary, nothing capped below it");
+			string csOvf = Src("_CustomSignal.Strategy.CS");
+			Check(!csOvf.Contains("(int)Math.Truncate(positionCash") && csOvf.Split(new[] { "unitsFromCash(positionCash," }, StringSplitOptions.None).Length - 1 == 2, "SS-OVF both equityBasedPositionSize overloads use unitsFromCash");
+			Check(Cs.atrWarm(14, 14) && !Cs.atrWarm(13, 14) && !Cs.atrWarm(1, 14) && !Cs.atrWarm(20, 0), "SS-OVF atrWarm: ATR(14) valid from bar 14");
+
+			// 4. _SuperSmootherCross: the fast-slow delta stop sized HUGE positions, and a zero size was sent as an order
+			Check(AssLE.riskSizeForMinStop(100000, 0.01, 0.0001, 2.0) == 5000000, "SS-OVF legacy: MNQ stop = fast-slow delta 0.0001 sizes 5,000,000 contracts");
+			Check(Near(SsCross.minStopDistance(20000.0, 20000.0001, 20.0, 1.0), 20.0) && AssLE.riskSizeForMinStop(100000, 0.01, SsCross.minStopDistance(20000.0, 20000.0001, 20.0, 1.0), 2.0) == 25, "SS-OVF min stop sizes 25 MNQ contracts on ATR 20");
+			Check(SsCross.minStopDistance(20000.0, 20000.0, double.NaN, 1.0) == 0 && SsCross.minStopDistance(20000.0, 20000.0, 0.0, 1.0) == 0 && SsCross.minStopDistance(20000.0, 20000.0, 20.0, -1.0) == 0, "SS-OVF min stop: ATR not ready / bad multiplier -> 0 (skip)");
+			Check(SsCross.skipEquityFields(100000, 0.01) == "equityBase(100000.00) riskFraction(0.01)", "SS-OVF _SuperSmootherCross skip fields");
+			string sc2 = Src("_SuperSmootherCross.Strategy.CS");
+			Check(!sc2.Contains("ssDelta") && sc2.Contains("riskSizeWithMinStop(m_fastSuperSmoother[0], true)") && sc2.Contains("riskSizeWithMinStop(m_fastSuperSmoother[0], false)") && sc2.Contains("[Input] public double MinStopAtrMult") && sc2.Contains("MinStopAtrMult = DEFAULT_MIN_STOP_ATR_MULT;") && sc2.Contains("m_minStopAtr.Length = MIN_STOP_ATR_LENGTH;"),
+				"SS-OVF _SuperSmootherCross: RB-48 min stop replaces the fast-slow delta stop");
+			// every entry in the super smoother strategies is skipped, not sent, when the size is 0
+			foreach (string f in new[] { "_SuperSmootherCross", "_SuperSmoother", "_AdaptiveSuperSmootherLE", "_AdaptiveSuperSmootherSE", "_AdaptiveSuperSmootherCross" })
+			{
+				string s = Src(f + ".Strategy.CS");
+				var sends = Regex.Matches(s, @"\bm_(le|se)\.Send\(size\)");
+				Check(sends.Count >= 1, "SS-OVF " + f + " sends sized entries");
+				foreach (Match m in sends)
+					Check(s.Substring(Math.Max(0, m.Index - 200), Math.Min(200, m.Index)).Contains("if (size > 0)"), "SS-OVF " + f + " only sends a positive size (" + m.Value + " at " + m.Index + ")");
+			}
+			foreach (string f in new[] { "_SuperSmootherCross", "_SuperSmoother", "_AdaptiveSuperSmootherLE", "_AdaptiveSuperSmootherSE", "_AdaptiveSuperSmootherCross" })
+			{
+				string s = Body(Src(f + ".Strategy.CS"), "private int riskSizeWithMinStop(double ma, bool isLong)") ?? "";
+				Check(s.Contains("atrWarm(Bars.CurrentBar, MIN_STOP_ATR_LENGTH) ? minStopDistance(") && s.Contains("logSkip(\"min stop ATR not ready\""), "SS-OVF " + f + " waits for ATR(14) to be warm and logs the skip");
+			}
 		}
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");

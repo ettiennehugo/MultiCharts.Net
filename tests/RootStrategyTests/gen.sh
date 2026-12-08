@@ -21,6 +21,9 @@ emit CustomSignal _CustomSignal.Strategy.CS
 emit AssCross _AdaptiveSuperSmootherCross.Strategy.CS
 emit AssLE _AdaptiveSuperSmootherLE.Strategy.CS
 emit AssSE _AdaptiveSuperSmootherSE.Strategy.CS
+emit SsCross _SuperSmootherCross.Strategy.CS
+emit AdaptiveSS _AdaptiveSuperSmoother.Function.CS "$(grep -m1 'public const double SQRT_2' "$root/_AdaptiveSuperSmoother.Function.CS")"
+emit EffRatio _EfficiencyRatio.Function.CS
 emit SuperSmoother _SuperSmoother.Strategy.CS
 emit BreakoutBase _BreakoutBase.Strategy.CS
 emit BreakoutAutoBase _BreakoutAutoBase.Strategy.CS

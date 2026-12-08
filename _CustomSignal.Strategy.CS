@@ -6128,6 +6128,29 @@ namespace PowerLanguage.Strategy
 			return useRoundLots ? _PortLots.Floor(qty) : qty;
 		}
 
+		// <rb-pure> SS-OVF
+		/// <summary>SS-OVF: whole units that cash buys at a price, truncated toward zero. Returns 0 and the reason in <paramref name="problem"/> when the quotient cannot be a valid
+		/// order size: NaN or Infinity inputs, a price or cash that is not above 0, or a result beyond the int range. MultiCharts compiles checked, so the bare (int) cast of such a
+		/// double threw "Arithmetic operation resulted in an overflow" (a near-zero price or a cash balance that is NaN or huge). No cap is applied below the int range.</summary>
+		public static int unitsFromCash(double cash, double price, out string problem)
+		{
+			problem = null;
+			if (double.IsNaN(cash) || double.IsInfinity(cash) || double.IsNaN(price) || double.IsInfinity(price)) { problem = "cash(" + cash + ") or price(" + price + ") is not a finite number"; return 0; }
+			if (price <= 0) { problem = "price(" + price + ") is not above 0"; return 0; }
+			if (cash <= 0) { problem = "cash(" + cash + ") is not above 0"; return 0; }
+			double units = Math.Truncate(cash / price);
+			if (double.IsNaN(units) || double.IsInfinity(units) || units > int.MaxValue) { problem = "cash(" + cash + ") / price(" + price + ") = " + units + " units is beyond the int range"; return 0; }
+			return (int)units;
+		}
+
+		/// <summary>SS-OVF: the ATR(length) read behind a minimum stop is only valid from bar <paramref name="length"/> on: _ATR seeds with a simple average at CurrentBar == length and
+		/// before that returns true range / length (far too small, so a stop floored on it sizes huge).</summary>
+		public static bool atrWarm(int currentBar, int length)
+		{
+			return length > 0 && currentBar >= length;
+		}
+		// </rb-pure>
+
 		/// <summary>
 		/// Takes a desired qty and reduces it if that quantity would consume more than maxEquityFraction of available equity at the given unitNotional.
 		/// Caps qty so qty * unitNotional <= equityAvailable(maxEquityFraction). Stocks: unitNotional = price; futures: margin per contract.
@@ -6167,10 +6190,12 @@ namespace PowerLanguage.Strategy
 			}
 
 			double positionCash = equityAvailable(maxEquityPerPosPercent);
-			result = (int)Math.Truncate(positionCash / entryPrice);
+			string sizeProblem;
+			result = unitsFromCash(positionCash, entryPrice, out sizeProblem);   //SS-OVF: no bare (int) cast
+			if (sizeProblem != null && log) logSizeZero("equityBasedPositionSize", sizeProblem);
 			int positionBeforeRoundLots = result;
 			result = applyRoundLots(result, useRoundLots);
-			if (log && result <= 0) logSizeZero("equityBasedPositionSize", $"equity({positionCash:0.00}) at fraction({maxEquityPerPosPercent}) / entryPrice({entryPrice}) = {positionBeforeRoundLots} units, roundLots({useRoundLots})");
+			if (log && result <= 0 && sizeProblem == null) logSizeZero("equityBasedPositionSize", $"equity({positionCash:0.00}) at fraction({maxEquityPerPosPercent}) / entryPrice({entryPrice}) = {positionBeforeRoundLots} units, roundLots({useRoundLots})");
 			if (log && traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, $"equityBasedPositionSize - Equity({positionCash}) EntryPrice({entryPrice}) MaxEquityPercent({maxEquityPerPosPercent}) BeforeRoundLots({positionBeforeRoundLots}) Result/AfterRoundLots({result})");
 			return result;
 		}
@@ -6197,10 +6222,12 @@ namespace PowerLanguage.Strategy
 			}
 
 			double positionCash = equityAvailable(maxEquityPerPosPercent);
-			result = (int)Math.Truncate(positionCash / bars.Close[0]);
+			string sizeProblem;
+			result = unitsFromCash(positionCash, bars.Close[0], out sizeProblem);   //SS-OVF: no bare (int) cast
+			if (sizeProblem != null && log) logSizeZero("equityBasedPositionSize", sizeProblem);
 			int positionBeforeRoundLots = result;
 			result = applyRoundLots(result, useRoundLots);
-			if (log && result <= 0) logSizeZero("equityBasedPositionSize", $"equity({positionCash:0.00}) at fraction({maxEquityPerPosPercent}) / close({bars.Close[0]}) = {positionBeforeRoundLots} units, roundLots({useRoundLots})");
+			if (log && result <= 0 && sizeProblem == null) logSizeZero("equityBasedPositionSize", $"equity({positionCash:0.00}) at fraction({maxEquityPerPosPercent}) / close({bars.Close[0]}) = {positionBeforeRoundLots} units, roundLots({useRoundLots})");
 			if (log && traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, $"equityBasedPositionSize - Equity({positionCash}) BarsClose({bars.Close[0]}) MaxEquityPercent({maxEquityPerPosPercent}) BeforeRoundLots({positionBeforeRoundLots}) Result/AfterRoundLots({result})");
 			return result;
 		}
