@@ -36,7 +36,7 @@
 //
 // ## 7. Instruments
 // Market tag: futures-only
-// Typical: @ES, then @NQ (separate runs). NQ / CL / 6E need their M-INSTR cost rows (T-C1); a missing row stops the study with an Error.
+// Typical: @ES, then @NQ (separate runs). Cost rows in code: ES, MES, NQ, MNQ (futures), SPY, AMD (stocks; Confirmed by Ettienne 2026-12-08). CL / 6E have no row yet (T-C1); a missing row stops the study with an Error.
 // Validated: Not yet verified
 //
 // ## 8. Data
@@ -988,7 +988,8 @@ namespace PowerLanguage.Strategy
 			if (journalOn()) journalArm(name, c, gxStop, t1, ctx);
 			signal(side, c, gxStop, ctx, true);
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " ARM side(" + side + ") entry(" + _Ps02Rules.Num(c) + ") stop(" + _Ps02Rules.Num(structural) + ") widenedStop(" + _Ps02Rules.Num(gxStop)
-				+ ") target(" + _Ps02Rules.Num(t1) + ") dest(" + _Ps02Rules.Num(dest) + ") qty(" + q + ") equity(" + _Ps02Rules.Num(equityNow()) + ") riskPct(" + _Ps02Rules.Num(RiskFractionPct) + ") t1Qty(" + _Ps02Rules.T1Quantity(q, SingleLotMode == ESingleLotMode.ExitAtT1) + ") R$(" + _Ps02Rules.Num(q * Math.Abs(c - gxStop) * Bars.Info.BigPointValue) + ")");
+				+ ") target(" + _Ps02Rules.Num(t1) + ") dest(" + _Ps02Rules.Num(dest) + ") qty(" + q + ") equity(" + _Ps02Rules.Num(equityNow()) + ") riskPct(" + _Ps02Rules.Num(RiskFractionPct) + ") t1Qty(" + _Ps02Rules.T1Quantity(q, SingleLotMode == ESingleLotMode.ExitAtT1) + ") R$(" + _Ps02Rules.Num(q * Math.Abs(c - gxStop) * Bars.Info.BigPointValue) + ")"
+				+ " floorTicks(" + m_floorTicks + ") floorWidened(" + (Math.Abs(c - gxStop) > Math.Abs(c - structural) + 1e-9 ? "yes" : "no") + ")");   // journal only; floorWidened = the sent stop is farther from the entry than the structural stop
 			m_side = side; m_delta = delta; m_entryPlan = c; m_widened = gxStop; m_t1 = t1; m_dest = dest; m_tradeQty = q; m_sigTime = s.Time[0];
 			m_oneR = Math.Abs(c - gxStop);
 			GxTrailLow = double.NegativeInfinity; GxTrailHigh = double.PositiveInfinity;   // no BarExtreme move until a structural level exists
@@ -1032,7 +1033,7 @@ namespace PowerLanguage.Strategy
 			if (p != null && p.cost.known && p.costFloorTicks > 0) { m_floorTicks = p.costFloorTicks; return true; }
 			m_invalid = true;
 			string root = p != null && !string.IsNullOrEmpty(p.root) ? p.root : Bars.Info.Name;
-			trace(ETraceLevel.Error, ID + " Error: unknown-field:cost - no M-INSTR cost floor for " + root + " (add its cost row, T-C1); no trades this run");
+			trace(ETraceLevel.Error, ID + " Error: unknown-field:cost - no M-INSTR cost floor for " + root + " (add its InstrumentConfig.costs row); no trades this run");
 			skip("no-cost-floor", "root(" + root + ")");
 			return false;
 		}
