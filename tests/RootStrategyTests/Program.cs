@@ -1359,7 +1359,13 @@ static class Program
 			// zone life, validity, mid, stop, anchor, arm switch
 			Check(!SicR.zoneExpired(36, 36) && SicR.zoneExpired(37, 36), "D10 4.2 item 3 zone expires when bars since c > ZoneMaxBars");
 			Check(SicR.orderValidity(3, 36, 1) == 3 && SicR.orderValidity(3, 36, 35) == 2 && SicR.orderValidity(3, 36, 36) == 1 && SicR.orderValidity(3, 36, 37) == 0, "D10 4.3 validity = min(EntryValidBars, remaining zone life)");
-			Check(SicR.midZone(4999.0, 5000.0, tk) == 4999.5 && SicR.midZone(4999.0, 4999.75, tk) == 4999.5 && SicR.midZone(4999.0, 5000.25, tk) == 4999.75, "D10 4.3 Arm B mid-zone rounded to a tick (half tick away from zero)");
+			Check(SicR.midZone(true, 4999.0, 5000.0, tk) == 4999.5 && SicR.midZone(false, 4999.0, 5000.0, tk) == 4999.5
+				&& SicR.midZone(true, 4999.0, 4999.5, tk) == 4999.25 && SicR.midZone(false, 4999.0, 4999.5, tk) == 4999.25, "D10 4.3 Arm B mid-zone on a tick (even-tick zone): both sides the same");
+			Check(SicR.midZone(true, 4999.0, 5000.25, tk) == 4999.75 && SicR.midZone(false, 4999.0, 5000.25, tk) == 4999.5, "D10 4.3 rev 1.6 Arm B mid-zone, 5-tick zone: LE 4999.75, SE 4999.5");
+			// rev 1.6 §4.3: odd-tick zone -> half-tick middle; LE rounds up (toward zHi), SE rounds down (toward zLo)
+			Check(SicR.midZone(true, 4999.0, 4999.75, tk) == 4999.5 && SicR.midZone(true, 4999.0, 4999.25, tk) == 4999.25, "D10 4.3 rev 1.6 Arm B mid-zone, odd-tick zone, LE: half tick rounds up");
+			Check(SicR.midZone(false, 4999.0, 4999.75, tk) == 4999.25 && SicR.midZone(false, 4999.0, 4999.25, tk) == 4999.0, "D10 4.3 rev 1.6 Arm B mid-zone, odd-tick zone, SE: half tick rounds down (mirror of LE)");
+			Check(SicR.midZone(true, -5.0, -4.75, tk) == -4.75 && SicR.midZone(false, -5.0, -4.75, tk) == -5.0, "D10 4.3 rev 1.6 Arm B mid-zone: up / down hold for negative prices");
 			Check(SicR.sicStructuralStop(true, 4999.0, 5000.0, 2, tk) == 4998.5 && SicR.sicStructuralStop(false, 4999.0, 5000.0, 2, tk) == 5000.5, "D10 4.4 structural stop: LE zLo - buffer, SE zHi + buffer");
 			Check(SicR.sicAnchor(100, 0) == 200 && SicR.sicAnchor(100, 1) == 201 && SicR.sicAnchor(101, 0) == 202, "D10 2.8 item 1 SIC anchor = c x 2 + arm id");
 			Check(SicR.armAllowed(0, 1) && SicR.armAllowed(0, 2) && SicR.armAllowed(1, 1) && !SicR.armAllowed(1, 2) && SicR.armAllowed(2, 2) && !SicR.armAllowed(2, 1), "D10 4.6 EntryArm Both / ReturnTest / InsideTest");

@@ -36,7 +36,7 @@ namespace PowerLanguage.Strategy
 	//
 	// ## 5. Timing
 	// Signal evaluated: closed Data1 bars (zone creation on bar c, arms on bars after c)
-	// Order sent: Arm A buy stop at the test bar close; Arm B buy limit at the zone middle (tick-rounded)
+	// Order sent: Arm A buy stop at the test bar close; Arm B buy limit at the zone middle (tick-rounded; a half tick rounds up, D-10 rev 1.6 §4.3)
 	// Can fill: the bar after it is sent, or any later bar it is resent for
 	//
 	// ## 6. Position and re-entry
@@ -291,7 +291,7 @@ namespace PowerLanguage.Strategy
 	//
 	// ## 22. Notes
 	// Stacks need a footprint ladder (Aggressor / McBidAsk / Quote / TickRule), so on minute-only history the study takes no entry (D-10 §7.2 Tier B).
-	// The spec key 'zone already has entry' (D-10 §4.5) is not written: a fill ends the zone (§4.2 item 5), so no later setup can see a zone with an entry (PR question).
+	// The spec key 'zone already has entry' (D-10 §4.5) is not written: a fill ends the zone (§4.2 item 5), so no later setup can see a zone with an entry (removed from the spec in rev 1.6 §4.5).
 	// Historical stub text (superseded by D-10 spec rev 1.0):
 	//   Stacked imbalance continuation for futures trading. Discussed in Volume Profile Book 1 chapter 6.3.
 	//   The strategy is discussed more in the context of scalping in the book so stick to shorter time frames.
@@ -385,12 +385,17 @@ namespace PowerLanguage.Strategy
 			return Math.Max(0, Math.Min(entryValidBars, zoneMaxBars - barsSinceCreation + 1));
 		}
 
-		/// <summary>D-10 §4.3 Arm B: the zone middle rounded to the nearest tick (a half tick rounds away from zero).</summary>
-		public static double midZone(double zLo, double zHi, double tick)
+		/// <summary>D-10 §4.3 Arm B (rev 1.6): the zone middle rounded to the nearest tick. A half tick rounds toward the side price arrives
+		/// from, so SE mirrors LE: buy (LE) up toward zHi, !buy (SE) down toward zLo.</summary>
+		public static double midZone(bool buy, double zLo, double zHi, double tick)
 		{
 			double mid = (zLo + zHi) / 2;
 			if (!(tick > 0)) return mid;
-			return Math.Round(mid / tick, MidpointRounding.AwayFromZero) * tick;
+			double x = mid / tick;
+			double below = Math.Floor(x), frac = x - below;   // frac in [0, 1)
+			if (frac > 0.5) return (below + 1) * tick;
+			if (frac < 0.5) return below * tick;
+			return (buy ? below + 1 : below) * tick;   // exactly half a tick: LE up, SE down
 		}
 
 		/// <summary>D-10 §4.4: structural stop beyond the zone extreme. LE: zLo - StopBufferTicks x tick; SE: zHi + StopBufferTicks x tick.</summary>
@@ -738,7 +743,7 @@ namespace PowerLanguage.Strategy
 			if (entryCutoff()) return;
 			int arm = m_sigArm;
 			double tick = tickSize();
-			double entry = arm == 1 ? Bars.Close[0] : midZone(m_zLo, m_zHi, tick);
+			double entry = arm == 1 ? Bars.Close[0] : midZone(BUY, m_zLo, m_zHi, tick);
 			double structural = sicStructuralStop(BUY, m_zLo, m_zHi, StopBufferTicks, tick);
 			if (!_POCPullbackLELX.stopBeyondEntry(BUY, entry, structural)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail("entry stop side", double.NaN, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }
 			double widened = _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tick);
