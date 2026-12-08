@@ -1331,6 +1331,86 @@ namespace PowerLanguage.Function
 			/// <summary>Chunks not yet finished and released (0 without a chunk plan). Takes Lock.</summary>
 			public int ChunksPending() { lock (Lock) return Chunks == null ? 0 : Chunks.Pending(); }
 		}
+		/// <summary>
+		/// D-10 spec §2.5: rolling percentile over the values of the last `sessions` COMPLETED sessions (the window is in sessions, not values).
+		/// Add(key, v) appends to the list of the current session key; a different key closes the current list as the newest completed
+		/// session and drops the oldest once more than `sessions` are held. Percentile(p) is nearest-rank over the completed sessions only
+		/// (the current session is never in the sorted set, so a bar never calibrates against itself or its own session). The sorted copy is
+		/// built once per session roll. NaN until Ready (CompletedSessions >= ceil(sessions / 2)). Non-finite values are ignored.
+		/// Reset only by Clear (the D-10 strategies call it in StartCalc).
+		/// </summary>
+		public sealed class SessionPercentile
+		{
+			private readonly int m_sessions;
+			private readonly Queue<List<double>> m_done = new Queue<List<double>>();
+			private List<double> m_cur;
+			private DateTime m_curKey;
+			private bool m_hasCur;
+			private double[] m_sorted;
+
+			public SessionPercentile(int sessions)
+			{
+				if (sessions < 1) throw new ArgumentOutOfRangeException("sessions", "SessionPercentile: sessions must be >= 1");
+				m_sessions = sessions;
+			}
+
+			/// <summary>Window length in completed sessions.</summary>
+			public int Sessions { get { return m_sessions; } }
+			/// <summary>Completed sessions held (at most Sessions).</summary>
+			public int CompletedSessions { get { return m_done.Count; } }
+			/// <summary>Completed sessions needed before Percentile returns a value: ceil(sessions / 2).</summary>
+			public int NeededSessions { get { return (m_sessions + 1) / 2; } }
+			public bool Ready { get { return m_done.Count >= NeededSessions; } }
+
+			public void Add(DateTime sessionKey, double v)
+			{
+				if (double.IsNaN(v) || double.IsInfinity(v)) return;
+				if (!m_hasCur || sessionKey != m_curKey)
+				{
+					if (m_hasCur && m_cur.Count > 0)
+					{
+						m_done.Enqueue(m_cur);
+						while (m_done.Count > m_sessions) m_done.Dequeue();
+						m_sorted = null;
+					}
+					m_cur = new List<double>();
+					m_curKey = sessionKey;
+					m_hasCur = true;
+				}
+				m_cur.Add(v);
+			}
+
+			/// <summary>Nearest-rank percentile (p in 0..100) of the completed sessions' values; NaN until Ready.</summary>
+			public double Percentile(double p)
+			{
+				if (!Ready || double.IsNaN(p)) return double.NaN;
+				if (m_sorted == null)
+				{
+					int n = 0;
+					foreach (List<double> l in m_done) n += l.Count;
+					double[] a = new double[n];
+					int k = 0;
+					foreach (List<double> l in m_done) { l.CopyTo(a, k); k += l.Count; }
+					Array.Sort(a);
+					m_sorted = a;
+				}
+				if (m_sorted.Length == 0) return double.NaN;
+				double q = Math.Max(0.0, Math.Min(100.0, p));
+				int rank = (int)Math.Ceiling(q / 100.0 * m_sorted.Length);
+				if (rank < 1) rank = 1;
+				if (rank > m_sorted.Length) rank = m_sorted.Length;
+				return m_sorted[rank - 1];
+			}
+
+			public void Clear()
+			{
+				m_done.Clear();
+				m_cur = null;
+				m_hasCur = false;
+				m_curKey = DateTime.MinValue;
+				m_sorted = null;
+			}
+		}
 		// </order-flow>
 	}
 }

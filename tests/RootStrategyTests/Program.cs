@@ -21,6 +21,8 @@ using KamaWin = Extracted.KamaWin;
 using EhlersWin = Extracted.EhlersWin;
 using PapbWin = Extracted.PapbWin;
 using TlBe = Extracted.TrendLineBe;
+using Ppb = Extracted.PpbRules;
+using PowerLanguage.Function;
 
 // Batch 1 (RB-01..RB-18), batch 2 (RB-19..RB-46) and batch 3 (RB-47..RB-62) of specs/root-strategy-bugfix-spec.md: the <rb-pure> helpers kept in the strategy files, plus source
 // assertions on the .Strategy.CS text where the fix is MC-bound (orders, base calls, indexing). Native behaviour is checked on the MiniPC.
@@ -554,11 +556,11 @@ static class Program
 		Check(File.ReadAllText(Path.Combine(s_root, "_StackedImblContSESX.Strategy.CS")).Contains("above the zone high of the stacked imbalance high"),
 			"RB-45 Stacked SESX stop is above the zone high");
 
-		// RB-46 (D-10): seven stubs stay concrete, header + StartCalc placeholder, no entry Send
+		// RB-46 (D-10): the stubs not yet implemented stay concrete, header + StartCalc placeholder, no entry Send
+		// (D-10 spec §8: D10-1 implements the POC pair, D10-2 DeltaDiv SESX, D10-3 Absorption and StackedImbl; each PR drops its files here)
 		foreach (string f in new[] {
 			"_AbsorptionRevFuturesLELX.Strategy.CS", "_AbsorptionRevFuturesSESX.Strategy.CS",
 			"_StackedImblContLELX.Strategy.CS", "_StackedImblContSESX.Strategy.CS",
-			"_POCPullbackLELX.Strategy.CS", "_POCPullbackSESX.Strategy.CS",
 			"_DeltaDivRevFuturesSESX.Strategy.CS" })
 		{
 			string raw = File.ReadAllText(Path.Combine(s_root, f));
@@ -1023,9 +1025,12 @@ static class Program
 
 		// #159 shared sizer: no root study calls it (T-SR2 migrates the sandbox hosts by batch; SandboxCompile pins the batch list)
 		{
+			// D-10 (specs/d10-orderflow-strategies-spec.md §2.6, §8): the seven D-10 root studies size through the shared sizer by design
+			var d10Sized = new[] { "_AbsorptionRevFuturesLELX.Strategy.CS", "_AbsorptionRevFuturesSESX.Strategy.CS", "_StackedImblContLELX.Strategy.CS", "_StackedImblContSESX.Strategy.CS",
+				"_POCPullbackLELX.Strategy.CS", "_POCPullbackSESX.Strategy.CS", "_DeltaDivRevFuturesSESX.Strategy.CS" };
 			var callers = Directory.GetFiles(s_root, "*.CS").Select(Path.GetFileName)
-				.Where(f => f != "_CustomSignal.Strategy.CS" && (Src(f).Contains("proposeSize(") || Src(f).Contains("sizerNeeds("))).ToList();
-			Check(callers.Count == 0, "#159 no root study calls proposeSize / sizerNeeds: " + string.Join(", ", callers));
+				.Where(f => f != "_CustomSignal.Strategy.CS" && !d10Sized.Contains(f) && (Src(f).Contains("proposeSize(") || Src(f).Contains("sizerNeeds("))).ToList();
+			Check(callers.Count == 0, "#159 no root study outside D-10 calls proposeSize / sizerNeeds: " + string.Join(", ", callers));
 			string szCs = Src("_CustomSignal.Strategy.CS");
 			string start = Body(szCs, "private void startSizer()") ?? "";
 			Check(start.StartsWith("{") && start.Contains("if (!m_sizerOn) return;") && start.IndexOf("if (!m_sizerOn) return;") < start.IndexOf("_PortSize.Validate("), "#159 startSizer is a no-op unless sizerNeeds was called");
@@ -1061,6 +1066,142 @@ static class Program
 			Check(!Src("_PortMM.Function.CS").Contains("FixedRisk") && !Src("_PortMM.Function.CS").Contains("FixedModeRiskSkipFraction"), "#159 P9: the FixedContracts risk check is gone");
 			string szAll = start + fail + szPs + eq + (Body(szCs, "private void stepSizerAdv()") ?? "") + Src("_PortMM.Function.CS");
 			Check(!szAll.Contains("Enum.Parse") && !szAll.Contains("Enum.GetName") && !szAll.Contains("Reflection"), "#159 sizer code: no enum parsing or reflection");
+		}
+
+		// -------- D-10 (specs/d10-orderflow-strategies-spec.md rev 1.5): D10-1 POC pair, headers, shared pure rules --------
+		{
+			// §2.3b prior-profile usability (null, incomplete, partial, roll after startBar via profileCrossesRoll)
+			Check(Ppb.priorProfileProblem(true, false, false, false) == "null" && Ppb.priorProfileProblem(false, false, false, false) == "incomplete"
+				&& Ppb.priorProfileProblem(false, true, true, false) == "partial" && Ppb.priorProfileProblem(false, true, false, true) == "roll"
+				&& Ppb.priorProfileProblem(false, true, false, false) == null, "D10 2.3b priorProfileProblem: null / incomplete / partial / roll / usable");
+			Check(Ppb.priorProfileProblem(true, true, true, true) == "null" && Ppb.priorProfileProblem(false, false, true, true) == "incomplete", "D10 2.3b the first failing check names the reason");
+			// §2.6 floor widening, both sides (ES tick 0.25, floor 14 ticks = 3.5 points)
+			Check(Near(Ppb.widenStop(true, 5000, 4999, 14, 0.25), 4996.5) && Near(Ppb.widenStop(true, 5000, 4990, 14, 0.25), 4990), "D10 2.6 long: min(structural, entry - floor)");
+			Check(Near(Ppb.widenStop(false, 5000, 5001, 14, 0.25), 5003.5) && Near(Ppb.widenStop(false, 5000, 5010, 14, 0.25), 5010), "D10 2.6 short: max(structural, entry + floor)");
+			Check(Near(Ppb.widenStop(true, 100, 99.75, 35, 0.25), 91.25) && Near(Ppb.widenStop(false, 100, 100.25, 20, 0.25), 105), "D10 2.6 MNQ 35 / MES 20 tick floors");
+			Check(Ppb.stopBeyondEntry(true, 10, 9) && !Ppb.stopBeyondEntry(true, 10, 10) && Ppb.stopBeyondEntry(false, 10, 11) && !Ppb.stopBeyondEntry(false, 10, 9), "D10 2.9 stop wrong side test, both sides");
+			Check(Near(Ppb.riskPerContract(5000, 4996.5, 50), 175) && Near(Ppb.riskPerContract(5000, 5003.5, 5), 17.5), "D10 2.6 risk$/ct = |entry - widened| x bpv");
+			// §2.9 detail suffix
+			Check(Ppb.skipDetail("a(1)", double.NaN, "X=1") == "a(1) risk$/ct(NA) rule(X=1)" && Ppb.skipDetail("", 175, "R") == "risk$/ct(175.00) rule(R)", "D10 2.9 every detail ends with risk$/ct(<x|NA>) rule(<rule>)");
+			Check(Ppb.sessionEntryAllowed(0, 1) && !Ppb.sessionEntryAllowed(1, 1) && Ppb.sessionEntryAllowed(9, 0) && Ppb.sessionEntryAllowed(1, 2) && !Ppb.sessionEntryAllowed(2, 2), "D10 2.8 MaxEntriesPerSession, 0 = unlimited");
+			// §2.8 item 9 POC anchor: yyyymmdd of tradingDayKey(Bars.Time[0]) (= GlobexDate: an 18:00-23:59 ET bar belongs to the next date; the clock rule itself is
+			// covered by tests/SessionClockTests). A 16:50 ET bar of 2024-03-12 has Globex date 03-12; the 18:00 ET bar and the next morning have 03-13.
+			Check(Ppb.pocAnchor(new DateTime(2024, 3, 12)) == 20240312 && Ppb.pocAnchor(new DateTime(2024, 3, 13)) == 20240313 && Ppb.pocAnchor(new DateTime(2024, 12, 31)) == 20241231
+				&& Ppb.pocAnchor(new DateTime(9999, 12, 31)) == 99991231, "D10 2.8 POC anchor = yyyymmdd of the Globex date (one anchor per Globex day, fits an int)");
+			foreach (string f in new[] { "_POCPullbackLELX.Strategy.CS", "_POCPullbackSESX.Strategy.CS" })
+			{
+				string s9 = Src(f), calc9 = Body(s9, "override void CalcBar()") ?? "", dec9 = Body(s9, "private void decide()") ?? "";
+				Check(calc9.Contains("DateTime day = tradingDayKey(Bars.Time[0]);") && calc9.Contains("m_resting.Filled = false; m_resting.SeenEntries = 0; m_resting.On = false;")
+					&& dec9.Contains("pocAnchor(m_day)"), "D10 2.8 items 6 / 9 " + f + ": anchor from tradingDayKey(Bars.Time[0]); Filled / SeenEntries / On reset at the Globex day change");
+			}
+			// §5.3 structural stop rounded away from the entry; §5.2 limit, touch, untouched, away; §5.3 band
+			Check(Near(Ppb.pocStructuralStop(true, 5000, 0.15, 40, 0.25), 4994) && Near(Ppb.pocStructuralStop(true, 5000, 0.15, 41, 0.25), 4993.75)
+				&& Near(Ppb.pocStructuralStop(false, 5000, 0.15, 41, 0.25), 5006.25) && Near(Ppb.pocStructuralStop(false, 5000, 0.15, 40, 0.25), 5006), "D10 5.3 POC stop = P -/+ StopAdrFrac x Atr20d, rounded away from the entry to a tick");
+			Check(Near(Ppb.pocLimitPrice(true, 5000, 0, 0.25), 5000) && Near(Ppb.pocLimitPrice(true, 5000, 2, 0.25), 5000.5) && Near(Ppb.pocLimitPrice(false, 5000, 2, 0.25), 4999.5), "D10 5.2 limit at P, FrontRunTicks above (LE) / below (SE)");
+			Check(Ppb.pocTouched(true, 5000, 5010, 5000) && !Ppb.pocTouched(true, 5000.25, 5010, 5000) && Ppb.pocTouched(false, 4990, 5000, 5000) && !Ppb.pocTouched(false, 4990, 4999.75, 5000), "D10 5.2 touch: LE Low <= P, SE High >= P");
+			Check(Ppb.pocUntouchedToday(true, 5001, 5020, 5000) && !Ppb.pocUntouchedToday(true, 5000, 5020, 5000) && !Ppb.pocUntouchedToday(true, 0, 0, 5000)
+				&& Ppb.pocUntouchedToday(false, 4980, 4999, 5000) && !Ppb.pocUntouchedToday(false, 4980, 5000, 5000) && !Ppb.pocUntouchedToday(false, 0, 0, 5000), "D10 5.2 first test not yet used: LE rthLow > P, SE rthHigh < P; an unset extreme is not untouched");
+			Check(Ppb.pocAwayBuilt(true, 5000, 5006, 0.15, 40) && !Ppb.pocAwayBuilt(true, 5000, 5005.75, 0.15, 40) && Ppb.pocAwayBuilt(false, 5000, 4994, 0.15, 40) && !Ppb.pocAwayBuilt(false, 5000, 4994.25, 0.15, 40),
+				"D10 5.2 away proxy: LE D >= P + 0.15 A, SE D <= P - 0.15 A (boundary inclusive)");
+			Check(Ppb.pocBandOk(8, 0.20, 40) && !Ppb.pocBandOk(8.25, 0.20, 40) && Ppb.pocBandOk(-8, 0.20, 40), "D10 5.3 band: widened distance <= MaxStopAdrFrac x Atr20d");
+			// ES with Atr20d 40: stop 6 points structural (24 ticks) > floor 14 -> no widening; MNQ quiet day: floor 35 ticks = 8.75 > 0.20 x 40 = 8 -> stop too wide
+			Check(Near(Ppb.widenStop(true, 5000, Ppb.pocStructuralStop(true, 5000, 0.15, 40, 0.25), 14, 0.25), 4994) && !Ppb.pocBandOk(5000 - Ppb.widenStop(true, 5000, 4994, 35, 0.25), 0.20, 40),
+				"D10 5.3 floor widening then band: ES no widening; a 35-tick floor beyond 0.20 Atr20d skips (never shrunk)");
+			Check(Ppb.pocRestEndKey(true, true) == "entry window (flat-by)" && Ppb.pocRestEndKey(false, true) == "first test used" && Ppb.pocRestEndKey(false, false) == null, "D10 2.8 item 7 resting POC limit end keys");
+			Check(Ppb.pocInputProblem(0.15, 0.15, 0.20, 0, 1.0, 1) == null, "D10 5.5 the decided defaults are in range");
+			Check(Ppb.pocInputProblem(0, 0.15, 0.20, 0, 1, 1) != null && Ppb.pocInputProblem(0.15, 0.25, 0.30, 0, 1, 1) != null && Ppb.pocInputProblem(0.15, 0.09, 0.20, 0, 1, 1) != null
+				&& Ppb.pocInputProblem(0.15, 0.15, 0.14, 0, 1, 1) != null && Ppb.pocInputProblem(0.15, 0.15, 0.20, -1, 1, 1) != null && Ppb.pocInputProblem(0.15, 0.15, 0.20, 0, 0, 1) != null
+				&& Ppb.pocInputProblem(0.15, 0.15, 0.20, 0, 1, 2) != null && Ppb.pocInputProblem(0.15, 0.15, 0.20, 0, 1, 0) == null && Ppb.pocInputProblem(0.15, 0.15, 0.20, 0, 1, 1) == null,
+				"D10 5.5 out-of-range inputs are named (the host writes an Error and stops at StartCalc)");
+
+			// §2.8 RestingEntry sequencing on the real RestingEntryState (the wrapper passes MarketPosition and TradesToday)
+			var re = new RestingEntryState();
+			Check(re.Step(0, 0, 20240312, true) == ERestStep.Look, "D10 2.8 nothing resting: Look");
+			re.On = true;   // host: send + On = true + exitPlan on the qualifying bar
+			Check(re.Step(0, 0, 20240312, true) == ERestStep.Resend && re.On, "D10 2.8 next bar: Resend (the host sends the same order again)");
+			Check(re.Step(0, 0, 20240312, true) == ERestStep.Resend && re.On, "D10 2.8 a RecalcPending bar still steps with the normal window: Resend, On kept (the host pauses the send)");
+			Check(re.Step(0, 1, 20240312, true) == ERestStep.Done && !re.On && re.Filled && re.FillAnchor == 20240312, "D10 2.8 a rise in TradesToday is a fill (opened and closed inside one bar): Done, never resent");
+			Check(re.Step(0, 1, 20240312, true) == ERestStep.Done, "D10 2.8 a stale setup on the filled anchor returns Done");
+			re.Filled = false; re.SeenEntries = 0; re.On = false;   // Globex day change reset (§2.8 item 6)
+			Check(re.Step(0, 0, 20240313, true) == ERestStep.Look, "D10 2.8 next Globex day (new anchor, reset): Look");
+			re.On = true;
+			Check(re.Step(0, 0, 20240313, false) == ERestStep.Done && !re.On && !re.Filled, "D10 2.8 window closed (cutoff / first touch without fill): Done, On cleared, not a fill");
+			Check(re.Step(0, 0, 20240313, true) == ERestStep.Look, "D10 2.8 after an unfilled Done the next setup may Look again (the POC host's own day-done state blocks it)");
+			re.On = true;
+			Check(re.Step(1, 1, 20240313, true) == ERestStep.InPosition && !re.On && re.Filled, "D10 2.8 position open: InPosition, fill on this anchor");
+
+			// source rules on the seven files (§7.1 item 3) and the POC hosts
+			string[] d10 = { "_AbsorptionRevFuturesLELX.Strategy.CS", "_AbsorptionRevFuturesSESX.Strategy.CS", "_StackedImblContLELX.Strategy.CS", "_StackedImblContSESX.Strategy.CS",
+				"_POCPullbackLELX.Strategy.CS", "_POCPullbackSESX.Strategy.CS", "_DeltaDivRevFuturesSESX.Strategy.CS" };
+			string[] titles = { "Identity", "Provenance", "Hypothesis", "Trade walkthrough", "Timing", "Position and re-entry", "Instruments", "Data", "Entry and filters",
+				"Position sizing and risk", "Orders, execution, and costs", "Trade management", "Exits", "Regimes", "Dependencies", "Pitfalls", "Parameters", "Acceptance policy",
+				"Validation", "Edge monitoring", "Log diagnostics", "Notes" };
+			foreach (string f in d10)
+			{
+				string raw = File.ReadAllText(Path.Combine(s_root, f));
+				int hAt = -1; bool ordered = true;
+				for (int i = 0; i < titles.Length; i++) { int k = raw.IndexOf("// ## " + (i + 1) + ". " + titles[i] + "\n", hAt + 1, StringComparison.Ordinal); if (k < 0) { ordered = false; break; } hAt = k; }
+				Check(ordered, "D10 2.1 " + f + " has the 22 header sections in order");
+				Check(raw.Contains("// Catalogue ID: none (owner variant of ") && raw.Contains("// ID mapping: not applicable, root owner study (D-10 spec §2.1)") && raw.Contains("// Stage: root")
+					&& raw.Contains("superseded by D-10 spec rev 1.0") && !raw.Contains("/// <summary>\n\t/// "), "D10 2.1 " + f + " header identity lines and the stub's Planned text kept under Notes");
+				string s = Src(f);
+				Check(!s.Contains("Enum.Parse") && !s.Contains("GetProperty(\"") && !s.Contains("GetType()") && !s.Contains("System.Reflection"), "D10 7.1 " + f + ": no Enum.Parse, no reflection by name");
+				Check(!Regex.IsMatch(s, @"\bstatic\s+(?!readonly\b)(?!class\b)[\w<>\[\],\.]+\s+\w+\s*(=|;)"), "D10 2.2 " + f + ": no static mutable field");
+				foreach (Match m in Regex.Matches(s, @"(?:logSkip\((?:ETraceLevel\.\w+|[^,""]*\?[^,]*:[^,]*),\s*|logSkip\(|noteSkip\()""([^""]*)"""))
+					Check(!Regex.IsMatch(m.Groups[1].Value, @"\d") || m.Groups[1].Value == "profile stream not data1", "D10 2.9 " + f + " skip key '" + m.Groups[1].Value + "' has no digit (the spec's own key 'profile stream not data1' is the one exception, §2.2 step 3 / §2.9)");
+			}
+			Check(!File.ReadAllText(Path.Combine(s_root, "_StackedImblContSESX.Strategy.CS")).Contains("without breaking the extreme low"), "D10 2.1 RB-45 leftover fixed in _StackedImblContSESX (extreme high)");
+			Check(!File.ReadAllText(Path.Combine(s_root, "_DeltaDivRevFuturesSESX.Strategy.CS")).Contains("goes below the local high")
+				&& File.ReadAllText(Path.Combine(s_root, "_DeltaDivRevFuturesSESX.Strategy.CS")).Contains("Stop loss goes above the local high"), "D10 2.1 DeltaDiv SESX stop text is above the local high");
+
+			foreach (string f in new[] { "_POCPullbackLELX.Strategy.CS", "_POCPullbackSESX.Strategy.CS" })
+			{
+				bool le = f.Contains("LELX");
+				string raw = File.ReadAllText(Path.Combine(s_root, f));
+				string s = Src(f);
+				Check(Regex.IsMatch(s, @"\[IOGMode\(IOGMode\.Disabled\)\]\s*public class _POCPullback(LELX|SESX) : _VolumeProfileFuturesBase"), "D10 2.2 " + f + " IOG disabled, base kept");
+				Check(!raw.Contains("Entry: none (placeholder)"), "D10 5 " + f + " is no longer a placeholder");
+				string start = Body(s, "override void StartCalc()") ?? "";
+				int iSizer = start.IndexOf("sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream))"), iSBase = start.IndexOf("base.StartCalc();"),
+					iOwn = start.IndexOf("DevelopingSource = EDevelopingSource.Own;"), iWin = start.IndexOf("OwnProfileWindow = EOwnProfileWindow.Rth;"),
+					iDaily = start.IndexOf("NeedsDaily = true;"), iDs = start.IndexOf("DailyConfig.dataStream = 2;"), iRoll = start.IndexOf("if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;");
+				Check(iSizer >= 0 && iOwn > iSizer && iWin > iOwn && iDaily > iWin && iDs > iDaily && iRoll > iDs && iSBase > iRoll, "D10 2.2 " + f + " StartCalc order: sizer, Own RTH profile, M-DAILY Data2, roll, base.StartCalc");
+				Check(start.Contains("m_lastBar = -1;") && start.Contains("m_resting.On = false; m_resting.Filled = false; m_resting.FillAnchor = 0; m_resting.SeenEntries = 0; m_resting.PrevPosition = 0;"), "D10 2.2 step 7 " + f + " per-run state and the five RestingEntry fields reset in StartCalc");
+				Check(!s.Contains("applyCostFloor") && !s.Contains(".crossesRoll") && s.Contains("profileCrossesRoll(prior)"), "D10 2.6 / 2.3b " + f + ": applyCostFloor untouched, profileCrossesRoll(prior), never prior.crossesRoll");
+				Check(s.Contains("proposeSize(BUY ? 1 : -1, entry, structural, widened)") && s.Contains("if (q < 1) return;") && !Regex.IsMatch(s, @"q\s*=\s*1;|Math\.Max\(1,|MaxContracts|capByNotional|MaximumEquityPerPosPercent"), "D10 2.6 " + f + ": the #159 sizer with the widened stop, no forced 1, no cap");
+				string calc = Body(s, "override void CalcBar()") ?? "";
+				Check(FirstStatement(calc) == "base.CalcBar()" && calc.IndexOf("if (Bars.Status != EBarState.Close) return;") < calc.IndexOf("m_lastBar = Bars.CurrentBar;") && calc.IndexOf("m_lastBar = Bars.CurrentBar;") < calc.IndexOf("exitBar();")
+					&& calc.IndexOf("exitBar();") < calc.IndexOf("writeCfg();"), "D10 2.2 " + f + " CalcBar: base, closed bar, once per bar, exitBar, CFG");
+				Check(s.Contains("OrderCreator.Limit(new SOrderParameters(Contracts.UserSpecified, ID, EOrderAction." + (le ? "Buy" : "SellShort") + "))") && s.Contains("private const bool BUY = " + (le ? "true" : "false") + ";")
+					&& s.Contains("private const string ID = \"PPB" + (le ? "LE" : "SE") + "\";"), "D10 5 " + f + " side, order and ID");
+				Check(s.Contains("AdvDataStream = 2;") && s.Contains("MaxEntriesPerSession = 1;") && s.Contains("TargetR = 1.0;") && s.Contains("AwayAdrFrac = 0.15; StopAdrFrac = 0.15; MaxStopAdrFrac = 0.20; FrontRunTicks = 0;")
+					&& s.Contains("NoEntryMinutesBeforeFlat = 25;") && s.Contains("SizingMode = ESizingMode.ThreeCap;") && s.Contains("RiskPct = _PortSize.RiskPctDefault;"), "D10 5.5 / 2.11 " + f + " decided defaults (D5, D6, D9, D11)");
+				Check(!s.Contains("OrderFlowEnabled = true"), "D10 5 " + f + ": no order flow");
+				string arm = Body(s, "private void armExit(") ?? "";
+				Check(arm.Contains("EInitialStop.EntryProvided") && arm.Contains("ETargetMode.SingleTarget") && arm.Contains("ETriggerUnit.RMultiple") && arm.Contains("FinalTargetValue = TargetR") && arm.Contains("EBreakEven.Off")
+					&& arm.Contains("ETrailMode.None") && arm.Contains("ESessionExit.FlatBy") && arm.Contains("flatByExchangeHhmm(-1)") && arm.Contains("ERollExit.FlattenBeforeSplice") && arm.Contains("GxConfig.ExitControl = ExitControl;")
+					&& arm.Contains("exitPlan(BUY, entry, structural, q, market(structural), ID)"), "D10 2.7 " + f + " GX: EntryProvided stop, single R target, no BE / trail, flat-by, roll flatten, control arm");
+				string dec = Body(s, "private void decide()") ?? "";
+				Check(dec.Contains("m_resting.Step(anchor, !cutoff && !touched)") && dec.Contains("if (RecalcPending) { noteSkip(\"flow recalc pending\"); return; }") && dec.Contains("exitDisarm();"), "D10 2.8 " + f + " RestingEntry step, RecalcPending pause, exitDisarm on an unfilled end");
+				string look = Body(s, "private void lookForSetup()") ?? "";
+				Check(look.IndexOf("m_resting.On = true;") > look.IndexOf("m_entry.Send(entry, q);") && look.IndexOf("armExit(entry, structural, q);") > look.IndexOf("m_resting.On = true;")
+					&& look.IndexOf("entryCutoff()") < look.IndexOf("proposeSize("), "D10 2.8 item 4 " + f + ": send, On = true, exitPlan; the cutoff before sizing");
+				// header §17: one Input block per declared [Input]
+				foreach (Match m in Regex.Matches(s, @"\[Input\] public \w+ (\w+) \{"))
+					Check(Regex.IsMatch(raw, @"// Input: [^\n]*\b" + m.Groups[1].Value + @"\b"), "D10 2.1 " + f + " header §17 documents " + m.Groups[1].Value);
+				Check(!Regex.IsMatch(s, @"\[Input\] public (?!int |double |bool |ESizingMode |EExitControl )"), "D10 2.11 " + f + ": every input is a native type or a typed enum (no input classes)");
+			}
+			string se = Src("_POCPullbackSESX.Strategy.CS");
+			Check(se.Contains("_POCPullbackLELX.pocTouched(BUY,") && se.Contains("_POCPullbackLELX.widenStop(BUY,") && !se.Contains("// <rb-pure>"), "D10 7.1 POC SE reuses the LE pure rules with its side flag");
+			string leRaw = File.ReadAllText(Path.Combine(s_root, "_POCPullbackLELX.Strategy.CS")), seBody = se;
+			Func<string, string> strip = text => string.Join("\n", text.Split('\n').Select(l => { int i = l.IndexOf("//"); return i >= 0 ? l.Substring(0, i) : l; }));
+			string norm = Regex.Replace(seBody, @"_POCPullbackLELX\.", "").Replace("_POCPullbackSESX", "_POCPullbackXX").Replace("PPBSE", "PPBXX").Replace("SellShort", "ACT").Replace("BUY = false", "BUY = X");
+			int pps = leRaw.IndexOf("// <rb-pure>"), pe = leRaw.IndexOf("// </rb-pure>");
+			string leNoPure = strip(pps >= 0 && pe > pps ? leRaw.Remove(pps, pe - pps + "// </rb-pure>".Length) : leRaw);
+			string normLe = leNoPure.Replace("_POCPullbackLELX", "_POCPullbackXX").Replace("PPBLE", "PPBXX").Replace("EOrderAction.Buy", "EOrderAction.ACT").Replace("BUY = true", "BUY = X");
+			Func<string, string> code = tx => Regex.Replace(tx.Substring(Math.Max(0, tx.IndexOf("[IOGMode("))), @"\s+", " ");
+			Check(code(normLe).Replace("public class _POCPullbackXX : _VolumeProfileFuturesBase { ", "public class _POCPullbackXX : _VolumeProfileFuturesBase {") == code(norm).Replace("public class _POCPullbackXX : _VolumeProfileFuturesBase { ", "public class _POCPullbackXX : _VolumeProfileFuturesBase {"),
+				"D10 2.7 POC SE code is the exact mirror of LE (only the side flag, order action, ID and class differ)");
 		}
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
