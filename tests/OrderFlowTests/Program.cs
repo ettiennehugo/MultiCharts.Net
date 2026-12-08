@@ -1711,6 +1711,23 @@ static class Program
 			Check(hr2.ChunksPending() == 2, "HS9 ChunksPending counts the plan's unfinished chunks (0 without a plan)");
 		}
 
+		// T-OF2: the opt-out defaults to sharing, and sharing does not change the F-OF scheduler's Trade chunk plan (TradeReady only reads it)
+		{
+			Check(new OF.FlowConfig().ShareTradeTicksWithTick, "T-OF2: FlowConfig.ShareTradeTicksWithTick defaults to true");
+			var tr = new DateTime(2024, 3, 11, 9, 35, 0);
+			var dd = new List<OF.DayChunk> { new OF.DayChunk { GlobexDate = tr.Date, FromEt = tr.AddDays(-1), ToEt = tr.AddHours(7) } };
+			var sc = new OF.TickChunkScheduler(dd, new[] { 0, 1, 2 }, 1, 4, 10);
+			var before = sc.All().Select(c => c.Id + ":" + c.Stream + ":" + c.State + ":" + c.Released).ToList();
+			int wid; bool? r0 = sc.TradeReady(tr, out wid);
+			var after = sc.All().Select(c => c.Id + ":" + c.Stream + ":" + c.State + ":" + c.Released).ToList();
+			Check(r0 == false && before.SequenceEqual(after), "T-OF2: TradeReady is read-only (the chunk states are unchanged)");
+			var tradeChunk = sc.Next(DateTime.MinValue, false, null).First(c => c.Stream == 0);
+			sc.Complete(tradeChunk, true, 1, null);
+			bool readyAllStreams = sc.ReadyAt(tr);
+			sc.ReleasableInOrder();
+			Check(!readyAllStreams && sc.TradeReady(tr, out wid) == true && !sc.ReadyAt(tr), "T-OF2: TradeReady looks at the Trade stream only; ReadyAt (every stream) is unchanged");
+		}
+
 		Console.WriteLine("OrderFlowTests: " + s_pass + " passed, " + s_fail + " failed");
 		return s_fail == 0 ? 0 : 1;
 	}

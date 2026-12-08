@@ -569,4 +569,191 @@ namespace PowerLanguage.Function
 
 		private static string fmt(DateTime t) { return t == DateTime.MaxValue || t == DateTime.MinValue ? "-" : t.ToString("yyyy-MM-dd HH:mm:ss.fff"); }
 	}
+
+	// ============================================================================================
+	// T-OF2 (specs/toolkit-orderflow-sandboxrules-spec.md §A item 7, decision E3): one 1-tick Trade request, two consumers.
+	// With M-TICK and F-OF both on the chart used to issue two DataLoader Trade requests for the same symbol. When shared, the F-OF Trade
+	// stream (chunk stream 0) is the only request: _CustomSignal forwards its released ticks here (SharedTradeFeed) and M-TICK reads its
+	// readiness from the F-OF chunk scheduler (_OrderFlow.TickChunkScheduler.TradeReady). Bid and Ask stay F-OF only. MC-free (tests/TickTests).
+	// ============================================================================================
+
+	/// <summary>T-OF2: the facts the share decision needs (all plain bools; the host fills them from its config and the chart request).</summary>
+	internal struct TradeShareInputs
+	{
+		public bool TickEnabled;          // TickConfig.enabled
+		public bool FlowEnabled;          // OrderFlowEnabled (the F-OF host state and engine exist)
+		public bool OptIn;                // FlowCfg.ShareTradeTicksWithTick (true = share)
+		public bool FlowUsesDataLoader;   // FlowTickSource == DataLoader: F-OF issues the Trade requests at all
+		public bool FlowChunked;          // FlowCfg.TickChunkByDay: F-OF requests per-session chunks (the legacy single request is not shared)
+		public bool TickChunked;          // TickConfig.chunkByDay: M-TICK requests per-session chunks (false = its BarsBack A/B request)
+		public bool FromToChart;          // Bars.Request.Range is FromTo (M-TICK only chunks a FromTo chart)
+		public bool FlowSkipsLateDays;    // FlowCfg.TickChunkLate == Skip && TickChunkWaitMs <= 0: F-OF drops days the calc already passed
+		public bool FlowLoaderStarted;    // F-OF already issued its requests this pass (their released ticks can no longer be forwarded)
+	}
+
+	/// <summary>T-OF2 decision (pure).</summary>
+	internal static class TradeTickShare
+	{
+		/// <summary>null = share the F-OF Trade request. Otherwise the condition that keeps the two requests apart, in the words of the journal
+		/// line. A nothing-to-share case (M-TICK or F-OF off) is reported too: the host logs only when both are on. Each condition other than the
+		/// opt-out is one that would make an output differ from two separate requests: F-OF's Skip-late mode drops days that M-TICK's own request
+		/// would still deliver; a legacy / BarsBack request has no per-session readiness to share; a started loader has already released ticks.</summary>
+		public static string Decline(TradeShareInputs i)
+		{
+			if (!i.TickEnabled) return "M-TICK is off";
+			if (!i.FlowEnabled) return "F-OF is off";
+			if (!i.OptIn) return "opted out (FlowCfg.ShareTradeTicksWithTick=false)";
+			if (!i.FlowUsesDataLoader) return "F-OF tick source is not DataLoader (it issues no Trade request)";
+			if (!i.FlowChunked) return "F-OF requests one legacy window (FlowCfg.TickChunkByDay=false)";
+			if (!i.TickChunked) return "M-TICK requests its BarsBack history (TickConfig.chunkByDay=false)";
+			if (!i.FromToChart) return "the chart request is not FromTo, so M-TICK requests its BarsBack history";
+			if (i.FlowSkipsLateDays) return "F-OF skips late days (FlowCfg.TickChunkLate=Skip and TickChunkWaitMs=0), so a skipped day would leave M-TICK without ticks";
+			if (i.FlowLoaderStarted) return "F-OF already started its loader this pass";
+			return null;
+		}
+	}
+
+	/// <summary>T-OF2: counts the Trade requests (BeginLoadData calls with QuoteField Trade) a chart pass issues, per owner. The native check reads
+	/// <see cref="Line"/> from the journal: shared = of(N) tick(0); opted out = of(N) tick(N).</summary>
+	internal sealed class TradeRequestLedger
+	{
+		private int m_tick, m_of;
+		public bool Shared;
+		public int Tick { get { return System.Threading.Interlocked.CompareExchange(ref m_tick, 0, 0); } }
+		public int Of { get { return System.Threading.Interlocked.CompareExchange(ref m_of, 0, 0); } }
+		public void AddTick() { System.Threading.Interlocked.Increment(ref m_tick); }
+		public void AddOf() { System.Threading.Interlocked.Increment(ref m_of); }
+		public string Line() { return $"TRADE-REQ 1-tick Trade requests issued this pass: of({Of}) tick({Tick}) total({Of + Tick}) shared({Shared})"; }
+	}
+
+	/// <summary>T-OF2: hands the released F-OF Trade ticks to _TickStream with exactly the window rules M-TICK's own feed applies: a history tick counts
+	/// when it lies in (reqFrom, planTo] (planTo = the chart's last bar at plan time; ticks past it are counted, never used, as TickChunkFeed.OnHistory),
+	/// and a real-time tick counts only when TickConfig.realTime is on. Any thread (the host calls it under its F-OF lock).</summary>
+	internal sealed class SharedTradeFeed
+	{
+		private readonly object m_lock = new object();
+		private readonly _TickStream m_stream;
+		private readonly bool m_realTime;
+		private readonly DateTime m_planTo;
+		private long m_history, m_outOfWindow, m_rt, m_rtOff;
+
+		public SharedTradeFeed(_TickStream stream, bool realTime, DateTime planTo) { m_stream = stream; m_realTime = realTime; m_planTo = planTo; }
+
+		public long HistoryForwarded { get { lock (m_lock) return m_history; } }
+		public long OutOfWindow { get { lock (m_lock) return m_outOfWindow; } }
+		public long RealtimeForwarded { get { lock (m_lock) return m_rt; } }
+
+		/// <summary>One released F-OF Trade chunk (time order, as delivered).</summary>
+		public void History(IList<TickPrint> ticks, DateTime reqFrom)
+		{
+			if (ticks == null || ticks.Count == 0) return;
+			var keep = new List<TickPrint>(ticks.Count);
+			long off = 0;
+			foreach (TickPrint k in ticks)
+			{
+				if (k.t <= reqFrom || k.t > m_planTo) { off++; continue; }
+				keep.Add(k);
+			}
+			lock (m_lock) { m_history += keep.Count; m_outOfWindow += off; }
+			m_stream.EnqueueRange(keep);
+		}
+
+		/// <summary>One real-time F-OF Trade tick (after its chunk's history was released).</summary>
+		public void Realtime(TickPrint t)
+		{
+			if (!m_realTime) { lock (m_lock) m_rtOff++; return; }
+			lock (m_lock) m_rt++;
+			m_stream.Enqueue(t.t, t.p, t.s);
+		}
+
+		public string Line(string what)
+		{
+			lock (m_lock)
+				return $"TICK shared Trade feed {what} history({m_history}) outOfWindow({m_outOfWindow}) realtime({m_rt}) realtimeOff({m_rtOff}) planTo({m_planTo:yyyy-MM-dd HH:mm:ss})";
+		}
+
+		// T-OF2: the empty-session Warning on the shared path. M-TICK has no TickChunkFeed of its own when shared, so the F-OF Trade chunks
+		// (stream 0) stand in for its sessions: a session is empty when every live Trade chunk of its F-OF day is Done with no tick in
+		// (ReqFrom, planTo], the window SharedTradeFeed.History forwards. The Warning names the session the way M-TICK's own feed does, with the
+		// windows of M-TICK's session plan (PlanSessions, firstBar - 1 day .. last bar), so the text is the opted-out one (on a futures host the
+		// F-OF Globex-day plan starts the first day at the Globex boundary and ends the RT day a day past the last bar).
+		private readonly List<TickChunkFeed.EmptySessionWindow> m_refSessions = new List<TickChunkFeed.EmptySessionWindow>();
+		private readonly List<TickChunkFeed.EmptySessionWindow> m_emptySessions = new List<TickChunkFeed.EmptySessionWindow>();
+		private readonly HashSet<int> m_emptyDays = new HashSet<int>();
+		private bool m_tradeFinished;
+
+		/// <summary>The windows of M-TICK's own session plan (bar zone), in time order. Without them the Warning names the F-OF chunk window.</summary>
+		public void SetReferenceSessions(IList<_OrderFlow.DayChunk> sessions)
+		{
+			lock (m_lock)
+			{
+				m_refSessions.Clear();
+				if (sessions != null)
+					foreach (_OrderFlow.DayChunk d in sessions) m_refSessions.Add(new TickChunkFeed.EmptySessionWindow(d.FromEt, d.ToEt));
+			}
+		}
+
+		/// <summary>Sessions found empty on the shared path, in the order they were found (the Warning counter is the position + 1).</summary>
+		public List<TickChunkFeed.EmptySessionWindow> EmptySessions()
+		{
+			lock (m_lock) return new List<TickChunkFeed.EmptySessionWindow>(m_emptySessions);
+		}
+
+		/// <summary>Every live F-OF Trade chunk is finished (done, failed or skipped).</summary>
+		public bool TradeChunksFinished { get { lock (m_lock) return m_tradeFinished; } }
+
+		/// <summary>Calc thread, caller holds the F-OF lock: re-reads the F-OF Trade chunks. A day (DayIndex) is empty once it has a live
+		/// Trade chunk, every live Trade chunk of it is Done, and none holds a tick in (ReqFrom, planTo]. Recorded once per day, in day order
+		/// when several days are found on one call. Failed or skipped chunks are not "completed empty" (as TickChunkFeed.OnHistory).</summary>
+		public void ObserveTradeChunks(_OrderFlow.TickChunkScheduler sched)
+		{
+			if (sched == null) return;
+			var days = new SortedDictionary<int, DayTally>();
+			foreach (_OrderFlow.TickChunk c in sched.All())
+			{
+				if (c.Stream != 0 || c.Replaced) continue;
+				DayTally t;
+				if (!days.TryGetValue(c.DayIndex, out t)) days[c.DayIndex] = t = new DayTally { From = DateTime.MaxValue, To = DateTime.MinValue };
+				t.Live++;
+				if (c.State == _OrderFlow.ChunkState.Done) t.Done++;
+				if (c.Finished) t.Finished++;
+				if (c.Ticks > 0) t.Ticks += c.Ticks;
+				DateTime f = c.ReqFrom != DateTime.MinValue ? c.ReqFrom : c.FromEt, to = c.ReqTo != DateTime.MinValue ? c.ReqTo : c.ToEt;
+				if (f < t.From) t.From = f;
+				if (to > t.To) t.To = to;
+			}
+			lock (m_lock)
+			{
+				m_tradeFinished = true;
+				foreach (var kv in days)
+				{
+					DayTally t = kv.Value;
+					if (t.Finished < t.Live) m_tradeFinished = false;
+					if (t.Live == 0 || t.Done < t.Live || t.Ticks > 0 || m_emptyDays.Contains(kv.Key)) continue;
+					m_emptyDays.Add(kv.Key);
+					TickChunkFeed.EmptySessionWindow w = ReferenceWindow(t.From, t.To);
+					bool dup = false;
+					foreach (TickChunkFeed.EmptySessionWindow e in m_emptySessions) if (e.From == w.From && e.To == w.To) { dup = true; break; }
+					if (!dup) m_emptySessions.Add(w);
+				}
+				if (days.Count == 0) m_tradeFinished = false;
+			}
+		}
+
+		private sealed class DayTally { public int Live, Done, Finished; public long Ticks; public DateTime From, To; }
+
+		// Under m_lock: the reference session with the largest overlap with (from, to]; the chunk window itself when there is none.
+		private TickChunkFeed.EmptySessionWindow ReferenceWindow(DateTime from, DateTime to)
+		{
+			int best = -1; long bestOv = 0;
+			for (int i = 0; i < m_refSessions.Count; i++)
+			{
+				DateTime a = from > m_refSessions[i].From ? from : m_refSessions[i].From;
+				DateTime b = to < m_refSessions[i].To ? to : m_refSessions[i].To;
+				long ov = b > a ? (b - a).Ticks : 0;
+				if (ov > bestOv) { bestOv = ov; best = i; }
+			}
+			return best >= 0 ? m_refSessions[best] : new TickChunkFeed.EmptySessionWindow(from, to);
+		}
+	}
 }

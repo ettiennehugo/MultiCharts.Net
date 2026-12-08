@@ -1481,6 +1481,11 @@ namespace PowerLanguage.Strategy
 		private int m_tickEmptySeen;                            // empty sessions already warned (or skipped past the cap)
 		private bool m_tickEmptySummaryWarned;
 		private readonly System.Diagnostics.Stopwatch m_tickPumpClock = new System.Diagnostics.Stopwatch();
+		// T-OF2: M-TICK runs off the F-OF Trade chunks (one request, two consumers). m_tickShared is set before the F-OF loader starts, so no
+		// chunk released by a callback can miss the forward; m_tickShare is read by the F-OF callbacks (set before m_tickShared).
+		private volatile bool m_tickShared;
+		private SharedTradeFeed m_tickShare;
+		private TradeRequestLedger m_tradeLedger;                  // Trade requests per owner this pass (null: M-TICK off)
 
 		/// <summary>M-TICK aggregate of the last closed Data1 bar, or null when M-TICK is off. Check valid; size fields stay
 		/// parked (NaN / null) until TickConfig.sizeOutputsVerified (rev 2.7 §E6).</summary>
@@ -1524,7 +1529,9 @@ namespace PowerLanguage.Strategy
 			m_tickCallbacks = 0; m_tickFirstIssueUtc = DateTime.MinValue;
 			m_tickSym = null; m_tickPlanFrom = m_tickPlanTo = DateTime.MinValue; m_tickStalledWaits = 0;
 			m_tickEmptyWarned = 0; m_tickEmptySeen = 0; m_tickEmptySummaryWarned = false;
+			m_tickShared = false; m_tickShare = null; m_tradeLedger = null;
 			if (!TickConfig.enabled) return;
+			m_tradeLedger = new TradeRequestLedger();
 			// Info, not Journal: Journal (4) is above Info (3), so at TraceLevel Info every TICK diagnostic was filtered out (native
 			// smoke of 768db48). All trace lines go to the MCSignal CSV; MCJournal_<runId>.csv holds closed trades only.
 			var t = new _TickStream { config = TickConfig, journal = engineSink(ETraceLevel.Info) };
@@ -1545,6 +1552,7 @@ namespace PowerLanguage.Strategy
 			DataRequest cr = Bars.Request.Range;
 			string name = Bars.Info.Name;
 			m_tickSym = name; m_tickPlanFrom = firstBar; m_tickPlanTo = lastBar;
+			if (tryShareTradeTicks(name, firstBar, lastBar, cr)) return;
 			if (TickConfig.chunkByDay && cr.RequestType == DataRequestType.FromTo)
 			{
 				List<_OrderFlow.DayChunk> days = TickChunkFeed.PlanSessions(barCloses(cur, count), firstBar.AddDays(-1), TimeSpan.FromMinutes(TickConfig.sessionGapMinutes));
@@ -1566,10 +1574,68 @@ namespace PowerLanguage.Strategy
 			req.To = lastBar;
 			req.Range = new DataRequest { RequestType = DataRequestType.BarsBack, Count = TickConfig.historyTicks, To = lastBar, ToAlwaysIsNow = false };
 			m_tickReq = DataLoader.BeginLoadData(req, onTickData, null);
+			m_tradeLedger?.AddTick();
 			if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info,
 				$"TICK DataLoader 1-tick Trade request for {name}, {TickConfig.historyTicks} ticks back to {lastBar:yyyy-MM-dd HH:mm} ({cr.RequestType} chart), live({m_tickLive}) RT={rt} " +
 				$"toAlwaysIsNow({req.Range.ToAlwaysIsNow}) zone({req.TimeZone})");
 			m_tickFirstIssueUtc = DateTime.UtcNow;
+		}
+
+		// T-OF2 (calc thread, first CalcBar): M-TICK takes its Trade ticks from the F-OF Trade chunks instead of issuing its own request. The F-OF
+		// loader is started here (the same ensureFlowLoader that updateOrderFlow calls, just earlier in this CalcBar: stepTick runs before the F-OF
+		// update, and M-TICK needs the chunk plan for its first bar). Returns true when shared: no M-TICK request is issued. A declined share
+		// (an F-OF host exists but a condition would change an output) logs one line naming the condition and M-TICK requests as before.
+		private bool tryShareTradeTicks(string name, DateTime firstBar, DateTime lastBar, DataRequest cr)
+		{
+			if (!TickConfig.enabled || !OrderFlowEnabled || m_of == null || m_flow == null) return false;   // no F-OF host: nothing to share, nothing to log
+			var inp = new TradeShareInputs
+			{
+				TickEnabled = TickConfig.enabled, FlowEnabled = true, OptIn = FlowCfg.ShareTradeTicksWithTick,
+				FlowUsesDataLoader = FlowTickSource == EFlowTickSource.DataLoader, FlowChunked = FlowCfg.TickChunkByDay, TickChunked = TickConfig.chunkByDay,
+				FromToChart = cr.RequestType == DataRequestType.FromTo,
+				FlowSkipsLateDays = FlowCfg.TickChunkLate == _OrderFlow.ETickChunkLate.Skip && FlowCfg.TickChunkWaitMs <= 0,
+				FlowLoaderStarted = m_of.LoaderStarted
+			};
+			string why = TradeTickShare.Decline(inp);
+			if (why != null)
+			{
+				if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, $"TICK Trade request not shared with F-OF (T-OF2) for {name}: {why}; M-TICK issues its own request");
+				return false;
+			}
+			m_tickShare = new SharedTradeFeed(m_tickStream, TickConfig.realTime, lastBar);
+			// T-OF2: the shared-path empty-session Warning names M-TICK's own session windows (the plan the opted-out path requests)
+			{
+				int curS = Bars.FullSymbolData.Current, countS = Bars.FullSymbolData.Count;
+				m_tickShare.SetReferenceSessions(TickChunkFeed.PlanSessions(barCloses(curS, countS), firstBar.AddDays(-1), TimeSpan.FromMinutes(TickConfig.sessionGapMinutes)));
+			}
+			m_tickShared = true;
+			ensureFlowLoader();
+			bool chunked; int days;
+			lock (m_of.Lock) { chunked = m_of.Chunks != null; days = chunked ? m_of.Chunks.Days : 0; }
+			if (!chunked)
+			{
+				m_tickShared = false; m_tickShare = null;
+				if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, $"TICK Trade request not shared with F-OF (T-OF2) for {name}: F-OF made no tick-chunk plan (no session in the chart range); M-TICK issues its own request");
+				return false;
+			}
+			if (m_tradeLedger != null) m_tradeLedger.Shared = true;
+			m_tickFirstIssueUtc = DateTime.MinValue;   // no M-TICK request: the no-callback fail-fast does not apply
+			if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info,
+				$"TICK shares the F-OF 1-tick Trade request for {name} (T-OF2): no M-TICK request is issued; F-OF chunk days({days}) firstBar({firstBar:yyyy-MM-dd HH:mm}) lastBar({lastBar:yyyy-MM-dd HH:mm}) " +
+				$"waitMs({TickConfig.chunkWaitMs}) realTime({TickConfig.realTime && m_tickLive}) live({m_tickLive}); Bid and Ask stay F-OF only");
+			return true;
+		}
+
+		// T-OF2, calc thread: the F-OF Trade chunk covering the bar closing at barEnd, as M-TICK's TickChunkFeed.Ready answers for its own days.
+		// The F-OF chunks are pumped first (the same pump updateOrderFlow runs once per bar).
+		private bool? tickSharedReady(DateTime barEnd, out int waitId)
+		{
+			pumpTickChunks();
+			lock (m_of.Lock)
+			{
+				if (m_of.Chunks == null) { waitId = 0; return false; }
+				return m_of.Chunks.TradeReady(flowPlanTime(barEnd), out waitId);
+			}
 		}
 
 		// Data1 bar closes, oldest first (bar b = FullSymbolData.Time[Current - b]).
@@ -1610,6 +1676,7 @@ namespace PowerLanguage.Strategy
 				if (info) trace(ETraceLevel.Info, $"TICK chunk start day({c.Day:yyyy-MM-dd}) id({c.Id}) sub({c.Sub}) attempt({c.Attempt}) rt({c.Rt}) subscribe2RT({req.Subscribe2RT}) {requestWindowText(req)}");
 				if (m_tickFirstIssueUtc == DateTime.MinValue) m_tickFirstIssueUtc = DateTime.UtcNow;
 				m_tickLoads[c.Id] = DataLoader.BeginLoadData(req, onTickData, c.Id);   // state: the chunk id (boxed int)
+				m_tradeLedger?.AddTick();
 			}
 		}
 
@@ -1674,7 +1741,17 @@ namespace PowerLanguage.Strategy
 			DateTime start = Bars.CurrentBar > 1 ? Bars.Time[1] : end - Bars.Info.Resolution.Duration();
 			bool? ready = null;
 			bool historical = !Environment.IsRealTimeCalc;
-			if (m_tickFeed != null)
+			if (m_tickShared)
+			{
+				int waitId;
+				ready = tickSharedReady(end, out waitId);
+				if (ready == false && waitId != 0 && waitId != m_tickWaitedId && historical && TickConfig.chunkWaitMs > 0 && !m_tickWaitOff)
+				{
+					m_tickWaitedId = waitId;   // one bounded wait per F-OF chunk (a chunk that times out leaves its bars invalid)
+					ready = tickWait(end, waitId);
+				}
+			}
+			else if (m_tickFeed != null)
 			{
 				int waitId;
 				ready = m_tickFeed.Ready(end, out waitId);
@@ -1710,8 +1787,8 @@ namespace PowerLanguage.Strategy
 			{
 				if (tickNoCallbackGiveUp()) break;
 				System.Threading.Thread.Sleep(50);
-				pumpTick(false);
-				ready = m_tickFeed.Ready(barEnd, out id);
+				if (m_tickShared) ready = tickSharedReady(barEnd, out id);   // T-OF2: pumps the F-OF chunks, answers from their scheduler
+				else { pumpTick(false); ready = m_tickFeed.Ready(barEnd, out id); }
 			}
 			if (ready == false && id != 0 && sw.ElapsedMilliseconds >= TickConfig.chunkWaitMs && ++m_tickStalledWaits >= 2 && !m_tickWaitOff)
 			{
@@ -1746,8 +1823,22 @@ namespace PowerLanguage.Strategy
 		// naming that session's own window. After EmptySessionWarningCap lines, one summary Warning (at AllFinished or stop).
 		private void tickEmptyWarning(bool ending = false)
 		{
-			if (m_tickFeed == null) return;
-			List<TickChunkFeed.EmptySessionWindow> all = m_tickFeed.EmptySessions();
+			List<TickChunkFeed.EmptySessionWindow> all;
+			bool allFinished;
+			if (m_tickFeed != null)
+			{
+				all = m_tickFeed.EmptySessions();
+				allFinished = m_tickFeed.AllFinished;
+			}
+			else if (m_tickShared && m_tickShare != null && m_of != null)
+			{
+				// T-OF2: shared path, no M-TICK feed: the F-OF Trade chunks say which sessions completed empty
+				SharedTradeFeed sh = m_tickShare;
+				lock (m_of.Lock) { if (m_of.Chunks != null) sh.ObserveTradeChunks(m_of.Chunks); }
+				all = sh.EmptySessions();
+				allFinished = sh.TradeChunksFinished;
+			}
+			else return;
 			if (all.Count == 0) return;
 			bool drained = false;
 			while (m_tickEmptySeen < all.Count)
@@ -1756,10 +1847,10 @@ namespace PowerLanguage.Strategy
 				m_tickEmptySeen++;
 				if (m_tickEmptyWarned >= TickChunkFeed.EmptySessionWarningCap) continue;
 				m_tickEmptyWarned++;
-				if (!drained) { m_tickStream.DrainNotes(); drained = true; }
+				if (!drained) { if (m_tickStream != null) m_tickStream.DrainNotes(); drained = true; }
 				if (traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, TickChunkFeed.EmptySessionWarning(m_tickSym, e.From, e.To, m_tickEmptySeen));
 			}
-			if (!m_tickEmptySummaryWarned && all.Count > TickChunkFeed.EmptySessionWarningCap && (m_tickFeed.AllFinished || ending))
+			if (!m_tickEmptySummaryWarned && all.Count > TickChunkFeed.EmptySessionWarningCap && (allFinished || ending))
 			{
 				m_tickEmptySummaryWarned = true;
 				if (!drained) m_tickStream.DrainNotes();
@@ -1779,15 +1870,19 @@ namespace PowerLanguage.Strategy
 		private void stopTick()
 		{
 			TickChunkFeed f = m_tickFeed;
-			if (f != null) tickEmptyWarning(true);
+			if (f != null || (m_tickShared && m_tickShare != null)) tickEmptyWarning(true);   // T-OF2: also the shared path
 			stopTickLoads();
 			if (m_tickStream != null)
 			{
 				m_tickStream.DrainNotes();
 				if (f != null && !m_tickSummaryLogged) engineSink(ETraceLevel.Info)?.Invoke(f.SummaryLine("at stop"));   // StopCalc runs on the UI thread: engine sink, as the VPF summary
+				// T-OF2: the pass's Trade-request count (the native check reads shared = of(N) tick(0), opted out = of(N) tick(N)) and the shared feed's tally
+				TradeRequestLedger led = m_tradeLedger; SharedTradeFeed sh = m_tickShare;
+				if (led != null && m_tickPlanned && (led.Of > 0 || led.Tick > 0)) engineSink(ETraceLevel.Info)?.Invoke(led.Line());
+				if (sh != null) engineSink(ETraceLevel.Info)?.Invoke(sh.Line("at stop"));
 			}
 			m_tickSummaryLogged = true;
-			m_tickFeed = null; m_tickStream = null;
+			m_tickFeed = null; m_tickStream = null; m_tickShared = false; m_tickShare = null; m_tradeLedger = null;
 		}
 
 		// ---- F-OF host ----
@@ -2009,6 +2104,15 @@ namespace PowerLanguage.Strategy
 			return $"OF McBidAsk diag stop callbacks({System.Threading.Interlocked.CompareExchange(ref m_of.McCallbacks, 0, 0)}) result({(mr == null ? "null" : "set")}) pending({(mr != null && !mr.IsCompleted ? 1 : 0)}) historyDone({m_of.McHistoryDone}) when({when})";
 		}
 
+		// The F-OF loader start (and its McBidAsk gate diag), once per pass. updateOrderFlow calls it each bar; with T-OF2 the first CalcBar's
+		// M-TICK step calls it first (tryShareTradeTicks), so the F-OF chunk plan exists when M-TICK asks for its first bar.
+		private void ensureFlowLoader()
+		{
+			if (!m_of.LoaderStarted && FlowCfg.McBidAsk != _OrderFlow.EMcBidAsk.Off)
+				lock (m_of.Lock) mcDiag("gate", $"OF McBidAsk diag gate tickSource({FlowTickSource}) mcBidAsk({FlowCfg.McBidAsk}) startsLoader({FlowTickSource == EFlowTickSource.DataLoader})");
+			if (FlowTickSource == EFlowTickSource.DataLoader && !m_of.LoaderStarted) startFlowLoader();
+		}
+
 		private void startFlowLoader()
 		{
 			m_of.LoaderStarted = true;
@@ -2035,6 +2139,7 @@ namespace PowerLanguage.Strategy
 					setRequestWindow(ref req, from, to);
 					req.Subscribe2RT = true;
 					IDataLoaderResult r = DataLoader.BeginLoadData(req, onFlowData, stateBase + i);
+					if (fields[i] == RequestQuoteField.Trade) m_tradeLedger?.AddOf();
 					lock (m_of.Lock) m_flowLoads.Add(r);
 				}
 			}
@@ -2298,6 +2403,7 @@ namespace PowerLanguage.Strategy
 				if (info) trace(ETraceLevel.Info, $"OF tick chunk start day({c.Day:yyyy-MM-dd}) stream({c.Stream}) sub({c.Sub}) attempt({c.Attempt}) id({c.Id}) rt({c.Rt}) " +
 					$"subscribe2RT({req.Subscribe2RT}) et({c.FromEt:yyyy-MM-dd HH:mm}..{c.ToEt:yyyy-MM-dd HH:mm}) {requestWindowText(req)}");
 				IDataLoaderResult r = DataLoader.BeginLoadData(req, onFlowData, c.Id);   // state: the chunk id (boxed int)
+				if (m_chunkFields[c.Stream] == RequestQuoteField.Trade) m_tradeLedger?.AddOf();
 				lock (m_of.Lock)
 				{
 					m_flowLoads.Add(r);
@@ -2598,7 +2704,7 @@ namespace PowerLanguage.Strategy
 			else if (result.Event == DataLoadedEvent.RTNewBar && result.RTData.HasValue && c.Rt && c.State != _OrderFlow.ChunkState.Failed)
 			{
 				m_of.HistoryDone[c.Stream] = true;
-				if (c.Released) { flowTick(c.Stream, result.RTData.Value); return; }
+				if (c.Released) { flowTick(c.Stream, result.RTData.Value); if (c.Stream == 0) tickShareRealtime(result.RTData.Value); return; }
 				if (m_chunkRtBuf == null) m_chunkRtBuf = new List<Bar>[3];
 				(m_chunkRtBuf[c.Stream] ?? (m_chunkRtBuf[c.Stream] = new List<Bar>())).Add(result.RTData.Value);
 			}
@@ -2613,13 +2719,34 @@ namespace PowerLanguage.Strategy
 				var buf = c.Payload as List<Bar>;
 				c.Payload = null;
 				if (buf != null) foreach (Bar b in buf) flowTick(c.Stream, b);
+				if (c.Stream == 0 && buf != null) tickShareHistory(buf, c.ReqFrom);   // T-OF2: M-TICK gets the same released Trade ticks
 				if (c.Rt)
 				{
 					m_of.HistoryDone[c.Stream] = true;
 					List<Bar> rt = m_chunkRtBuf != null ? m_chunkRtBuf[c.Stream] : null;
-					if (rt != null) { foreach (Bar b in rt) flowTick(c.Stream, b); m_chunkRtBuf[c.Stream] = null; }
+					if (rt != null)
+					{
+						foreach (Bar b in rt) { flowTick(c.Stream, b); if (c.Stream == 0) tickShareRealtime(b); }
+						m_chunkRtBuf[c.Stream] = null;
+					}
 				}
 			}
+		}
+
+		// T-OF2 (under m_of.Lock, DataLoader or calc thread): forward the Trade ticks the F-OF engine just received to M-TICK. Same typed Bar
+		// members as ticksOf (Time, Close, float TotalVolume). No-ops unless tryShareTradeTicks shared this pass's request.
+		private void tickShareHistory(List<Bar> buf, DateTime reqFrom)
+		{
+			SharedTradeFeed sh = m_tickShare;
+			if (!m_tickShared || sh == null) return;
+			sh.History(ticksOf(buf), reqFrom);
+		}
+
+		private void tickShareRealtime(Bar b)
+		{
+			SharedTradeFeed sh = m_tickShare;
+			if (!m_tickShared || sh == null) return;
+			sh.Realtime(new TickPrint { t = b.Time, p = b.Close, s = (double)b.TotalVolume });
 		}
 
 		// Typed PowerLanguage Bar members (no reflection), confirmed by the API dump of the MC install:
@@ -2641,9 +2768,7 @@ namespace PowerLanguage.Strategy
 				if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, $"VPF-5 order flow (APPROXIMATED aggressor side, Rev 2.5 chain) tickSource({FlowTickSource}) quotes({FlowCfg.QuotesExpected}) " +
 					$"iog({Environment.IOGEnabled}) magnifier1Tick({IogMagnifierOneTick}) buildVolumeOn({FlowCfg.BuildVolumeOn}) maxQuoteAgeMs({FlowCfg.MaxQuoteAgeMs})");
 			}
-			if (!m_of.LoaderStarted && FlowCfg.McBidAsk != _OrderFlow.EMcBidAsk.Off)
-				lock (m_of.Lock) mcDiag("gate", $"OF McBidAsk diag gate tickSource({FlowTickSource}) mcBidAsk({FlowCfg.McBidAsk}) startsLoader({FlowTickSource == EFlowTickSource.DataLoader})");
-			if (FlowTickSource == EFlowTickSource.DataLoader && !m_of.LoaderStarted) startFlowLoader();
+			ensureFlowLoader();
 
 			m_of.AutoTradingSnap = Environment.IsAutoTradingMode;   // Recalc spec §4.3: read here for the callback fallback
 			bool realTime = Environment.IsRealTimeCalc;
