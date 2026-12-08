@@ -921,7 +921,7 @@ D13 check: all four PRs size through `proposeSize(side, entry, structural, widen
 ### 11.5 Needs Ettienne, code corrections, judgement calls
 
 - **Needs Ettienne: none.** None of the 21 questions or D12 changes risk, the cost model or the default trading rules beyond clarifying rev 1.5.
-- **Code corrections for Coder (one):** `_StackedImblContSESX` Arm B limit price: round a half tick **down** (LE keeps rounding up). `SicRules.midZone` needs a side flag, with a test pair for an odd-tick zone on each side (§4.3). The exact-mirror test (SE == LE with only the side flag swapped) must allow this one difference.
+- **Code corrections for Coder (one): done in #195 `aaf3157`.** `SicRules.midZone` now takes a side flag: a half tick rounds **up** for LE and **down** for SE, with tests for odd-tick zones on each side (§4.3). `_StackedImblContSESX` uses it for the Arm B limit price. The exact-mirror test (SE == LE with only the side flag swapped) must allow this one difference.
 - **Judgement calls Analyst made that touch trades only in edge cases** (no action needed unless Ettienne prefers the other option):
   1. Arm B half-tick rounding (Q3 above). Option B: round both sides toward the stop (more conservative, harder fill).
   2. Absorption nearest level (Q7). Option B: take any level in the zone that also passes the entering test (more entries).
