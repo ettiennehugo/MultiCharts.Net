@@ -504,14 +504,28 @@ static class Program
 		"_A2_73_BreakevenStopAt", "_A2_74_FreeRollSell", "_A2_75_RollingHitRate", "_A2_76_SellIntoThe", "_A2_77_FailedFollowThrough",
 		"_A2_79_IntradayVolatilityContraction", "_TS_07_OpeningNoiseObservation", "_L2_01_CancellationVetoBefore", "_L2_02_BookShapeRegime", "_L2_03_ResilienceHalfLife",
 		"_L2_04_IcebergVsGenuine", "_L2_05_PreEventDepth", "_L2_06_QueueDepthRule", "_L2_07_TwoSidedCancellation" };
-	static string[] NoOrderLayers() { var l = new List<string>(NoOrderLayers2); l.AddRange(NoOrderLayers3); return l.ToArray(); }
+	// #159 / T-SR2 batch 4 (COD-18, stacked on batch 3): developing value (DV), multi-timeframe (MT), swing (SW), swing patterns (SP), YV.
+	static readonly string[] SizerBatch4 = {
+		"_DV_01_DailyPOCFirst", "_DV_02_FailedLevelFlip", "_DV_06_EndOfTrend", "_DV_07_RotationDoubleDistribution", "_DV_08_FvgHvnAlignment",
+		"_DV_22_ABCDABCD", "_DV_23_InitialBalanceDraw", "_MT_01_MultiTfStack", "_MT_02_WeeklyValueAcceptance", "_MT_05_X240mMultiSession",
+		"_MT_06_DailyFailedAuction", "_SW_01_WeeklyBalanceBreak", "_SW_02_SwingPullback", "_SW_04_MultiDayP", "_SW_05_CompositeGapAnd",
+		"_SW_06_WeeklyIBMon", "_SP_01_FailedDoubleTop", "_SP_02_DoubleTopAt", "_SP_03_WyckoffSpringAt", "_SP_04_LowerHighAfter",
+		"_SP_05_FourPartReversal", "_SP_06_FirstHigherLow", "_SP_07_FailedFailureRe", "_SP_08_PointOfOrigin", "_SP_09_ClockWindowEqual",
+		"_YV_01_X30mBalanceVA", "_YV_03_MomentumBurstPradeep", "_YV_04_EnvironmentLocationConfirmation", "_YV_07_ICTMacroWindow", "_YV_08_DailySweepStrategy",
+		"_YV_09_TurtleDonchianBreakout", "_YV_10_LabelledMarkovRegime", "_YV_11_X9EMA20", "_YV_12_PriorDayHigh" };
+
+	// T-SR2 batch 4: the no-order layers (same treatment as batches 2-3; no sizer Inputs).
+	static readonly string[] NoOrderLayers4 = {
+		"_DV_16_OrderFlowConfirmation", "_DV_20_StopLossCluster", "_YV_02_CrossIndexFlow", "_YV_05_AbsoluteParticipationGate", "_YV_06_SessionStopAfter" };
+	static string[] NoOrderLayers() { var l = new List<string>(NoOrderLayers2); l.AddRange(NoOrderLayers3); l.AddRange(NoOrderLayers4); return l.ToArray(); }
 
 	// T-SR2 batches 2-3: studies that derive from a batch-2 strategy and inherit its sizer (no sizing code of their own).
 	static readonly Dictionary<string, string> SizerInheritors2 = new Dictionary<string, string>(StringComparer.Ordinal) {
 		{ "_MT_03_CompositeValueGate", "_PS_08_NarrowIbBreak" }, { "_A2_78_DailyKillSwitch", "_OF_07_BurstExtremeBreak" }, { "_MT_07_HtfDetrendedRail", "_PS_25_AcceptBeyondRail" },
-		{ "_A2_15_LegSkew", "_PS_01_BalanceBreakPullback" }, { "_TS_04_CLGCPit", "_PS_01_BalanceBreakPullback" } };   // batch 3: header-only (their base is batch 1)
+		{ "_A2_15_LegSkew", "_PS_01_BalanceBreakPullback" }, { "_TS_04_CLGCPit", "_PS_01_BalanceBreakPullback" },
+		{ "_A2_25_PocStabilityGate", "_DV_02_FailedLevelFlip" } };   // batch 4: A2-25 is DV-02's POC gate module   // batch 3: header-only (their base is batch 1)
 
-	static string[] SizerBatches() { var l = new List<string>(SizerBatch1); l.AddRange(SizerBatch2); l.AddRange(SizerBatch3); return l.ToArray(); }
+	static string[] SizerBatches() { var l = new List<string>(SizerBatch1); l.AddRange(SizerBatch2); l.AddRange(SizerBatch3); l.AddRange(SizerBatch4); return l.ToArray(); }
 
 	// T-SR2 batch 1 (COD-18): every batch-1 strategy sizes through the shared sizer and carries no sandbox-era sizing.
 	// sizerNeeds(SizerInputs.Of(...)) is the first StartCalc statement (before base.StartCalc), the six Inputs exist with the
@@ -581,11 +595,11 @@ static class Program
 				}
 			}
 		}
-		Check(seen == SizerBatches().Length, "T-SR2 batches 1-3: all " + SizerBatches().Length + " strategies found (" + seen + ")");
-		Check(inheritSeen == SizerInheritors2.Count, "T-SR2 batches 2-3: all " + SizerInheritors2.Count + " inheritors found (" + inheritSeen + ")");
-		Check(layerSeen == NoOrderLayers().Length, "T-SR2 batches 2-3: all " + NoOrderLayers().Length + " no-order layers found (" + layerSeen + ")");
+		Check(seen == SizerBatches().Length, "T-SR2 batches 1-4: all " + SizerBatches().Length + " strategies found (" + seen + ")");
+		Check(inheritSeen == SizerInheritors2.Count, "T-SR2 batches 2-4: all " + SizerInheritors2.Count + " inheritors found (" + inheritSeen + ")");
+		Check(layerSeen == NoOrderLayers().Length, "T-SR2 batches 2-4: all " + NoOrderLayers().Length + " no-order layers found (" + layerSeen + ")");
 		Check(outside.Count == 0, "T-SR2: only batch strategies call sizerNeeds / proposeSize (" + string.Join(", ", outside) + ")");
-		Check(sends >= 140, "T-SR2 batches 1-3: entry Sends checked for the quantity: " + sends);
+		Check(sends >= 190, "T-SR2 batches 1-4: entry Sends checked for the quantity: " + sends);
 	}
 
 	static FieldInfo FieldUp(Type t, string name)

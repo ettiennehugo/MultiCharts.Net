@@ -46,12 +46,12 @@
 // Warmup: the example's indicator warmup.
 //
 // ## 9. Entry and filters
-// All of these must be true: the example's entry conditions, and the 1 percent risk-budget check when the example has one.
-// Skip when: the example journals a skip, a roll day when the example skips rolls, or the risk budget fails.
+// All of these must be true: the example's entry conditions, and a sizer q of at least 1 when an order is sent.
+// Skip when: the example journals a skip, a roll day when the example skips rolls, or the sizer returns q 0.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract where the example fixes size. journalArm records the planned entry when the example calls it.
-// Risk limit: skip when 1 contract times the widened stop times BigPointValue exceeds 1 percent of equity, when the example codes that check.
+// Size: inherited from _DV_02_FailedLevelFlip: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), with that file's six sizer Inputs (SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream; T-SR2 batch 4).
+// Risk limit: inherited: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity; q < 1 skips with a rate-limited "size 0 (<cap>)" line.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
