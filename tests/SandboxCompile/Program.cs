@@ -469,13 +469,37 @@ static class Program
 		"_DV_11_VWAPTrendFailure", "_DV_15_EmaVwapPullback", "_A2_11_PriorDayVwap", "_A2_12_VwapTwapDivergence", "_A2_13_GapAvwapOpen",
 		"_A2_14_WeeklyAvwapReclaim", "_PS_01_BalanceBreakPullback", "_PS_02_BalanceBreakClose", "_OF_01_StackedImbalanceRetest" };
 
+	// #159 / T-SR2 batch 2 (COD-18, stacked on batch 1): profile structure, order flow, key levels and the three VWAP/AVWAP stragglers.
+	static readonly string[] SizerBatch2 = {
+		"_KD_02_BandStretchFade", "_KD_06_BandAcceptanceBreakout", "_KD_10_FarOutsideBand", "_OF_04_AbsorptionAtAn", "_OF_05_CVDDivergenceAt",
+		"_OF_07_BurstExtremeBreak", "_OF_09_WeeklyBias30m", "_PS_03_ConfirmedFailedBreak", "_PS_04_PriorValueMagnet", "_PS_05_RejectedRepricingOpen",
+		"_PS_06_DefeatedAdjustmentContinuation", "_PS_07_OpenDrive", "_PS_08_NarrowIbBreak", "_PS_09_IBCPeriod", "_PS_10_DevelopingPOCMigration",
+		"_PS_11_UnratifiedNewExtreme", "_PS_12_TrendClusterPullback", "_PS_13_RotationVolumeLevel", "_PS_14_RejectionLedgeRevisit", "_PS_15_LVNTraverseAfter",
+		"_PS_16_LVNSlowApproach", "_PS_17_DoubleDistributionWaist", "_PS_18_PBProfile", "_PS_19_PoorHighRun", "_PS_20_SinglePrintInitiative",
+		"_PS_21_NakedLevelReaction", "_PS_22_LvnEdgeRejection", "_PS_23_ProfileShapeAt", "_PS_24_OvernightBreak", "_PS_25_AcceptBeyondRail" };
+
+	// T-SR2 batch 2: modules that send no order (journal / veto layers). They carry no sizer Inputs; their dead 1 percent budget()
+	// template is gone and their unused arm() template takes q from the caller.
+	static readonly string[] NoOrderLayers2 = {
+		"_OF_02_DeltaZRatification", "_OF_03_AnchoredCVDFlip", "_OF_06_UnfinishedAuctionVeto", "_OF_08_LargeTradePrint", "_OF_10_ESVsNQ",
+		"_KD_01_AcceptBeyondRail", "_KD_03_ThreeFamilyConfluence", "_KD_04_DetrendedFitRegime", "_KD_07_NoFadeVeto", "_KD_09_FamilyCountConfluence",
+		"_KD_11_BeyondValueNode", "_AV_10_AVWAPProfileConfluence", "_AV_13_AVWAPStretchExit", "_VW_07_PriorDayVWAP" };
+
+	// T-SR2 batch 2: studies that derive from a batch-2 strategy and inherit its sizer (no sizing code of their own).
+	static readonly Dictionary<string, string> SizerInheritors2 = new Dictionary<string, string>(StringComparer.Ordinal) {
+		{ "_MT_03_CompositeValueGate", "_PS_08_NarrowIbBreak" }, { "_A2_78_DailyKillSwitch", "_OF_07_BurstExtremeBreak" }, { "_MT_07_HtfDetrendedRail", "_PS_25_AcceptBeyondRail" } };
+
+	static string[] SizerBatches() { var l = new List<string>(SizerBatch1); l.AddRange(SizerBatch2); return l.ToArray(); }
+
 	// T-SR2 batch 1 (COD-18): every batch-1 strategy sizes through the shared sizer and carries no sandbox-era sizing.
 	// sizerNeeds(SizerInputs.Of(...)) is the first StartCalc statement (before base.StartCalc), the six Inputs exist with the
 	// _PortSize defaults, the entry path calls proposeSize, every entry order is Contracts.UserSpecified (Send(n) on a Default
 	// order is ignored by MultiCharts) and every entry Send carries the quantity.
 	static void SizerMigrationChecks(List<string> files)
 	{
-		var batch = new HashSet<string>(SizerBatch1, StringComparer.Ordinal);
+		var batch = new HashSet<string>(SizerBatches(), StringComparer.Ordinal);
+		var layers = new HashSet<string>(NoOrderLayers2, StringComparer.Ordinal);
+		int layerSeen = 0, inheritSeen = 0;
 		var entryRx = new Regex(@"(\w+)\s*=\s*OrderCreator\.(\w+)\(\s*new\s+SOrderParameters\((?<p>[^;]*?)EOrderAction\.(Buy|SellShort)\s*\)\s*\)");
 		var outside = new List<string>();
 		int seen = 0, sends = 0;
@@ -484,6 +508,23 @@ static class Program
 			string name = Path.GetFileName(path).Replace(".Strategy.CS", "");
 			string code = Regex.Replace(File.ReadAllText(path), @"//[^\n]*", "");
 			bool calls = code.Contains("sizerNeeds(") || code.Contains("proposeSize(");
+			if (SizerInheritors2.ContainsKey(name))
+			{
+				inheritSeen++;
+				Check(Regex.IsMatch(code, @"class\s+" + name + @"\s*:\s*" + SizerInheritors2[name] + @"\b") && batch.Contains(SizerInheritors2[name]) && !calls
+					&& !Regex.IsMatch(code, @"\bScaleQty\b|\bESandbox\w*|\bequityAvailable\(|\briskOverBudget\(|\briskBudgetOk\(|Cfg\.contracts\b|\bbudget\(|OrderCreator\.")
+					&& File.ReadAllText(path).Contains("// Size: inherited from " + SizerInheritors2[name] + ": the #159 shared sizer"),
+					name + " (T-SR2) inherits the sizer from " + SizerInheritors2[name] + " and has no sizing or orders of its own");
+				continue;
+			}
+			if (layers.Contains(name))
+			{
+				layerSeen++;
+				Check(!calls && !Regex.IsMatch(code, @"OrderCreator\.|\bbudget\(|riskBudgetOk\(|riskOverBudget\(|equityAvailable\(|\bESandbox\w*|Cfg\.contracts\b")
+					&& code.Contains("exitPlan(buy, entry, stop, qty, mkt, name);") && File.ReadAllText(path).Contains("// Size: none: this module sends no order"),
+					name + " (T-SR2 no-order layer) has no orders, no sizer, no budget template; its arm() template takes q; the header says it sends no order");
+				continue;
+			}
 			if (!batch.Contains(name)) { if (calls && name != "_CustomSignal") outside.Add(name); continue; }
 			seen++;
 			string risk = name == "_PS_02_BalanceBreakClose" ? "RiskFractionPct" : "RiskPct";   // S7: PS-02's RiskFractionPct reads as RiskPct
@@ -518,9 +559,11 @@ static class Program
 				}
 			}
 		}
-		Check(seen == SizerBatch1.Length, "T-SR2 batch 1: all " + SizerBatch1.Length + " strategies found (" + seen + ")");
+		Check(seen == SizerBatches().Length, "T-SR2 batches 1-2: all " + SizerBatches().Length + " strategies found (" + seen + ")");
+		Check(inheritSeen == SizerInheritors2.Count, "T-SR2 batch 2: all " + SizerInheritors2.Count + " inheritors found (" + inheritSeen + ")");
+		Check(layerSeen == NoOrderLayers2.Length, "T-SR2 batch 2: all " + NoOrderLayers2.Length + " no-order layers found (" + layerSeen + ")");
 		Check(outside.Count == 0, "T-SR2: only batch strategies call sizerNeeds / proposeSize (" + string.Join(", ", outside) + ")");
-		Check(sends >= 60, "T-SR2 batch 1: entry Sends checked for the quantity: " + sends);
+		Check(sends >= 100, "T-SR2 batches 1-2: entry Sends checked for the quantity: " + sends);
 	}
 
 	static FieldInfo FieldUp(Type t, string name)
@@ -567,7 +610,8 @@ static class Program
 		try { a = Assembly.LoadFrom(Path.GetFullPath(dll)); } catch (Exception) { }
 		Check(a != null, "SandboxLib loads for the T-SR2 sizer probes");
 		if (a == null) return;
-		foreach (string name in SizerBatch1)
+		var probe = new List<string>(SizerBatches()); probe.AddRange(SizerInheritors2.Keys);
+		foreach (string name in probe)
 		{
 			Type t = a.GetType("PowerLanguage.Strategy." + name);
 			Check(t != null, name + " type found in SandboxLib");
@@ -1136,12 +1180,13 @@ static class Program
 		Check(Regex.IsMatch(cs, @"if \(reason != null\) noteSkip\(""entry blocked: "), "entryAllowed counts every blocked entry in the skip summaries");
 		Check(Regex.Matches(cs, @"noteSkip\(""size 0 \(sizeForRisk\)""\)").Count >= 5 && cs.Contains("logSizeZero(\"riskBasedPositionSize\"") && cs.Contains("logSizeZero(\"equityBasedPositionSize\"") && cs.Contains("logSizeZero(\"volumeBasedPositionSize\""), "every sizing function that returns 0 counts or logs a 'size 0' skip");
 		Check(cs.Contains("logSkip(\"lookback unreadable\""), "ringAgo logs 'lookback unreadable' when the ring cannot serve the bar");
-		int budgetHosts = 0, gateHosts = 0, cutHosts = 0, d2Hosts = 0, ovHosts = 0, sizerHosts = 0;
+		int budgetHosts = 0, gateHosts = 0, cutHosts = 0, d2Hosts = 0, ovHosts = 0, sizerHosts = 0, layerHosts = 0;
 		var bad = new List<string>();
 		foreach (string f in files)
 		{
 			string name = Path.GetFileName(f), t = File.ReadAllText(f), c = Regex.Replace(t, @"//[^\n]*", "");
-			if (c.Contains("sizerNeeds(SizerInputs.Of(")) sizerHosts++;   // T-SR2: the sizer replaces budget() / overRiskBudget (its size 0 skip is checked below)
+			if (c.Contains("sizerNeeds(SizerInputs.Of(")) sizerHosts++;
+			if (t.Contains("// Size: none: this module sends no order")) layerHosts++;   // T-SR2: a no-order layer's budget() template is retired   // T-SR2: the sizer replaces budget() / overRiskBudget (its size 0 skip is checked below)
 			if (Regex.IsMatch(c, @"private bool budget\(double (a|entry), double (b|stop)\)"))
 			{
 				budgetHosts++;
@@ -1164,9 +1209,9 @@ static class Program
 		}
 		foreach (string b in bad) Console.WriteLine("FAIL " + b);
 		Check(bad.Count == 0, "skip log: every host routes budget, gate, entry window and missing-data skips through the shared helpers (" + bad.Count + " problems)");
-		Check(budgetHosts + sizerHosts >= 150 && sizerHosts >= 29 && gateHosts >= 89 && cutHosts >= 76 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
+		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 89 && cutHosts >= 76 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
 		string ps23 = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_23_", StringComparison.Ordinal)));
-		Check(Regex.IsMatch(ps23, @"private bool budget\(double a, double b\) \{ return riskBudgetOk\(a, b\); \}") && ps23.Contains("if (!budget(entry, stop)) { m_done = true; return; }"), "PS_23 (IC 25,000 case): the budget skip still ends the day and now logs through riskBudgetOk");
+		Check(ps23.Contains("private bool sized(double entry, double stop) { m_q = proposeSize(entry > stop ? 1 : -1, entry, stop); return m_q >= 1; }") && ps23.Contains("if (!sized(entry, stop)) { m_done = true; return; }") && !ps23.Contains("riskBudgetOk("), "PS_23 (IC 25,000 case): a sizer q of 0 still ends the day (T-SR2: the #159 sizer replaces riskBudgetOk; proposeSize logs the skip)");
 		// Side input: every host that declares Side and sends an entry must call sideAllows (Analyst #169: A2-13 sent A213SE with Side=Long).
 		var sideBad = new List<string>();
 		int sideHosts = 0, sideWired = 0;

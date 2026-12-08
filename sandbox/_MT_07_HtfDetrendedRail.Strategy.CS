@@ -50,8 +50,8 @@
 // Skip when: rollOn on a futures profile idea, the profile or average is not ready, or the budget fails.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract when this file trades.
-// Risk limit: skip when 1 contract times the widened stop times BigPointValue exceeds 1 percent of equity.
+// Size: inherited from _PS_25_AcceptBeyondRail: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), with that file's six sizer Inputs (SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream; T-SR2 batch 2).
+// Risk limit: inherited: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity; q < 1 skips with a rate-limited "size 0 (<cap>)" line.
 // Size is never shrunk to fit a stop: yes. The floor is InstrumentProfile.costFloorTicks times tickSize().
 //
 // ## 11. Orders, execution, and costs
