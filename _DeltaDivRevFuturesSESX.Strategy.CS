@@ -1,11 +1,13 @@
 ﻿using System;
-using System.Drawing;
-using System.Linq;
+using System.Collections.Generic;
+using System.Globalization;
 using PowerLanguage.Function;
-using ATCenterProxy.interop;
 
 namespace PowerLanguage.Strategy
 {
+	/// <summary>D-10 spec §6.3: the DeltaDiv SESX target mode. Members carry explicit values (defaults are never implied by member order).</summary>
+	public enum EDdrTarget { RMultiple = 0, Structural = 1 }
+
 	// Research strategy header (sandbox/ResearchStrategyHeader.template.txt; standard docs/research-strategy-header.md).
 	//
 	// ## 1. Identity
@@ -18,7 +20,7 @@ namespace PowerLanguage.Strategy
 	// File: _DeltaDivRevFuturesSESX.Strategy.CS
 	// Stage: root
 	// Owner approval: rules accepted 2026-12-08 (D-10 §10); results Not yet verified
-	// Implementation: Entry: none (placeholder) (RB-46 / D-10). The rules below are the D-10 plan; the code lands in D10-2
+	// Implementation: D10-2; this file trades
 	//
 	// ## 2. Provenance
 	// Source: Volume Profile Book 1 ch. 6.1 (the stub)
@@ -290,42 +292,509 @@ namespace PowerLanguage.Strategy
 	//   Exit:
 	//     * Stop loss goes above the local high of the price move.
 	//     * Take profit goes by the given reward factor - typically keep this 1.5 to 3 range. TBD - Should you support HVN/VAH exits???
+	[IOGMode(IOGMode.Disabled)]
 	public class _DeltaDivRevFuturesSESX : _VolumeProfileFuturesBase
 	{
-		//constants
+		// <rb-pure> D-10 §6.2 / §6.3: MC-free SE rules of the DeltaDiv short (DdrSeRules in tests/RootStrategyTests); mirror of LELX L442-592
+		/// <summary>D-10 §6.2 item 1: High[k] is a swing high when it is a valid price and >= every High[i], i = 0..2k (highs[i] = High[i]).</summary>
+		public static bool swingHighAt(double[] highs, int k)
+		{
+			if (highs == null || k < 1 || highs.Length < 2 * k + 1) return false;
+			double h = highs[k];
+			if (!(h > 0) || double.IsNaN(h) || double.IsInfinity(h)) return false;
+			for (int i = 0; i <= 2 * k; i++) if (highs[i] > h) return false;
+			return true;
+		}
 
+		/// <summary>D-10 §6.2 item 3: stall or higher high, High[k] >= prevHigh - EqualHighTicks x tick (a clearly lower high is no setup).</summary>
+		public static bool stallOrHigherHigh(double swingHigh, double prevHigh, int equalHighTicks, double tick)
+		{
+			return swingHigh >= prevHigh - equalHighTicks * tick;
+		}
 
-		//types
+		/// <summary>D-10 §6.2 item 4: the same-CVD-period rule. 0 = same period; 1 = Footprint(k) null; 2 = Footprint(prevAgo) null
+		/// (both "flow quality", a missing footprint is not a reset); 3 = unequal ResetKey ("cvd across reset").</summary>
+		public static int samePeriod(bool swingFootprintNull, bool prevFootprintNull, DateTime swingResetKey, DateTime prevResetKey)
+		{
+			if (swingFootprintNull) return 1;
+			if (prevFootprintNull) return 2;
+			return swingResetKey == prevResetKey ? 0 : 3;
+		}
 
+		/// <summary>D-10 §6.2 item 5 / §2.4: a CVD value is usable when available, not truncated, final and quality &lt;= MinFlowQuality
+		/// (FlowQuality as its int value: lower is better).</summary>
+		public static bool cvdUsable(bool available, bool truncated, bool developing, int quality, int minQuality)
+		{
+			return available && !truncated && !developing && quality <= minQuality;
+		}
 
-		//properties
+		/// <summary>D-10 §6.2 item 5: MinDeltaFall = DeltaFallMult x the absDelta calibrator median; NaN while the calibrator is not ready.</summary>
+		public static double minDeltaFall(double deltaFallMult, double medianAbsDelta)
+		{
+			return double.IsNaN(medianAbsDelta) ? double.NaN : deltaFallMult * medianAbsDelta;
+		}
 
+		/// <summary>D-10 §6.2 item 5: bearish divergence, c_s &lt;= c_p - MinDeltaFall (higher price, lower CVD).</summary>
+		public static bool bearishDivergence(double cvdSwing, double cvdPrev, double minFall)
+		{
+			return cvdSwing <= cvdPrev - minFall;
+		}
 
-		//attribute
+		/// <summary>D-10 §6.2 item 5: momentum, c_0 &lt; c_s (CVD still falling after the swing).</summary>
+		public static bool cvdFalling(double cvdNow, double cvdSwing)
+		{
+			return cvdNow < cvdSwing;
+		}
 
+		/// <summary>D-10 §6.2 item 6: no chase, Close[0] &lt;= High[k] and High[k] - Close[0] &lt;= MaxEntryDistanceTicks x tick.</summary>
+		public static bool noChase(double close, double swingHigh, int maxEntryDistanceTicks, double tick)
+		{
+			return close <= swingHigh && swingHigh - close <= maxEntryDistanceTicks * tick;
+		}
 
-		//interface methods
-		public _DeltaDivRevFuturesSESX(object _ctx) : base(_ctx) { }
+		/// <summary>D-10 §6.2 item 7: bearish close, Close[0] &lt; Open[0].</summary>
+		public static bool bearishClose(double close, double open)
+		{
+			return close < open;
+		}
+
+		/// <summary>D-10 §6.3: structural stop High[k] + StopBufferTicks x tick (above the local high).</summary>
+		public static double ddrStructuralStop(double swingHigh, int stopBufferTicks, double tick)
+		{
+			return swingHigh + stopBufferTicks * tick;
+		}
+
+		/// <summary>D-10 §6.3 Structural: the nearest level below the entry whose distance is >= TargetR x R (R = the widened stop distance).
+		/// Non-positive or non-finite levels are left out. NaN when none qualifies ("no target clears hurdle").</summary>
+		public static double structuralTarget(double entry, double riskDistance, double targetR, System.Collections.Generic.IList<double> levels)
+		{
+			double best = double.NaN;
+			if (levels == null || !(riskDistance > 0)) return best;
+			double need = targetR * riskDistance;
+			foreach (double l in levels)
+			{
+				if (!(l > 0) || double.IsInfinity(l) || !(l < entry)) continue;
+				if (entry - l < need - 1e-9) continue;
+				if (double.IsNaN(best) || l > best) best = l;
+			}
+			return best;
+		}
+
+		/// <summary>D-10 §2.11 / §6.5: input range problems of the DeltaDiv short (null when every input is in range).
+		/// NoEntryMinutesBeforeFlat is not checked: negative = 0 (gxPastFlatCutoff clamps it).</summary>
+		public static string ddrInputProblem(int pivotStrength, int equalHighTicks, double deltaFallMult, int maxEntryDistanceTicks, int stopBufferTicks, double targetR, int maxEntriesPerSession, int calibSessions)
+		{
+			CultureInfo ci = CultureInfo.InvariantCulture;
+			if (pivotStrength < 1) return "PivotStrength(" + pivotStrength.ToString(ci) + ") must be >= 1";
+			if (equalHighTicks < 0) return "EqualHighTicks(" + equalHighTicks.ToString(ci) + ") must be >= 0";
+			if (!(deltaFallMult >= 0) || double.IsInfinity(deltaFallMult)) return "DeltaFallMult(" + deltaFallMult.ToString("0.########", ci) + ") must be >= 0";
+			if (maxEntryDistanceTicks < 1) return "MaxEntryDistanceTicks(" + maxEntryDistanceTicks.ToString(ci) + ") must be >= 1";
+			if (stopBufferTicks < 0) return "StopBufferTicks(" + stopBufferTicks.ToString(ci) + ") must be >= 0";
+			if (!(targetR > 0) || double.IsInfinity(targetR)) return "TargetR(" + targetR.ToString("0.########", ci) + ") must be > 0";
+			if (maxEntriesPerSession < 0) return "MaxEntriesPerSession(" + maxEntriesPerSession.ToString(ci) + ") must be >= 0";
+			if (calibSessions < 5) return "CalibSessions(" + calibSessions.ToString(ci) + ") must be >= 5";
+			return null;
+		}
+		// </rb-pure>
+
+		private const string ID = "DDRSE";
+		private const bool BUY = false;
+		private IOrderMarket m_entry;
+
+		// D-10 §2.11 shared inputs (each strategy declares its own copy)
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
+		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
+		[Input] public int MaxEntriesPerSession { get; set; }
+		[Input] public double TargetR { get; set; }
+		[Input] public EExitControl ExitControl { get; set; }
+		[Input] public int ControlExitBarsM1 { get; set; }
+		[Input] public int ControlExitBarsM5 { get; set; }
+		[Input] public int ControlExitBarsM15 { get; set; }
+		[Input] public int ControlExitBarsH1 { get; set; }
+		[Input] public int ControlExitBarsD1 { get; set; }
+		// D-10 §2.11 order-flow inputs
+		[Input] public EFlowTickSource FlowSource { get; set; }
+		[Input] public _OrderFlow.FlowQuality MinFlowQuality { get; set; }
+		[Input] public _OrderFlow.ResetMode CvdReset { get; set; }
+		[Input] public int CalibSessions { get; set; }
+		// D-10 §6.5
+		[Input] public int PivotStrength { get; set; }
+		[Input] public int EqualHighTicks { get; set; }
+		[Input] public double DeltaFallMult { get; set; }
+		[Input] public int MaxEntryDistanceTicks { get; set; }
+		[Input] public int StopBufferTicks { get; set; }
+		[Input] public bool RequireBearishClose { get; set; }
+		[Input] public EDdrTarget TargetMode { get; set; }
+
+		// per-run state (all reset in StartCalc, D-10 §2.2 step 7; no static mutable state)
+		private int m_lastBar;
+		private bool m_cfgDone;
+		private int m_floorTicks;
+		private bool m_floorBad;
+		private bool m_streamBad, m_streamErrDone;
+		private DateTime m_cutoffLogDay;
+		private _OrderFlow.SessionPercentile m_absDelta;   // D-10 §6.2 item 5 calibrator, rebuilt in StartCalc
+		private bool m_hasPrevSwing;
+		private int m_prevSwingBar, m_lastSwingBar;
+		private double m_prevSwingHigh;
+		private int m_candBar, m_candSwingBar, m_candPrevBar, m_candPrevAgo;
+		private double m_candSwingHigh, m_candPrevHigh;
+		private int m_prevPosition;
+		private bool m_armed;
+
+		public _DeltaDivRevFuturesSESX(object _ctx) : base(_ctx)
+		{
+			SizingMode = ESizingMode.ThreeCap;
+			AllocationPct = _PortSize.AllocationPctClassDefault;
+			RiskPct = _PortSize.RiskPctDefault;
+			MaxAdvPct = _PortSize.MaxAdvPctDefault;
+			FixedContracts = _PortSize.FixedContractsDefault;
+			AdvDataStream = 2;   // D-10 §10 D11: Data2 is the required daily stream
+			NoEntryMinutesBeforeFlat = 25;
+			MaxEntriesPerSession = 0;   // D-10 §10 D9: 0 = unlimited
+			TargetR = 2.0;   // D-10 §10 D5
+			ExitControl = EExitControl.None;
+			ControlExitBarsM1 = 30; ControlExitBarsM5 = 12; ControlExitBarsM15 = 8; ControlExitBarsH1 = 6; ControlExitBarsD1 = 5;
+			FlowSource = EFlowTickSource.DataLoader;
+			MinFlowQuality = _OrderFlow.FlowQuality.Medium;   // D-10 §10 D3: TickRule or better
+			CvdReset = _OrderFlow.ResetMode.Session;
+			CalibSessions = 20;   // D-10 §10 D7
+			PivotStrength = 3; EqualHighTicks = 1; DeltaFallMult = 1.0; MaxEntryDistanceTicks = 8; StopBufferTicks = 1;   // D-10 §6.5 (D3)
+			RequireBearishClose = true;
+			TargetMode = EDdrTarget.RMultiple;   // D-10 §10 D5 / D8: structural targets opt-in only
+		}
 
 		protected override void Create()
 		{
 			base.Create();
+			RollDetection = ERollDetection.Table;
+			RollTableFromProfile = true;
+			GxOrderPrefix = ID;
+			createGxOrders();
+			m_entry = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, ID, EOrderAction.SellShort));
+			OrderFlowEnabled = true;   // D-10 §2.2: the T-OF1 host CVD (§10 D4)
 		}
 
 		protected override void StartCalc()
 		{
-			base.StartCalc();
-			trace(ETraceLevel.Info, "StartCalc - Entry: none (placeholder) (RB-46)");
-
+			string bad = ddrInputProblem(PivotStrength, EqualHighTicks, DeltaFallMult, MaxEntryDistanceTicks, StopBufferTicks, TargetR, MaxEntriesPerSession, CalibSessions);
+			if (bad != null)
+			{
+				string msg = ID + " Error: input out of range - " + bad + " (D-10 spec §6.5); no trades";
+				traceAlways(ETraceLevel.Error, null, msg);
+				throw new ArgumentException(msg);
+			}
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // before base.StartCalc (D-10 §2.2 step 1)
+			FlowTickSource = FlowSource;   // D-10 §2.2 step 2
+			FlowCfg.ResetMode = CvdReset;
+			if (TargetMode == EDdrTarget.Structural)
+			{
+				DevelopingSource = EDevelopingSource.Own;   // D-10 §2.2 step 3 / §6.3: Structural reads PriorRthProfile / RthProfile
+				OwnProfileWindow = EOwnProfileWindow.Rth;
+			}
+			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
+			base.StartCalc();   // Tick Count guard and INSTR build: loud, not caught
+			m_lastBar = -1;
+			m_cfgDone = false;
+			m_floorTicks = 0; m_floorBad = false;
+			m_streamBad = TargetMode == EDdrTarget.Structural && DevProfileDataStream != 1; m_streamErrDone = false;
+			m_cutoffLogDay = DateTime.MinValue;
+			m_absDelta = new _OrderFlow.SessionPercentile(CalibSessions);
+			m_hasPrevSwing = false; m_prevSwingBar = 0; m_lastSwingBar = 0; m_prevSwingHigh = double.NaN;
+			m_candBar = -1; m_candSwingBar = 0; m_candPrevBar = 0; m_candPrevAgo = 0; m_candSwingHigh = double.NaN; m_candPrevHigh = double.NaN;
+			m_prevPosition = 0; m_armed = false;
 		}
 
 		protected override void CalcBar()
 		{
 			base.CalcBar();
+			if (Bars.Status != EBarState.Close) return;
+			if (Bars.CurrentBar == m_lastBar) return;
+			m_lastBar = Bars.CurrentBar;
+			exitBar();   // GX working stop / target / flat-by after a fill, on every closed bar
+			if (!m_cfgDone) { m_cfgDone = true; writeCfg(); }
+			// state phase (every closed bar, never sends an order): fill tracking, swing state
+			int pos = StrategyInfo.MarketPosition;
+			if (m_armed && pos == 0 && m_prevPosition == 0) { exitDisarm(); m_armed = false; }   // the market entry did not fill: drop the still-flat GX arm
+			if (pos != 0) m_armed = false;
+			m_prevPosition = pos;
+			advanceSwing();
+			// decision phase (flat only)
+			if (pos == 0 && m_candBar == Bars.CurrentBar) decide();
+			feedCalibrator();   // after this bar's signal has been evaluated (D-10 §2.5)
 		}
 
-		//methods
+		protected override void StopCalc() { base.StopCalc(); }
 
+		// ---- state phase ----
 
+		/// <summary>D-10 §6.2 items 1-2 (mirror of LELX L442-511): confirm a swing high at ago = PivotStrength, keep a candidate when a previous
+		/// swing exists, and remember every swing whether or not it trades.</summary>
+		private void advanceSwing()
+		{
+			int k = PivotStrength;
+			int span = 2 * k;
+			if (Bars.CurrentBar < span) return;
+			double[] highs = new double[span + 1];
+			for (int i = 0; i <= span; i++) highs[i] = Bars.High[i];
+			if (!swingHighAt(highs, k)) return;
+			double swingHigh = highs[k];
+			int swingBar = Bars.FullSymbolData.Current - k;
+			if (swingBar < 1 || swingBar == m_lastSwingBar) { if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, "pivot duplicate swingBar(" + swingBar + ") lastSwingBar(" + m_lastSwingBar + ")"); return; }
+			if (m_hasPrevSwing && swingBar <= m_prevSwingBar) { if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, "pivot not after previous swingBar(" + swingBar + ") prevSwingBar(" + m_prevSwingBar + ")"); return; }
+			if (!m_hasPrevSwing)
+			{
+				if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, "pivot first swing bar(" + swingBar + ") high(" + _POCPullbackLELX.px(swingHigh) + ") no previous, chain armed");
+				rememberSwing(swingBar, swingHigh);
+				return;
+			}
+			int prevAgo = Bars.FullSymbolData.Current - m_prevSwingBar;
+			if (prevAgo >= 0)
+			{
+				m_candBar = Bars.CurrentBar; m_candSwingBar = swingBar; m_candPrevBar = m_prevSwingBar; m_candPrevAgo = prevAgo;
+				m_candSwingHigh = swingHigh; m_candPrevHigh = m_prevSwingHigh;
+				if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, "swing confirm bar(" + swingBar + ") high(" + _POCPullbackLELX.px(swingHigh) + ") prevBar(" + m_prevSwingBar + ") prevHigh(" + _POCPullbackLELX.px(m_prevSwingHigh) + ") pos(" + StrategyInfo.MarketPosition + ")");
+			}
+			rememberSwing(swingBar, swingHigh);
+		}
+
+		private void rememberSwing(int swingBar, double swingHigh)
+		{
+			m_prevSwingBar = swingBar;
+			m_prevSwingHigh = swingHigh;
+			m_hasPrevSwing = true;
+			m_lastSwingBar = swingBar;
+		}
+
+		/// <summary>D-10 §2.5 / §6.2 item 5: |BarDelta(0)| of a closed RTH Data1 bar with Quality &lt;= MinFlowQuality, never on a roll bar.</summary>
+		private void feedCalibrator()
+		{
+			if (!IsRth() || rollOn(1)) return;
+			_OrderFlow.FlowValue d = BarDelta(0);
+			if (!d.IsAvailable || d.Developing || d.Quality > MinFlowQuality) return;
+			m_absDelta.Add(tradingDayKey(Bars.Time[0]), Math.Abs(d.Value));
+		}
+
+		// ---- decision phase (flat only) ----
+
+		/// <summary>D-10 §6.2 items 3-8 and §6.3 on the bar that confirmed a swing with a previous swing (mirror of LELX isDeltaDivergence).</summary>
+		private void decide()
+		{
+			CultureInfo ci = CultureInfo.InvariantCulture;
+			int k = PivotStrength, prevAgo = m_candPrevAgo;
+			double tick = tickSize();
+			double swingHigh = m_candSwingHigh, prevHigh = m_candPrevHigh;
+			if (!stallOrHigherHigh(swingHigh, prevHigh, EqualHighTicks, tick))
+			{
+				logSkip("lower high not stall", _POCPullbackLELX.skipDetail("high(" + _POCPullbackLELX.px(swingHigh) + ") prevHigh(" + _POCPullbackLELX.px(prevHigh) + ")", double.NaN, "EqualHighTicks=" + EqualHighTicks.ToString(ci)));
+				return;
+			}
+			_OrderFlow.FootprintBar fpS = Footprint(k), fpP = Footprint(prevAgo);
+			int period = samePeriod(fpS == null, fpP == null, fpS != null ? fpS.ResetKey : DateTime.MinValue, fpP != null ? fpP.ResetKey : DateTime.MinValue);
+			if (period == 1 || period == 2)
+			{
+				logSkip("flow quality", _POCPullbackLELX.skipDetail("footprint(" + (period == 1 ? k : prevAgo).ToString(ci) + ") null", double.NaN, "MinFlowQuality=" + MinFlowQuality.ToString()));
+				return;
+			}
+			if (period == 3)
+			{
+				logSkip("cvd across reset", _POCPullbackLELX.skipDetail("swingKey(" + fpS.ResetKey.ToString("yyyy-MM-dd HH:mm:ss.fffffff", ci) + ") prevKey(" + fpP.ResetKey.ToString("yyyy-MM-dd HH:mm:ss.fffffff", ci) + ")", double.NaN, "CvdReset=" + CvdReset.ToString()));
+				return;
+			}
+			_OrderFlow.FlowValue cS = CumDelta(k), cP = CumDelta(prevAgo), c0 = CumDelta(0);
+			if (!cvdOk(cS, "swing") || !cvdOk(cP, "prev") || !cvdOk(c0, "now")) return;
+			if (!m_absDelta.Ready)
+			{
+				logSkip("warm-up", _POCPullbackLELX.skipDetail("calibrator(absDelta) sessions(" + m_absDelta.CompletedSessions.ToString(ci) + "/" + m_absDelta.NeededSessions.ToString(ci) + ")", double.NaN, "CalibSessions=" + CalibSessions.ToString(ci)));
+				return;
+			}
+			double minFall = minDeltaFall(DeltaFallMult, m_absDelta.Percentile(50));
+			if (!bearishDivergence(cS.Value, cP.Value, minFall))
+			{
+				logSkip("no divergence", _POCPullbackLELX.skipDetail("cS(" + _POCPullbackLELX.px(cS.Value) + ") cP(" + _POCPullbackLELX.px(cP.Value) + ") need(" + _POCPullbackLELX.px(minFall) + ")", double.NaN, "DeltaFallMult=" + _POCPullbackLELX.px(DeltaFallMult)));
+				return;
+			}
+			if (!cvdFalling(c0.Value, cS.Value))
+			{
+				logSkip("cvd not falling", _POCPullbackLELX.skipDetail("c0(" + _POCPullbackLELX.px(c0.Value) + ") cS(" + _POCPullbackLELX.px(cS.Value) + ")", double.NaN, "c0<cS"));
+				return;
+			}
+			double close = Bars.Close[0];
+			if (!noChase(close, swingHigh, MaxEntryDistanceTicks, tick))
+			{
+				logSkip("chase", _POCPullbackLELX.skipDetail("close(" + _POCPullbackLELX.px(close) + ") high(" + _POCPullbackLELX.px(swingHigh) + ")", double.NaN, "MaxEntryDistanceTicks=" + MaxEntryDistanceTicks.ToString(ci)));
+				return;
+			}
+			if (RequireBearishClose && !bearishClose(close, Bars.Open[0]))
+			{
+				logSkip("close not bearish", _POCPullbackLELX.skipDetail("close(" + _POCPullbackLELX.px(close) + ") open(" + _POCPullbackLELX.px(Bars.Open[0]) + ")", double.NaN, "RequireBearishClose=true"));
+				return;
+			}
+			if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, "div pass swingBar(" + m_candSwingBar + ") prevBar(" + m_candPrevBar + ") cS(" + _POCPullbackLELX.px(cS.Value) + ") cP(" + _POCPullbackLELX.px(cP.Value) + ") c0(" + _POCPullbackLELX.px(c0.Value) + ") need(" + _POCPullbackLELX.px(minFall) + ")");
+			// item 8 gates
+			if (!IsRth()) { logSkip("not RTH", _POCPullbackLELX.skipDetail("time(" + Bars.Time[0].ToString("yyyy-MM-dd HH:mm", ci) + ")", double.NaN, "RTH only")); return; }
+			if (!IsExist(2)) { logMissingData("Data2 daily"); return; }
+			if (!ensureFloor()) return;
+			int entries = TradesToday;
+			if (!_POCPullbackLELX.sessionEntryAllowed(entries, MaxEntriesPerSession))
+			{
+				logSkip("session entry limit", _POCPullbackLELX.skipDetail("entries(" + entries.ToString(ci) + ")", double.NaN, "MaxEntriesPerSession=" + MaxEntriesPerSession.ToString(ci)));
+				return;
+			}
+			if (rollSkip()) return;
+			if (entryCutoff()) return;
+			double entry = close;
+			double structural = ddrStructuralStop(swingHigh, StopBufferTicks, tick);
+			if (!_POCPullbackLELX.stopBeyondEntry(BUY, entry, structural)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail("entry stop side", double.NaN, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }
+			double widened = _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tick);
+			double risk = _POCPullbackLELX.riskPerContract(entry, widened, Bars.Info.BigPointValue);
+			double targetPts = double.NaN;
+			if (TargetMode == EDdrTarget.Structural)
+			{
+				double level;
+				if (!structuralLevel(entry, widened - entry, risk, out level)) return;
+				targetPts = entry - level;
+			}
+			if (RecalcPending) { noteSkip("flow recalc pending"); return; }
+			int q = proposeSize(BUY ? 1 : -1, entry, structural, widened);   // q < 1: the sizer logged "size 0 (<bind>)" itself
+			if (q < 1) return;
+			m_entry.Send(q);
+			armExit(entry, structural, q, targetPts);
+			m_armed = true;
+		}
+
+		private bool cvdOk(_OrderFlow.FlowValue v, string which)
+		{
+			if (cvdUsable(v.IsAvailable, v.Truncated, v.Developing, (int)v.Quality, (int)MinFlowQuality)) return true;
+			logSkip("flow quality", _POCPullbackLELX.skipDetail("cvd(" + which + ") src(" + v.Source.ToString() + ") q(" + v.Quality.ToString() + ") min(" + MinFlowQuality.ToString() + ")"
+				+ (v.Truncated ? " truncated" : "") + (v.Developing ? " developing" : ""), double.NaN, "MinFlowQuality=" + MinFlowQuality.ToString()));
+			return false;
+		}
+
+		/// <summary>D-10 §6.3 Structural: the nearest prior-RTH POC / VAL / HVN peak (prior profile usable only) or today's RTH POC / VAL below
+		/// the entry, at least TargetR x R away. False after a skip.</summary>
+		private bool structuralLevel(double entry, double riskDistance, double risk, out double level)
+		{
+			CultureInfo ci = CultureInfo.InvariantCulture;
+			level = double.NaN;
+			if (m_streamBad)
+			{
+				logSkip(m_streamErrDone ? ETraceLevel.Info : ETraceLevel.Error, "profile stream not data1",
+					_POCPullbackLELX.skipDetail("DevProfileDataStream(" + DevProfileDataStream.ToString(ci) + ") must be 1", risk, "DevProfileDataStream=1"));
+				m_streamErrDone = true;
+				return false;
+			}
+			List<double> levels = new List<double>();
+			VpExtra prior = PriorRthProfile();
+			bool crosses = prior != null && profileCrossesRoll(prior);   // not prior.crossesRoll: buildOwnExtra never sets it (D-10 §2.3b item 4)
+			if (_POCPullbackLELX.priorProfileProblem(prior == null, prior != null && prior.pocComplete, prior != null && prior.isPartial, crosses) == null)
+			{
+				levels.Add(prior.poc); levels.Add(prior.val);
+				foreach (Node n in prior.hvns) levels.Add(n.peak);
+			}
+			VpExtra dev = RthProfile();
+			if (dev != null) { levels.Add(dev.poc); levels.Add(dev.val); }
+			level = structuralTarget(entry, riskDistance, TargetR, levels);
+			if (double.IsNaN(level))
+			{
+				logSkip("no target clears hurdle", _POCPullbackLELX.skipDetail("levels(" + levels.Count.ToString(ci) + ") needTicks(" + _POCPullbackLELX.ticksOf(TargetR * riskDistance, tickSize()).ToString(ci) + ")", risk, "TargetR=" + _POCPullbackLELX.px(TargetR)));
+				return false;
+			}
+			return true;
+		}
+
+		/// <summary>D-10 §2.6 item 2: the M-INSTR cost floor, or one Error and no trades (no fallback floor, as _PS_02 ensureFloor).</summary>
+		private bool ensureFloor()
+		{
+			if (m_floorTicks > 0) return true;
+			InstrumentProfile p = null;
+			try { p = InstrumentProfileOf(1); } catch (Exception) { p = null; }
+			if (!m_floorBad && p != null && p.cost.known && p.costFloorTicks > 0) { m_floorTicks = p.costFloorTicks; return true; }
+			string root = p != null && !string.IsNullOrEmpty(p.root) ? p.root : Bars.Info.Name;
+			if (!m_floorBad) { m_floorBad = true; trace(ETraceLevel.Error, ID + " Error: unknown-field:cost - no M-INSTR cost floor for " + root + "; no trades this run"); }
+			logSkip("no-cost-floor", _POCPullbackLELX.skipDetail("root(" + root + ")", double.NaN, "M-INSTR cost floor"));
+			return false;
+		}
+
+		/// <summary>No entry order on or after the flat-by cutoff minus NoEntryMinutesBeforeFlat (as _PS_10 entryCutoff).</summary>
+		private bool entryCutoff()
+		{
+			if (!gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat)) return false;
+			DateTime day = tradingDayKey(Bars.Time[0]);
+			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(-1, NoEntryMinutesBeforeFlat)); }
+			noteSkip("entry window (flat-by)");
+			return true;
+		}
+
+		/// <summary>D-10 §2.6 item 5 / §2.7 / §6.3: arm embedded GX on the signal bar. RMultiple: TargetR R; Structural: the level distance in Points.</summary>
+		private void armExit(double entry, double structural, int q, double targetPts)
+		{
+			GxConfig.InitialStop = EInitialStop.EntryProvided;
+			GxConfig.TargetMode = ETargetMode.SingleTarget;
+			if (TargetMode == EDdrTarget.Structural) { GxConfig.FinalTargetUnit = ETriggerUnit.Points; GxConfig.FinalTargetValue = targetPts; }
+			else { GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple; GxConfig.FinalTargetValue = TargetR; }
+			GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;
+			GxConfig.BreakEven = EBreakEven.Off;
+			GxConfig.TrailMode = ETrailMode.None;
+			GxConfig.SessionExit = ESessionExit.FlatBy;
+			GxConfig.FlatByHHMM = flatByExchangeHhmm(-1);
+			GxConfig.MaxHoldDays = 0;
+			GxConfig.RollExit = ERollExit.FlattenBeforeSplice;
+			GxConfig.ExitControl = ExitControl;
+			GxConfig.ControlExitBarsM1 = ControlExitBarsM1; GxConfig.ControlExitBarsM5 = ControlExitBarsM5; GxConfig.ControlExitBarsM15 = ControlExitBarsM15;
+			GxConfig.ControlExitBarsH1 = ControlExitBarsH1; GxConfig.ControlExitBarsD1 = ControlExitBarsD1;
+			exitPlan(BUY, entry, structural, q, market(structural), ID);
+		}
+
+		private ExitMarket market(double structural)
+		{
+			ExitMarket mkt = new ExitMarket();
+			mkt.Tick = tickSize();
+			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
+			mkt.EntryStop = structural;
+			mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
+			Resolution r = Bars.Info.Resolution;
+			int size = (int)r.Size;
+			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = size; mkt.ResolutionLabel = size.ToString(CultureInfo.InvariantCulture) + " min";
+			if (r.Type == EResolution.Hour) { mkt.BarMinutes = size * 60; mkt.ResolutionLabel = size.ToString(CultureInfo.InvariantCulture) + " hour"; }
+			else if (r.Type == EResolution.Second) { mkt.BarKind = EGxBarKind.Second; mkt.ResolutionLabel = size.ToString(CultureInfo.InvariantCulture) + " sec"; }
+			else if (r.Type == EResolution.Tick) { mkt.BarKind = EGxBarKind.Tick; mkt.ResolutionLabel = size.ToString(CultureInfo.InvariantCulture) + " tick"; }
+			else if (r.Type != EResolution.Minute) { mkt.BarKind = EGxBarKind.Range; mkt.ResolutionLabel = size.ToString(CultureInfo.InvariantCulture) + " bars"; }
+			return mkt;
+		}
+
+		/// <summary>D-10 §2.10: one CFG line at the first closed bar (typed values print through ToString; output only).</summary>
+		private void writeCfg()
+		{
+			if (!traceOn(ETraceLevel.Info)) return;
+			InstrumentProfile p = null;
+			try { p = InstrumentProfileOf(1); } catch (Exception) { p = null; }
+			string floor = p != null && p.cost.known && p.costFloorTicks > 0 ? p.costFloorTicks.ToString(CultureInfo.InvariantCulture) : "unknown";
+			string htf = "off";
+			if (Vwap2Active) htf = CurrentVwap2Stream == 3 ? "data3" : "ignored stream " + CurrentVwap2Stream.ToString(CultureInfo.InvariantCulture);
+			ExitMarket mkt = market(double.NaN);
+			string mapped; bool warn;
+			GxConfig.ControlExitBarsM1 = ControlExitBarsM1; GxConfig.ControlExitBarsM5 = ControlExitBarsM5; GxConfig.ControlExitBarsM15 = ControlExitBarsM15;
+			GxConfig.ControlExitBarsH1 = ControlExitBarsH1; GxConfig.ControlExitBarsD1 = ControlExitBarsD1;
+			int n = ExitSession.ControlBars(GxConfig, mkt, out mapped, out warn);
+			CultureInfo ci = CultureInfo.InvariantCulture;
+			bool own = TargetMode == EDdrTarget.Structural;
+			trace(ETraceLevel.Info, "CFG " + ID + " _DeltaDivRevFuturesSESX side(" + (BUY ? "long" : "short") + ") tf(" + mkt.ResolutionLabel + ")"
+				+ " data2(" + (IsExist(2) ? "daily" : "missing") + ") data3(" + (IsExist(3) ? BarsOfData(3).Info.Name : "none") + ")"
+				+ " profile(" + (own ? "own-rth" : "default") + " src=" + DevelopingSource.ToString() + " window=" + OwnProfileWindow.ToString() + " ds=" + DevProfileDataStream.ToString(ci) + ")"
+				+ " htfVwap(" + htf + ") flow(on src=" + FlowSource.ToString() + " minQ=" + MinFlowQuality.ToString() + " reset=" + CvdReset.ToString() + ") floor(" + floor + ")"
+				+ " sizer(" + SizingMode.ToString() + " alloc=" + _POCPullbackLELX.px(AllocationPct) + " risk=" + _POCPullbackLELX.px(RiskPct) + " adv=" + _POCPullbackLELX.px(MaxAdvPct) + " advDs=" + AdvDataStream.ToString(ci) + ")"
+				+ " gx(target=" + (own ? "level" : _POCPullbackLELX.px(TargetR) + "R") + " control=" + ExitControl.ToString() + "/" + n.ToString(ci) + " " + mapped + ")"
+				+ " NoEntryMinutesBeforeFlat=" + NoEntryMinutesBeforeFlat.ToString(ci) + " MaxEntriesPerSession=" + MaxEntriesPerSession.ToString(ci) + " FixedContracts=" + FixedContracts.ToString(ci)
+				+ " ControlExitBars=" + ControlExitBarsM1.ToString(ci) + "/" + ControlExitBarsM5.ToString(ci) + "/" + ControlExitBarsM15.ToString(ci) + "/" + ControlExitBarsH1.ToString(ci) + "/" + ControlExitBarsD1.ToString(ci)
+				+ " CalibSessions=" + CalibSessions.ToString(ci) + " PivotStrength=" + PivotStrength.ToString(ci) + " EqualHighTicks=" + EqualHighTicks.ToString(ci) + " DeltaFallMult=" + _POCPullbackLELX.px(DeltaFallMult)
+				+ " MaxEntryDistanceTicks=" + MaxEntryDistanceTicks.ToString(ci) + " StopBufferTicks=" + StopBufferTicks.ToString(ci) + " RequireBearishClose=" + (RequireBearishClose ? "true" : "false")
+				+ " TargetMode=" + TargetMode.ToString() + " TargetR=" + _POCPullbackLELX.px(TargetR));
+		}
 	}
 }
