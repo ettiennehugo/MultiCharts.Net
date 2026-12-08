@@ -21,6 +21,7 @@ namespace PowerLanguage.Strategy
 		private _PortMM m_mm;
 		private bool m_runLogged, m_currencyLogged;
 		private readonly HashSet<string> m_logged = new HashSet<string>();
+		private readonly BookPublishLog m_bookLog = new BookPublishLog();   // P7: the per-step pm.book Info line (on change + first publish)
 
 		/// <summary>Total open-risk cap, % of book (0, 100], default 10: a new entry whose widened risk would push the combined total
 		/// over it is skipped (never size-cut). Applies on top of heatCap; the tighter binds. Invalid values: warning, then default/clamp.</summary>
@@ -122,6 +123,9 @@ namespace PowerLanguage.Strategy
 			CommonPortfolioData[_PortKeys.Uncorr] = m_mm.Uncorr;
 			CommonPortfolioData[_PortKeys.Uncorr03] = m_mm.Uncorr03;
 			CommonPortfolioData[_PortKeys.Book] = m_mm.Book;   // #159 (Ettienne 2026-12-07 item 8): the shared sizer's equity in Portfolio Trader
+			DateTime stepBar = DateTime.MinValue; for (int i = 0; i < n; i++) if (views[i].stamp > stepBar) stepBar = views[i].stamp;   // P7: the latest publisher bar time (pm.stamp) seen on this step
+			string bookLine = m_bookLog.Next(m_mm.Book, m_mm.Step, stepBar);
+			if (bookLine != null) Output.WriteLine(bookLine);
 
 			for (int i = 0; i < n; i++)
 			{

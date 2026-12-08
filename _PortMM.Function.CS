@@ -814,6 +814,32 @@ namespace PowerLanguage.Function
 		static string Money(double v) { return double.IsNaN(v) ? "NaN" : v.ToString("0.00", CultureInfo.InvariantCulture); }
 	}
 
+	/// <summary>P7 (Analyst MiniPC check on #178, Ettienne t624s2964): _PortfolioRiskManager journals the pm.book it publishes, so a sizer
+	/// `SIZE Info ... E(x src=pm.book)` line can be matched to the MM step that published x. One line at the first publish, then one line
+	/// only when the published value changes (never per bar). The money text is _PortSize.Line's E(...), so equal values print identically
+	/// (no redaction anywhere in the logs). step = the MM evaluation count (_PortMM.Step); stepBar = the latest pm.stamp (a publisher's own
+	/// bar time) the MM saw on this step, MinValue when no strategy published one.</summary>
+	public sealed class BookPublishLog
+	{
+		private double m_last = double.NaN; private bool m_any;
+		/// <summary>Lines written so far (tests and diagnostics).</summary>
+		public int Lines { get; private set; }
+
+		/// <summary>The line to write for this step's published book, or null when the value is unchanged since the previous publish.</summary>
+		public string Next(double book, long step, DateTime stepBar)
+		{
+			// compared as printed (2 decimals), so a change too small to show in E(..) writes no line
+			if (m_any && Money(book) == Money(m_last)) return null;
+			string why = m_any ? "changed" : "first";
+			string prev = m_any ? "; prev E(" + Money(m_last) + ")" : "";
+			m_any = true; m_last = book; Lines++;
+			string bar = stepBar != DateTime.MinValue ? stepBar.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) : "unknown";
+			return "PORT Info: book publish E(" + Money(book) + " src=pm.book) step(" + step.ToString(CultureInfo.InvariantCulture) + ") stepBar(" + bar + ") " + why + prev;
+		}
+
+		static string Money(double v) { return double.IsNaN(v) ? "NaN" : v.ToString("0.00", CultureInfo.InvariantCulture); }
+	}
+
 	/// <summary>CS-4 round lots under the hard caps (M-PORT rev 2.7, PR-E; Ettienne 2026-11-01: "roundLots should not override the maxQty
 	/// and notional caps - log a warning and keep the maxQty and notional caps if this happens"). Pure C# so tests/PortMMTests runs it.</summary>
 	public static class _PortLots
