@@ -10,6 +10,7 @@ using Tr = Extracted.TimeRange;
 using Cs = Extracted.CustomSignal;
 using AssCross = Extracted.AssCross;
 using AssLE = Extracted.AssLE;
+using AssSE = Extracted.AssSE;
 using SS = Extracted.SuperSmoother;
 using Bb = Extracted.BreakoutBase;
 using AutoBb = Extracted.BreakoutAutoBase;
@@ -790,7 +791,11 @@ static class Program
 		Check(AssLE.riskSizeForMinStop(100000, 0.01, 25, 50) == 0 && AssLE.SIZE_ZERO_SKIP_REASON == "size 0 (risk too small for min stop)", "RB-48 ES-like: 25-pt stop is $1,250/contract > $1,000 risk budget -> size 0 and the skip reason");
 		Check(AssLE.riskSizeForMinStop(100000, 0.01, 20, 50) == 1 && AssLE.riskSizeForMinStop(0, 0.01, 10, 50) == 0 && AssLE.riskSizeForMinStop(100000, 0, 10, 50) == 0, "RB-48 20-pt stop is exactly $1,000 -> 1 contract; zero equity or fraction -> 0");
 		Check(Near(SS.minStopDistance(50, 50, 1.25, 1.0), 1.25) && Near(AssCross.minStopDistance(50, 50, 1.25, 1.0), 1.25) && SS.riskSizeForMinStop(100000, 0.01, 10, 50) == 2 && AssCross.riskSizeForMinStop(100000, 0.01, 25, 50) == 0 && SS.SIZE_ZERO_SKIP_REASON == AssLE.SIZE_ZERO_SKIP_REASON, "RB-48 the same helpers live on _SuperSmoother and _AdaptiveSuperSmootherCross");
-		foreach (string f in new[] { "_AdaptiveSuperSmootherLE.Strategy.CS", "_SuperSmoother.Strategy.CS", "_AdaptiveSuperSmootherCross.Strategy.CS" })
+		// RB-48 on _AdaptiveSuperSmootherSE (Ettienne 2026-12-08: "Yes, apply the RB-48 ATR minimum stop to _AdaptiveSuperSmootherSE and skip zero-size entries")
+		Check(Near(AssSE.minStopDistance(100, 100.1, 2.0, 1.0), 2.0) && Near(AssSE.minStopDistance(100, 110, 2.0, 1.0), 10.0), "RB-48 SE short side: dist = max(|close-MA|, mult×ATR)");
+		Check(AssSE.minStopDistance(100, 100.1, 0, 1.0) == 0 && AssSE.minStopDistance(100, 100.1, double.NaN, 1.0) == 0 && AssSE.minStopDistance(100, 100.1, 2.0, -1) == 0, "RB-48 SE a missing ATR or a negative multiplier returns 0");
+		Check(AssSE.riskSizeForMinStop(100000, 0.01, 10, 50) == 2 && AssSE.riskSizeForMinStop(100000, 0.01, 25, 50) == 0 && AssSE.riskSizeForMinStop(100000, 0.01, 20, 50) == 1 && AssSE.SIZE_ZERO_SKIP_REASON == AssLE.SIZE_ZERO_SKIP_REASON, "RB-48 SE the same risk-only sizing helper and skip reason as _AdaptiveSuperSmootherLE");
+		foreach (string f in new[] { "_AdaptiveSuperSmootherLE.Strategy.CS", "_SuperSmoother.Strategy.CS", "_AdaptiveSuperSmootherCross.Strategy.CS", "_AdaptiveSuperSmootherSE.Strategy.CS" })
 		{
 			string src = Src(f);
 			Check(src.Contains("DEFAULT_MIN_STOP_ATR_MULT = 1.0") && src.Contains("MIN_STOP_ATR_LENGTH = 14") && src.Contains("[Input] public double MinStopAtrMult") && src.Contains("MinStopAtrMult = DEFAULT_MIN_STOP_ATR_MULT"), "RB-48 " + f + " MinStopAtrMult defaults to 1.0 × ATR(14)");
@@ -801,6 +806,16 @@ static class Program
 			var reasons = Regex.Matches(body, "logSkip\\(\"([^\"]+)\"").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().OrderBy(x => x).ToList();
 			Check(reasons.Count == 2 && reasons[0] == "min stop ATR not ready" && reasons[1] == "size 0 (risk too small for min stop)", "RB-48 " + f + " records one host skip reason (got: " + string.Join(", ", reasons) + ")");
 			Check(!body.Contains("logSkip(\"size 0 (riskBasedPositionSize)\"") && !body.Contains("logSkip(\"size 0 (equityBasedPositionSize)\"") && !body.Contains("min stop / equity cap"), "RB-48 " + f + " does not count the helper size-0 reasons or the old equity-cap reason");
+		}
+		{
+			string se = Src("_AdaptiveSuperSmootherSE.Strategy.CS");
+			string le = Src("_AdaptiveSuperSmootherLE.Strategy.CS");
+			Check(se.Contains("private PowerLanguage.Function._ATR m_minStopAtr;") && se.Contains("m_minStopAtr = new PowerLanguage.Function._ATR(this);") && se.Contains("m_minStopAtr.Instrument = Bars;") && se.Contains("m_minStopAtr.Length = MIN_STOP_ATR_LENGTH;"), "RB-48 SE creates and starts the ATR(14) floor like _AdaptiveSuperSmootherLE");
+			Check(se.Contains("int size = RiskBasedPositionSizing ? riskSizeWithMinStop(m_adaptiveSuperSmoother[0], false) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);"), "RB-48 SE risk sizing goes through riskSizeWithMinStop on the short side (isLong false)");
+			string seBody = Body(se, "private int riskSizeWithMinStop(double ma, bool isLong)") ?? "";
+			Check(seBody.Contains("double stop = isLong ? close - dist : close + dist;") && seBody.Contains("double dist = minStopDistance(close, ma, atr, MinStopAtrMult);"), "RB-48 SE short stop sits dist above the close, dist = max(|close-MA|, mult×ATR)");
+			Check(se.Contains("if (size > 0) m_se.Send(size);") && Regex.Matches(se, @"m_se\.Send\(").Count == 1, "RB-48 SE sends the short entry only when size > 0 (no zero-size order)");
+			Check(Regex.IsMatch(le, @"if \(size > 0\) m_le\.Send\(size\);"), "RB-48 LE sends the long entry only when size > 0 (same guard as SE)");
 		}
 		{
 			string cs48 = Src("_CustomSignal.Strategy.CS");
