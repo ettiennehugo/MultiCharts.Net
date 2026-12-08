@@ -14,9 +14,8 @@ using PowerLanguage.Strategy;
 // (_ExitEngine.MidT1Points). SR-8 (flat-by out of _SandboxRules) is checked against the frozen LagMinutes / Shift below; the full
 // chain (SR-7 row, FlatByHHMM -1, exchangeTimeZoneId) is in tests/GxMcCompile (golden/flatby-old.csv, Sr8Parity).
 //  - golden/sandbox-rules.csv holds per-(function, gate, side) digests of the PRE-T-SR1 _SandboxRules over a generated
-//    input grid. It was written once with the old file (bcc80b0):
-//      git show bcc80b0:sandbox/_SandboxRules.Function.CS > /tmp/old.cs && RULES_SRC=/tmp/old.cs bash run.sh --write-golden
-//    It stays after T-SR3 deletes _SandboxRules (the old-file link goes, the golden CSV stays).
+//    input grid. It was written once with the old file (bcc80b0), through the gen.sh copy step that T-SR3 removed along with
+//    sandbox/_SandboxRules.Function.CS. The golden CSV stays (the old file is still in git history at bcc80b0).
 //  - The new homes are checked against the golden CSV (old == new). The [Obsolete] forwarders have been deleted.
 //  - E6: EEntryGate / ETradeSide / EGxPreset / ERestStep keep the member order and numeric values of the retired sandbox enums
 //    (ESandboxGate / ESandboxSide / ESandboxExit / ERest, removed with T-SR2). Their names are frozen below, as at bcc80b0.
