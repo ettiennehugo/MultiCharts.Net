@@ -46,13 +46,13 @@
 // Warmup: the statistic named in the rule.
 //
 // ## 9. Entry and filters
-// All of these must be true: the catalogue setup, and the 1 percent budget when an order is sent.
-// Skip when: the statistic is not ready, or the budget fails.
+// All of these must be true: the catalogue setup, and a sizer q of at least 1 when an order is sent.
+// Skip when: the statistic is not ready, or the sizer returns q 0.
 // Entry cutoff: no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25) minutes of the date-aware flat-by cutoff, or after it (catalogue 2.1, early closes included); evening-session entries are allowed.
 //
 // ## 10. Position sizing and risk
-// Size: 2 contracts where this file trades (catalogue T1 50 percent scale; coding-plan decision 10); the 1 percent budget is on both. journalArm is written by exitPlan when GX is used.
-// Risk limit: skip when 1 contract times the stop distance times BigPointValue exceeds 1 percent of equity.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
@@ -107,6 +107,15 @@
 // Effect: an entry order is not sent when its fill bar (the next bar) would end at or after the cutoff minus N minutes. An early close moves it (ES 13:10 ET flat: none from 12:45 ET). Evening-session entries are not affected.
 // Interactions: the flat-by cutoff (FlatBy, early-close aware); entries GX holds overnight (SessionExit HoldOvernight) are not blocked.
 // Fixed or research-tuned: fixed
+//
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
 //
 // ## 18. Acceptance policy
 // Policy: catalogue-default
@@ -164,13 +173,20 @@ namespace PowerLanguage.Strategy
 		private int m_outCount, m_back;
 		private double m_vah, m_val, m_poc;
 
-		[Input] public ESandboxGate Gate { get; set; }
-		[Input] public ESandboxExit ExitMode { get; set; }
+		[Input] public EEntryGate Gate { get; set; }
+		[Input] public EGxPreset ExitMode { get; set; }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
 		private readonly RestingEntry m_resting; private double m_restPx; private bool m_restBuy; private int m_restQty = 1;
 
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _A2_35_EventReformation(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; Arm = EArm.Acceptance;  Gate = ESandboxGate.Off; ExitMode = ESandboxExit.Off; }
+		public _A2_35_EventReformation(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; Arm = EArm.Acceptance;  Gate = EEntryGate.Off; ExitMode = EGxPreset.Off; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 
 		protected override void Create()
 		{
@@ -187,7 +203,8 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
-			applyGateNeeds();   // before base.StartCalc: the gate input decides which engines start
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
+			entryGateNeeds(Gate, false);   // before base.StartCalc: the gate input decides which engines start (T-SR1 SR-3 home)
 
 		if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 
@@ -247,7 +264,7 @@ namespace PowerLanguage.Strategy
 			int flat = m_event.Hour < 12 ? etToExchangeHhmm(1130) : -1;
 			if (!ok(entry, stop, target, longSide)) { m_done = true; return; }
 			plan(longSide, entry, stop, longSide ? m_vah + 0.5 * height : m_val - 0.5 * height, target, flat);   // Coder 2026-11-22 (catalogue: "T1 50% at 0.5x"): T1 1 lot at 0.5 x VA height beyond the edge
-			m_entryDay = m_day; if (longSide) { if (hostGate(true)) m_le.Send(2); } else { if (hostGate(false)) m_se.Send(2); }
+			m_entryDay = m_day; if (longSide) { if (hostGate(true)) m_le.Send(m_q); } else { if (hostGate(false)) m_se.Send(m_q); }
 		}
 
 		private void fail(DateTime et)
@@ -264,7 +281,7 @@ namespace PowerLanguage.Strategy
 			double stop = longSide ? Bars.Low[0] - tick : Bars.High[0] + tick;
 			if (!ok(entry, stop, m_poc, longSide)) { m_done = true; return; }
 			plan(longSide, entry, stop, m_poc, m_poc, m_event.Hour < 12 ? etToExchangeHhmm(1130) : -1);
-			m_entryDay = m_day; if (longSide) { if (hostGate(true)) m_le.Send(2); } else { if (hostGate(false)) m_se.Send(2); }
+			m_entryDay = m_day; if (longSide) { if (hostGate(true)) m_le.Send(m_q); } else { if (hostGate(false)) m_se.Send(m_q); }
 		}
 
 		private bool ok(double entry, double stop, double target, bool longSide)
@@ -272,14 +289,13 @@ namespace PowerLanguage.Strategy
 			double risk = Math.Abs(entry - stop);
 			double room = longSide ? target - entry : entry - target;
 			if (!(risk > 0) || !(room > 0)) { if (journalOn()) trace(ETraceLevel.Journal, "A2-35 skip: no room to the target"); return false; }
-			if (journalOn()) trace(ETraceLevel.Warning, "A2-35 multi-contract size 2");   // entries are sent with Send(2)
-			if (riskOverBudget(2, risk, 0.01)) { if (journalOn()) trace(ETraceLevel.Error, "A2-35 skipped: multi-contract risk exceeds 1 percent"); return false; }
+			if (!sized(entry, stop)) { if (journalOn()) trace(ETraceLevel.Journal, "A2-35 skip: sizer q 0"); return false; }   // T-SR2: entries send the sizer's q
 			return true;
 		}
 
 		private void plan(bool longSide, double entry, double stop, double t1Price, double target, int flat)
-		{   // Coder 2026-11-22: the 2-contract entry (catalogue scale, coding-plan decision 10) is planned as 2 lots: T1 (50 percent) at t1Price
-			// when it lies before the target, the other lot at the target. It was planned as 1 lot against Send(2).
+		{   // Coder 2026-11-22: the entry (catalogue scale; T-SR2: the sizer's q lots) is planned as q lots: T1 (50 percent) at t1Price
+			// when it lies before the target, the rest at the target (a 1-lot q follows SingleLotMode).
 			GxConfig.InitialStop = EInitialStop.EntryProvided;
 			double t1 = longSide ? t1Price - entry : entry - t1Price, fin = Math.Abs(target - entry);
 			bool scale = t1 > 0 && t1 < fin;
@@ -297,7 +313,7 @@ namespace PowerLanguage.Strategy
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = stop; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = 1;
-			exitPlan(longSide, entry, stop, 2, mkt, longSide ? "A235LE" : "A235SE");
+			exitPlan(longSide, entry, stop, m_q, mkt, longSide ? "A235LE" : "A235SE");
 		}
 
 		private DateTime findEvent(DateTime day)
@@ -326,87 +342,15 @@ namespace PowerLanguage.Strategy
 		private bool hostGate(bool buy)
 		{
 			if (entryCutoff()) return false;   // Coder 2026-11-22: no entry on or after the flat-by cutoff bar (it would fill after the cutoff)
-			if (Gate == ESandboxGate.Off) return true;
-			double poc = double.NaN, sma = double.NaN, prev = double.NaN, atr = double.NaN, hi = Bars.High[0], lo = Bars.Low[0];
-			int fam = 0, ranges = 0;
-			string notReady;
-			try
-			{
-				SessionStats s = Session;
-				if (s != null) { hi = s.rthHigh; lo = s.rthLow; prev = s.priorRthClose; }
-				atr = averageTrueRange(Bars, 14);
-				if (Gate == ESandboxGate.ValueMigration) { VpExtra prior = PriorRthProfile(); if (prior != null) poc = prior.poc; }
-				if (_EntryGates.GateReadsDaily((EEntryGate)(int)Gate) && NeedsDaily) { _DailyContext d = DailyContext; if (d != null) sma = d.Sma200; }
-				if (Gate == ESandboxGate.ThreeFamily && DvpConfig.enabled) dvpFamiliesAt(1, Bars.Close[0], 0.3, out fam, out ranges);
-				notReady = _EntryGates.GateNotReady((EEntryGate)(int)Gate, poc, sma, prev, atr, DvpConfig.enabled);
-			}
-			catch (Exception ex) { notReady = ex.GetType().Name; }
-			if (notReady != null) { gateWarn(notReady); logGateSkip((EEntryGate)(int)Gate, buy, notReady, poc, hi, lo, atr, sma, prev, fam); return false; }
-			bool ok = _EntryGates.GateAllows((EEntryGate)(int)Gate, buy, Bars.Close[0], poc, hi, lo, atr, sma, prev, fam);
-			gateLog(ok, buy); if (!ok) logGateSkip((EEntryGate)(int)Gate, buy, null, poc, hi, lo, atr, sma, prev, fam);
-			return ok;
+			return entryGateAllows(Gate, buy);   // T-SR1 SR-3: journals allowed / blocked, Warning once per day when not ready, skip log
 		}
 
-		// Gate dependencies (owner-approved follow-up to batch 1). Gate is an input, so what it reads is turned on in StartCalc,
-		// before base.StartCalc builds the engines. Gate = Off changes nothing; switching back to Off restores what was forced.
-		private bool m_gateOwnForced, m_gateDailyForced, m_gateDvpForced;
-		private EDevelopingSource m_gateSrcWas; private EOwnProfileWindow m_gateWinWas;
-		private DateTime m_gateWarnDay = DateTime.MinValue;
-		private void applyGateNeeds()
-		{
-			if (m_gateOwnForced) { DevelopingSource = m_gateSrcWas; OwnProfileWindow = m_gateWinWas; m_gateOwnForced = false; }
-			if (m_gateDailyForced) { NeedsDaily = false; m_gateDailyForced = false; }
-			if (m_gateDvpForced) { DvpConfig.enabled = false; m_gateDvpForced = false; }
-			m_gateWarnDay = m_gateLogDay = DateTime.MinValue;
-			bool own, daily, dvp;
-			_EntryGates.GateNeeds((EEntryGate)(int)Gate, false, out own, out daily, out dvp);
-			if (own && !(DevelopingSource == EDevelopingSource.Own && OwnProfileWindow == EOwnProfileWindow.Rth))
-			{ m_gateSrcWas = DevelopingSource; m_gateWinWas = OwnProfileWindow; DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth; m_gateOwnForced = true; }
-			if (daily && !NeedsDaily) { NeedsDaily = true; m_gateDailyForced = true; }
-			if (dvp && !DvpConfig.enabled) { DvpConfig.enabled = true; m_gateDvpForced = true; }
-			if (Gate != ESandboxGate.Off && traceOn(ETraceLevel.Info))
-				trace(ETraceLevel.Info, "gate " + Gate + " needs ownRth(" + own + ") daily(" + daily + ") dvp(" + dvp + ") forced(" + m_gateOwnForced + "," + m_gateDailyForced + "," + m_gateDvpForced + ")");
-		}
 
-		// The decision is journalled when it changes within a Globex day, not on every bar.
-		private DateTime m_gateLogDay = DateTime.MinValue; private int m_gateLogState;
-		private void gateLog(bool ok, bool buy)
-		{
-			int st = (ok ? 1 : 2) + (buy ? 0 : 2);
-			DateTime day = GlobexDate(Bars.Time[0]);
-			if (day == m_gateLogDay && st == m_gateLogState) return;
-			m_gateLogDay = day; m_gateLogState = st;
-			if (journalOn()) trace(ETraceLevel.Journal, "gate " + Gate + (ok ? " allowed " : " blocked ") + (buy ? "buy" : "sell"));
-		}
 
-		// A gate whose data is not ready blocks; the reason is a Warning once per Globex day.
-		private void gateWarn(string why)
-		{
-			DateTime day = GlobexDate(Bars.Time[0]);
-			if (day == m_gateWarnDay) return;
-			m_gateWarnDay = day;
-			if (traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, "gate " + Gate + " not ready (" + why + "): blocked");
-		}
-		private void honorExit(double entry, double risk)
-		{
-			double t1; int pct; bool be;
-			if (!ExitConfig.PresetParams((EGxPreset)(int)ExitMode, out t1, out pct, out be)) return;
-			int qty = _SandboxRules.ScaleQty(ExitMode, false);
-			if (qty > 1 && journalOn()) trace(ETraceLevel.Warning, "multi-contract size " + qty);
-			if (qty > 1 && risk > 0 && qty * risk * Bars.Info.BigPointValue > equityAvailable(0.01))
-			{
-				if (journalOn()) trace(ETraceLevel.Error, "skipped: multi-contract risk exceeds 1 percent"); logRiskSkip(risk, qty);
-				m_done = true; m_resting.On = false; return;
-			}
-			GxConfig.TargetMode = pct > 0 ? ETargetMode.ScaleOutThenRunner : ETargetMode.SingleTarget;
-			GxConfig.T1Unit = ETriggerUnit.RMultiple;
-			GxConfig.T1Value = t1;
-			GxConfig.T1ScalePct = pct;
-			GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple;
-			GxConfig.FinalTargetValue = t1;
-			if (be) GxConfig.BreakEven = EBreakEven.AfterT1;
-			GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;
-		}
+		// #159 / T-SR2: the shared sizer's q for the pending entry (0 = skip; proposeSize writes the rate-limited "size 0 (<cap>)" line).
+		private int m_q;
+		private bool sized(double entry, double stop) { m_q = proposeSize(entry > stop ? 1 : -1, entry, stop); return m_q >= 1; }
+		private void honorExit() { GxConfig.ApplyPreset(ExitMode); }   // T-SR1 SR-4: R-multiple presets; Off and the level presets change nothing
 
 
 		private DateTime m_bookDay = DateTime.MinValue;

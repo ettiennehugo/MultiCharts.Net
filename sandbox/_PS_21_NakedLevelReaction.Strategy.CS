@@ -46,13 +46,13 @@
 // Warmup: the example's indicator warmup.
 //
 // ## 9. Entry and filters
-// All of these must be true: the example's entry conditions, and the 1 percent risk-budget check when the example has one.
-// Skip when: the example journals a skip, a roll day when the example skips rolls, or the risk budget fails.
+// All of these must be true: the example's entry conditions, and a sizer q of at least 1.
+// Skip when: the example journals a skip, a roll day when the example skips rolls, or the sizer returns q 0 (rate-limited "size 0 (<cap>)" line).
 // Entry cutoff: no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25) minutes of the date-aware flat-by cutoff, or after it (catalogue 2.1, early closes included); evening-session entries are allowed.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract where the example fixes size. journalArm records the planned entry.
-// Risk limit: skip when 1 contract times the widened stop times BigPointValue exceeds 1 percent of equity, when the example codes that check.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
@@ -99,6 +99,15 @@
 // Effect: an entry order is not sent when its fill bar (the next bar) would end at or after the cutoff minus N minutes. An early close moves it (ES 13:10 ET flat: none from 12:45 ET). Evening-session entries are not affected.
 // Interactions: the flat-by cutoff (FlatBy, early-close aware).
 // Fixed or research-tuned: fixed
+//
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
 //
 // ## 18. Acceptance policy
 // Policy: catalogue-default
@@ -151,13 +160,11 @@ namespace PowerLanguage.Strategy
 
 		protected sealed class Ps21Config
 		{
-			public int contracts = 1;
 			public int maxAgeSessions = 20;          // sweep {5, 20}
 			public ELevelSet levels = ELevelSet.Poc; // sweep {POC, VAH/VAL}
 			public int touchTicks = 1;               // delta of "first touch +/- delta"
 			public int stopBufferTicks = 4;          // structural stop: this far beyond the level (an assumption of this example)
 			public int costFloorTicks = 14;          // catalogue 2.1: ES cost floor; stop distance = max(structural, floor), size never shrunk
-			public double riskBudgetFraction = 0.01;  // floor-rule risk budget: Ettienne, 2026-10-23: 1% of equity (PF-04's 0.5% is not the default here)
 			public TimeSpan from = new TimeSpan(9, 30, 0), to = new TimeSpan(15, 30, 0), flat = new TimeSpan(15, 55, 0);
 			public TimeSpan halfDayExitBefore = new TimeSpan(0, 5, 0);   // early-close days: flat at RthCloseEt - 5 min
 		}
@@ -170,12 +177,19 @@ namespace PowerLanguage.Strategy
 		private readonly HashSet<double> m_used = new HashSet<double>();   // first touch only: a level is never traded twice
 		private double m_stop = double.NaN, m_target = double.NaN;
 
-		/// <summary>Catalogue 2.1 / App F #9 (resolved): true when Cfg.contracts at this stop distance risk more than the per-trade budget.</summary>
-		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
+		// #159 / T-SR2: the shared sizer's q (0 = skip; proposeSize writes the rate-limited "size 0 (<cap>)" line).
+		private int m_q;
 		private double m_restPx; private bool m_restBuy, m_restOn, m_filledSetup; private int m_prevPos, m_fillAnchor, m_restQty = 1;
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _PS_21_NakedLevelReaction(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
+		public _PS_21_NakedLevelReaction(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 
 		protected override void Create()
 		{
@@ -194,6 +208,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
 		if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 
 			HtfStreams = new[] { 2 };
@@ -276,16 +291,17 @@ namespace PowerLanguage.Strategy
 			double stop = m_level - side * Cfg.stopBufferTicks * tick;
 			double r = Math.Abs(planned - stop);
 			if (r < Cfg.costFloorTicks * tick) { r = Cfg.costFloorTicks * tick; stop = planned - side * r; }   // catalogue 2.1: widen to the cost floor
-			if (overRiskBudget(r))   // widened stop breaches the per-trade risk budget: skipped and logged, not resized
+			m_q = entryOpen() ? proposeSize(side, planned, stop) : 0;   // #159 / T-SR2: the shared sizer (qR on the widened stop); not resized to fit
+			if (entryOpen() && m_q < 1)
 			{
-				if (journalOn()) trace(ETraceLevel.Journal, $"PS-21 {Bars.Time[0]:yyyy-MM-dd HH:mm} skip: stop {r / tick:F0} ticks breaches risk budget {Cfg.riskBudgetFraction:P2}");
+				if (journalOn()) trace(ETraceLevel.Journal, $"PS-21 {Bars.Time[0]:yyyy-MM-dd HH:mm} skip: sizer q 0 (stop {r / tick:F0} ticks)");
 				return;
 			}
 			m_stop = stop;
 			m_target = planned + side * r;                     // 1R from the planned (signal-close) price
 			var ctx = new Dictionary<string, string> { { "level", m_level.ToString() } };
 			if (journalOn()) { journalArm(side > 0 ? "PS21LE" : "PS21SE", planned, m_stop, m_target, ctx); logSignal("PS-21", side, planned, m_stop, ctx, true); }
-			if (side > 0) { (entryOpen() ? m_le : null)?.Send(Cfg.contracts); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(Cfg.contracts); m_sxStp.Send(m_stop); }
+			if (side > 0) { (entryOpen() ? m_le : null)?.Send(m_q); m_lxStp.Send(m_stop); } else { (entryOpen() ? m_se : null)?.Send(m_q); m_sxStp.Send(m_stop); }
 		}
 
 		/// <summary>Flat time for a Globex day: Cfg.flat, or on a CME early-close day RthCloseEt - halfDayExitBefore if earlier

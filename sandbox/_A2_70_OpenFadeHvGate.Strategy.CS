@@ -47,12 +47,12 @@
 //
 // ## 9. Entry and filters
 // All of these must be true: the gate is on; ATR20d is positive; the RTH open is known; the clock is inside 09:45–15:00 and before the flat; the day has not traded; entryAllowed allows it; the widened stop fits the 1% budget.
-// Skip when: HV20 has turned the gate off; a roll day; the budget fails (the day is then marked traded).
+// Skip when: HV20 has turned the gate off; a roll day; the sizer returns q 0 (the day is then marked traded).
 // Entry cutoff: no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25) minutes of the date-aware flat-by cutoff, or after it (catalogue 2.1, early closes included); evening-session entries are allowed.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract.
-// Risk limit: skipped when the disaster distance, floored at 14 ticks, exceeds 1% of equity.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
@@ -122,6 +122,15 @@
 // Interactions: the flat-by cutoff (FlatBy, early-close aware).
 // Fixed or research-tuned: fixed
 //
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
+//
 // ## 18. Acceptance policy
 // Policy: catalogue-default
 // Predeclared before any result was read: yes, 2026-11-12. No result for this file has been read. The coded arm is the engines-manual example, not a fitted set.
@@ -155,7 +164,7 @@
 // ## 21. Log diagnostics
 // journalArm name: Not applicable. This arm does not call journalArm.
 // logSignal tag: Not applicable. The gate line is a trace, not logSignal.
-// Skip / flatten lines: "A2-64" plus "skip: stop" when the budget fails; "A2-70" plus "gate OFF" or "gate ON" when HV20 flips the gate.
+// Skip / flatten lines: "A2-64" plus "skip: sizer q 0" when the sizer returns q 0; "A2-70" plus "gate OFF" or "gate ON" when HV20 flips the gate.
 // How to turn logging on: engines manual §1.5 (TraceLevel Journal). Do not paste that section.
 //
 // ## 22. Notes
@@ -185,13 +194,11 @@ namespace PowerLanguage.Strategy
 
 		protected sealed class A264Config
 		{
-			public int contracts = 1;
 			public TimeSpan from = new TimeSpan(9, 45, 0), to = new TimeSpan(15, 0, 0), flat = new TimeSpan(15, 55, 0);
 			public TimeSpan halfDayExitBefore = new TimeSpan(0, 5, 0);
 			public int atrLength = 20, hvLength = 20;
 			public double reEnable = 0.8;
 			public int costFloorTicks = 14;
-			public double riskBudgetFraction = 0.01;
 		}
 		protected A264Config Cfg { get; } = new A264Config();
 
@@ -205,7 +212,14 @@ namespace PowerLanguage.Strategy
 
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _A2_70_OpenFadeHvGate(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; Band = EBandMultiple.M100; ThetaOff = EThetaOff.Pct50; Reference = EReference.Open; }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
+		public _A2_70_OpenFadeHvGate(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; Band = EBandMultiple.M100; ThetaOff = EThetaOff.Pct50; Reference = EReference.Open; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 
 		private double bandMultiple() { return Band == EBandMultiple.M075 ? 0.75 : Band == EBandMultiple.M125 ? 1.25 : 1.0; }
 		private double thetaOff() { return ThetaOff == EThetaOff.Pct30 ? 0.30 : ThetaOff == EThetaOff.Pct40 ? 0.40 : ThetaOff == EThetaOff.Pct70 ? 0.70 : 0.50; }
@@ -238,6 +252,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
 			applySymbolFlat();
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 
@@ -281,10 +296,11 @@ namespace PowerLanguage.Strategy
 			if (!entryAllowed(out why)) return;
 			double tick = tickSize(), m = bandMultiple(), band = m * m_atr;
 			double r = Math.Max(2 * m * m_atr, Cfg.costFloorTicks * tick);   // disaster stop 2m x ATR, floored
-			if (overRiskBudget(r)) { if (journalOn()) trace(ETraceLevel.Journal, $"A2-64 {day:yyyy-MM-dd} skip: stop {r / tick:F0} ticks breaches risk budget {Cfg.riskBudgetFraction:P2}"); m_traded = true; return; }
 			double buyAt = Math.Round((reference - band) / tick) * tick, sellAt = Math.Round((reference + band) / tick) * tick;
+			int qb = entryOpen() ? proposeSize(1, buyAt, buyAt - r) : 0, qs = entryOpen() ? proposeSize(-1, sellAt, sellAt + r) : 0;   // #159 / T-SR2: one proposal per leg
+			if (entryOpen() && qb < 1 && qs < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"A2-64 {day:yyyy-MM-dd} skip: sizer q 0 (stop {r / tick:F0} ticks)"); m_traded = true; return; }
 			// both limits stand; whichever fills first sets the side (MaxTradesPerDay = 1 blocks a second entry). Each limit carries its disaster stop.
-			(entryOpen() ? m_leLmt : null)?.Send(buyAt, Cfg.contracts); (entryOpen() ? m_seLmt : null)?.Send(sellAt, Cfg.contracts);
+			(entryOpen() && qb >= 1 ? m_leLmt : null)?.Send(buyAt, qb); (entryOpen() && qs >= 1 ? m_seLmt : null)?.Send(sellAt, qs);
 			m_lxStp.Send(buyAt - r); m_sxStp.Send(sellAt + r);
 			m_r = r; m_stop = double.NaN;
 		}
@@ -310,7 +326,6 @@ namespace PowerLanguage.Strategy
 			if (was != m_gateOff && journalOn()) trace(ETraceLevel.Journal, $"A2-70 {d.PrevDate:yyyy-MM-dd} HV20 {m_hv:P1} gate {(m_gateOff ? "OFF" : "ON")}");
 		}
 
-		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 
 		private TimeSpan flatAt(DateTime day)
 		{

@@ -47,12 +47,12 @@
 //
 // ## 9. Entry and filters
 // All of these must be true: a first-hour high and low exist; the bar is after 10:30 and entryAllowed allows it; hostGate allows it; the position is flat; the day is not a roll day; the widened stop fits the 1% budget.
-// Skip when: rollOn(1); the budget fails; entryAllowed or hostGate refuses. A budget failure is journaled once.
+// Skip when: rollOn(1); the sizer returns q 0; entryAllowed or hostGate refuses. A sizer q 0 skip is journaled once.
 // Entry cutoff: no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25) minutes of the date-aware flat-by cutoff, or after it (catalogue 2.1, early closes included); evening-session entries are allowed.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract.
-// Risk limit: skipped when 1 × the first-hour range (high+tick to low−tick), floored at 14 ticks, exceeds 1% of equity.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
@@ -122,6 +122,15 @@
 // Interactions: the flat-by cutoff (FlatBy, early-close aware).
 // Fixed or research-tuned: fixed
 //
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
+//
 // ## 18. Acceptance policy
 // Policy: catalogue-default
 // Predeclared before any result was read: yes, 2026-11-12. No result for this file has been read. The coded arm is the engines-manual example, not a fitted set.
@@ -155,7 +164,7 @@
 // ## 21. Log diagnostics
 // journalArm name: A256LE and A256SE (both, on the arm bar described in section 16)
 // logSignal tag: Not applicable. This arm journals with trace, not logSignal.
-// Skip / flatten lines: "A2-56" plus "skip: stop" when the budget fails.
+// Skip / flatten lines: "A2-56" plus "skip: sizer q 0" when the sizer returns q 0.
 // How to turn logging on: engines manual §1.5 (TraceLevel Journal). Do not paste that section.
 //
 // ## 22. Notes
@@ -183,12 +192,10 @@ namespace PowerLanguage.Strategy
 
 		protected sealed class A256Config
 		{
-			public int contracts = 1;
 			public TimeSpan open = new TimeSpan(9, 30, 0), fhEnd = new TimeSpan(10, 30, 0);
 			public TimeSpan lastEntry = new TimeSpan(15, 0, 0), flat = new TimeSpan(15, 55, 0);
 			public TimeSpan halfDayExitBefore = new TimeSpan(0, 5, 0);
 			public int costFloorTicks = 14;
-			public double riskBudgetFraction = 0.01;
 		}
 		protected A256Config Cfg { get; } = new A256Config();
 
@@ -203,7 +210,14 @@ namespace PowerLanguage.Strategy
 
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _A2_56_FirstHourBreak(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; Setup = ESetup.Off; Reentry = false; Hold = EHold.Flat1555; }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
+		public _A2_56_FirstHourBreak(object _ctx) : base(_ctx) { NoEntryMinutesBeforeFlat = 25; Setup = ESetup.Off; Reentry = false; Hold = EHold.Flat1555; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 
 		private _CmeSessionClock Clock { get { if (m_clock == null) m_clock = new _CmeSessionClock(resolveBarTimeZone(Bars.Info)); return m_clock; } }
 		protected override DateTime tradingDayKey(DateTime t) { return Clock.GlobexDate(t); }
@@ -241,6 +255,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 
 			if (!Enum.IsDefined(typeof(ESetup), Setup)) throw new ArgumentException("_A2_56_FirstHourBreak: Setup is not a defined ESetup");
@@ -317,10 +332,11 @@ namespace PowerLanguage.Strategy
 			}
 			double buy = m_fhH + tick, sell = m_fhL - tick;
 			double r = Math.Max(buy - sell, Cfg.costFloorTicks * tick);   // either side risks the first-hour range (+2 ticks), floored
-			if (overRiskBudget(r)) { if (!m_skip && journalOn()) trace(ETraceLevel.Journal, $"A2-56 {day:yyyy-MM-dd} skip: stop {r / tick:F0} ticks breaches risk budget {Cfg.riskBudgetFraction:P2}"); m_skip = true; return; }
+			int qb = buyOk && entryOpen() ? proposeSize(1, buy, sell) : 0, qs = sellOk && entryOpen() ? proposeSize(-1, sell, buy) : 0;   // #159 / T-SR2: one proposal per leg
+			if (entryOpen() && qb < 1 && qs < 1) { if (!m_skip && journalOn()) trace(ETraceLevel.Journal, $"A2-56 {day:yyyy-MM-dd} skip: sizer q 0 (stop {r / tick:F0} ticks)"); m_skip = true; return; }
 			if (m_lastSide != 0) m_retried = true;
-			if (buyOk) { (entryOpen() ? m_leStp : null)?.Send(buy, Cfg.contracts); m_lxStp.Send(sell); }
-			if (sellOk) { (entryOpen() ? m_seStp : null)?.Send(sell, Cfg.contracts); m_sxStp.Send(buy); }
+			if (buyOk) { (entryOpen() && qb >= 1 ? m_leStp : null)?.Send(buy, qb); m_lxStp.Send(sell); }
+			if (sellOk) { (entryOpen() && qs >= 1 ? m_seStp : null)?.Send(sell, qs); m_sxStp.Send(buy); }
 			if (journalOn() && Bars.High[0] < buy && Bars.Low[0] > sell && tod == Cfg.fhEnd + TimeSpan.FromMinutes(1))
 			{
 				var ctx = new Dictionary<string, string> { { "fhHigh", m_fhH.ToString("F2") }, { "fhLow", m_fhL.ToString("F2") } };
@@ -329,7 +345,6 @@ namespace PowerLanguage.Strategy
 			}
 		}
 
-		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
 
 		private TimeSpan flatAt(DateTime day)
 		{

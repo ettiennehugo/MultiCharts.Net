@@ -47,11 +47,11 @@
 //
 // ## 9. Entry and filters
 // All of these must be true: flat; not a roll bar; the day is not an early close; the 15:30 reference was stored; the bar closes at 15:50; the drift is at least one tick; entryAllowed allows it; ATR is available; the widened stop fits the 1% budget.
-// Skip when: an early close (no 15:30–16:00 window); a roll; a drift under one tick; the budget fails.
+// Skip when: an early close (no 15:30–16:00 window); a roll; a drift under one tick; the sizer returns q 0.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract.
-// Risk limit: skipped when the stop distance, floored at 14 ticks, exceeds 1% of equity.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
@@ -96,6 +96,15 @@
 // Interactions: early-close days are skipped in both variants
 // Fixed or research-tuned: fixed default. ReversionTo1645 is catalogue variant B.
 //
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
+//
 // ## 18. Acceptance policy
 // Policy: catalogue-default
 // Predeclared before any result was read: yes, 2026-11-12. No result for this file has been read. The coded arm is the engines-manual example, not a fitted set.
@@ -129,7 +138,7 @@
 // ## 21. Log diagnostics
 // journalArm name: TS03LE or TS03SE
 // logSignal tag: TS-03
-// Skip / flatten lines: "TS-03" plus "skip: stop" when the budget fails. An early close and a small drift return without a line.
+// Skip / flatten lines: "TS-03" plus "skip: sizer q 0" when the sizer returns q 0. An early close and a small drift return without a line.
 // How to turn logging on: engines manual §1.5 (TraceLevel Journal). Do not paste that section.
 //
 // ## 22. Notes
@@ -151,12 +160,10 @@ namespace PowerLanguage.Strategy
 
 		protected sealed class Ts03Config
 		{
-			public int contracts = 1;
 			public TimeSpan driftFrom = new TimeSpan(15, 30, 0), entryAt = new TimeSpan(15, 50, 0), exitAt = new TimeSpan(16, 0, 0);
 			public int minDriftTicks = 1;
 			public int atrLength = 14;   // ATR(14) of the 5-minute Data2 stream. The catalogue name "ATR5" means that stream, not a length of 5.
 			public int costFloorTicks = 14;
-			public double riskBudgetFraction = 0.01;
 		}
 		protected Ts03Config Cfg { get; } = new Ts03Config();
 
@@ -166,7 +173,14 @@ namespace PowerLanguage.Strategy
 		private double m_ref = double.NaN, m_drift = double.NaN, m_stop = double.NaN;
 		private DateTime m_day = DateTime.MinValue;
 
-		public _TS_03_CloseDrift(object _ctx) : base(_ctx) { Variant = EVariant.DriftTo1600; }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
+		public _TS_03_CloseDrift(object _ctx) : base(_ctx) { Variant = EVariant.DriftTo1600; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 
 		private TimeSpan exitAt() { return Variant == EVariant.ReversionTo1645 ? new TimeSpan(16, 45, 0) : Cfg.exitAt; }
 
@@ -203,6 +217,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 
 			if (!Enum.IsDefined(typeof(EVariant), Variant)) throw new ArgumentException("_TS_03_CloseDrift: Variant is not a defined EVariant");
@@ -255,11 +270,12 @@ namespace PowerLanguage.Strategy
 			double atr = atr14Of5Minute();
 			if (double.IsNaN(atr)) return;
 			double r = Math.Max(atr, Cfg.costFloorTicks * tick);               // floor rule
-			if (overRiskBudget(r)) { if (journalOn()) trace(ETraceLevel.Journal, $"TS-03 {Bars.Time[0]:yyyy-MM-dd} skip: stop {r / tick:F0} ticks breaches risk budget {Cfg.riskBudgetFraction:P2}"); return; }
 			double entry = Bars.Close[0];
+			m_q = entryOpen() ? proposeSize(side, entry, entry - side * r) : 0;   // #159 / T-SR2: the shared sizer
+			if (entryOpen() && m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"TS-03 {Bars.Time[0]:yyyy-MM-dd} skip: sizer q 0 (stop {r / tick:F0} ticks)"); return; }
 			m_stop = entry - side * r;
-			if (side > 0) { (entryOpen() ? m_le : null)?.Send(Cfg.contracts); m_lxStp.Send(m_stop); }
-			else { (entryOpen() ? m_se : null)?.Send(Cfg.contracts); m_sxStp.Send(m_stop); }
+			if (side > 0) { (entryOpen() ? m_le : null)?.Send(m_q); m_lxStp.Send(m_stop); }
+			else { (entryOpen() ? m_se : null)?.Send(m_q); m_sxStp.Send(m_stop); }
 			if (journalOn())
 			{
 				var ctx = new Dictionary<string, string> { { "variant", Variant.ToString() }, { "drift", drift.ToString("F2") }, { "atr14of5m", atr.ToString("F2") } };
@@ -285,6 +301,7 @@ namespace PowerLanguage.Strategy
 			return sum / n;
 		}
 
-		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
+		// #159 / T-SR2: the shared sizer's q (0 = skip; proposeSize writes the rate-limited "size 0 (<cap>)" line).
+		private int m_q;
 	}
 }

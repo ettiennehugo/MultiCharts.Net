@@ -47,11 +47,11 @@
 //
 // ## 9. Entry and filters
 // All of these must be true: flat; not a roll bar; close above the 200-bar average; RSI(2) under 10; if the filter is on, a valid swing-low AVWAP exists and the close is above it; ATR(20) is positive; the widened stop fits the 1% budget.
-// Skip when: the AVWAP is missing or the close is not above it (logSignal false); the budget fails.
+// Skip when: the AVWAP is missing or the close is not above it (logSignal false); the sizer returns q 0.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract.
-// Risk limit: skipped when the disaster distance, floored at 14 ticks, exceeds 1% of equity.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
@@ -96,6 +96,15 @@
 // Interactions: Composite calls _VolumeProfileBase.Composite on Data1. Owner 2026-11-15. That arm turns the own profile engine on. The default Avwap arm does not.
 // Fixed or research-tuned: fixed default. None and Composite are the catalogue arms.
 //
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
+//
 // ## 18. Acceptance policy
 // Policy: catalogue-default
 // Predeclared before any result was read: yes, 2026-11-12. No result for this file has been read. The coded arm is the engines-manual example, not a fitted set.
@@ -129,7 +138,7 @@
 // ## 21. Log diagnostics
 // journalArm name: SW02LE
 // logSignal tag: SW-02
-// Skip / flatten lines: logSignal false when the AVWAP filter blocks; "SW-02" plus "skip: stop" when the budget fails.
+// Skip / flatten lines: logSignal false when the AVWAP filter blocks; "SW-02" plus "skip: sizer q 0" when the sizer returns q 0.
 // How to turn logging on: engines manual §1.5 (TraceLevel Journal). Do not paste that section.
 //
 // ## 22. Notes
@@ -152,12 +161,10 @@ namespace PowerLanguage.Strategy
 
 		protected sealed class Sw02Config
 		{
-			public int contracts = 1;
 			public int smaLong = 200, smaExit = 5, rsiLength = 2, maxHoldBars = 5, atrLength = 20;
 			public double rsiEntry = 10, disasterAtr = 3.0;
 			public int compositeDays = 20;
 			public int costFloorTicks = 14;
-			public double riskBudgetFraction = 0.01;
 		}
 		protected Sw02Config Cfg { get; } = new Sw02Config();
 
@@ -166,7 +173,14 @@ namespace PowerLanguage.Strategy
 		private double m_stop = double.NaN;
 		private int m_entryBar = -1;
 
-		public _SW_02_SwingPullback(object _ctx) : base(_ctx) { Filter = EFilter.Avwap; }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
+		public _SW_02_SwingPullback(object _ctx) : base(_ctx) { Filter = EFilter.Avwap; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 
 		protected override void Create()
 		{
@@ -184,6 +198,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 			if (!Enum.IsDefined(typeof(EFilter), Filter)) throw new ArgumentException("_SW_02_SwingPullback: Filter is not a defined EFilter");
 			if (Filter == EFilter.Composite) { DevelopingSource = EDevelopingSource.Own; DevProfileDataStream = 1; }
@@ -238,9 +253,10 @@ namespace PowerLanguage.Strategy
 			double tick = tickSize(), atr = averageTrueRange(BarsOfData(2), Cfg.atrLength);
 			if (!(atr > 0)) return;
 			double r = Math.Max(Cfg.disasterAtr * atr, Cfg.costFloorTicks * tick);
-			if (overRiskBudget(r)) { if (journalOn()) trace(ETraceLevel.Journal, $"SW-02 {Bars.Time[0]:yyyy-MM-dd} skip: stop {r / tick:F0} ticks breaches risk budget {Cfg.riskBudgetFraction:P2}"); return; }
+			m_q = proposeSize(1, c, c - r);   // #159 / T-SR2: the shared sizer
+			if (m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"SW-02 {Bars.Time[0]:yyyy-MM-dd} skip: sizer q 0 (stop {r / tick:F0} ticks)"); return; }
 			m_stop = c - r;
-			m_le.Send(Cfg.contracts); m_lxStp.Send(m_stop);
+			m_le.Send(m_q); m_lxStp.Send(m_stop);
 			if (journalOn())
 			{
 				var ctx = new Dictionary<string, string> { { "filter", Filter.ToString() }, { "rsi2", rsi(Cfg.rsiLength).ToString("F1") }, { "atr20", atr.ToString("F2") }, { "level", Filter == EFilter.None ? "off" : double.IsNaN(av) ? "na" : av.ToString("F2") } };
@@ -259,6 +275,7 @@ namespace PowerLanguage.Strategy
 			return up + dn == 0 ? 50.0 : 100.0 * up / (up + dn);
 		}
 
-		private bool overRiskBudget(double stopDist) { return riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction); }
+		// #159 / T-SR2: the shared sizer's q (0 = skip; proposeSize writes the rate-limited "size 0 (<cap>)" line).
+		private int m_q;
 	}
 }
