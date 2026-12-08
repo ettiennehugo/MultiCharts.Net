@@ -310,6 +310,9 @@ static class Program
 			if (Regex.IsMatch(src[k], @"\.Send\(2\)") && src[k].Contains("exitPlan("))
 				Check(!Regex.IsMatch(src[k], @"exitPlan\([^;]*,\s*1,\s*mkt"), k + " plans as many GX lots as it sends");
 		Check(Regex.IsMatch(code("A2_45"), @"GxConfig\.T1ScalePct = 60") && code("A2_45").Contains("m_far, up ?"), "A2_45 runs the second lot to the far shelf edge");
+		Check(code("A2_69").Contains("m_q = atr20 > 0 ? proposeSize(side, planned, planned - side * atr20) : 0;") && Regex.IsMatch(code("A2_69"), @"\n\s*NeedsDaily = true;")
+			&& code("A2_69").Contains("if (side > 0) m_le.Send(m_q); else m_se.Send(m_q);") && !code("A2_69").Contains("Cfg.contracts"),
+			"A2_69 (T-SR2, Ettienne 2026-12-07) sizes against 1 x the daily ATR20 (always-on daily engine) and sends q");
 		Check(code("A2_28").Contains("if (!sized(entry, structural))") && code("A2_28").Contains("m_le.Send(m_q)") && code("A2_28").Contains("double edge = m_muMinor + m_side * m_sdMinor;"), "A2_28 (T-SR2) sizes its q on the structural stop (was 2 contracts) and tests its own side's edge");
 		foreach (string k in new[] { "YV_11", "A2_28", "A2_11", "A2_61", "A2_30", "A2_09", "A2_46", "PS_09" })
 			Check(code(k).Contains("HtfClosedBar(2,"), k + " reads closed Data2 bars (HtfClosedBar(2, ...))");
@@ -485,14 +488,14 @@ static class Program
 		"_KD_01_AcceptBeyondRail", "_KD_03_ThreeFamilyConfluence", "_KD_04_DetrendedFitRegime", "_KD_07_NoFadeVeto", "_KD_09_FamilyCountConfluence",
 		"_KD_11_BeyondValueNode", "_AV_10_AVWAPProfileConfluence", "_AV_13_AVWAPStretchExit", "_VW_07_PriorDayVWAP" };
 
-	// #159 / T-SR2 batch 3 (COD-18, stacked on batch 2): auction / day-type / session (A2), time-of-session (TS). A2_69 is held back
-	// (no stop in the core, so qR has no risk distance; Ettienne to decide).
+	// #159 / T-SR2 batch 3 (COD-18, stacked on batch 2): auction / day-type / session (A2), time-of-session (TS). A2_69 has no stop in
+	// its core; it sizes against 1 x the daily ATR20 (Confirmed by Ettienne 2026-12-07).
 	static readonly string[] SizerBatch3 = {
 		"_A2_04_OvernightInventory", "_A2_27_BimodalVoidTraverse", "_A2_28_MinorExcess", "_A2_30_RisingEntropy", "_A2_32_SigmaMixture",
 		"_A2_35_EventReformation", "_A2_45_SinglePrintShelf", "_A2_46_VolumeGapCommitment", "_A2_49_MiddayBreakout", "_A2_51_ShockBarFade",
 		"_A2_52_TimeConfirmedOpening", "_A2_53_RTHGapFade", "_A2_56_FirstHourBreak", "_A2_57_TwoTimeframeTurn", "_A2_58_FastInSlowFade",
 		"_A2_60_MeyersNormalisedRange", "_A2_62_Taylor3Day", "_A2_65_Raschke1stCross", "_A2_66_RaschkeKaufman2nd", "_A2_67_IntradayRSIOf",
-		"_A2_68_X5BarRun", "_A2_70_OpenFadeHvGate", "_TS_01_EuropeanOpenDrift", "_TS_02_LondonOpenBreak", "_TS_03_CloseDrift",
+		"_A2_68_X5BarRun", "_A2_70_OpenFadeHvGate", "_TS_01_EuropeanOpenDrift", "_A2_69_KaufmanThreeDay", "_TS_02_LondonOpenBreak", "_TS_03_CloseDrift",
 		"_TS_05_ZNPostRelease", "_TS_06_OvernightInventoryCorrection" };
 
 	// T-SR2 batch 3: the no-order layers (A2 overlays, TS-07 and the L2 order-book vetoes). The same treatment as batch 2: no sizer
@@ -655,6 +658,14 @@ static class Program
 			object tally = tf.GetValue(o);
 			string run = (string)tally.GetType().GetMethod("RunLine").Invoke(tally, null);
 			Check((int)q == 0 && run == "skip summary (run): size 0 (AdvWarmup)=1, total=1", name + " ADV warm-up proposal is q 0 and logged as a skip: " + run);
+			if (name == "_A2_69_KaufmanThreeDay")
+			{   // no daily ATR20 yet: arm() skips (q 0) before any state change or Send (m_le is null on the stub, so a Send would throw)
+				FieldUp(t, "m_longSetup").SetValue(o, true);
+				string err = null;
+				try { MethodUp(t, "arm", 3).Invoke(o, new object[] { 1, 5000.0, "close" }); } catch (TargetInvocationException e) { err = e.InnerException.GetType().Name; }
+				Check(err == null && (int)FieldUp(t, "m_q").GetValue(o) == 0 && !(bool)FieldUp(t, "m_longSetup").GetValue(o) && (DateTime)FieldUp(t, "m_entryDay").GetValue(o) == DateTime.MinValue,
+					"A2_69 with no daily ATR20 skips the entry (q 0, setup cleared, no entry day, no Send): " + (err ?? "ok"));
+			}
 		}
 	}
 

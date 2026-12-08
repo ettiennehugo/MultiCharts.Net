@@ -50,9 +50,9 @@
 // Skip when: NoRth; fewer than three closes; a roll has cleared the history.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract (A269Config.contracts).
-// Risk limit: Not applicable. This arm has no stop and no risk-budget skip.
-// Size is never shrunk to fit a stop: yes. Size is fixed at 1 contract.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x (1 x the daily ATR20) x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); the ATR20 is a sizing distance only (no stop order; Confirmed by Ettienne 2026-12-07). q < 1, or no ATR20 yet, skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
+// Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
 // Entry order: MarketNextBar K3LE, buy.
@@ -128,6 +128,15 @@
 // Interactions: Side decides which spike is allowed. Trend still applies.
 // Fixed or research-tuned: fixed default. True is the book spike rule.
 //
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
+//
 // ## 18. Acceptance policy
 // Policy: catalogue-default
 // Predeclared before any result was read: yes, 2026-11-12. No result for this file has been read. The coded arm is the engines-manual example, not a fitted set.
@@ -192,7 +201,6 @@ namespace PowerLanguage.Strategy
 
 		protected sealed class A269Config
 		{
-			public int contracts = 1;
 			public TimeSpan rthOpen = new TimeSpan(9, 30, 0);
 			public TimeSpan closeBar = new TimeSpan(15, 59, 0);   // ET close-stamp of the bar whose close sends the "15:59" order
 		}
@@ -207,9 +215,18 @@ namespace PowerLanguage.Strategy
 		private bool m_longSetup, m_shortSetup, m_openChecked, m_waitLong, m_waitShort;
 		private int m_sessionsAfter;
 
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
+		// #159 / T-SR2: the shared sizer's q (0 = skip; proposeSize writes the rate-limited "size 0 (<cap>)" line).
+		private int m_q;
 		public _A2_69_KaufmanThreeDay(object _ctx) : base(_ctx)
 		{
-			Side = ESide.LongOnly; Trend = ETrend.Off; Hold = EHold.NextClose; ProfitTake = false; Spike = false;
+			Side = ESide.LongOnly; Trend = ETrend.Off; Hold = EHold.NextClose; ProfitTake = false; Spike = false; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault;
 		}
 
 		private _CmeSessionClock Clock { get { if (m_clock == null) m_clock = new _CmeSessionClock(resolveBarTimeZone(Bars.Info)); return m_clock; } }
@@ -244,13 +261,14 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
 			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
 
 			if (!Enum.IsDefined(typeof(ESide), Side)) throw new ArgumentException("_A2_69_KaufmanThreeDay: Side is not a defined ESide");
 			if (!Enum.IsDefined(typeof(ETrend), Trend)) throw new ArgumentException("_A2_69_KaufmanThreeDay: Trend is not a defined ETrend");
 			if (!Enum.IsDefined(typeof(EHold), Hold)) throw new ArgumentException("_A2_69_KaufmanThreeDay: Hold is not a defined EHold");
-			if (ProfitTake || Spike) NeedsDaily = true;
-			DailyConfig.atrRestartOnRoll = false;   // owner 2026-11-16: carry the 20-day ATR over the roll (PR #46); used only when NeedsDaily is on
+			NeedsDaily = true;   // T-SR2 (Confirmed by Ettienne 2026-12-07): the sizer's risk distance is 1 x the daily ATR20, so the daily engine always runs
+			DailyConfig.atrRestartOnRoll = false;   // owner 2026-11-16: carry the 20-day ATR over the roll (PR #46)
 			m_clock = null;
 			configureSessions();
 			RollDetection = ERollDetection.Table; RollTableFromProfile = true;   // unadjusted series: detect splices
@@ -353,6 +371,16 @@ namespace PowerLanguage.Strategy
 
 		private void arm(int side, double planned, string how)
 		{
+			// #159 / T-SR2 (Confirmed by Ettienne 2026-12-07): the core has no stop, so the sizer's qR uses 1 x the daily ATR20 as the stop
+			// distance (a sizing distance only; no stop order is sent). No valid ATR20 yet (daily warm-up) is a logged skip.
+			double atr20 = DailyContext != null && DailyContext.Valid ? DailyContext.Atr20d : double.NaN;
+			m_q = atr20 > 0 ? proposeSize(side, planned, planned - side * atr20) : 0;
+			if (m_q < 1)
+			{
+				m_longSetup = false; m_shortSetup = false;
+				if (journalOn()) trace(ETraceLevel.Journal, "A2-69 " + m_day.ToString("yyyy-MM-dd") + " skip: sizer q 0 (" + (atr20 > 0 ? "ATR20 " + atr20.ToString("F2") : "no daily ATR20 yet") + ")");
+				return;
+			}
 			m_longSetup = false; m_shortSetup = false; m_entryDay = m_day; m_sessionsAfter = 0;
 			m_atrAtEntry = (ProfitTake || Spike) && DailyContext != null ? DailyContext.Atr20d : double.NaN;
 			if (journalOn())
@@ -361,7 +389,7 @@ namespace PowerLanguage.Strategy
 				journalArm(side > 0 ? "K3LE" : "K3SE", planned, double.NaN, double.NaN, ctx);
 				logSignal("A2-69", side, planned, double.NaN, ctx, true);
 			}
-			if (side > 0) m_le.Send(Cfg.contracts); else m_se.Send(Cfg.contracts);
+			if (side > 0) m_le.Send(m_q); else m_se.Send(m_q);
 		}
 	}
 }
