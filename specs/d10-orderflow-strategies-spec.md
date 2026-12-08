@@ -323,9 +323,9 @@ Strategy-specific keys are listed in §3–§6.
 | `MaxEntriesPerSession` | int | per strategy | entries | ≥ 0, 0 = unlimited | §2.8. |
 | `TargetR` | double | per strategy | R | > 0 | GX single target in R (§2.7). |
 | `ExitControl` | `EExitControl` | `None` | n/a | n/a | Control arm (§2.7). |
-| `ControlExitBarsM1` / `M5` / `M15` / `H1` / `D1` | int | 30 / 12 / 8 / 6 / 5 | bars | ≥ 0 (0 = off for that timeframe) | Owner-approved 2026-11-11 (GX spec L337–349). |
+| `ControlExitBarsM1` / `M5` / `M15` / `H1` / `D1` | int | 30 / 12 / 8 / 6 / 5 | bars | ≤ 0 = off, not range-checked; GX treats ≤ 0 as no control exit (`_GenericExit` `ControlHit`, L1268–1273). A rev 1.6 exception to the out-of-range rule below | Owner-approved 2026-11-11 (GX spec L337–349). |
 
-**Out-of-range inputs (rev 1.6).** The ranges in the §2.11, §3.6, §4.6, §5.5 and §6.5 tables are enforced at StartCalc. A value outside its range writes one `Error` line, `<ID> Error: input out of range - <input>(<value>) must be <range> (D-10 spec §<n>); no trades`, and the strategy then throws (`ArgumentException`), so the study stops before any bar. Nothing is clamped, replaced or defaulted. This includes `CalibSessions` < 5. Exceptions: `NoEntryMinutesBeforeFlat` is not checked (negative = 0, and `gxPastFlatCutoff` clamps it), and the sizer inputs keep the shared sizer's own handling (`AllocationPct`: Warning, default used). It differs on purpose from the unknown cost floor (§2.6 item 2), which depends on the data and ends as one Error plus `no-cost-floor` skips: a bad input is a setup mistake, and a run that quietly trades nothing would be read as "0 entries" evidence.
+**Out-of-range inputs (rev 1.6).** The ranges in the §2.11, §3.6, §4.6, §5.5 and §6.5 tables are enforced at StartCalc. A value outside its range writes one `Error` line, `<ID> Error: input out of range - <input>(<value>) must be <range> (D-10 spec §<n>); no trades`, and the strategy then throws (`ArgumentException`), so the study stops before any bar. Nothing is clamped, replaced or defaulted. This includes `CalibSessions` < 5. Exceptions: `NoEntryMinutesBeforeFlat` is not checked (negative = 0, and `gxPastFlatCutoff` clamps it); `ControlExitBarsM1` / `M5` / `M15` / `H1` / `D1` are not range-checked either (≤ 0 = off; GX treats ≤ 0 as no control exit, `_GenericExit` L1268–1273); and the sizer inputs keep the shared sizer's own handling (`AllocationPct`: Warning, default used). It differs on purpose from the unknown cost floor (§2.6 item 2), which depends on the data and ends as one Error plus `no-cost-floor` skips: a bad input is a setup mistake, and a run that quietly trades nothing would be read as "0 entries" evidence.
 
 The order-flow pairs (§3, §4, §6) also declare:
 
@@ -806,7 +806,7 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
 | 2 | D10-2 | DeltaDiv SESX (§6) and `DdrSeRules`. |
 | 3 | D10-3 | Absorption pair (§3) and StackedImbl pair (§4). |
 
-- **Status (rev 1.6).** The code PRs are open as drafts: D10-1 #193 (`0084f71`, on main), D10-2 #194 (`34ea934`, stacked on #193), D10-3 #195 (`afa436d`, stacked on #194) and D12 #196 (`1cdf1ee`, on main). §11 answers their spec questions.
+- **Status (rev 1.6).** The code PRs are open as drafts: D10-1 #193 (`0084f71`, on main), D10-2 #194 (`34ea934`, stacked on #193), D10-3 #195 (`aaf3157`, stacked on #194) and D12 #196 (`1cdf1ee`, on main). §11 answers their spec questions.
 - No csproj change in any of them, because the names are kept (decided, §10 D1).
 - Each PR: headless suites green; then Analyst Tier A on the MiniPC. For D10-2/3 the order-flow acceptance is the mechanics-only 2024 check of §7.2 Tier B (decided, §10 D2: no dxFeed tick download).
 - **Follow-up work, outside D-10** (separate later PRs, not scheduled here): (a) bring `_DeltaDivRevFuturesLELX` up to current sizing, the cost floor and GX, and to the host CVD, so the pair is symmetric (decided, §10 D4); (b) add dollar risk to the shared `SIZE … skipped` line (`_PortSize.Line`, decided §10 D12; implemented in #196, rev 1.6).
@@ -872,7 +872,7 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
 
 ## 11. Rev 1.6: answers to Coder's spec questions on #193–#196 (Analyst, 2026-12-08)
 
-**Who decides.** These are Analyst's answers as the owner of the spec text. They resolve silences and ambiguities in rev 1.5. **No Ettienne decision (§10 D1–D13) is changed.** Each answer is one of: **Confirm** (the code's reading is right; the spec is amended only to say so), **Code** (Coder changes the code), **Amend** (the spec changes). Where the body above was edited, the section is named. Code reviewed at `0084f71` (#193), `34ea934` (#194), `afa436d` (#195) and `1cdf1ee` (#196).
+**Who decides.** These are Analyst's answers as the owner of the spec text. They resolve silences and ambiguities in rev 1.5. **No Ettienne decision (§10 D1–D13) is changed.** Each answer is one of: **Confirm** (the code's reading is right; the spec is amended only to say so), **Code** (Coder changes the code), **Amend** (the spec changes). Where the body above was edited, the section is named. Code reviewed at `0084f71` (#193), `34ea934` (#194), `aaf3157` (#195) and `1cdf1ee` (#196).
 
 ### 11.1 #193 D10-1 (5 questions)
 
