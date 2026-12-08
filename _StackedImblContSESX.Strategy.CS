@@ -1,8 +1,7 @@
 ﻿using System;
-using System.Drawing;
-using System.Linq;
+using System.Collections.Generic;
+using System.Globalization;
 using PowerLanguage.Function;
-using ATCenterProxy.interop;
 
 namespace PowerLanguage.Strategy
 {
@@ -18,7 +17,7 @@ namespace PowerLanguage.Strategy
 	// File: _StackedImblContSESX.Strategy.CS
 	// Stage: root
 	// Owner approval: rules accepted 2026-12-08 (D-10 §10); results Not yet verified
-	// Implementation: Entry: none (placeholder) (RB-46 / D-10). The rules below are the D-10 plan; the code lands in D10-3
+	// Implementation: D10-3; this file trades
 	//
 	// ## 2. Provenance
 	// Source: Volume Profile Book 1 ch. 6.3 (the stub)
@@ -287,11 +286,12 @@ namespace PowerLanguage.Strategy
 	// ## 21. Log diagnostics
 	// journalArm name: SICSE (exitPlan)
 	// logSignal tag: Not applicable
-	// Skip / flatten lines: 'CFG SICSE ...' at the first closed bar; SKIP keys: warm-up, data series missing, profile stream not data1, no-cost-floor, session entry limit, roll day, stop wrong side, stop too wide, entry window (flat-by), flow recalc pending, order pending, size 0 (<bind>) (the sizer's own SIZE line); every host skip detail ends with risk$/ct(..) rule(..); own keys: no stack (count only), zone broken, zone expired, no away move, test bar not bearish, zone already has entry, zone replaced / zone active (count only), limit expired
+	// Skip / flatten lines: 'CFG SICSE ...' at the first closed bar; SKIP keys: warm-up, data series missing, profile stream not data1, no-cost-floor, session entry limit, roll day, stop wrong side, stop too wide, entry window (flat-by), flow recalc pending, order pending, size 0 (<bind>) (the sizer's own SIZE line); every host skip detail ends with risk$/ct(..) rule(..); own keys: no stack (count only), zone broken, zone expired, no away move, test bar not bearish, zone replaced / zone active (count only), limit expired
 	// How to turn logging on: engines manual §1.5 (TraceLevel Journal). Do not paste that section.
 	//
 	// ## 22. Notes
 	// Stacks need a footprint ladder (Aggressor / McBidAsk / Quote / TickRule), so on minute-only history the study takes no entry (D-10 §7.2 Tier B).
+	// The spec key 'zone already has entry' (D-10 §4.5) is not written: a fill ends the zone (§4.2 item 5), so no later setup can see a zone with an entry (PR question).
 	// Historical stub text (superseded by D-10 spec rev 1.0):
 	//   Stacked imbalance continuation for futures trading. Discussed in Volume Profile Book 1 chapter 6.3.
 	//   The strategy is discussed more in the context of scalping in the book so stick to shorter time frames.
@@ -306,41 +306,400 @@ namespace PowerLanguage.Strategy
 	//   Exit:
 	//     * Stop loss goes above the zone high of the stacked imbalance high + a buffer.
 	//     * Take profit goes by the given reward factor - typically keep this 1.5 to 3 range. TBD - Should you support HVN/VAH exits???
+	[IOGMode(IOGMode.Disabled)]
 	public class _StackedImblContSESX : _VolumeProfileFuturesBase
 	{
-		//constants
+		private const string ID = "SICSE";
+		private const bool BUY = false;
+		private IOrderPriced m_stopEntry, m_limitEntry;   // Arm A stop, Arm B limit
+		private readonly RestingEntry m_resting;
 
+		// D-10 §2.11 shared inputs (each strategy declares its own copy)
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
+		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
+		[Input] public int MaxEntriesPerSession { get; set; }
+		[Input] public double TargetR { get; set; }
+		[Input] public EExitControl ExitControl { get; set; }
+		[Input] public int ControlExitBarsM1 { get; set; }
+		[Input] public int ControlExitBarsM5 { get; set; }
+		[Input] public int ControlExitBarsM15 { get; set; }
+		[Input] public int ControlExitBarsH1 { get; set; }
+		[Input] public int ControlExitBarsD1 { get; set; }
+		// D-10 §2.11 order-flow inputs
+		[Input] public EFlowTickSource FlowSource { get; set; }
+		[Input] public _OrderFlow.FlowQuality MinFlowQuality { get; set; }
+		[Input] public _OrderFlow.ResetMode CvdReset { get; set; }
+		[Input] public int CalibSessions { get; set; }
+		// D-10 §4.6
+		[Input] public double Ratio { get; set; }
+		[Input] public int MinStack { get; set; }
+		[Input] public double LevelVolPctl { get; set; }
+		[Input] public _StackedImblContLELX.EStackArm EntryArm { get; set; }
+		[Input] public double AwayAtr { get; set; }
+		[Input] public int TestBarIndex { get; set; }
+		[Input] public int ZoneMaxBars { get; set; }
+		[Input] public int EntryValidBars { get; set; }
+		[Input] public int StopBufferTicks { get; set; }
 
-		//types
+		// per-run state (all reset in StartCalc, D-10 §2.2 step 7; no static mutable state)
+		private int m_lastBar;
+		private bool m_cfgDone;
+		private int m_floorTicks;
+		private bool m_floorBad;
+		private DateTime m_day, m_cutoffLogDay;
+		private _OrderFlow.SessionPercentile m_levelVol;   // D-10 §4.2 item 2 calibrator, rebuilt in StartCalc
+		// the one live zone (D-10 §4.2)
+		private bool m_zLive, m_zAway, m_zTouched, m_zArmAUsed, m_zArmBUsed;
+		private int m_zC, m_zInside;
+		private double m_zLo, m_zHi;
+		// this bar's arm signal (state phase -> decision phase)
+		private int m_sigBar, m_sigArm;
+		private bool m_sigNotWithSide, m_sigNoAway;
+		// the resting order
+		private int m_restAnchor, m_restZoneC, m_restArm, m_restQty, m_restSent, m_restValidity;
+		private double m_restPx, m_restStop;
 
-
-		//properties
-
-
-		//attribute
-
-
-		//interface methods
-		public _StackedImblContSESX(object _ctx) : base(_ctx) { }
+		public _StackedImblContSESX(object _ctx) : base(_ctx)
+		{
+			m_resting = new RestingEntry(this);
+			SizingMode = ESizingMode.ThreeCap;
+			AllocationPct = _PortSize.AllocationPctClassDefault;
+			RiskPct = _PortSize.RiskPctDefault;
+			MaxAdvPct = _PortSize.MaxAdvPctDefault;
+			FixedContracts = _PortSize.FixedContractsDefault;
+			AdvDataStream = 2;   // D-10 §10 D11: Data2 is the required daily stream
+			NoEntryMinutesBeforeFlat = 25;
+			MaxEntriesPerSession = 2;   // D-10 §10 D9
+			TargetR = 2.0;   // D-10 §10 D5
+			ExitControl = EExitControl.None;
+			ControlExitBarsM1 = 30; ControlExitBarsM5 = 12; ControlExitBarsM15 = 8; ControlExitBarsH1 = 6; ControlExitBarsD1 = 5;
+			FlowSource = EFlowTickSource.DataLoader;
+			MinFlowQuality = _OrderFlow.FlowQuality.High;   // D-10 §10 D3
+			CvdReset = _OrderFlow.ResetMode.Session;
+			CalibSessions = 20;   // D-10 §10 D7
+			Ratio = 3.0; MinStack = 3; LevelVolPctl = 70;   // D-10 §4.6
+			EntryArm = _StackedImblContLELX.EStackArm.Both;
+			AwayAtr = 1.0; TestBarIndex = 2;
+			ZoneMaxBars = 36; EntryValidBars = 3; StopBufferTicks = 2;   // D-10 §10 D8
+		}
 
 		protected override void Create()
 		{
 			base.Create();
+			RollDetection = ERollDetection.Table;
+			RollTableFromProfile = true;
+			GxOrderPrefix = ID;
+			createGxOrders();
+			m_stopEntry = OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, ID + "A", EOrderAction.SellShort));
+			m_limitEntry = OrderCreator.Limit(new SOrderParameters(Contracts.UserSpecified, ID + "B", EOrderAction.SellShort));
+			OrderFlowEnabled = true;   // D-10 §2.2: the T-OF1 footprint host
 		}
 
 		protected override void StartCalc()
 		{
-			base.StartCalc();
-			trace(ETraceLevel.Info, "StartCalc - Entry: none (placeholder) (RB-46)");
+			string bad = _StackedImblContLELX.sicInputProblem(Ratio, MinStack, LevelVolPctl, AwayAtr, TestBarIndex, ZoneMaxBars, EntryValidBars, StopBufferTicks, TargetR, MaxEntriesPerSession, CalibSessions);
+			if (bad != null)
+			{
+				string msg = ID + " Error: input out of range - " + bad + " (D-10 spec §4.6); no trades";
+				traceAlways(ETraceLevel.Error, null, msg);
+				throw new ArgumentException(msg);
+			}
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // before base.StartCalc (D-10 §2.2 step 1)
+			FlowTickSource = FlowSource;   // D-10 §2.2 step 2
+			FlowCfg.ResetMode = CvdReset;
+			if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
+			base.StartCalc();   // Tick Count guard and INSTR build: loud, not caught
+			m_lastBar = -1;
+			m_cfgDone = false;
+			m_floorTicks = 0; m_floorBad = false;
+			m_day = DateTime.MinValue; m_cutoffLogDay = DateTime.MinValue;
+			m_levelVol = new _OrderFlow.SessionPercentile(CalibSessions);
+			m_zLive = false; m_zAway = false; m_zTouched = false; m_zArmAUsed = false; m_zArmBUsed = false; m_zC = 0; m_zInside = 0; m_zLo = m_zHi = double.NaN;
+			m_sigBar = -1; m_sigArm = 0; m_sigNotWithSide = false; m_sigNoAway = false;
+			m_restAnchor = 0; m_restZoneC = 0; m_restArm = 0; m_restQty = 0; m_restSent = 0; m_restValidity = 0;
+			m_restPx = m_restStop = double.NaN;
+			m_resting.On = false; m_resting.Filled = false; m_resting.FillAnchor = 0; m_resting.SeenEntries = 0; m_resting.PrevPosition = 0;
 		}
 
 		protected override void CalcBar()
 		{
 			base.CalcBar();
+			if (Bars.Status != EBarState.Close) return;
+			if (Bars.CurrentBar == m_lastBar) return;
+			m_lastBar = Bars.CurrentBar;
+			exitBar();   // GX working stop / target / flat-by after a fill, on every closed bar
+			if (!m_cfgDone) { m_cfgDone = true; writeCfg(); }
+			// state phase (every closed bar, never sends an order)
+			DateTime day = tradingDayKey(Bars.Time[0]);
+			if (day != m_day)
+			{
+				if (m_resting.On && StrategyInfo.MarketPosition == 0) exitDisarm();
+				m_day = day;
+				m_resting.Filled = false; m_resting.SeenEntries = 0; m_resting.On = false;
+				m_zLive = false;   // a zone ends at the Globex day change (D-10 §4.2 item 5)
+			}
+			if (StrategyInfo.MarketPosition != 0 && m_zLive && (m_zArmAUsed || m_zArmBUsed)) m_zLive = false;   // its entry filled: one entry per zone
+			advanceZone();
+			createZone();
+			if (StrategyInfo.MarketPosition == 0) decide();
+			feedCalibrator();   // after this bar has been evaluated (D-10 §2.5)
 		}
 
-		//methods
+		protected override void StopCalc() { base.StopCalc(); }
 
+		// ---- state phase ----
 
+		/// <summary>D-10 §4.2 item 5 / §4.3: end the live zone (roll, expiry, break) or step its arms on a bar after c.</summary>
+		private void advanceZone()
+		{
+			if (!m_zLive) return;
+			CultureInfo ci = CultureInfo.InvariantCulture;
+			if (rollOn(1)) { m_zLive = false; return; }
+			int since = Bars.CurrentBar - m_zC;
+			if (since <= 0) return;
+			if (_StackedImblContLELX.zoneExpired(since, ZoneMaxBars))
+			{
+				m_zLive = false;
+				logSkip("zone expired", _POCPullbackLELX.skipDetail("zone(" + _POCPullbackLELX.px(m_zLo) + "-" + _POCPullbackLELX.px(m_zHi) + ") bars(" + since.ToString(ci) + ")", double.NaN, "ZoneMaxBars=" + ZoneMaxBars.ToString(ci)));
+				return;
+			}
+			double atr = averageTrueRange(Bars, 14);
+			if (!(atr > 0)) logSkip("warm-up", _POCPullbackLELX.skipDetail("atr14(0)", double.NaN, "AwayAtr=" + _POCPullbackLELX.px(AwayAtr)));
+			bool notWithSide, noAway;
+			int res = _StackedImblContLELX.stackStep(BUY, (int)EntryArm, m_zArmAUsed, m_zArmBUsed, Bars.Open[0], Bars.High[0], Bars.Low[0], Bars.Close[0], m_zLo, m_zHi, atr, AwayAtr, TestBarIndex,
+				ref m_zAway, ref m_zInside, out notWithSide, out noAway);
+			if (res < 0)
+			{
+				m_zLive = false;
+				logSkip("zone broken", _POCPullbackLELX.skipDetail("zone(" + _POCPullbackLELX.px(m_zLo) + "-" + _POCPullbackLELX.px(m_zHi) + ") " + (BUY ? "low(" + _POCPullbackLELX.px(Bars.Low[0]) : "high(" + _POCPullbackLELX.px(Bars.High[0])) + ")", double.NaN, "zone extreme"));
+				return;
+			}
+			if (_StackedImblContLELX.zoneTouched(BUY, Bars.Low[0], Bars.High[0], m_zLo, m_zHi)) m_zTouched = true;
+			m_sigBar = Bars.CurrentBar; m_sigArm = res; m_sigNotWithSide = notWithSide; m_sigNoAway = noAway;
+		}
+
+		/// <summary>D-10 §4.2 items 1-2 and 4: a qualifying stack on bar t creates a zone, replacing only a Fresh zone.</summary>
+		private void createZone()
+		{
+			CultureInfo ci = CultureInfo.InvariantCulture;
+			_OrderFlow.FootprintBar fp = Footprint(0);
+			if (fp == null || !fp.HasLadder || fp.Quality > MinFlowQuality)
+			{
+				logSkip("flow quality", _POCPullbackLELX.skipDetail("src(" + (fp != null ? fp.Source.ToString() : "Unavailable") + ") q(" + (fp != null ? fp.Quality.ToString() : "Unknown") + ") min(" + MinFlowQuality.ToString() + ")"
+					+ (fp != null && !fp.HasLadder ? " no ladder" : "") + (fp == null ? " footprint(0) null" : ""), double.NaN, "MinFlowQuality=" + MinFlowQuality.ToString()));
+				return;
+			}
+			if (!m_levelVol.Ready)
+			{
+				logSkip("warm-up", _POCPullbackLELX.skipDetail("calibrator(levelVol) sessions(" + m_levelVol.CompletedSessions.ToString(ci) + "/" + m_levelVol.NeededSessions.ToString(ci) + ")", double.NaN, "CalibSessions=" + CalibSessions.ToString(ci)));
+				return;
+			}
+			double minVol = m_levelVol.Percentile(LevelVolPctl);
+			_OrderFlow.StackedResult s = StackedImbalances(0, Ratio, minVol, MinStack);
+			if (s == null || !s.Found) { noteSkip("no stack"); return; }   // counted only (§4.5)
+			if (s.Quality > MinFlowQuality)
+			{
+				logSkip("flow quality", _POCPullbackLELX.skipDetail("src(" + fp.Source.ToString() + ") q(" + s.Quality.ToString() + ") min(" + MinFlowQuality.ToString() + ")", double.NaN, "MinFlowQuality=" + MinFlowQuality.ToString()));
+				return;
+			}
+			double zLo, zHi;
+			if (!_StackedImblContLELX.stackZone(BUY, s.Runs, out zLo, out zHi)) { noteSkip("no stack"); return; }   // no run on this side
+			if (m_zLive && !_StackedImblContLELX.zoneFresh(m_zTouched, m_zAway, m_zInside, m_zArmAUsed || m_zArmBUsed)) { noteSkip("zone active"); return; }
+			if (m_zLive) noteSkip("zone replaced");
+			m_zLive = true; m_zLo = zLo; m_zHi = zHi; m_zC = Bars.CurrentBar;
+			m_zAway = false; m_zTouched = false; m_zInside = 0; m_zArmAUsed = false; m_zArmBUsed = false;
+			if (traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, "stack zone c(" + m_zC.ToString(ci) + ") zone(" + _POCPullbackLELX.px(zLo) + "-" + _POCPullbackLELX.px(zHi) + ") minVol(" + _POCPullbackLELX.px(minVol) + ") runs(" + s.Runs.Count.ToString(ci) + ")");
+		}
+
+		/// <summary>D-10 §2.5 / §4.2 item 2: the non-zero Bid and Ask volume of every ladder row of a closed RTH Data1 bar, never on a roll bar.</summary>
+		private void feedCalibrator()
+		{
+			if (!IsRth() || rollOn(1)) return;
+			_OrderFlow.FootprintBar fp = Footprint(0);
+			if (fp == null || !fp.HasLadder) return;
+			DateTime key = tradingDayKey(Bars.Time[0]);
+			foreach (double[] r in fp.Rows())
+			{
+				if (r[1] > 0) m_levelVol.Add(key, r[1]);
+				if (r[2] > 0) m_levelVol.Add(key, r[2]);
+			}
+		}
+
+		// ---- decision phase (flat only) ----
+		private void decide()
+		{
+			bool wasOn = m_resting.On;
+			bool cutoff = gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat);
+			bool zoneOk = m_zLive && m_zC == m_restZoneC;
+			ERestStep step = m_resting.Step(m_restAnchor, _AbsorptionRevFuturesLELX.restWindowOpen(m_restSent, m_restValidity, !zoneOk, cutoff));
+			if (step == ERestStep.InPosition) return;
+			if (step == ERestStep.Done)
+			{
+				if (m_resting.Filled && m_resting.FillAnchor == m_restAnchor)
+				{
+					if (m_zLive && m_zC == m_restZoneC) m_zLive = false;   // filled (also inside one bar): one entry per zone
+				}
+				else if (wasOn)
+				{
+					exitDisarm();   // the resting order ended unfilled: drop GX's armed stop (D-10 §2.8 item 7)
+					if (cutoff) entryCutoff();
+					else if (zoneOk) logSkip("limit expired", _POCPullbackLELX.skipDetail("bars(" + m_restSent.ToString(CultureInfo.InvariantCulture) + ") arm(" + (m_restArm == 1 ? "A" : "B") + ")", riskNow(m_restPx, m_restStop),
+						"EntryValidBars=" + EntryValidBars.ToString(CultureInfo.InvariantCulture)));
+					// a zone end (broken / expired / day / roll) was logged by the state phase
+				}
+			}
+			if (step == ERestStep.Resend)
+			{
+				if (RecalcPending) { noteSkip("flow recalc pending"); return; }   // pause, keep On; not a sent bar (D-10 §2.8 item 8)
+				send(m_restArm, m_restPx, m_restQty);
+				m_restSent++;
+				armExit(m_restPx, m_restStop, m_restQty, m_restArm);
+				if (m_sigBar == Bars.CurrentBar && m_sigArm > 0) noteSkip("order pending");   // one resting order at a time (§2.8 item 7)
+				return;
+			}
+			lookForSetup();
+		}
+
+		private void lookForSetup()
+		{
+			CultureInfo ci = CultureInfo.InvariantCulture;
+			if (!m_zLive || m_sigBar != Bars.CurrentBar) return;
+			if (m_sigNotWithSide) logSkip(BUY ? "test bar not bullish" : "test bar not bearish", _POCPullbackLELX.skipDetail("open(" + _POCPullbackLELX.px(Bars.Open[0]) + ") close(" + _POCPullbackLELX.px(Bars.Close[0]) + ")", double.NaN, "Arm A test"));
+			if (m_sigNoAway && EntryArm == _StackedImblContLELX.EStackArm.ReturnTest)
+				logSkip("no away move", _POCPullbackLELX.skipDetail("zone(" + _POCPullbackLELX.px(m_zLo) + "-" + _POCPullbackLELX.px(m_zHi) + ")", double.NaN, "AwayAtr=" + _POCPullbackLELX.px(AwayAtr)));
+			if (m_sigArm <= 0) return;
+			if (!IsExist(2)) { logMissingData("Data2 daily"); return; }
+			if (!ensureFloor()) return;
+			int entries = TradesToday;
+			if (!_POCPullbackLELX.sessionEntryAllowed(entries, MaxEntriesPerSession))
+			{
+				logSkip("session entry limit", _POCPullbackLELX.skipDetail("entries(" + entries.ToString(ci) + ")", double.NaN, "MaxEntriesPerSession=" + MaxEntriesPerSession.ToString(ci)));
+				return;
+			}
+			if (rollSkip()) return;
+			if (!IsRth()) { logSkip("not RTH", _POCPullbackLELX.skipDetail("time(" + Bars.Time[0].ToString("yyyy-MM-dd HH:mm", ci) + ")", double.NaN, "RTH only")); return; }
+			if (entryCutoff()) return;
+			int arm = m_sigArm;
+			double tick = tickSize();
+			double entry = arm == 1 ? Bars.Close[0] : _StackedImblContLELX.midZone(m_zLo, m_zHi, tick);
+			double structural = _StackedImblContLELX.sicStructuralStop(BUY, m_zLo, m_zHi, StopBufferTicks, tick);
+			if (!_POCPullbackLELX.stopBeyondEntry(BUY, entry, structural)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail("entry stop side", double.NaN, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }
+			double widened = _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tick);
+			int validity = _StackedImblContLELX.orderValidity(EntryValidBars, ZoneMaxBars, Bars.CurrentBar - m_zC);
+			if (RecalcPending) { noteSkip("flow recalc pending"); return; }
+			int q = proposeSize(BUY ? 1 : -1, entry, structural, widened);   // q < 1: the sizer logged "size 0 (<bind>)" itself
+			if (q < 1) return;
+			if (arm == 1) m_zArmAUsed = true; else m_zArmBUsed = true;   // each arm places at most one order per zone
+			m_restAnchor = _StackedImblContLELX.sicAnchor(m_zC, arm == 1 ? 0 : 1);
+			m_restZoneC = m_zC; m_restArm = arm; m_restPx = entry; m_restStop = structural; m_restQty = q; m_restSent = 1; m_restValidity = validity;
+			send(arm, entry, q);
+			m_resting.On = true;   // only the host sets On (D-10 §2.8 item 4)
+			armExit(entry, structural, q, arm);
+		}
+
+		private void send(int arm, double price, int q)
+		{
+			if (arm == 1) m_stopEntry.Send(price, q);
+			else m_limitEntry.Send(price, q);
+		}
+
+		/// <summary>D-10 §2.6 item 2: the M-INSTR cost floor, or one Error and no trades (no fallback floor, as _PS_02 ensureFloor).</summary>
+		private bool ensureFloor()
+		{
+			if (m_floorTicks > 0) return true;
+			InstrumentProfile p = null;
+			try { p = InstrumentProfileOf(1); } catch (Exception) { p = null; }
+			if (!m_floorBad && p != null && p.cost.known && p.costFloorTicks > 0) { m_floorTicks = p.costFloorTicks; return true; }
+			string root = p != null && !string.IsNullOrEmpty(p.root) ? p.root : Bars.Info.Name;
+			if (!m_floorBad) { m_floorBad = true; trace(ETraceLevel.Error, ID + " Error: unknown-field:cost - no M-INSTR cost floor for " + root + "; no trades this run"); }
+			logSkip("no-cost-floor", _POCPullbackLELX.skipDetail("root(" + root + ")", double.NaN, "M-INSTR cost floor"));
+			return false;
+		}
+
+		/// <summary>No entry order on or after the flat-by cutoff minus NoEntryMinutesBeforeFlat (as _PS_10 entryCutoff).</summary>
+		private bool entryCutoff()
+		{
+			if (!gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat)) return false;
+			DateTime day = tradingDayKey(Bars.Time[0]);
+			if (day != m_cutoffLogDay) { m_cutoffLogDay = day; if (journalOn()) trace(ETraceLevel.Journal, "entry blocked: " + gxEntryCutoffNote(-1, NoEntryMinutesBeforeFlat)); }
+			noteSkip("entry window (flat-by)");
+			return true;
+		}
+
+		private double riskNow(double entry, double structural)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(structural) || m_floorTicks <= 0) return double.NaN;
+			return _POCPullbackLELX.riskPerContract(entry, _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tickSize()), Bars.Info.BigPointValue);
+		}
+
+		/// <summary>D-10 §2.6 item 5 / §2.7: arm embedded GX on every bar the entry is live. GX widens to the same floor, sends the fill-bar stop.</summary>
+		private void armExit(double entry, double structural, int q, int arm)
+		{
+			GxConfig.InitialStop = EInitialStop.EntryProvided;
+			GxConfig.TargetMode = ETargetMode.SingleTarget;
+			GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple;
+			GxConfig.FinalTargetValue = TargetR;
+			GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;
+			GxConfig.BreakEven = EBreakEven.Off;
+			GxConfig.TrailMode = ETrailMode.None;
+			GxConfig.SessionExit = ESessionExit.FlatBy;
+			GxConfig.FlatByHHMM = flatByExchangeHhmm(-1);
+			GxConfig.MaxHoldDays = 0;
+			GxConfig.RollExit = ERollExit.FlattenBeforeSplice;
+			GxConfig.ExitControl = ExitControl;
+			GxConfig.ControlExitBarsM1 = ControlExitBarsM1; GxConfig.ControlExitBarsM5 = ControlExitBarsM5; GxConfig.ControlExitBarsM15 = ControlExitBarsM15;
+			GxConfig.ControlExitBarsH1 = ControlExitBarsH1; GxConfig.ControlExitBarsD1 = ControlExitBarsD1;
+			exitPlan(BUY, entry, structural, q, market(structural), arm == 1 ? ID + "A" : ID + "B");
+		}
+
+		private ExitMarket market(double structural)
+		{
+			ExitMarket mkt = new ExitMarket();
+			mkt.Tick = tickSize();
+			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
+			mkt.EntryStop = structural;
+			mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
+			Resolution r = Bars.Info.Resolution;
+			int size = (int)r.Size;
+			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = size; mkt.ResolutionLabel = size.ToString(CultureInfo.InvariantCulture) + " min";
+			if (r.Type == EResolution.Hour) { mkt.BarMinutes = size * 60; mkt.ResolutionLabel = size.ToString(CultureInfo.InvariantCulture) + " hour"; }
+			else if (r.Type == EResolution.Second) { mkt.BarKind = EGxBarKind.Second; mkt.ResolutionLabel = size.ToString(CultureInfo.InvariantCulture) + " sec"; }
+			else if (r.Type == EResolution.Tick) { mkt.BarKind = EGxBarKind.Tick; mkt.ResolutionLabel = size.ToString(CultureInfo.InvariantCulture) + " tick"; }
+			else if (r.Type != EResolution.Minute) { mkt.BarKind = EGxBarKind.Range; mkt.ResolutionLabel = size.ToString(CultureInfo.InvariantCulture) + " bars"; }
+			return mkt;
+		}
+
+		/// <summary>D-10 §2.10: one CFG line at the first closed bar (typed values print through ToString; output only).</summary>
+		private void writeCfg()
+		{
+			if (!traceOn(ETraceLevel.Info)) return;
+			InstrumentProfile p = null;
+			try { p = InstrumentProfileOf(1); } catch (Exception) { p = null; }
+			string floor = p != null && p.cost.known && p.costFloorTicks > 0 ? p.costFloorTicks.ToString(CultureInfo.InvariantCulture) : "unknown";
+			string htf = "off";
+			if (Vwap2Active) htf = CurrentVwap2Stream == 3 ? "data3" : "ignored stream " + CurrentVwap2Stream.ToString(CultureInfo.InvariantCulture);
+			ExitMarket mkt = market(double.NaN);
+			string mapped; bool warn;
+			GxConfig.ControlExitBarsM1 = ControlExitBarsM1; GxConfig.ControlExitBarsM5 = ControlExitBarsM5; GxConfig.ControlExitBarsM15 = ControlExitBarsM15;
+			GxConfig.ControlExitBarsH1 = ControlExitBarsH1; GxConfig.ControlExitBarsD1 = ControlExitBarsD1;
+			int n = ExitSession.ControlBars(GxConfig, mkt, out mapped, out warn);
+			CultureInfo ci = CultureInfo.InvariantCulture;
+			trace(ETraceLevel.Info, "CFG " + ID + " _StackedImblContSESX side(" + (BUY ? "long" : "short") + ") tf(" + mkt.ResolutionLabel + ")"
+				+ " data2(" + (IsExist(2) ? "daily" : "missing") + ") data3(" + (IsExist(3) ? BarsOfData(3).Info.Name : "none") + ")"
+				+ " profile(default src=" + DevelopingSource.ToString() + " window=" + OwnProfileWindow.ToString() + " ds=" + DevProfileDataStream.ToString(ci) + ")"
+				+ " htfVwap(" + htf + ") flow(on src=" + FlowSource.ToString() + " minQ=" + MinFlowQuality.ToString() + " reset=" + CvdReset.ToString() + ") floor(" + floor + ")"
+				+ " sizer(" + SizingMode.ToString() + " alloc=" + _POCPullbackLELX.px(AllocationPct) + " risk=" + _POCPullbackLELX.px(RiskPct) + " adv=" + _POCPullbackLELX.px(MaxAdvPct) + " advDs=" + AdvDataStream.ToString(ci) + ")"
+				+ " gx(target=" + _POCPullbackLELX.px(TargetR) + "R control=" + ExitControl.ToString() + "/" + n.ToString(ci) + " " + mapped + ")"
+				+ " NoEntryMinutesBeforeFlat=" + NoEntryMinutesBeforeFlat.ToString(ci) + " MaxEntriesPerSession=" + MaxEntriesPerSession.ToString(ci) + " FixedContracts=" + FixedContracts.ToString(ci)
+				+ " ControlExitBars=" + ControlExitBarsM1.ToString(ci) + "/" + ControlExitBarsM5.ToString(ci) + "/" + ControlExitBarsM15.ToString(ci) + "/" + ControlExitBarsH1.ToString(ci) + "/" + ControlExitBarsD1.ToString(ci)
+				+ " CalibSessions=" + CalibSessions.ToString(ci) + " Ratio=" + _POCPullbackLELX.px(Ratio) + " MinStack=" + MinStack.ToString(ci) + " LevelVolPctl=" + _POCPullbackLELX.px(LevelVolPctl) + " EntryArm=" + EntryArm.ToString()
+				+ " AwayAtr=" + _POCPullbackLELX.px(AwayAtr) + " TestBarIndex=" + TestBarIndex.ToString(ci) + " ZoneMaxBars=" + ZoneMaxBars.ToString(ci) + " EntryValidBars=" + EntryValidBars.ToString(ci)
+				+ " StopBufferTicks=" + StopBufferTicks.ToString(ci) + " TargetR=" + _POCPullbackLELX.px(TargetR));
+		}
 	}
 }
