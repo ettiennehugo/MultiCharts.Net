@@ -23,6 +23,8 @@ using PapbWin = Extracted.PapbWin;
 using TlBe = Extracted.TrendLineBe;
 using Ppb = Extracted.PpbRules;
 using DdrSe = Extracted.DdrSeRules;
+using AbsR = Extracted.AbsRules;
+using SicR = Extracted.SicRules;
 using PowerLanguage.Function;
 
 // Batch 1 (RB-01..RB-18), batch 2 (RB-19..RB-46) and batch 3 (RB-47..RB-62) of specs/root-strategy-bugfix-spec.md: the <rb-pure> helpers kept in the strategy files, plus source
@@ -557,20 +559,9 @@ static class Program
 		Check(File.ReadAllText(Path.Combine(s_root, "_StackedImblContSESX.Strategy.CS")).Contains("above the zone high of the stacked imbalance high"),
 			"RB-45 Stacked SESX stop is above the zone high");
 
-		// RB-46 (D-10): the stubs not yet implemented stay concrete, header + StartCalc placeholder, no entry Send
-		// (D-10 spec §8: D10-1 implements the POC pair, D10-2 DeltaDiv SESX, D10-3 Absorption and StackedImbl; each PR drops its files here)
-		foreach (string f in new[] {
-			"_AbsorptionRevFuturesLELX.Strategy.CS", "_AbsorptionRevFuturesSESX.Strategy.CS",
-			"_StackedImblContLELX.Strategy.CS", "_StackedImblContSESX.Strategy.CS" })
-		{
-			string raw = File.ReadAllText(Path.Combine(s_root, f));
-			string s = Src(f);
-			Check(raw.Contains("Entry: none (placeholder)"), "RB-46 " + f + " header placeholder");
-			Check((Body(s, "override void StartCalc()") ?? "").Contains("Entry: none (placeholder)"), "RB-46 " + f + " StartCalc traces the placeholder");
-			Check(Regex.IsMatch(s, @"public class \w+ : _VolumeProfileFuturesBase"), "RB-46 " + f + " stays concrete");
-			string calc = Body(s, "override void CalcBar()");
-			Check(calc == null || !calc.Contains(".Send("), "RB-46 " + f + " CalcBar has no .Send(");
-		}
+		// RB-46 (D-10): all seven stubs are implemented now (D10-1 POC, D10-2 DeltaDiv SESX, D10-3 Absorption and StackedImbl); the D-10 blocks below check them
+		string[] d10All = { "_AbsorptionRevFuturesLELX.Strategy.CS", "_AbsorptionRevFuturesSESX.Strategy.CS", "_StackedImblContLELX.Strategy.CS", "_StackedImblContSESX.Strategy.CS",
+			"_POCPullbackLELX.Strategy.CS", "_POCPullbackSESX.Strategy.CS", "_DeltaDivRevFuturesSESX.Strategy.CS" };
 
 		// RB-43/MBB: "Tried to reference back more bars (MaxBarsBack+1) than allowed by MaxBarsBack" (AMD 5m + AMD Daily + SPY Daily, MBB 49 -> 50,
 		// MBB 100 -> 101). Cause: _BreakoutAutoLELX evaluated Close.Lowest(63/126, y) on every bar and only tested CurrentBar on the result.
@@ -1310,6 +1301,193 @@ static class Program
 			Check(!Regex.IsMatch(sD, @"\[Input\] public (?!int |double |bool |ESizingMode |EExitControl |EFlowTickSource |_OrderFlow\.FlowQuality |_OrderFlow\.ResetMode |EDdrTarget )"), "D10 2.11 DDR SE: every input is a native type or a typed enum");
 			Check(Regex.Matches(sD, @"\[Input\]").Count == 26, "D10 2.11 / 6.5 DDR SE declares the 15 shared, 4 order-flow and 7 own inputs");
 			Check(!File.ReadAllText(Path.Combine(s_root, "_DeltaDivRevFuturesLELX.Strategy.CS")).Contains("D10-2"), "D10 6 / D4: the DeltaDiv LELX is untouched");
+		}
+
+		// -------- D-10 D10-3 (specs/d10-orderflow-strategies-spec.md §3, §4): Absorption and StackedImbl pairs, AbsRules, SicRules --------
+		{
+			double tk = 0.25;
+			// §3.3 item 2: absorption gate (FlowQuality ints: Exact 0, High 1, Medium 2, Low 3, Unknown 4)
+			Check(AbsR.absorptionCheck(true, false, 1, 1, 1) == 0 && AbsR.absorptionCheck(true, false, 1, 0, 1) == 0, "D10 3.3 absorption usable: available, final, value 1, quality <= High");
+			Check(AbsR.absorptionCheck(false, false, double.NaN, 4, 1) == 1 && AbsR.absorptionCheck(true, true, 1, 1, 1) == 1 && AbsR.absorptionCheck(true, false, 1, 2, 1) == 1 && AbsR.absorptionCheck(true, false, 0, 2, 1) == 1,
+				"D10 3.3 / 2.4 flow quality: Unavailable, Developing or worse than MinFlowQuality (checked before the value)");
+			Check(AbsR.absorptionCheck(true, false, 0, 1, 1) == 2, "D10 3.3 / 3.5 value 0 is 'no absorption' (counted only)");
+			Check(AbsR.volumeHigh(900, 850) && AbsR.volumeHigh(850, 850) && !AbsR.volumeHigh(849, 850) && !AbsR.volumeHigh(900, double.NaN), "D10 3.3 item 3 bar volume >= the VolPctl percentile; not ready -> false");
+			// items 4-5: zone distance and entering side, both sides
+			var lvA = new[] { 4990.0, 5003.0, 4998.5, 0.0, double.NaN };
+			Check(AbsR.nearestLevel(4999.0, lvA) == 4998.5 && AbsR.nearestLevel(5004.0, lvA) == 5003.0 && double.IsNaN(AbsR.nearestLevel(5000, new double[0])) && double.IsNaN(AbsR.nearestLevel(5000, new[] { 0.0, double.NaN })),
+				"D10 3.3 item 4 the nearest level to the absorption extreme (0 / NaN levels left out)");
+			Check(AbsR.atZone(4999.0, 4998.0, 4, tk) && AbsR.atZone(4997.0, 4998.0, 4, tk) && !AbsR.atZone(4999.25, 4998.0, 4, tk) && !AbsR.atZone(4997.0, double.NaN, 4, tk) && AbsR.atZone(4998.0, 4998.0, 0, tk),
+				"D10 3.3 item 4 |extreme - level| <= ZoneTicks x tick (either side of the level, both sides of the trade)");
+			Check(AbsR.enteringZone(true, 5000.0, 4997.0, 4998.0) && !AbsR.enteringZone(true, 4998.0, 4997.0, 4998.0) && AbsR.enteringZone(false, 5000.0, 4997.0, 4998.0) && !AbsR.enteringZone(false, 5000.0, 4998.0, 4998.0),
+				"D10 3.3 item 5 entering the zone: LE High[2] > level (from above); SE mirror Low[2] < level (from below)");
+			Check(AbsR.absEntryPrice(true, 4998.0, 2, tk) == 4998.75 && AbsR.absEntryPrice(false, 5002.0, 2, tk) == 5001.25, "D10 3.4 limit at the band edge +/- 1 tick (LE above, SE below)");
+			Check(AbsR.absStructuralStop(true, 4998.0, 1, tk) == 4997.75 && AbsR.absStructuralStop(false, 5002.0, 1, tk) == 5002.25, "D10 3.4 structural stop beyond the absorption extreme (LE below, SE above)");
+			Check(Ppb.widenStop(true, 4998.75, 4997.75, 14, tk) == 4995.25 && Ppb.widenStop(false, 5001.25, 5002.25, 14, tk) == 5004.75, "D10 2.6 Absorption stops widened to the floor on both sides");
+			Check(AbsR.absZoneBroken(true, 4997.75, 5000, 4998.0) && !AbsR.absZoneBroken(true, 4998.0, 5000, 4998.0) && AbsR.absZoneBroken(false, 4990, 5002.25, 5002.0) && !AbsR.absZoneBroken(false, 4990, 5002.0, 5002.0),
+				"D10 3.4 zone broken: a trade beyond the absorption extreme (LE below the low, SE above the high)");
+			Check(AbsR.restWindowOpen(1, 3, false, false) && AbsR.restWindowOpen(2, 3, false, false) && !AbsR.restWindowOpen(3, 3, false, false) && !AbsR.restWindowOpen(1, 3, true, false) && !AbsR.restWindowOpen(1, 3, false, true),
+				"D10 2.8 item 3 window open: sent bars < validity, setup valid, before the cutoff");
+			Check(AbsR.absInputProblem(2, 2.0, 1, 90, 4, 3, 1, 2.0, 2, 20) == null && AbsR.absInputProblem(1, 1, 0, 50, 0, 1, 0, 0.5, 0, 5) == null && AbsR.absInputProblem(1, 1, 0, 99.9, 0, 1, 0, 0.5, 0, 5) == null,
+				"D10 3.6 decided defaults and range edges are in range");
+			Check(AbsR.absInputProblem(0, 2, 1, 90, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 0.9, 1, 90, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, -1, 90, 4, 3, 1, 2, 2, 20) != null
+				&& AbsR.absInputProblem(2, 2, 1, 49, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 100, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 90, -1, 3, 1, 2, 2, 20) != null
+				&& AbsR.absInputProblem(2, 2, 1, 90, 4, 0, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 90, 4, 3, -1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 90, 4, 3, 1, 0, 2, 20) != null
+				&& AbsR.absInputProblem(2, 2, 1, 90, 4, 3, 1, 2, -1, 20) != null && AbsR.absInputProblem(2, 2, 1, 90, 4, 3, 1, 2, 2, 4) != null, "D10 3.6 each out-of-range input is reported");
+
+			// §4.2: stack zone selection (LE needs a buy run: the lowest; SE the highest sell run)
+			var runs = new System.Collections.Generic.List<double[]> { new[] { 5001.0, 5001.5, 3, 1 }, new[] { 4999.0, 4999.75, 4, 1 }, new[] { 5003.0, 5003.5, 3, -1 }, new[] { 5004.0, 5004.75, 3, -1 } };
+			double zl, zh;
+			Check(SicR.stackZone(true, runs, out zl, out zh) && zl == 4999.0 && zh == 4999.75, "D10 4.2 LE zone: the lowest buy run");
+			Check(SicR.stackZone(false, runs, out zl, out zh) && zl == 5004.0 && zh == 5004.75, "D10 4.2 SE zone: the highest sell run");
+			Check(!SicR.stackZone(true, new System.Collections.Generic.List<double[]> { new[] { 5003.0, 5003.5, 3, -1 } }, out zl, out zh) && !SicR.stackZone(false, new System.Collections.Generic.List<double[]> { new[] { 5001.0, 5001.5, 3, 1 } }, out zl, out zh)
+				&& !SicR.stackZone(true, null, out zl, out zh), "D10 4.2 a bar with only sell runs creates nothing for LE (and only buy runs nothing for SE)");
+			// Fresh / Active replacement
+			Check(SicR.zoneFresh(false, false, 0, false) && !SicR.zoneFresh(true, false, 0, false) && !SicR.zoneFresh(false, true, 0, false) && !SicR.zoneFresh(false, false, 1, false) && !SicR.zoneFresh(false, false, 0, true),
+				"D10 4.2 item 4 only an untouched, not-away, no-inside, no-order zone is Fresh (replaceable)");
+			Check(SicR.zoneTouched(true, 5000.0, 5003, 4999.0, 5000.0) && !SicR.zoneTouched(true, 5000.25, 5003, 4999.0, 5000.0) && SicR.zoneTouched(false, 4990, 4999.0, 4999.0, 5000.0) && !SicR.zoneTouched(false, 4990, 4998.75, 4999.0, 5000.0),
+				"D10 4.2 touch: LE Low <= zHi; SE High >= zLo");
+			Check(SicR.zoneBroken(true, 4998.75, 5001, 4999.0, 5000.0) && !SicR.zoneBroken(true, 4999.0, 5001, 4999.0, 5000.0) && SicR.zoneBroken(false, 4990, 5000.25, 4999.0, 5000.0) && !SicR.zoneBroken(false, 4990, 5000.0, 4999.0, 5000.0),
+				"D10 4.2 item 5 broken: LE below zLo, SE above zHi");
+			Check(SicR.insideBar(4999.5, 5003, 4999.0, 5000.0) && SicR.insideBar(4995, 4999.0, 4999.0, 5000.0) && !SicR.insideBar(5000.25, 5003, 4999.0, 5000.0) && !SicR.insideBar(4990, 4998.75, 4999.0, 5000.0),
+				"D10 4.3 inside bar = overlap with the zone (a wick into the zone counts; §10 D8)");
+			Check(SicR.testGeometry(true, 4999.5, 5003, 4999.0, 5000.0) && !SicR.testGeometry(true, 4998.75, 5003, 4999.0, 5000.0) && !SicR.testGeometry(true, 5000.25, 5003, 4999.0, 5000.0)
+				&& SicR.testGeometry(false, 4990, 4999.5, 4999.0, 5000.0) && !SicR.testGeometry(false, 4990, 5000.25, 4999.0, 5000.0), "D10 4.3 Arm A test bar: LE zLo <= Low <= zHi; SE zLo <= High <= zHi");
+			Check(SicR.closeWithSide(true, 5000, 5000.25) && !SicR.closeWithSide(true, 5000, 5000) && SicR.closeWithSide(false, 5000, 4999.75) && !SicR.closeWithSide(false, 5000, 5000), "D10 4.3 bullish (LE) / bearish (SE) close");
+			// away flag with a per-bar ATR (ATR 0 never latches)
+			Check(SicR.awayHit(true, 5002.0, 4999, 4999.0, 5000.0, 1.0, 2.0) && !SicR.awayHit(true, 5001.75, 4999, 4999.0, 5000.0, 1.0, 2.0) && !SicR.awayHit(true, 5010.0, 4999, 4999.0, 5000.0, 1.0, 0)
+				&& SicR.awayHit(false, 5001, 4997.0, 4999.0, 5000.0, 1.0, 2.0) && !SicR.awayHit(false, 5001, 4997.25, 4999.0, 5000.0, 1.0, 2.0), "D10 4.3 away flag: AwayAtr x ATR of the excursion bar beyond the zone; skipped while ATR == 0");
+			// zone life, validity, mid, stop, anchor, arm switch
+			Check(!SicR.zoneExpired(36, 36) && SicR.zoneExpired(37, 36), "D10 4.2 item 3 zone expires when bars since c > ZoneMaxBars");
+			Check(SicR.orderValidity(3, 36, 1) == 3 && SicR.orderValidity(3, 36, 35) == 2 && SicR.orderValidity(3, 36, 36) == 1 && SicR.orderValidity(3, 36, 37) == 0, "D10 4.3 validity = min(EntryValidBars, remaining zone life)");
+			Check(SicR.midZone(4999.0, 5000.0, tk) == 4999.5 && SicR.midZone(4999.0, 4999.75, tk) == 4999.5 && SicR.midZone(4999.0, 5000.25, tk) == 4999.75, "D10 4.3 Arm B mid-zone rounded to a tick (half tick away from zero)");
+			Check(SicR.sicStructuralStop(true, 4999.0, 5000.0, 2, tk) == 4998.5 && SicR.sicStructuralStop(false, 4999.0, 5000.0, 2, tk) == 5000.5, "D10 4.4 structural stop: LE zLo - buffer, SE zHi + buffer");
+			Check(SicR.sicAnchor(100, 0) == 200 && SicR.sicAnchor(100, 1) == 201 && SicR.sicAnchor(101, 0) == 202, "D10 2.8 item 1 SIC anchor = c x 2 + arm id");
+			Check(SicR.armAllowed(0, 1) && SicR.armAllowed(0, 2) && SicR.armAllowed(1, 1) && !SicR.armAllowed(1, 2) && SicR.armAllowed(2, 2) && !SicR.armAllowed(2, 1), "D10 4.6 EntryArm Both / ReturnTest / InsideTest");
+			// stackStep sequencing (LE zone 4999-5000; SE mirror zone 5000-5001)
+			{
+				bool away = false; int ins = 0; bool nws, nab;
+				// Arm B: consecutive inside count, reset by a non-inside bar
+				Check(SicR.stackStep(true, 0, false, false, 5001, 5002, 4999.5, 5001.5, 4999, 5000, 5.0, 1.0, 2, ref away, ref ins, out nws, out nab) == 0 && ins == 1 && nab, "D10 4.3 Arm B: first inside bar counts 1 (test geometry without away)");
+				Check(SicR.stackStep(true, 0, false, false, 5001, 5001.5, 5000.25, 5001, 4999, 5000, 5.0, 1.0, 2, ref away, ref ins, out nws, out nab) == 0 && ins == 0, "D10 4.3 Arm B: a bar not inside resets the count");
+				SicR.stackStep(true, 0, false, false, 5001, 5001.5, 4999.75, 5001, 4999, 5000, 5.0, 1.0, 2, ref away, ref ins, out nws, out nab);
+				Check(SicR.stackStep(true, 0, false, false, 5001, 5001.5, 4999.5, 5001, 4999, 5000, 5.0, 1.0, 2, ref away, ref ins, out nws, out nab) == 2 && ins == 2, "D10 4.3 Arm B places on the TestBarIndex-th consecutive inside bar");
+				Check(SicR.stackStep(true, 0, false, true, 5001, 5001.5, 4999.5, 5001, 4999, 5000, 5.0, 1.0, 3, ref away, ref ins, out nws, out nab) == 0 && ins == 3, "D10 4.3 Arm B fires at most once per zone (count only equals the index once; armBUsed)");
+				Check(SicR.stackStep(true, 2, false, false, 5001, 5001.5, 4999.5, 5001, 4999, 5000, 5.0, 1.0, 4, ref away, ref ins, out nws, out nab) == 2, "D10 4.3 InsideTest arm places Arm B");
+				// away: latched by the excursion bar; the same bar cannot be its own test; count frozen after away
+				away = false; ins = 1;
+				Check(SicR.stackStep(true, 0, false, false, 5000, 5002.5, 4999.5, 5002, 4999, 5000, 2.0, 1.0, 3, ref away, ref ins, out nws, out nab) == 0 && away && ins == 2, "D10 4.3 the away flag is set after Arm A / B on its own bar (Arm A uses the flag as it stood before)");
+				Check(SicR.stackStep(true, 0, false, false, 5001, 5001.5, 4999.5, 5001.25, 4999, 5000, 2.0, 1.0, 3, ref away, ref ins, out nws, out nab) == 1 && ins == 2, "D10 4.3 Arm A: away set, test bar, bullish close -> Arm A; the inside count is frozen");
+				Check(SicR.stackStep(true, 0, false, false, 5001, 5001.5, 4999.5, 5000.75, 4999, 5000, 2.0, 1.0, 3, ref away, ref ins, out nws, out nab) == 0 && nws, "D10 4.3 Arm A: a test bar that is not bullish waits (test bar not bullish)");
+				Check(SicR.stackStep(true, 0, true, false, 5001, 5001.5, 4999.5, 5001.25, 4999, 5000, 2.0, 1.0, 3, ref away, ref ins, out nws, out nab) == 0 && SicR.stackStep(true, 2, false, false, 5001, 5001.5, 4999.5, 5001.25, 4999, 5000, 2.0, 1.0, 3, ref away, ref ins, out nws, out nab) == 0,
+					"D10 4.3 Arm A at most one order per zone, and not under InsideTest");
+				Check(SicR.stackStep(true, 0, false, false, 5001, 5001.5, 4998.75, 5001.25, 4999, 5000, 2.0, 1.0, 3, ref away, ref ins, out nws, out nab) == -1, "D10 4.3 step 1: a break stops the evaluation");
+				away = false; ins = 0;
+				SicR.stackStep(true, 0, false, false, 5000, 5100, 5000.5, 5050, 4999, 5000, 0, 1.0, 3, ref away, ref ins, out nws, out nab);
+				Check(!away, "D10 4.3 ATR 0: the away test is skipped (no latch)");
+				// SE mirror
+				away = false; ins = 0;
+				SicR.stackStep(false, 0, false, false, 5000, 5000.5, 4999, 4999.5, 5000, 5001, 2.0, 1.0, 2, ref away, ref ins, out nws, out nab);
+				Check(SicR.stackStep(false, 0, false, false, 5000, 5000.75, 4999, 4999.5, 5000, 5001, 2.0, 1.0, 2, ref away, ref ins, out nws, out nab) == 2, "D10 4.3 SE Arm B mirror");
+				away = false; ins = 0;
+				SicR.stackStep(false, 0, false, false, 5000, 5000.5, 4997.5, 4998, 5000, 5001, 2.0, 1.0, 3, ref away, ref ins, out nws, out nab);
+				Check(away && SicR.stackStep(false, 0, false, false, 5000, 5000.5, 4998, 4999.5, 5000, 5001, 2.0, 1.0, 3, ref away, ref ins, out nws, out nab) == 1, "D10 4.3 SE Arm A mirror (away below zLo, bearish test at the zone)");
+				Check(SicR.stackStep(false, 0, false, false, 5000, 5001.25, 4998, 4999.5, 5000, 5001, 2.0, 1.0, 3, ref away, ref ins, out nws, out nab) == -1, "D10 4.3 SE break above zHi");
+			}
+			Check(SicR.sicInputProblem(3.0, 3, 70, 1.0, 2, 36, 3, 2, 2.0, 2, 20) == null && SicR.sicInputProblem(3.0, 3, 0, 0.1, 3, 1, 1, 0, 0.5, 0, 5) == null && SicR.sicInputProblem(3.0, 3, 99, 0.1, 3, 1, 1, 0, 0.5, 0, 5) == null,
+				"D10 4.6 decided defaults and range edges are in range");
+			Check(SicR.sicInputProblem(2.9, 3, 70, 1, 2, 36, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 2, 70, 1, 2, 36, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 99.5, 1, 2, 36, 3, 2, 2, 2, 20) != null
+				&& SicR.sicInputProblem(3, 3, 70, 0, 2, 36, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 70, 1, 1, 36, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 70, 1, 4, 36, 3, 2, 2, 2, 20) != null
+				&& SicR.sicInputProblem(3, 3, 70, 1, 2, 0, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 70, 1, 2, 36, 0, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 70, 1, 2, 36, 3, -1, 2, 2, 20) != null
+				&& SicR.sicInputProblem(3, 3, 70, 1, 2, 36, 3, 2, 0, 2, 20) != null && SicR.sicInputProblem(3, 3, 70, 1, 2, 36, 3, 2, 2, -1, 20) != null && SicR.sicInputProblem(3, 3, 70, 1, 2, 36, 3, 2, 2, 2, 4) != null,
+				"D10 4.6 each out-of-range input is reported");
+
+			// host source rules, both pairs
+			foreach (string f in new[] { "_AbsorptionRevFuturesLELX.Strategy.CS", "_AbsorptionRevFuturesSESX.Strategy.CS", "_StackedImblContLELX.Strategy.CS", "_StackedImblContSESX.Strategy.CS" })
+			{
+				bool le = f.Contains("LELX"), ab = f.StartsWith("_Absorption");
+				string id = (ab ? "ABS" : "SIC") + (le ? "LE" : "SE");
+				string raw = File.ReadAllText(Path.Combine(s_root, f)), s = Src(f);
+				Check(Regex.IsMatch(s, @"\[IOGMode\(IOGMode\.Disabled\)\]\s*public class _(AbsorptionRevFutures|StackedImblCont)(LELX|SESX) : _VolumeProfileFuturesBase"), "D10 2.2 " + f + " IOG disabled, base kept");
+				Check(!raw.Contains("Entry: none (placeholder)") && raw.Contains("// Implementation: D10-3; this file trades"), "D10 3 / 4 " + f + " is no longer a placeholder");
+				Check(s.Contains("private const string ID = \"" + id + "\";") && s.Contains("private const bool BUY = " + (le ? "true" : "false") + ";"), "D10 " + f + " side and ID");
+				string create = Body(s, "override void Create()") ?? "";
+				string act = "EOrderAction." + (le ? "Buy" : "SellShort");
+				Check(create.Contains("OrderFlowEnabled = true;") && create.Contains("createGxOrders();") && create.Contains("RollDetection = ERollDetection.Table;")
+					&& (ab ? create.Contains("OrderCreator.Limit(new SOrderParameters(Contracts.UserSpecified, ID, " + act + "))")
+						: create.Contains("OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, ID + \"A\", " + act + "))") && create.Contains("OrderCreator.Limit(new SOrderParameters(Contracts.UserSpecified, ID + \"B\", " + act + "))")),
+					"D10 2.2 / 3.4 / 4.3 " + f + " Create: order flow on, entry orders (limit; SIC: Arm A stop, Arm B limit)");
+				string start = Body(s, "override void StartCalc()") ?? "";
+				int iIn = start.IndexOf(ab ? "absInputProblem(" : "sicInputProblem("), iSz = start.IndexOf("sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream))"),
+					iTs = start.IndexOf("FlowTickSource = FlowSource;"), iRm = start.IndexOf("FlowCfg.ResetMode = CvdReset;"), iOwn = start.IndexOf("DevelopingSource = EDevelopingSource.Own;"),
+					iRoll = start.IndexOf("if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;"), iBs3 = start.IndexOf("base.StartCalc();");
+				Check(iIn >= 0 && iSz > iIn && iTs > iSz && iRm > iTs && iRoll > iRm && iBs3 > iRoll && (ab ? iOwn > iRm && iOwn < iRoll && start.Contains("OwnProfileWindow = EOwnProfileWindow.Rth;") : iOwn < 0) && !start.Contains("NeedsDaily"),
+					"D10 2.2 " + f + " StartCalc order: inputs, sizer, flow source, CVD reset, Own RTH profile (Absorption only), roll, base.StartCalc; no M-DAILY");
+				Check(start.Contains("m_lastBar = -1;") && start.Contains("m_resting.On = false; m_resting.Filled = false; m_resting.FillAnchor = 0; m_resting.SeenEntries = 0; m_resting.PrevPosition = 0;")
+					&& start.Contains(ab ? "m_absVol = new _OrderFlow.SessionPercentile(CalibSessions);" : "m_levelVol = new _OrderFlow.SessionPercentile(CalibSessions);") && (ab || start.Contains("m_zLive = false;")), "D10 2.2 step 7 " + f + " calibrator, zone and the five RestingEntry fields reset");
+				Check(s.Contains("MaxEntriesPerSession = 2;") && s.Contains("TargetR = 2.0;") && s.Contains("AdvDataStream = 2;") && s.Contains("MinFlowQuality = _OrderFlow.FlowQuality.High;") && s.Contains("CalibSessions = 20;") && s.Contains("NoEntryMinutesBeforeFlat = 25;")
+					&& (ab ? s.Contains("EdgeTicks = 2; AbsorbVolMult = 2.0; HoldTicks = 1;") && s.Contains("VolPctl = 90; ZoneTicks = 4; EntryValidBars = 3;") && s.Contains("StopBufferTicks = 1;")
+						: s.Contains("Ratio = 3.0; MinStack = 3; LevelVolPctl = 70;") && s.Contains("EntryArm = _StackedImblContLELX.EStackArm.Both;") && s.Contains("AwayAtr = 1.0; TestBarIndex = 2;") && s.Contains("ZoneMaxBars = 36; EntryValidBars = 3; StopBufferTicks = 2;")),
+					"D10 3.6 / 4.6 / 2.11 " + f + " decided defaults (D3, D5, D7, D8, D9, D11)");
+				string calc = Body(s, "override void CalcBar()") ?? "";
+				Check(FirstStatement(calc) == "base.CalcBar()" && calc.IndexOf("if (Bars.Status != EBarState.Close) return;") < calc.IndexOf("m_lastBar = Bars.CurrentBar;") && calc.IndexOf("m_lastBar = Bars.CurrentBar;") < calc.IndexOf("exitBar();")
+					&& calc.IndexOf("exitBar();") < calc.IndexOf("writeCfg();") && calc.IndexOf("decide();") > calc.IndexOf("writeCfg();") && calc.IndexOf("feedCalibrator();") > calc.IndexOf("decide();")
+					&& (ab || (calc.IndexOf("advanceZone();") > calc.IndexOf("writeCfg();") && calc.IndexOf("createZone();") > calc.IndexOf("advanceZone();") && calc.IndexOf("decide();") > calc.IndexOf("createZone();"))),
+					"D10 2.2 " + f + " CalcBar: base, closed bar, once per bar, exitBar, CFG, state, decision (flat), calibrator fed after evaluation");
+				string feed = Body(s, "private void feedCalibrator()") ?? "";
+				Check(feed.Contains("if (!IsRth() || rollOn(1)) return;") && feed.Contains("tradingDayKey(Bars.Time[0])") && (ab ? feed.Contains("Bars.Ticks[0]") : feed.Contains("fp.Rows()") && feed.Contains("fp.HasLadder")),
+					"D10 2.5 " + f + " calibrator: closed RTH bars only, never on a roll bar, keyed by tradingDayKey");
+				string dec = Body(s, "private void decide()") ?? "";
+				Check(dec.Contains("m_resting.Step(m_restAnchor,") && dec.Contains("if (RecalcPending) { noteSkip(\"flow recalc pending\"); return; }") && dec.Contains("exitDisarm();") && dec.Contains("noteSkip(\"order pending\")") && dec.Contains("m_restSent++;"),
+					"D10 2.8 " + f + " RestingEntry step with the setup anchor, RecalcPending pause (not a sent bar), exitDisarm on an unfilled end, order pending");
+				string look = Body(s, "private void lookForSetup()") ?? "";
+				Check(look.IndexOf("m_resting.On = true;") > look.IndexOf("proposeSize(BUY ? 1 : -1, entry, structural, widened)") && look.IndexOf("entryCutoff()") < look.IndexOf("proposeSize(") && look.IndexOf("if (RecalcPending)") < look.IndexOf("proposeSize(")
+					&& look.Contains("if (q < 1) return;") && look.IndexOf("armExit(entry, structural, q") > look.IndexOf("m_resting.On = true;"), "D10 2.8 item 4 / 2.6 " + f + ": cutoff and recalc before sizing; send, On = true, exitPlan");
+				Check(ab ? look.Contains("m_restAnchor = Bars.CurrentBar - 1;") : look.Contains("m_restAnchor = sicAnchor(m_zC, arm == 1 ? 0 : 1);") || look.Contains("_StackedImblContLELX.sicAnchor(m_zC, arm == 1 ? 0 : 1)"), "D10 2.8 item 1 " + f + " anchor");
+				Check(!Regex.IsMatch(s, @"q\s*=\s*1;|Math\.Max\(1,|MaxContracts|capByNotional|MaximumEquityPerPosPercent|riskBasedPositionSize") && !s.Contains("applyCostFloor") && !s.Contains(".crossesRoll"), "D10 2.6 " + f + ": #159 sizer only, no cap, applyCostFloor untouched, never prior.crossesRoll");
+				string arm = Body(s, "private void armExit(") ?? "";
+				Check(arm.Contains("EInitialStop.EntryProvided") && arm.Contains("ETargetMode.SingleTarget") && arm.Contains("ETriggerUnit.RMultiple") && arm.Contains("FinalTargetValue = TargetR") && arm.Contains("EBreakEven.Off") && arm.Contains("ETrailMode.None")
+					&& arm.Contains("ESessionExit.FlatBy") && arm.Contains("flatByExchangeHhmm(-1)") && arm.Contains("ERollExit.FlattenBeforeSplice") && arm.Contains("GxConfig.ExitControl = ExitControl;") && arm.Contains("exitPlan(BUY, entry, structural, q, market(structural), "),
+					"D10 2.7 " + f + " GX: EntryProvided stop, single R target, no BE / trail, flat-by, roll flatten, control arm");
+				string[] keys = ab ? new[] { "volume below percentile", "no zone level", "not entering zone", "zone broken", "limit expired", "prior profile crosses roll", "flow quality", "warm-up", "not RTH", "session entry limit", "no-cost-floor" }
+					: new[] { "zone broken", "zone expired", "no away move", "limit expired", "flow quality", "warm-up", "not RTH", "session entry limit", "no-cost-floor" };
+				foreach (string key in keys)
+					Check(s.Contains("logSkip(\"" + key + "\"") || s.Contains("\"" + key + "\","), "D10 3.5 / 4.5 / 2.9 " + f + " skip key '" + key + "'");
+				foreach (string nk in ab ? new[] { "no absorption", "order pending" } : new[] { "no stack", "order pending", "zone replaced", "zone active" })
+					Check(s.Contains("noteSkip(\"" + nk + "\")") && !s.Contains("logSkip(\"" + nk + "\""), "D10 3.5 / 4.5 " + f + " '" + nk + "' is counted only (noteSkip)");
+				if (!ab) Check(s.Contains(le ? "\"test bar not bullish\"" : "\"test bar not bearish\""), "D10 4.5 " + f + " test bar key for its side");
+				foreach (Match m in Regex.Matches(s, @"\[Input\] public [\w\.]+ (\w+) \{"))
+					Check(Regex.IsMatch(raw, @"// Input: [^\n]*\b" + m.Groups[1].Value + @"\b"), "D10 2.1 " + f + " header §17 documents " + m.Groups[1].Value);
+				Check(!Regex.IsMatch(s, @"\[Input\] public (?!int |double |bool |ESizingMode |EExitControl |EFlowTickSource |_OrderFlow\.FlowQuality |_OrderFlow\.ResetMode |_StackedImblContLELX\.EStackArm )"), "D10 2.11 " + f + ": every input is a native type or a typed enum");
+				Check(Regex.Matches(s, @"\[Input\]").Count == (ab ? 26 : 28), "D10 2.11 " + f + " declares the 15 shared, 4 order-flow and the strategy inputs");
+			}
+			Check(Src("_StackedImblContLELX.Strategy.CS").Contains("public enum EStackArm { Both = 0, ReturnTest = 1, InsideTest = 2 }"), "D10 4.6 EStackArm nested enum with explicit member values");
+			string absAll = Src("_AbsorptionRevFuturesLELX.Strategy.CS");
+			string zl2 = Body(absAll, "private List<double> zoneLevels(") ?? "";
+			Check(zl2.Contains("PriorRthProfile()") && zl2.Contains("profileCrossesRoll(prior)") && zl2.Contains("prior.poc") && zl2.Contains("prior.vah") && zl2.Contains("prior.val") && zl2.Contains("prior.hvns")
+				&& zl2.Contains("if (Vwap1Active) levels.Add(CurrentVwap1);") && zl2.Contains("if (Vwap2Active && CurrentVwap2Stream == 3) levels.Add(CurrentVwap2);") && !zl2.Contains("DevelopingExtra"), "D10 3.2 Absorption level set: usable prior POC / VAH / VAL / HVN, VWAP slot 1, slot 2 on Data3 only");
+			string absLook = Body(absAll, "private void lookForSetup()") ?? "";
+			string[] absOrder = { "ensureFloor()", "sessionEntryAllowed(", "rollSkip()", "Absorption(1, BUY ? _OrderFlow.Side.Sell : _OrderFlow.Side.Buy, EdgeTicks, AbsorbVolMult, HoldTicks)", "m_absVol.Ready", "Bars.Ticks[1]", "zoneLevels(", "atZone(", "enteringZone(BUY, Bars.High[2], Bars.Low[2], level)", "IsRth()", "entryCutoff()", "absEntryPrice(", "absStructuralStop(", "widenStop(", "RecalcPending", "proposeSize(" };
+			int atA = -1; bool okA = true; string missA = "";
+			foreach (string o in absOrder) { int i3 = absLook.IndexOf(o, atA + 1, StringComparison.Ordinal); if (i3 < 0) { okA = false; missA = o; break; } atA = i3; }
+			Check(okA, "D10 3.3 / 3.4 Absorption decision order (floor, entries, roll, absorption at ago 1, warm-up, volume, levels, zone, entering, RTH, cutoff, prices, widen, recalc, size) " + missA);
+			// SE == LE mirrors (only side flag, order action, ID, class and the pure-rule owner differ)
+			Func<string, string> strip = text => string.Join("\n", text.Split('\n').Select(l => { int i = l.IndexOf("//"); return i >= 0 ? l.Substring(0, i) : l; }));
+			Func<string, string> code = tx => Regex.Replace(tx.Substring(Math.Max(0, tx.IndexOf("[IOGMode("))), @"\s+", " ");
+			foreach (var pair in new[] { new[] { "_AbsorptionRevFuturesLELX", "_AbsorptionRevFuturesSESX", "ABS" }, new[] { "_StackedImblContLELX", "_StackedImblContSESX", "SIC" } })
+			{
+				string leRaw = File.ReadAllText(Path.Combine(s_root, pair[0] + ".Strategy.CS")), seRaw = File.ReadAllText(Path.Combine(s_root, pair[1] + ".Strategy.CS"));
+				int a0 = leRaw.IndexOf("// <rb-pure>"), a1 = leRaw.IndexOf("// </rb-pure>");
+				string leNoPure = strip(a0 >= 0 && a1 > a0 ? leRaw.Remove(a0, a1 - a0 + "// </rb-pure>".Length) : leRaw);
+				leNoPure = Regex.Replace(leNoPure, @"public enum EStackArm \{[^}]*\}", "");
+				string normLe = leNoPure.Replace(pair[0], "XX").Replace(pair[2] + "LE", pair[2] + "XX").Replace("EOrderAction.Buy", "EOrderAction.ACT").Replace("BUY = true", "BUY = X");
+				string normSe = strip(seRaw).Replace(pair[0] + ".", "").Replace(pair[1], "XX").Replace(pair[2] + "SE", pair[2] + "XX").Replace("EOrderAction.SellShort", "EOrderAction.ACT").Replace("BUY = false", "BUY = X")
+					.Replace("\"test bar not bullish\" : \"test bar not bearish\"", "TB").Replace("XX.EStackArm", "EStackArm");
+				normLe = normLe.Replace("\"test bar not bullish\" : \"test bar not bearish\"", "TB").Replace("XX.EStackArm", "EStackArm");
+				Check(code(normLe).Replace("{ { ", "{ ").Replace("{  ", "{ ") == code(normSe).Replace("{ { ", "{ ").Replace("{  ", "{ "), "D10 2.7 " + pair[1] + " code is the exact mirror of " + pair[0]);
+			}
+			// all seven D-10 files are implemented now
+			foreach (string f in d10All)
+				Check(!File.ReadAllText(Path.Combine(s_root, f)).Contains("Entry: none (placeholder)") && !Src(f).Contains("StartCalc - Entry: none (placeholder)"), "RB-46 / D-10 " + f + " implemented (no placeholder left)");
 		}
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
