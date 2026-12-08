@@ -1,6 +1,6 @@
 # D-10 implementation spec: the seven order-flow / VP placeholder strategies
 
-**Rev 1.1 (draft), Tuesday 2026-12-08 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. Docs only: this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges. Rev 1.1 answers Coder's review of rev 1.0 (head `607ac1d`); see the changelog.
+**Rev 1.2 (draft), Tuesday 2026-12-08 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. Docs only: this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges. Rev 1.1 answered Coder's review of rev 1.0 (head `607ac1d`). Rev 1.2 answers Coder's re-review of rev 1.1 (head `f0c7078`); see the changelog.
 
 **Request.** Coder relayed on 2026-12-08 that Ettienne asked for this directly (t635u). Analyst writes the D-10 spec, Coder reviews it and implements it, and the same split applies to every spec from now on. D-10 itself was decided on 2026-11-30 (card t786s3672): *"Mark them as placeholders now and give implementation its own spec"* (`specs/root-strategy-bugfix-spec.md` L151, RB-46 L90, §2 item 5 L133). This is that spec.
 
@@ -12,6 +12,7 @@
 | Rev | Date | Change |
 |---|---|---|
 | 1.0 (draft) | 2026-12-08 | First draft: shared design (§2), one section per strategy pair (§3–§6), tests and MiniPC acceptance (§7), coding plan (§8), conflicts and gaps (§9), open questions (§10). |
+| 1.2 (draft) | 2026-12-08 | Coder re-review fixes, each checked against `180560f`. Resting-entry `On` is set by the strategy on the qualifying bar (§2.8); `RestingEntry.Step(anchor, windowOpen)` named; `RecalcPending` pauses a resend instead of ending the order; `RestingEntry` fields reset in StartCalc; away flag skipped while ATR = 0 (§4.3); own skip key for the `DevProfileDataStream` check; §3.1 Data2 no longer lists Atr20d; POC anchor defined. |
 | 1.1 (draft) | 2026-12-08 | Coder review fixes, each checked against `180560f`. Own RTH profile setup and the prior-profile usability rule for §3, §5, §6 (§2.2, §2.3). `CurrentVwap1/2` instead of `DevelopingExtra().vwapN` (§3.2). Session-windowed calibrator (§2.5). StackedImbl state machine defined (§4.2–4.3). Recalc/replay rule, GX call order and resting-order cancellation (§2.2, §2.8). Missing "§2.6 ATR stop sanity" reference dropped. Markers and tests (§7.1), same-session CVD rule (§6.2), proxy label (§5.2), skip-key and floor wording, A-4 / A-6 / Tier B text, header fix for `_DeltaDivRevFuturesSESX` L20. No new open question; Q6, Q8 and Q13 reworded. |
 
 ---
@@ -116,13 +117,13 @@ All seven derive from `_VolumeProfileFuturesBase` today, and this spec keeps tha
   3. **Own RTH profile setup**, for every strategy that reads prior-session levels: §3 and §5 always, §6 only when `TargetMode == Structural`. Before `base.StartCalc()` set `DevelopingSource = EDevelopingSource.Own;` and `OwnProfileWindow = EOwnProfileWindow.Rth;` (the pair `entryGateForceOwnRth` sets, `_VolumeProfileFuturesBase` L562). This is required, not optional:
      - `PriorRthProfile()` returns null unless `OwnProfileWindow == Rth` (L551–556), and `OwnProfileWindow` defaults to `MultiChartsProfile` (L491). Without the setup, §3 has no prior POC / VAH / VAL / HVN levels and §6 `Structural` has no target source.
      - `RthProfile()` (L526–530) is the checked accessor for today's developing profile. It returns null unless both settings are in force. Use it instead of `DevelopingExtra(1)`.
-     - `DevProfileDataStream` is an inherited `[Input]` (default 1) and must stay 1: with `OwnProfileWindow = Rth` only Data1 RTH bars are folded in. If it is not 1, write an `Error` (`data series missing`, detail `DevProfileDataStream(<n>) must be 1`) and make every setup skip.
+     - `DevProfileDataStream` is an inherited `[Input]` (default 1) and must stay 1: with `OwnProfileWindow = Rth` only Data1 RTH bars are folded in. If it is not 1, write an `Error` with its own skip key, `profile stream not data1` (detail `DevProfileDataStream(<n>) must be 1`; §2.9), and make every setup skip. It does not reuse `data series missing`, which means Data2 is missing.
      - `DevelopingSource` is an inherited `[Input]` (`_VolumeProfileBase` L793). Print both forced values in the `CFG` line (§2.10).
      - §4 and §6 `RMultiple` read no profile level, so they leave both settings at the inherited defaults.
   4. `NeedsDaily = true; DailyConfig.dataStream = 2;` **only for §5**, the one strategy that reads `Atr20d`. §3, §4 and §6 need Data2 only for the sizer's ADV20 (`AdvDataStream`, §2.3).
   5. `if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;`
   6. `base.StartCalc();` The Tick Count guard and the INSTR build run here. They are loud and must not be caught.
-  7. Reset **all** per-run state: calibrators (§2.5), zone / candidate / swing state, entry counters, resting-order bar counts, `m_lastBar = -1`. All of it is instance state. There is no `static` mutable state in these classes, because a recalculation restarts from StartCalc and statics would survive it.
+  7. Reset **all** per-run state: calibrators (§2.5), zone / candidate / swing state, entry counters, resting-order bar counts, `m_lastBar = -1`, and the `RestingEntry` state: `On = false`, `Filled = false`, `FillAnchor = 0`, `SeenEntries = 0`, `PrevPosition = 0` (the five public fields, `_CustomSignal` L2991–2995; they have no `Reset()` method, so the strategy sets each one). All of it is instance state. There is no `static` mutable state in these classes, because a recalculation restarts from StartCalc and statics would survive it.
 - **`CalcBar()`**, in this order:
   1. `base.CalcBar();`
   2. `if (Bars.Status != EBarState.Close) return;` Closed bars only.
@@ -137,7 +138,7 @@ All seven derive from `_VolumeProfileFuturesBase` today, and this spec keeps tha
 - The futures base calls `flowPostBar()` as the **last statement** of its `CalcBar` (`_VolumeProfileFuturesBase` L140–148, T-OF §A.2 item 5). `mcRecalcCheck` (`_CustomSignal` L2155–2191) can call `ExecControl.Recalculate()` there. That unwinds, so no derived-class code after `base.CalcBar()` runs on the bar that triggers it, and the study restarts from StartCalc.
 - Step 7 above rebuilds every counter, calibrator, zone, swing and resting-order count from empty, so nothing can advance twice for a bar that a recalculation replays. The calibrators and zone / swing state are therefore pure functions of the closed bars seen in the current pass.
 - `m_lastBar` guards only against a second `CalcBar` call for the same closed bar inside one pass.
-- While `RecalcPending` is true (`_CustomSignal` L1913) the state phase still advances (it only reads closed history), but the decision phase sends no order, increments no entry counter and starts no resting-order bar count. A setup that qualifies on such a bar is dropped and counted with `noteSkip("flow recalc pending")`.
+- While `RecalcPending` is true (`_CustomSignal` L1913) the state phase still advances (it only reads closed history), but the decision phase sends no order, increments no entry counter and starts no resting-order bar count. A **new** setup that qualifies on such a bar is dropped and counted with `noteSkip("flow recalc pending")`. A resting order that is already live is **paused**, not ended (§2.8 item 8).
 - Entry counters count **fills**: they advance on the bar where the flat → in-position transition is observed, never when an order is sent.
 
 **GX call order (who sends which stop).**
@@ -236,14 +237,37 @@ Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondar
 - **Position:** flat or one. No scale-in, no reversal. Each class trades one side.
 - **Re-entry:** `MaxEntriesPerSession` (int; 0 = unlimited) counts entries per Globex trading day (`tradingDayKey`). Skip key `session entry limit`. Proposed defaults are in each table (§10 Q9).
 - **Event blackout:** not in v1. These are root owner studies, and the stubs don't mention news. §10 Q10.
-- **Resting entries and how an old order is cancelled.** MultiCharts orders live one bar, so a resting limit or stop stays alive only while the strategy sends it again each bar. A resting order from an earlier setup is therefore cancelled by **not sending it again**. The decision comes from `RestingEntry` (`_EntryGates` L28–63):
-  1. Each setup has an integer `anchor`: the Data1 bar number of the creation bar (§3 the absorption bar, §4 the zone creation bar plus an arm id, §5 the Globex date number).
-  2. Every closed bar the strategy calls `Step(position, entriesToday, anchor, windowOpen)`. It returns `Look` (nothing resting), `InPosition`, `Done` or `Resend`.
-  3. `windowOpen` is true only while **all** hold: bars since placement < the order's validity (§3.4, §4.3), the setup is still valid (zone not broken or expired, §5 conditions unchanged), the entry cutoff has not arrived, and `RecalcPending` is false.
-  4. `Resend` → send the same order again and call `exitPlan` again (§2.6 item 5).
-  5. **Fill** (`position != 0` → `InPosition`, or the fill is seen through `entriesToday`) → `On` becomes false and the order is never resent. `Filled && FillAnchor == anchor` then returns `Done` for any later bar of the same setup, so a stale setup cannot re-enter.
-  6. **Expiry or invalidation** (`windowOpen` false → `Done`) → send nothing, call `exitDisarm()` so GX's built-in stop is not kept (`_CustomSignal` L7409), and log the key (`limit expired`, `zone broken`, `zone expired`, `entry window (flat-by)`).
-  7. A new setup never replaces a live resting order. While `On` is true, a newly qualifying setup is dropped and counted with `noteSkip("order pending")`. After `Done` the next setup uses a new `anchor`.
+- **Resting entries and how an old order is cancelled.** MultiCharts orders live one bar, so a resting limit or stop stays alive only while the strategy sends it again each bar. A resting order from an earlier setup is therefore cancelled by **not sending it again**.
+  - The decision comes from the `_CustomSignal` wrapper `RestingEntry` (`_CustomSignal` L2982–3007), not from the four-argument `RestingEntryState.Step` (`_EntryGates` L58–63). The strategy creates one `m_resting = new RestingEntry(this)` in its constructor and calls **`m_resting.Step(anchor, windowOpen)`** (L2998–3006). The wrapper reads `StrategyInfo.MarketPosition` and `TradesToday` itself.
+  - **Only the host sets `On`.** `RestingEntryState.Step` returns `Look` when `!On` (`_EntryGates` L26–27, L52), and nothing inside `Step` ever turns `On` on. The sandbox hosts set `m_resting.On = true` in the same statement in which they send the resting order (`_PS_10` L210: `m_resting.On = true; … m_le.Send(entry, m_restQty);`).
+  1. **Anchor.** Each setup has an integer `anchor`:
+     - §3: the Data1 bar number of the absorption bar (`Bars.CurrentBar − 1`, because the absorption is evaluated at `ago = 1`);
+     - §4: creation bar `c` × 2 + arm id (arm id 0 = Arm A, 1 = Arm B);
+     - §5: the POC anchor, defined below.
+  2. **Every closed bar while flat**, the decision phase calls `step = m_resting.Step(anchor, windowOpen)` once, including on bars with `RecalcPending` (item 8). The in-position bars are handled by `exitBar()` (§2.2). It returns `Look` (nothing resting, the host may look for a setup), `InPosition`, `Done` or `Resend`.
+  3. **`windowOpen`** is true only while **all** hold: sent bars since placement < the order's validity (§3.4, §4.3; sent bars, see item 8), the setup is still valid (zone not broken or expired, §5 conditions unchanged), and the entry cutoff has not arrived. `RecalcPending` is **not** part of `windowOpen` (item 8).
+  4. **`Look` on a qualifying bar.** If the setup qualifies on this bar and `RecalcPending` is false, the strategy:
+     - sends the order;
+     - sets `m_resting.On = true`;
+     - calls `exitPlan` (§2.6 item 5).
+
+     Without `On = true` every later bar would return `Look` again and the order would never be resent. If the setup does not qualify, nothing is sent.
+  5. **`Resend` on a later bar** means the order is still live: the strategy **sends the same order again** (same price and quantity) and calls `exitPlan` again, unless `RecalcPending` is true (item 8).
+  6. **Fill.** `position != 0` returns `InPosition`, and a rise in `TradesToday` marks the fill (`_EntryGates` L58–63). Either way `On` becomes false and the order is never resent. `Filled && FillAnchor == anchor` then returns `Done` on any later bar of the same setup, so a stale setup cannot re-enter.
+     - `TradesToday` restarts at 0 on each new trading day (`_CustomSignal` L5425–5428). If `SeenEntries` still held yesterday's count, today's rise would go unseen. So on the first closed bar of a new Globex trading day (`tradingDayKey(Bars.Time[0])` changed) the strategy sets `m_resting.Filled = false` and `m_resting.SeenEntries = 0`, as `_PS_10` L273 does (wrapper doc L2979–2980). It also sets `On = false`, because no D-10 resting order lives across a Globex day (§3, §4 and §5 all end their orders by then).
+  7. **Expiry or invalidation** (`windowOpen` false → `Done`, which sets `On` false) → send nothing, call `exitDisarm()` so GX's built-in stop is not kept (`_CustomSignal` L7409), and log the key (`limit expired`, `zone broken`, `zone expired`, `entry window (flat-by)`).
+     - **A new setup never replaces a live resting order.** While `On` is true, a newly qualifying setup is dropped and counted with `noteSkip("order pending")`. After `Done` the next setup uses a new `anchor`.
+     - `Done` for an expired order is **not** "the day is done": it ends that order only. The POC pair's once-per-day rule is its own state (§5.2 step 2), not `RestingEntry`.
+  8. **`RecalcPending`: pause the resend, do not end the order.**
+     - *Code.* `RecalcPending` (`_CustomSignal` L1910–1916; `_OrderFlow` L1287–1298) is true while **this pass may still be thrown away**: McBidAsk history is not decided and a recalc is still allowed, or a recalc has already been triggered. `McRecalcOnLoad` defaults to true (`_OrderFlow` L92), but `McSig` is set only when `FlowCfg.McBidAsk != Off` (`_CustomSignal` L2041, L2057), and `McBidAsk` defaults to Off (`_OrderFlow` L87). With the default configuration `RecalcPending` is therefore false for the whole run. It covers the start of a pass until the McBidAsk decision, which is at most one recalc per cache signature (`McRecalcMax` 1, `_OrderFlow` L94).
+     - *Problem with ending.* If `!RecalcPending` were part of `windowOpen`, a pending bar would make `Step` return `Done` and clear `On` (`_EntryGates` L53). The order would be gone for good even when no recalc happens, and the setup with it.
+     - *Decision.* **Pause.** On a bar with `RecalcPending` true the strategy still calls `Step` (so fills and positions are tracked) with the normal `windowOpen`, but does not send or resend the order, and leaves `On` as it is. The paused bar does not count toward the order's validity: validity counts **sent bars** (bars on which the order was actually sent).
+     - *Justification.* If a recalc happens, StartCalc resets everything anyway (§2.2 step 7), so nothing is lost by pausing. If none happens, the next bar resends the order. The cost is that the order is not working for the bar after a paused bar. A paused bar can never have an order working in it either, because a new order is not sent while `RecalcPending` is true (§2.2).
+  9. **POC anchor (§5).** `anchor = yyyymmdd of the Globex trading date of the current closed bar`:
+     - `DateTime g = tradingDayKey(Bars.Time[0]);` (`_VolumeProfileFuturesBase` L374, which is `GlobexDate`, L273). `Bars.Time[0]` is the bar's close time.
+     - `GlobexDate` converts the bar time to US Eastern and returns the calendar date, or the next calendar date when the Eastern time of day is at or after the Globex open 18:00 (`_CmeSessionClock` L178–182, L248–251; L60). So the 18:00–23:59 ET bars belong to the next day's date.
+     - `anchor = g.Year * 10000 + g.Month * 100 + g.Day;` This is between 20000101 and 99991231 and fits an `int`.
+     - One anchor per Globex trading day. On the next Globex day the anchor differs, so yesterday's `Filled` / `FillAnchor` cannot return `Done` for today even before the day-change reset of item 6 runs. Within one day a fill on this anchor returns `Done` for every later bar, which backs up the POC pair's own one-entry-per-day state (§5.2 step 2).
 
 ### 2.9 Skip keys and log text
 
@@ -268,6 +292,7 @@ Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondar
 | `session entry limit` | `MaxEntriesPerSession` reached | Info | `entries(<n>)` |
 | `not RTH` | setup complete outside RTH | Info | `time(<bar time>)` |
 | `data series missing` | Data2 missing | Error | `logMissingData("Data2 daily")` (L5578) |
+| `profile stream not data1` | `DevProfileDataStream != 1` while the Own RTH profile setup is required (§2.2 step 3) | Error once, then Info | `DevProfileDataStream(<n>) must be 1` |
 | `limit expired` | a resting entry not filled within `EntryValidBars` | Info | `bars(<n>)` |
 
 Strategy-specific keys are listed in §3–§6.
@@ -321,7 +346,7 @@ The stop goes beyond the absorption extreme, and the target is a reward factor o
 
 ### 3.1 Data and timeframes
 - **Data1:** 1-minute (stub: 1–30 min; scalping). Acceptance runs 1m.
-- **Data2:** daily (sizer ADV20, Atr20d).
+- **Data2:** daily (sizer ADV20).
 - **Data3:** optional 30m/60m, as a VWAP-slot-2 confluence level (§2.3).
 
 ### 3.2 Zone levels (LE: support; SE: resistance)
@@ -360,7 +385,7 @@ The absorption result is `Developing` until the next bar has closed (L553–555)
 
 ### 3.4 Order, stop, target
 - **Entry (LE):** buy limit at `zoneTop + 1 tick`, where `zoneTop = TradeLow + EdgeTicks × tick` (stub: "just above the absorption zone").
-  - The order is resent each bar through `RestingEntry` (§2.8, `anchor` = the absorption bar number) for up to `EntryValidBars` bars. Then it is dropped (`limit expired`).
+  - The order is sent on the qualifying bar (with `On = true`) and resent each later bar through `RestingEntry` (§2.8, `anchor` = the absorption bar number) for up to `EntryValidBars` bars. Then it is dropped (`limit expired`).
   - It is dropped early if a bar trades below the absorption low (`zone broken`).
   - **How the order ends.**
     - *Filled:* the strategy never resends it, and `Filled && FillAnchor == anchor` blocks a second order for the same absorption bar.
@@ -455,14 +480,15 @@ Call bar t the **creation bar** `c` when it creates a zone.
 
 **Definitions, used by both arms.** All are evaluated on each closed bar `t > c`, in the order of the numbered steps below. `ATR_t = averageTrueRange(Bars, 14)` (`_CustomSignal` L6190: simple mean of 14 true ranges; returns 0 until 15 bars exist, which is `warm-up` with detail `atr14(0)`) computed **on bar t**.
 - **Inside bar (LE):** the bar **overlaps** the zone: `Low[t] ≤ zHi` and `High[t] ≥ zLo`. With the break rule below (a bar with `Low[t] < zLo` kills the zone first) an inside bar that survives therefore has `zLo ≤ Low[t] ≤ zHi`. "Fully inside" is not required; the stub says "trade inside the zone" and "test the zone", and a wick into the zone is a test. PROPOSED, §10 Q8.
-- **Away flag:** latched once and kept until the zone ends. It is set on the first bar j > c with `High[j] ≥ zHi + AwayAtr × ATR_j`, using the ATR of **the bar that makes the excursion**, not the creation bar's. A later bar never re-evaluates it.
+- **Away flag:** latched once and kept until the zone ends. It is set on the first bar j > c with **`ATR_j > 0`** and `High[j] ≥ zHi + AwayAtr × ATR_j`, using the ATR of **the bar that makes the excursion**, not the creation bar's. A later bar never re-evaluates it.
+  - **Skip the away test while `ATR_j == 0`** (fewer than 15 bars of Data1). Otherwise the threshold is `zHi + 0`, and any bar with `High ≥ zHi` would latch the flag. Such a bar leaves the flag unchanged.
 - **Consecutive inside count:** the number of **consecutive** inside bars. A bar that is not inside (`Low[t] > zHi`) resets it to 0. It only counts while the away flag is not set; once the flag is set the count is frozen and Arm B can no longer arm on this zone. PROPOSED, §10 Q8 (the alternative is a cumulative count).
 
 **Per-bar order of evaluation on bar t (zone live, flat, no live resting order):**
 1. **Break check.** `Low[t] < zLo` → zone broken. Stop here.
 2. **Arm A test** (uses the away flag as it stood **before** bar t, so a bar cannot both go away and be its own test). Test bar: `Low[t] ≤ zHi`, `Low[t] ≥ zLo`, `Close[t] > Open[t]`. If the flag was set and all three hold → place the Arm A order. If the flag was set but the bar is not bullish, count `test bar not bullish` and keep waiting.
 3. **Arm B count.** If the away flag is not set and bar t is inside: increment the consecutive inside count. When it equals `TestBarIndex` (2 or 3), place the Arm B order. A bar that is not inside resets the count to 0.
-4. **Update the away flag** with bar t.
+4. **Update the away flag** with bar t (only when `ATR_t > 0`, see above).
 
 **Arm A, "return and test" (stub 2.1).**
 - *Order:* a buy **stop** at `Close[t]` (stub: "a stop entry is placed at the bar close").
@@ -483,7 +509,7 @@ An order that expires unfilled leaves the zone Active. Each arm may place **at m
 - Entry cutoff.
 - One entry per zone.
 - `MaxEntriesPerSession`.
-- The order is resent and cancelled through `RestingEntry` (§2.8, `anchor` = creation bar `c` × 2 + arm id); a bar that does not resend it cancels it, and `exitDisarm()` is called when it ends unfilled.
+- The order is sent on the qualifying bar (with `On = true`) and resent each later bar through `RestingEntry` (§2.8, `anchor` = creation bar `c` × 2 + arm id); a bar that does not resend it cancels it, and `exitDisarm()` is called when it ends unfilled.
 
 **SE mirror.**
 - Sell runs, and the **highest** sell run `[zLo, zHi]`.
@@ -574,7 +600,7 @@ The bars are evaluated with:
 1. **Formed.** All of: `priorProfileUsable()` (§2.3b: non-null, `pocComplete`, `!isPartial`, no roll), `RthProfile()` non-null, and `A` > 0. Otherwise `warm-up` (or `prior profile crosses roll`).
 2. **First test not yet used.** Since today's RTH open, no closed bar has had `Low ≤ P` (LE). If one did before the arm (step 3) was met, the day is done (`first test used`).
 3. **Away and volume built above.** `D ≥ P + AwayAdrFrac × A`, and `Session.rthLow > P`. Today's volume centre has built above the prior POC and price hasn't touched it yet.
-4. **Order.** Once 1–3 hold, place a buy **limit at P** (`FrontRunTicks` above P; default 0), through `RestingEntry` (§2.8, `anchor` = the Globex date number). It is resent each bar until it fills, the cutoff arrives, or step 2 fails (a bar with `Low ≤ P` after which the strategy is still flat means the touch happened without a fill, and that counts as `first test used`). When it ends unfilled, nothing is sent on the next bar, which cancels it, and `exitDisarm()` is called. The fill *is* the first touch.
+4. **Order.** Once 1–3 hold, place a buy **limit at P** (`FrontRunTicks` above P; default 0), through `RestingEntry` (§2.8, `anchor` = the POC anchor, item 9 there). It is resent each bar until it fills, the cutoff arrives, or step 2 fails (a bar with `Low ≤ P` after which the strategy is still flat means the touch happened without a fill, and that counts as `first test used`). When it ends unfilled, nothing is sent on the next bar, which cancels it, and `exitDisarm()` is called. The fill *is* the first touch.
 5. One entry per day (`MaxEntriesPerSession = 1`, the stub's "first test only").
 
 **SE mirror.**
@@ -724,7 +750,7 @@ LELX's `AllowOutsideRth`, `AllowAsia`, `FlatMinutesBeforeClose`, `TargetScanCoun
      - the prior-profile usability helper: null, incomplete, partial, and a roll bar after `startBar` through `profileCrossesRoll` (§2.3b);
      - the POC armed / first-test-used / band logic (§5.2–5.3);
      - the bearish divergence, chase and momentum checks, and the same-period rule for equal keys, unequal keys and a null footprint (§6.2);
-     - `RestingEntry` sequencing for a new `anchor` after `Done` (§2.8);
+     - `RestingEntry` sequencing (§2.8): `Look` → send and `On = true` → `Resend`; a fill; expiry → `Done`; a new `anchor` after `Done`; a `RecalcPending` pause that keeps `On` and does not count as a sent bar; the POC anchor across the 18:00 ET boundary;
      - floor widening for both sides (§2.6);
      - skip-key strings are fixed: no measured values. The only key with a digit is the sizer's `size 0 (<bind>)` (§2.9).
 3. **`tests/SandboxCompile` / `GxMcCompile` / `RepoLintTests` green.** Lint: no `Enum.Parse`, no `typeof(...).GetProperty("…")`, no `[Input]` class type, `[IOGMode(IOGMode.Disabled)]` present on the seven classes, and no `static` mutable field in the seven classes (§2.2 step 7).
