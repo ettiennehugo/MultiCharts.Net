@@ -92,3 +92,5 @@ Findings:
 2. Guaranteed: allow a smaller stop multiple for a mechanics run (decision for Ettienne, see the open-items list). The code accepts only `StopWidthWLong / StopWidthWShort` in {0.25, 0.50} (`_Ps02Rules.Validate`), and spec 01 section 8 lists the same set, so a tighter stop such as 0.05 W cannot be set today.
 
 **Skip vocabulary.** Since T-SR2 / #159 PS_02 logs `PS-02 SKIP size 0 (sizer): ...` when the shared sizer returns 0. The D2 tool's reason list now accepts it (tagged E10-risk-sizing), beside the old `size 0 (risk too small for stop)`.
+
+**Sizing assertion.** `assert` used to require the ARM quantity to equal floor(risk budget / unit risk). With the shared sizer, q = min(qA, qR, qV) can be lower when the allocation or ADV cap binds. It now fails only when q is **above** the risk quantity; a lower q is listed under `sizing: n ARM(s) below the risk quantity (sizer cap, not a failure)` and is checked against the `SIZE Info` line's bind.
