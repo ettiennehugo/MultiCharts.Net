@@ -517,7 +517,20 @@ static class Program
 	// T-SR2 batch 4: the no-order layers (same treatment as batches 2-3; no sizer Inputs).
 	static readonly string[] NoOrderLayers4 = {
 		"_DV_16_OrderFlowConfirmation", "_DV_20_StopLossCluster", "_YV_02_CrossIndexFlow", "_YV_05_AbsoluteParticipationGate", "_YV_06_SessionStopAfter" };
-	static string[] NoOrderLayers() { var l = new List<string>(NoOrderLayers2); l.AddRange(NoOrderLayers3); l.AddRange(NoOrderLayers4); return l.ToArray(); }
+	// T-SR2 batch 5 (RG / VX / PF / LE / EX): the last sandbox strategies on the #159 sizer, then the sandbox enums and ScaleQty are removed.
+	static readonly string[] SizerBatch5 = {
+		"_LE_01_X200DayTrend", "_LE_02_VolatilityTargetedLeverage", "_LE_03_QQQTQQQRegime", "_LE_04_LETFRebalancingPressure", "_LE_06_ShortTermRSI",
+		"_LE_07_InverseLETFBear", "_PF_08_DonchianTurtleDaily" };
+	static readonly string[] NoOrderLayers5 = {
+		"_EX_01_HvnTarget", "_EX_02_NakedPocTarget", "_EX_03_BalanceWidthTarget", "_EX_04_AvwapTrail", "_EX_05_HigherLowTrail",
+		"_EX_06_StagnationTimeStop", "_EX_07_HalfOffAt1R", "_EX_08_FixedRTarget", "_EX_09_StagnationExit", "_EX_10_AcceptanceFailure",
+		"_EX_11_StopBeyondLvn", "_EX_12_CvdDivergenceExit", "_EX_13_X15RPartial", "_LE_05_DecayPairShort", "_PF_01_TrendCarryCore",
+		"_PF_02_RegimeComplementaryIntraday", "_PF_04_RiskBudgetingDeflated", "_PF_05_DrawdownThrottlesTwo", "_PF_06_PortfolioVolatilityTargeting", "_PF_07_MetaLabellingThe",
+		"_RG_01_ValueMigrationGate", "_RG_02_BalanceImbalanceClassifier", "_RG_04_LiveDayType", "_RG_05_NoiseBandFilter", "_RG_06_HTFTrendState",
+		"_RG_08_CompressionStateRange", "_RG_09_ThreeFamilyFilter", "_RG_10_FitRegimeGate", "_VX_01_HedgedVXTerm", "_VX_02_VRPFilteredShort",
+		"_VX_03_LongVolatilityIn", "_VX_04_PostSpikeNormalisation", "_VX_05_LongVolatilityTail", "_VX_06_VIXTermStructure", "_VX_07_VVIXGateModule",
+		"_VX_08_VIXStretchES" };
+	static string[] NoOrderLayers() { var l = new List<string>(NoOrderLayers2); l.AddRange(NoOrderLayers3); l.AddRange(NoOrderLayers4); l.AddRange(NoOrderLayers5); return l.ToArray(); }
 
 	// T-SR2 batches 2-3: studies that derive from a batch-2 strategy and inherit its sizer (no sizing code of their own).
 	static readonly Dictionary<string, string> SizerInheritors2 = new Dictionary<string, string>(StringComparer.Ordinal) {
@@ -525,7 +538,7 @@ static class Program
 		{ "_A2_15_LegSkew", "_PS_01_BalanceBreakPullback" }, { "_TS_04_CLGCPit", "_PS_01_BalanceBreakPullback" },
 		{ "_A2_25_PocStabilityGate", "_DV_02_FailedLevelFlip" } };   // batch 4: A2-25 is DV-02's POC gate module   // batch 3: header-only (their base is batch 1)
 
-	static string[] SizerBatches() { var l = new List<string>(SizerBatch1); l.AddRange(SizerBatch2); l.AddRange(SizerBatch3); l.AddRange(SizerBatch4); return l.ToArray(); }
+	static string[] SizerBatches() { var l = new List<string>(SizerBatch1); l.AddRange(SizerBatch2); l.AddRange(SizerBatch3); l.AddRange(SizerBatch4); l.AddRange(SizerBatch5); return l.ToArray(); }
 
 	// T-SR2 batch 1 (COD-18): every batch-1 strategy sizes through the shared sizer and carries no sandbox-era sizing.
 	// sizerNeeds(SizerInputs.Of(...)) is the first StartCalc statement (before base.StartCalc), the six Inputs exist with the
@@ -595,11 +608,11 @@ static class Program
 				}
 			}
 		}
-		Check(seen == SizerBatches().Length, "T-SR2 batches 1-4: all " + SizerBatches().Length + " strategies found (" + seen + ")");
-		Check(inheritSeen == SizerInheritors2.Count, "T-SR2 batches 2-4: all " + SizerInheritors2.Count + " inheritors found (" + inheritSeen + ")");
-		Check(layerSeen == NoOrderLayers().Length, "T-SR2 batches 2-4: all " + NoOrderLayers().Length + " no-order layers found (" + layerSeen + ")");
+		Check(seen == SizerBatches().Length, "T-SR2 batches 1-5: all " + SizerBatches().Length + " strategies found (" + seen + ")");
+		Check(inheritSeen == SizerInheritors2.Count, "T-SR2 batches 2-5: all " + SizerInheritors2.Count + " inheritors found (" + inheritSeen + ")");
+		Check(layerSeen == NoOrderLayers().Length, "T-SR2 batches 2-5: all " + NoOrderLayers().Length + " no-order layers found (" + layerSeen + ")");
 		Check(outside.Count == 0, "T-SR2: only batch strategies call sizerNeeds / proposeSize (" + string.Join(", ", outside) + ")");
-		Check(sends >= 190, "T-SR2 batches 1-4: entry Sends checked for the quantity: " + sends);
+		Check(sends >= 200, "T-SR2 batches 1-5: entry Sends checked for the quantity: " + sends);
 	}
 
 	static FieldInfo FieldUp(Type t, string name)
@@ -1039,11 +1052,15 @@ static class Program
 		foreach (string gone in new[] { "FlatBy", "EtToExchangeHhmm", "PastFlat", "SessionEndEt", "EarlyFlatDue", "FlatByReason",
 			"RingAgo", "GateAllows", "GateNeeds", "GateReadsDaily", "GateNotReady", "ScaleExit", "Rest", "MidT1Points", "Allows",
 			"RegularCloseEt", "DaytimeEnd", "PitWindows", "ApplyPit",   // SR-7: converged into the M-INSTR RthRows rows
-			"FlatByEtHhmm", "LagMinutes", "Token", "Shift", "Root" })   // SR-8: GX resolves FlatByHHMM = -1 from the row, in the exchange zone
+			"FlatByEtHhmm", "LagMinutes", "Token", "Shift", "Root",   // SR-8: GX resolves FlatByHHMM = -1 from the row, in the exchange zone
+			"ScaleQty" })   // T-SR2: the #159 sizer sets the quantity
 			Check(r.GetMethod(gone) == null, "_SandboxRules." + gone + " is removed");
 		// SR-8: the sandbox keeps no flat-by member at all (private helpers included)
 		foreach (System.Reflection.MethodInfo mi in r.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly))
-			Check(mi.Name == "ScaleQty", "_SandboxRules declares only ScaleQty (found " + mi.Name + ")");
+			Check(false, "_SandboxRules declares no member after T-SR2 (found " + mi.Name + ")");
+		// T-SR2: the old sandbox enums are removed, not kept as [Obsolete] shims (T-SR3 deletes the then-empty file)
+		foreach (string gone in new[] { "ESandboxSide", "ESandboxGate", "ESandboxExit", "ERest" })
+			Check(r.Assembly.GetType("PowerLanguage.Strategy." + gone) == null, gone + " is removed (T-SR2)");
 		WiredStudyFlatProbes(r);
 		// Owner 2026-11-22 16:39 CT (A2-28): T1 halfway between entry and mu_major when the void is behind the entry.
 		Type eng = r.Assembly.GetType("PowerLanguage.Function._ExitEngine");
@@ -1256,6 +1273,23 @@ static class Program
 		foreach (string b in bad) Console.WriteLine("FAIL " + b);
 		Check(bad.Count == 0, "skip log: every host routes budget, gate, entry window and missing-data skips through the shared helpers (" + bad.Count + " problems)");
 		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 89 && cutHosts >= 76 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
+		// T-SR2 complete: no sandbox source uses the retired enums or ScaleQty (comments aside); the enum homes are ETradeSide / EEntryGate / EGxPreset / ERestStep.
+		var oldRefs = new List<string>();
+		foreach (string f in files)
+			if (Regex.IsMatch(Regex.Replace(File.ReadAllText(f), @"//[^\n]*", ""), @"\bScaleQty\b|\bESandbox(Side|Gate|Exit)\b|\bERest\b|_SandboxRules\.")) oldRefs.Add(Path.GetFileName(f));
+		Check(oldRefs.Count == 0, "T-SR2: no sandbox source references ScaleQty, ESandboxSide / Gate / Exit, ERest or _SandboxRules members (" + string.Join(", ", oldRefs) + ")");
+		Func<string, string> src = n => File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith(n, StringComparison.Ordinal)));
+		string pf08 = src("_PF_08_");
+		Check(pf08.Contains("private int size(int side, double entry, double stop) { return proposeSize(side, entry, stop, stop); }") && pf08.Contains("int longQty = size(1, buy, exitLong);")
+			&& pf08.Contains("int shortQty = size(-1, sell, exitShort);") && pf08.Contains("m_leM.Send(qty);") && !pf08.Contains("equityAvailable("),
+			"PF_08 (T-SR2): the Turtle 1 percent formula is the sizer's qR on the 20-day exit stop, not widened to the cost floor");
+		foreach (string le in new[] { "_LE_01_", "_LE_02_", "_LE_03_", "_LE_07_" })
+		{
+			string c = src(le);
+			Check(c.Contains("m_q = proposeSize(side, e, e - side * a);") && c.Contains("logSkip(\"size 0 (no ATR20)\"") && Regex.IsMatch(c, @"if \(!sizedAtr\(-?1\)\) return;\s*(m_entryHv = hv; )?\{ if \(hostGate\((true|false)\)\) m_(le|se)\.Send\(m_q\); \}"),
+				le + " (T-SR2): a stopless entry sizes against 1 x the daily ATR20 (the A2-69 rule) and sends the sizer's q");
+		}
+		Check(src("_PF_04_").Contains("double budget = equityBase() * _PortSize.RiskPctDefault / 100.0;"), "PF_04 (T-SR2): the journalled budget is the sizer's default RiskPct of the equity base");
 		string ps23 = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_23_", StringComparison.Ordinal)));
 		Check(ps23.Contains("private bool sized(double entry, double stop) { m_q = proposeSize(entry > stop ? 1 : -1, entry, stop); return m_q >= 1; }") && ps23.Contains("if (!sized(entry, stop)) { m_done = true; return; }") && !ps23.Contains("riskBudgetOk("), "PS_23 (IC 25,000 case): a sizer q of 0 still ends the day (T-SR2: the #159 sizer replaces riskBudgetOk; proposeSize logs the skip)");
 		// Side input: every host that declares Side and sends an entry must call sideAllows (Analyst #169: A2-13 sent A213SE with Side=Long).

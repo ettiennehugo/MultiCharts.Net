@@ -18,7 +18,8 @@ using PowerLanguage.Strategy;
 //      git show bcc80b0:sandbox/_SandboxRules.Function.CS > /tmp/old.cs && RULES_SRC=/tmp/old.cs bash run.sh --write-golden
 //    It stays after T-SR3 deletes _SandboxRules (the old-file link goes, the golden CSV stays).
 //  - The new homes are checked against the golden CSV (old == new). The [Obsolete] forwarders have been deleted.
-//  - E6: EEntryGate keeps ESandboxGate's member order and numeric values.
+//  - E6: EEntryGate / ETradeSide / EGxPreset / ERestStep keep the member order and numeric values of the retired sandbox enums
+//    (ESandboxGate / ESandboxSide / ESandboxExit / ERest, removed with T-SR2). Their names are frozen below, as at bcc80b0.
 static class Program
 {
 	static int pass, fail;
@@ -242,26 +243,35 @@ static class Program
 	static void EnumIdentity()
 	{
 		var a = (EEntryGate[])Enum.GetValues(typeof(EEntryGate));
-		var b = (ESandboxGate[])Enum.GetValues(typeof(ESandboxGate));
+		string[] b = OldGate;
 		Check(a.Length == 9 && b.Length == 9, "E6: nine gates in both enums (" + a.Length + ", " + b.Length + ")");
 		for (int i = 0; i < Math.Min(a.Length, b.Length); i++)
-			Check((int)a[i] == i && (int)b[i] == i && a[i].ToString() == b[i].ToString(), "E6: member " + i + " " + a[i] + " = ESandboxGate." + b[i] + " with the same value");
+			Check((int)a[i] == i && a[i].ToString() == b[i], "E6: member " + i + " " + a[i] + " = ESandboxGate." + b[i] + " with the same value");
 		Check(Enum.GetUnderlyingType(typeof(EEntryGate)) == typeof(int), "E6: EEntryGate is int-backed like ESandboxGate");
 		Check(EEntryGate.Off == default(EEntryGate), "E6: Off is the default (0) value");
 		Check(typeof(EEntryGate).Namespace == "PowerLanguage.Function" && typeof(_EntryGates).IsAbstract && typeof(_EntryGates).IsSealed, "_EntryGates is a static class in PowerLanguage.Function");
-		Same<ETradeSide, ESandboxSide>("ETradeSide", 3);
-		Same<EGxPreset, ESandboxExit>("EGxPreset", 9);
-		Same<ERestStep, ERest>("ERestStep", 4);
+		Same<ETradeSide>("ETradeSide", OldSide);
+		Same<EGxPreset>("EGxPreset", OldExit);
+		Same<ERestStep>("ERestStep", OldRest);
+		Check(typeof(_EntryGates).Assembly.GetType("PowerLanguage.Strategy.ESandboxSide") == null && typeof(_EntryGates).Assembly.GetType("PowerLanguage.Strategy.ESandboxGate") == null
+			&& typeof(_EntryGates).Assembly.GetType("PowerLanguage.Strategy.ESandboxExit") == null && typeof(_EntryGates).Assembly.GetType("PowerLanguage.Strategy.ERest") == null,
+			"T-SR2: the sandbox enums are removed (no [Obsolete] shims)");
 		Check(new ExitConfig().T1Mode == ET1Mode.Trigger && (int)ET1Mode.Trigger == 0, "SR-10: ExitConfig.T1Mode defaults to Trigger (0), today's behaviour");
 	}
 
-	static void Same<TNew, TOld>(string what, int n)
+	// The retired sandbox enums (bcc80b0 .. T-SR2), frozen: member i had value i. Saved workspace Inputs store these values.
+	static readonly string[] OldGate = { "Off", "ValueMigration", "Balance", "DayType", "Noise", "Trend", "Compression", "ThreeFamily", "FitRegime" };
+	static readonly string[] OldSide = { "Long", "Short", "Both" };
+	static readonly string[] OldExit = { "Off", "HvnTarget", "NakedPoc", "BalanceWidth", "Partial1R", "FixedR", "Partial15R", "BreakEven3R", "FreeRoll" };
+	static readonly string[] OldRest = { "Look", "InPosition", "Done", "Resend" };
+
+	static void Same<TNew>(string what, string[] b)
 	{
-		Array a = Enum.GetValues(typeof(TNew)), b = Enum.GetValues(typeof(TOld));
-		Check(a.Length == n && b.Length == n, "E6: " + what + " has " + n + " members like the sandbox enum (" + a.Length + ", " + b.Length + ")");
+		Array a = Enum.GetValues(typeof(TNew)); int n = b.Length;
+		Check(a.Length == n, "E6: " + what + " has " + n + " members like the retired sandbox enum (" + a.Length + ")");
 		for (int i = 0; i < Math.Min(a.Length, b.Length); i++)
-			Check(Convert.ToInt32(a.GetValue(i)) == i && Convert.ToInt32(b.GetValue(i)) == i && a.GetValue(i).ToString() == b.GetValue(i).ToString(),
-				"E6: " + what + " member " + i + " " + a.GetValue(i) + " = " + b.GetValue(i) + " with the same value");
+			Check(Convert.ToInt32(a.GetValue(i)) == i && a.GetValue(i).ToString() == b[i],
+				"E6: " + what + " member " + i + " " + a.GetValue(i) + " = " + b[i] + " with the same value");
 	}
 
 	static int Main(string[] args)
