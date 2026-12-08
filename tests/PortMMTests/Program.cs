@@ -30,6 +30,30 @@ static class Program
 	static PortStratView W(int i, double rw, string cl, EPortState st = EPortState.Armed, int pos = 0, double riskOpen = 0)
 	{ var x = V(i, st, 1, 500, 2, cl, pos, 0, riskOpen); x.rDollarW = rw; return x; }
 
+	// P7: _PortfolioRiskManager journals the published pm.book (first publish + changes only), matchable to the sizer's E(.. src=pm.book)
+	static void BookPublishLogTests()
+	{
+		var log = new BookPublishLog();
+		DateTime t0 = new DateTime(2024, 3, 5, 9, 35, 0);
+		string a = log.Next(1000000, 1, t0);
+		Check(a == "PORT Info: book publish E(1000000.00 src=pm.book) step(1) stepBar(2024-03-05 09:35) first", "P7 book log: first publish -> one line: " + a);
+		Check(log.Next(1000000, 2, t0.AddMinutes(5)) == null && log.Next(1000000.0, 3, t0.AddMinutes(10)) == null, "P7 book log: unchanged published value -> no line");
+		string b = log.Next(999250.5, 4, t0.AddMinutes(15));
+		Check(b == "PORT Info: book publish E(999250.50 src=pm.book) step(4) stepBar(2024-03-05 09:50) changed; prev E(1000000.00)", "P7 book log: a changed value -> one line with the previous value: " + b);
+		Check(log.Next(1000000, 5, t0.AddMinutes(20)) == "PORT Info: book publish E(1000000.00 src=pm.book) step(5) stepBar(2024-03-05 09:55) changed; prev E(999250.50)", "P7 book log: back to an earlier value -> a line (change since the previous publish)");
+		var nan = new BookPublishLog();
+		Check(nan.Next(double.NaN, 1, DateTime.MinValue) == "PORT Info: book publish E(NaN src=pm.book) step(1) stepBar(unknown) first", "P7 book log: NaN book and no publisher stamp");
+		Check(nan.Next(double.NaN, 2, DateTime.MinValue) == null, "P7 book log: NaN stays NaN -> no line");
+		Check(log.Lines == 3 && nan.Lines == 1, "P7 book log: line counts");
+		// same money text as the sizer line, so E(..) tokens compare directly
+		SizeProposal p = _PortSize.Propose(ESizingMode.ThreeCap, 2, 999250.5, 50, 1, 20, 1, 5000, 4990, double.NaN, 50, 12000, 100000);
+		string sizer = _PortSize.Line("ES", 1, p, ESizingMode.ThreeCap, 999250.5, "pm.book", 12000, 100000, 20);
+		Check(b.Contains("E(999250.50 src=pm.book)") && sizer.Contains("E(999250.50 src=pm.book)"), "P7 book log: E(.. src=pm.book) text identical to the sizer's SIZE Info line: " + sizer);
+		string mm = System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "../../../../../_PortfolioRiskManager.Strategy.CS"));
+		int pub = mm.IndexOf("CommonPortfolioData[_PortKeys.Book] = m_mm.Book;", StringComparison.Ordinal), line = mm.IndexOf("m_bookLog.Next(m_mm.Book, m_mm.Step, stepBar)", StringComparison.Ordinal);
+		Check(pub >= 0 && line > pub && line - pub < 400 && mm.Contains("if (bookLine != null) Output.WriteLine(bookLine);"), "P7 book log: _PortfolioRiskManager logs the value it just published, with the MM step");
+	}
+
 	static void M6fCluster()
 	{
 		Check(PortfolioClusters.Seed("EQIDX", "ES") == "EQIDX" && PortfolioClusters.Seed("EQIDX", "MES") == "EQIDX"
@@ -1417,6 +1441,7 @@ static class Program
 			}
 		}
 		M6fCluster();
+		BookPublishLogTests();
 		MinOfProposedTests();
 		NativeCheckTests();
 		Sizer();
