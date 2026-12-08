@@ -698,6 +698,19 @@ static class Program
 		p = P3(MNQ, 100000, 1, 20000, 19950, 1e5, 19900);
 		ln = _PortSize.Line("S@MNQ", 1, p, ESizingMode.ThreeCap, 100000, "chart", 4308, 1e5, 20);
 		Check(ln.Contains("q(5) bind(Risk)") && ln.Contains("stop(widened 100)"), "widened stop shown: " + ln);
+		// D-10 §10 D12: the skipped SIZE line carries the dollar risk per contract (riskDistance x BigPointValue); the sized line does not
+		Check(!ln.Contains("risk$/ct"), "D12 sized line has no risk$/ct: " + ln);
+		p = P3(MNQ, 100000, 1, 20000, 19950, 1e5, 19900);
+		Check(p.riskPerContract == 100 * 2, "D12 riskPerContract = widened distance x BigPointValue (MNQ 100 x 2)");
+		p = P3(CL, 100000, -1, 75, 76, double.NaN);
+		ln = _PortSize.Line("S@CL", -1, p, ESizingMode.ThreeCap, 100000, "pm.book", 15000, double.NaN, 7);
+		Check(ln.EndsWith(" risk$/ct(1000.00)", StringComparison.Ordinal), "D12 skipped line ends with risk$/ct (CL 1 x 1000): " + ln);
+		p = P3(ES, 100000, 1, 5000, 5010, 1.5e6);
+		ln = _PortSize.Line("S@ES", 1, p, ESizingMode.ThreeCap, 100000, "chart", 26076, 1.5e6, 20);
+		Check(double.IsNaN(p.riskPerContract) && ln.EndsWith(" risk$/ct(NA)", StringComparison.Ordinal), "D12 Invalid (no valid stop) line shows risk$/ct(NA): " + ln);
+		p = P3(ES, 1000, 1, 5000, 4900, 1.5e6);
+		ln = _PortSize.Line("S@ES", 1, p, ESizingMode.ThreeCap, 1000, "chart", 26076, 1.5e6, 20);
+		Check(p.Skipped && ln.Contains(" skipped ") && ln.EndsWith(" risk$/ct(5000.00)", StringComparison.Ordinal), "D12 skipped line on a small book names risk$/ct (ES 100 x 50): " + ln);
 
 		// a cap is never exceeded across a sweep (item 3), every instrument
 		var all = new[] { ES, NQ, MES, MNQ, NES, NNQ, E6, CL, AAPL, SPY };
