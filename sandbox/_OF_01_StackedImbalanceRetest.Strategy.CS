@@ -51,8 +51,8 @@
 // Entry cutoff: no entry order is sent when its fill bar would end within NoEntryMinutesBeforeFlat (default 25) minutes of the date-aware flat-by cutoff, or after it (catalogue 2.1, early closes included); evening-session entries are allowed.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract where the example fixes size. journalArm records the planned entry.
-// Risk limit: skip when 1 contract times the widened stop times BigPointValue exceeds 1 percent of equity, when the example codes that check.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs
@@ -99,6 +99,15 @@
 // Effect: an entry order is not sent when its fill bar (the next bar) would end at or after the cutoff minus N minutes. An early close moves it (ES 13:10 ET flat: none from 12:45 ET). Evening-session entries are not affected.
 // Interactions: the flat-by cutoff (FlatBy, early-close aware).
 // Fixed or research-tuned: fixed
+//
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
 //
 // ## 18. Acceptance policy
 // Policy: catalogue-default
@@ -153,8 +162,8 @@ namespace PowerLanguage.Strategy
 	{
 		protected sealed class Of01Config
 		{
-			public int contracts = 1, minStack = 3, atrLength = 14, costFloorTicks = 14;
-			public double ratio = 3.0, minVol = 10 /* PLACEHOLDER for P70 */, closeTopFrac = 0.30, awayAtr = 1.0, targetR = 1.0, riskBudgetFraction = 0.01;
+			public int minStack = 3, atrLength = 14, costFloorTicks = 14;
+			public double ratio = 3.0, minVol = 10 /* PLACEHOLDER for P70 */, closeTopFrac = 0.30, awayAtr = 1.0, targetR = 1.0;
 			public TimeSpan flat = new TimeSpan(15, 55, 0);
 		}
 		protected Of01Config Cfg { get; } = new Of01Config();
@@ -166,12 +175,19 @@ namespace PowerLanguage.Strategy
 		private bool m_zone, m_armed, m_used;
 		private double m_zLo, m_zHi, m_stop, m_target;
 
-		[Input] public ESandboxSide Side { get; set; }
+		[Input] public ETradeSide Side { get; set; }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
 		private bool m_done;
 		private readonly RestingEntry m_resting; private double m_restPx; private bool m_restBuy; private int m_restQty = 1;
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
-		public _OF_01_StackedImbalanceRetest(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; Side = ESandboxSide.Both; }
+		public _OF_01_StackedImbalanceRetest(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; Side = ETradeSide.Both; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 
 		protected override void Create()
 		{
@@ -190,6 +206,7 @@ namespace PowerLanguage.Strategy
 		}
 
 		protected override void StartCalc() {
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
 
 		if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
  DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc(); m_day = DateTime.MinValue; }
@@ -240,15 +257,15 @@ namespace PowerLanguage.Strategy
 				{
 					if (!m_armed && h >= m_zHi + Cfg.awayAtr * atr) m_armed = true;
 					else if (m_armed && l <= m_zHi) { m_used = true; m_zone = false; return; }
-					if (rth && m_armed && !(mustFlatten() || flatByEarlyCloseDue(-1)) && sideAllows((ETradeSide)(int)Side, true))
-					{ (entryOpen() ? m_leLmt : null)?.Send(m_zHi, Cfg.contracts); m_lxStp.Send(m_stop); return; }
+					if (rth && m_armed && !(mustFlatten() || flatByEarlyCloseDue(-1)) && sideAllows(Side, true))
+					{ if (entryOpen() && !sizeEntry(1, m_zHi)) return; (entryOpen() ? m_leLmt : null)?.Send(m_zHi, m_restQty); m_lxStp.Send(m_stop); return; }
 				}
 				else
 				{
 					if (!m_armed && l <= m_zLo - Cfg.awayAtr * atr) m_armed = true;
 					else if (m_armed && h >= m_zLo) { m_used = true; m_zone = false; return; }
-					if (rth && m_armed && !(mustFlatten() || flatByEarlyCloseDue(-1)) && sideAllows((ETradeSide)(int)Side, false))
-					{ (entryOpen() ? m_seLmt : null)?.Send(m_zLo, Cfg.contracts); m_sxStp.Send(m_stop); return; }
+					if (rth && m_armed && !(mustFlatten() || flatByEarlyCloseDue(-1)) && sideAllows(Side, false))
+					{ if (entryOpen() && !sizeEntry(-1, m_zLo)) return; (entryOpen() ? m_seLmt : null)?.Send(m_zLo, m_restQty); m_sxStp.Send(m_stop); return; }
 				}
 			}
 			if (m_zone || m_used || !rth) return;
@@ -261,8 +278,8 @@ namespace PowerLanguage.Strategy
 			foreach (double[] run in s.Runs)
 			{
 				bool buyRun = run[3] > 0;
-				if (buyRun && !sideAllows((ETradeSide)(int)Side, true)) continue;
-				if (!buyRun && !sideAllows((ETradeSide)(int)Side, false)) continue;
+				if (buyRun && !sideAllows(Side, true)) continue;
+				if (!buyRun && !sideAllows(Side, false)) continue;
 				// Coder 2026-11-22: a buy stack needs the 5m close in the top 30 percent, a sell stack (the mirror) in the bottom 30 percent
 				if (buyRun ? (c - l) / (h - l) < 1 - Cfg.closeTopFrac : (h - c) / (h - l) < 1 - Cfg.closeTopFrac) continue;
 				double stop = buyRun ? run[0] - tick : run[1] + tick;
@@ -273,8 +290,6 @@ namespace PowerLanguage.Strategy
 					stop = buyRun ? entry - Cfg.costFloorTicks * tick : entry + Cfg.costFloorTicks * tick;
 					risk = Cfg.costFloorTicks * tick;
 				}
-				if (Cfg.contracts * risk * Bars.Info.BigPointValue > equityAvailable(Cfg.riskBudgetFraction))
-				{ if (journalOn()) trace(ETraceLevel.Journal, "OF-01 " + Bars.Time[0].ToString("yyyy-MM-dd HH:mm") + " skip: risk budget"); return; }
 				m_buyRun = buyRun;
 				m_zLo = run[0]; m_zHi = run[1]; m_stop = stop;
 				m_target = buyRun ? entry + Cfg.targetR * risk : entry - Cfg.targetR * risk;
@@ -282,6 +297,14 @@ namespace PowerLanguage.Strategy
 				if (journalOn()) journalArm(buyRun ? "OF01LE" : "OF01SE", entry, m_stop, m_target, null);
 				return;
 			}
+		}
+
+		/// <summary>#159 / T-SR2: the shared sizer's q for the resting limit, on every bar it is sent (arms M-PORT). False (no send) when
+		/// q is 0; proposeSize writes the rate-limited "size 0 (<cap>)" line.</summary>
+		private bool sizeEntry(int side, double entry)
+		{
+			m_restQty = proposeSize(side, entry, m_stop);
+			return m_restQty >= 1;
 		}
 
 		private DateTime m_bookDay = DateTime.MinValue;

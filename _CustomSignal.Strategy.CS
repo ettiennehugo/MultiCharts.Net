@@ -5707,7 +5707,8 @@ namespace PowerLanguage.Strategy
 		}
 
 		// ---------------- #159 shared sizer (programme overview rev 1.12 §7.8.1; M-INSTR §9.3; Ettienne 2026-12-07) ----------------
-		// No strategy calls sizerNeeds / proposeSize yet: hosts keep ScaleQty until T-SR2 migrates them, so no trade changes here.
+		// Hosts call sizerNeeds / proposeSize as the T-SR2 migration batches reach them (batch 1: the VWAP / AVWAP family and the S7
+		// rebuilds); the rest keep their coded size until their batch.
 
 		/// <summary>#159: the per-strategy sizing inputs (§7.8.1 item 9: each strategy declares AllocationPct, RiskPct, MaxAdvPct, SizingMode,
 		/// FixedContracts and AdvDataStream as its own [Input]s and passes them to sizerNeeds in StartCalc).</summary>
@@ -5737,6 +5738,12 @@ namespace PowerLanguage.Strategy
 					advDataStream = _PortSize.AdvDataStreamDefault,
 				};
 			}
+
+			/// <summary>T-SR2: the six per-strategy [Input]s in one call (a migrated host passes its own Inputs, in this order).</summary>
+			public static SizerInputs Of(ESizingMode mode, double allocationPct, double riskPct, double maxAdvPct, int fixedContracts, int advDataStream)
+			{
+				return new SizerInputs { mode = mode, allocationPct = allocationPct, riskPct = riskPct, maxAdvPct = maxAdvPct, fixedContracts = fixedContracts, advDataStream = advDataStream };
+			}
 		}
 
 		private bool m_sizerOn;
@@ -5747,6 +5754,10 @@ namespace PowerLanguage.Strategy
 		private _DailyAdv m_adv;
 		private int m_advLastBar;
 		private string m_sizerLinePending, m_sizerLastKey;
+		// T-SR2: the unit cost of the last sized proposal and its bar, so a GX exitPlan on the same bar re-arms with the sizer's unit cost
+		// and AllocationPct instead of overwriting them with NaN (MinOfProposed denies "no unitCost").
+		private int m_sizerArmBar = int.MinValue;
+		private double m_sizerArmUnit = double.NaN;
 
 		/// <summary>#159: a host that sizes with proposeSize calls this at the top of StartCalc, BEFORE base.StartCalc() (validation and the
 		/// loud failures run there).</summary>
@@ -5760,6 +5771,7 @@ namespace PowerLanguage.Strategy
 		private void startSizer()
 		{
 			m_adv = null; m_sizerLinePending = null; m_sizerLastKey = null; m_sizerBookWarned = false;
+			m_sizerArmBar = int.MinValue; m_sizerArmUnit = double.NaN;
 			m_sizerAllocPct = double.NaN; m_sizerMarginLongCents = m_sizerMarginShortCents = -1;
 			if (!m_sizerOn) return;
 			SizerInputs s = m_sizerIn;
@@ -5897,6 +5909,7 @@ namespace PowerLanguage.Strategy
 				trace(ETraceLevel.Info, _PortSize.Line(id, side, pr, m_sizerIn.mode, e, eqSrc, unit, adv, m_adv != null ? m_adv.Days : 0));
 			}
 			portfolioArm(side, entry, structuralStop, pr.q, widenedStop, unit, m_sizerAllocPct);   // no-op off Portfolio Trader
+			m_sizerArmBar = Bars.CurrentBar; m_sizerArmUnit = unit;
 			return pr.q;
 		}
 
@@ -7000,7 +7013,8 @@ namespace PowerLanguage.Strategy
 			m_gxPlanSource = "plan";
 			if (m_portOn)
 			{
-				portfolioArm(longSide ? 1 : -1, plannedEntry, structuralStop, qty, stop);
+				bool sized = m_sizerOn && m_sizerArmBar == Bars.CurrentBar;   // T-SR2: keep the sizer's unit cost and AllocationPct on the re-arm
+				portfolioArm(longSide ? 1 : -1, plannedEntry, structuralStop, qty, stop, sized ? m_sizerArmUnit : double.NaN, sized ? m_sizerAllocPct : double.NaN);
 				if (traceOn(ETraceLevel.Journal)) trace(ETraceLevel.Journal, "EXIT Journal: GX ARM side=" + (longSide ? "long" : "short") + " qty=" + qty.ToString(CultureInfo.InvariantCulture) + " entry=" + plannedEntry.ToString("0.########", CultureInfo.InvariantCulture) + " stop=" + stop.ToString("0.########", CultureInfo.InvariantCulture));
 			}
 			if (journalOn()) journalArm(m_gxEntryOrder, plannedEntry, stop, double.NaN);

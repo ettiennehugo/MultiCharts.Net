@@ -95,6 +95,8 @@ static class Program
 		GateRuleProbes(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Generated", "bin", "Release", "net8.0", "SandboxLib.dll"));
 		SkipLogChecks(files, root);
 		SkipLogProbes(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Generated", "bin", "Release", "net8.0", "SandboxLib.dll"));
+		SizerMigrationChecks(files);
+		SizerMigrationProbes(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Generated", "bin", "Release", "net8.0", "SandboxLib.dll"));
 
 		Console.WriteLine("SandboxCompile: semantic compile succeeded; " + s_pass + " checks passed, " + s_fail + " failed");
 		return s_fail == 0 ? 0 : 1;
@@ -165,14 +167,25 @@ static class Program
 		{
 			string name = Path.GetFileName(path);
 			string code = Regex.Replace(File.ReadAllText(path), @"//[^\n]*", "");
-			if (!Regex.IsMatch(code, @"\[Input\]\s*public\s+ESandboxGate\s+Gate\b")) continue;
+			bool migrated = Regex.IsMatch(code, @"\[Input\]\s*public\s+EEntryGate\s+Gate\b");   // T-SR2 (#159 batches): the shared EEntryGate home
+			if (!migrated && !Regex.IsMatch(code, @"\[Input\]\s*public\s+ESandboxGate\s+Gate\b")) continue;
 			hosts++;
 			string start = MethodBody(code, @"void\s+StartCalc\s*\(\s*\)");
+			if (migrated && !code.Contains("private void applyGateNeeds()"))
+			{
+				// T-SR2: the base's entryGateNeeds / entryGateAllows carry the needs, the guarded reads, the once-per-day Warning and the skip log.
+				int egn = start.IndexOf("entryGateNeeds(Gate, false);", StringComparison.Ordinal), eb = start.IndexOf("base.StartCalc();", StringComparison.Ordinal);
+				Check(egn >= 0 && eb > egn, name + " (T-SR2) calls entryGateNeeds(Gate, false) in StartCalc before base.StartCalc");
+				string hg = MethodBody(code, @"bool\s+hostGate\s*\(\s*bool\s+buy\s*\)");
+				Check(hg.Contains("return entryGateAllows(Gate, buy);") && !code.Contains("_EntryGates.") && !code.Contains("void gateWarn("), name + " (T-SR2) hostGate returns entryGateAllows(Gate, buy); no private gate reads or gateWarn");
+				continue;
+			}
 			int apply = start.IndexOf("applyGateNeeds();", StringComparison.Ordinal);
 			int bse = start.IndexOf("base.StartCalc();", StringComparison.Ordinal);
 			Check(apply >= 0 && bse > apply, name + " applies the gate's needs in StartCalc before base.StartCalc");
 			string needs = MethodBody(code, @"void\s+applyGateNeeds\s*\(\s*\)");
-			Check(needs.Contains("_EntryGates.GateNeeds((EEntryGate)(int)Gate,") && needs.Contains("NeedsDaily = true") && needs.Contains("DvpConfig.enabled = true")
+			if (migrated) Check(needs.Contains("entryGateNeeds(Gate, true);"), name + " (T-SR2, own gate arms) applyGateNeeds calls entryGateNeeds(Gate, true)");
+			else Check(needs.Contains("_EntryGates.GateNeeds((EEntryGate)(int)Gate,") && needs.Contains("NeedsDaily = true") && needs.Contains("DvpConfig.enabled = true")
 				&& needs.Contains("OwnProfileWindow = EOwnProfileWindow.Rth") && needs.Contains("NeedsDaily = false"), name + " applyGateNeeds turns on (and restores) Own RTH, daily and DVP from GateNeeds");
 			string gate = MethodBody(code, @"bool\s+hostGate\s*\(\s*bool\s+buy\s*\)");
 			Check(gate.Length > 0 && gate.Contains("try") && gate.Contains("catch (Exception") && gate.Contains("gateWarn(") && !Regex.IsMatch(gate, @"\bDailyContext\s*\."),
@@ -445,6 +458,139 @@ static class Program
 		foreach (var kv in src)
 			foreach (Match rm in Regex.Matches(kv.Value, @"_SandboxRules\.Rest\(([^;]*)\);"))
 				Check(Regex.IsMatch(rm.Groups[1].Value, @"^\s*[^,]+,\s*TradesToday\s*,\s*ref\s+m_bookEntries\s*,"), kv.Key + " Rest() sees fills through TradesToday");
+	}
+
+	// #159 / T-SR2 batch 1 (COD-18): the strategies that size through the shared sizer. A later batch appends its files here.
+	static readonly string[] SizerBatch1 = {
+		"_AV_01_SwingHighAVWAP", "_AV_02_ImpulseOriginAVWAP", "_AV_03_AVWAPPinchBreakout", "_AV_04_AVWAPHandoffContinuation", "_AV_05_GapAnchoredAVWAP",
+		"_AV_06_EventBarAVWAP", "_AV_07_ClimaxVolumeBar", "_AV_08_PeriodAvwapLayer", "_AV_09_RollAnchoredAVWAP", "_AV_11_BreakAvwapPullback",
+		"_AV_12_FailedAVWAPReclaim", "_VW_01_TrendDayFirst", "_VW_02_BalanceDay2", "_VW_03_BandExpansionContinuation", "_VW_04_FailedVWAPDefence",
+		"_VW_05_LateDayVwap", "_VW_06_POCVWAPSkew", "_MT_04_X60mSwingAVWAP", "_SW_03_QuarterlyMonthlyAVWAP", "_DV_09_WeeklyVWAP1",
+		"_DV_11_VWAPTrendFailure", "_DV_15_EmaVwapPullback", "_A2_11_PriorDayVwap", "_A2_12_VwapTwapDivergence", "_A2_13_GapAvwapOpen",
+		"_A2_14_WeeklyAvwapReclaim", "_PS_01_BalanceBreakPullback", "_PS_02_BalanceBreakClose", "_OF_01_StackedImbalanceRetest" };
+
+	// T-SR2 batch 1 (COD-18): every batch-1 strategy sizes through the shared sizer and carries no sandbox-era sizing.
+	// sizerNeeds(SizerInputs.Of(...)) is the first StartCalc statement (before base.StartCalc), the six Inputs exist with the
+	// _PortSize defaults, the entry path calls proposeSize, every entry order is Contracts.UserSpecified (Send(n) on a Default
+	// order is ignored by MultiCharts) and every entry Send carries the quantity.
+	static void SizerMigrationChecks(List<string> files)
+	{
+		var batch = new HashSet<string>(SizerBatch1, StringComparer.Ordinal);
+		var entryRx = new Regex(@"(\w+)\s*=\s*OrderCreator\.(\w+)\(\s*new\s+SOrderParameters\((?<p>[^;]*?)EOrderAction\.(Buy|SellShort)\s*\)\s*\)");
+		var outside = new List<string>();
+		int seen = 0, sends = 0;
+		foreach (string path in files)
+		{
+			string name = Path.GetFileName(path).Replace(".Strategy.CS", "");
+			string code = Regex.Replace(File.ReadAllText(path), @"//[^\n]*", "");
+			bool calls = code.Contains("sizerNeeds(") || code.Contains("proposeSize(");
+			if (!batch.Contains(name)) { if (calls && name != "_CustomSignal") outside.Add(name); continue; }
+			seen++;
+			string risk = name == "_PS_02_BalanceBreakClose" ? "RiskFractionPct" : "RiskPct";   // S7: PS-02's RiskFractionPct reads as RiskPct
+			string start = MethodBody(code, @"protected\s+override\s+void\s+StartCalc\s*\(\s*\)");
+			string needs = "sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, " + risk + ", MaxAdvPct, FixedContracts, AdvDataStream));";
+			string first = start.IndexOf('{') >= 0 ? start.Substring(start.IndexOf('{') + 1).TrimStart() : "";
+			Check(first.StartsWith(needs, StringComparison.Ordinal) && start.IndexOf("base.StartCalc();", StringComparison.Ordinal) > start.IndexOf(needs, StringComparison.Ordinal),
+				name + " (T-SR2) calls " + needs + " first in StartCalc, before base.StartCalc");
+			Check(Regex.IsMatch(code, @"\[Input\]\s*public\s+ESizingMode\s+SizingMode\b") && Regex.IsMatch(code, @"\[Input\]\s*public\s+double\s+AllocationPct\b") && Regex.IsMatch(code, @"\[Input\]\s*public\s+double\s+" + risk + @"\b")
+				&& Regex.IsMatch(code, @"\[Input\]\s*public\s+double\s+MaxAdvPct\b") && Regex.IsMatch(code, @"\[Input\]\s*public\s+int\s+FixedContracts\b") && Regex.IsMatch(code, @"\[Input\]\s*public\s+int\s+AdvDataStream\b"),
+				name + " (T-SR2) declares the six sizer Inputs (§7.8.1 item 9)");
+			Check(code.Contains("SizingMode = ESizingMode.ThreeCap;") && code.Contains("AllocationPct = _PortSize.AllocationPctClassDefault;") && code.Contains("MaxAdvPct = _PortSize.MaxAdvPctDefault;")
+				&& code.Contains("FixedContracts = _PortSize.FixedContractsDefault;") && code.Contains("AdvDataStream = _PortSize.AdvDataStreamDefault;") && (risk != "RiskPct" || code.Contains("RiskPct = _PortSize.RiskPctDefault;")),
+				name + " (T-SR2) sizer Input defaults are the #177 _PortSize defaults (ThreeCap, class allocation, AdvDataStream unset so it fails loudly)");
+			bool helper = code.Contains("private bool sized(double entry, double stop) { m_q = proposeSize(");
+			Check(Regex.IsMatch(code, @"\bproposeSize\(") && (!helper || Regex.Matches(code, @"\bsized\(").Count >= 2), name + " (T-SR2) sizes its entries through proposeSize" + (helper ? " (its sized() helper is called on the entry path)" : ""));
+			Check(!Regex.IsMatch(code, @"\bScaleQty\b|\bESandbox\w*|_SandboxRules\.|\bequityAvailable\(|\briskOverBudget\(|\briskBudgetOk\(|Cfg\.contracts\b|riskBudgetFraction|\[Obsolete"),
+				name + " (T-SR2) has no ScaleQty, ESandbox enums, equityAvailable / risk-budget checks or [Obsolete] members left");
+			foreach (Match m in entryRx.Matches(code))
+			{
+				string v = m.Groups[1].Value, creator = m.Groups[2].Value;
+				if (m.Groups["p"].Value.Contains("OrderExit")) continue;
+				Check(m.Groups["p"].Value.Contains("Contracts.UserSpecified"), name + " (T-SR2) entry order " + v + " is Contracts.UserSpecified (MC ignores Send(n) on a Default order)");
+				int want = creator.StartsWith("Market", StringComparison.Ordinal) ? 1 : 2;
+				foreach (Match s in new Regex(@"\b" + Regex.Escape(v) + @"\b[^;\n]{0,16}?\.Send\s*\(").Matches(code))
+				{
+					sends++;
+					List<string> al = CallArgs(code, s.Index + s.Length - 1);
+					int n = al.Count == 1 && al[0].Length == 0 ? 0 : al.Count;
+					string args = string.Join(", ", al);
+					Check(n == want, name + " (T-SR2) " + v + ".Send(" + args + ") carries the sized quantity (" + want + " argument" + (want == 1 ? "" : "s") + ")");
+				}
+			}
+		}
+		Check(seen == SizerBatch1.Length, "T-SR2 batch 1: all " + SizerBatch1.Length + " strategies found (" + seen + ")");
+		Check(outside.Count == 0, "T-SR2: only batch strategies call sizerNeeds / proposeSize (" + string.Join(", ", outside) + ")");
+		Check(sends >= 60, "T-SR2 batch 1: entry Sends checked for the quantity: " + sends);
+	}
+
+	static FieldInfo FieldUp(Type t, string name)
+	{
+		for (Type b = t; b != null; b = b.BaseType) { FieldInfo f = b.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly); if (f != null) return f; }
+		return null;
+	}
+
+	static MethodInfo MethodUp(Type t, string name, int args)
+	{
+		for (Type b = t; b != null; b = b.BaseType)
+			foreach (MethodInfo m in b.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+				if (m.Name == name && m.GetParameters().Length == args) return m;
+		return null;
+	}
+
+	/// <summary>A batch-1 strategy on the stub chart, Data1 an ES future with the M-INSTR fields set (Day 1, so BarsOfData(2), the same
+	/// stub, passes as the daily ADV series).</summary>
+	static object NewStubStrategy(Type t)
+	{
+		object o = Activator.CreateInstance(t, new object[] { null });
+		object bars = FieldUp(t, "Bars").GetValue(o);
+		object info = bars.GetType().GetProperty("Info").GetValue(bars);
+		Type it = info.GetType();
+		it.GetProperty("Category").SetValue(info, Enum.Parse(it.GetProperty("Category").PropertyType, "Future"));
+		it.GetProperty("Name").SetValue(info, "ESH24"); it.GetProperty("Exchange").SetValue(info, "CME"); it.GetProperty("SessionName").SetValue(info, "CME US Index Futures ETH");
+		it.GetProperty("BigPointValue").SetValue(info, 50.0); it.GetProperty("PointValue").SetValue(info, 0.5); it.GetProperty("MinMove").SetValue(info, 25.0); it.GetProperty("PriceScale").SetValue(info, 100.0);
+		Type rt = it.GetProperty("Resolution").PropertyType;
+		it.GetProperty("Resolution").SetValue(info, Activator.CreateInstance(rt, Enum.Parse(rt.GetField("Type").FieldType, "Day"), 1));
+		object a2 = it.GetProperty("ASymbolInfo2").GetValue(info);
+		Type at = a2.GetType();
+		at.GetField("PriceScale").SetValue(a2, 0.01); at.GetField("BigPointValue").SetValue(a2, 50.0); at.GetField("SymbolRoot").SetValue(a2, "ES");
+		at.GetField("SymbolCurrency").SetValue(a2, Enum.Parse(at.GetField("SymbolCurrency").FieldType, "eMTPA_MCSC_USD"));
+		FieldUp(t, "InitialCapital").SetValue(o, 100000.0);
+		return o;
+	}
+
+	// T-SR2 batch 1 runtime probes on the built SandboxLib: each strategy's own StartCalc, with its default Inputs, fails loudly with
+	// "AdvDataStream is not set (0)" (sizerNeeds runs before base.StartCalc, so the sizer starts); with AdvDataStream 2 the sizer starts
+	// and a proposal in ADV warm-up returns 0 and is counted in the skip log as "size 0 (AdvWarmup)".
+	static void SizerMigrationProbes(string dll)
+	{
+		Assembly a = null;
+		try { a = Assembly.LoadFrom(Path.GetFullPath(dll)); } catch (Exception) { }
+		Check(a != null, "SandboxLib loads for the T-SR2 sizer probes");
+		if (a == null) return;
+		foreach (string name in SizerBatch1)
+		{
+			Type t = a.GetType("PowerLanguage.Strategy." + name);
+			Check(t != null, name + " type found in SandboxLib");
+			if (t == null) continue;
+			MethodInfo start = MethodUp(t, "StartCalc", 0);
+			object o = NewStubStrategy(t);
+			string thrown = null;
+			try { start.Invoke(o, null); } catch (TargetInvocationException e) { thrown = e.InnerException is ArgumentException ? e.InnerException.Message : e.InnerException.GetType().Name + ": " + e.InnerException.Message; }
+			Check(thrown != null && thrown.StartsWith("SIZE Error: ", StringComparison.Ordinal) && thrown.Contains("@ESH24: AdvDataStream is not set (0)"),
+				name + " with AdvDataStream unset throws from StartCalc: " + (thrown == null ? "nothing" : thrown.Split('\n')[0]));
+			o = NewStubStrategy(t);
+			t.GetProperty("AdvDataStream").SetValue(o, 2);
+			PropertyInfo tl = t.GetProperty("TraceLevel");
+			tl.SetValue(o, Enum.Parse(tl.PropertyType, "Info"));
+			try { start.Invoke(o, null); }
+			catch (TargetInvocationException e) { if (e.InnerException.Message.Contains("SIZE ")) Check(false, name + " sizer refused a daily Data2: " + e.InnerException.Message); }   // later stub-chart refusals (host inputs) are not the sizer's
+			Check(FieldUp(t, "m_adv").GetValue(o) != null, name + " with AdvDataStream 2 starts the sizer (ADV20 feed built)");
+			if (FieldUp(t, "m_adv").GetValue(o) == null) continue;
+			object q = MethodUp(t, "proposeSize", 4).Invoke(o, new object[] { 1, 5000.0, 4990.0, double.NaN });
+			object tally = FieldUp(t, "m_skip").GetValue(o);
+			string run = (string)tally.GetType().GetMethod("RunLine").Invoke(tally, null);
+			Check((int)q == 0 && run == "skip summary (run): size 0 (AdvWarmup)=1, total=1", name + " ADV warm-up proposal is q 0 and logged as a skip: " + run);
+		}
 	}
 
 	static string MethodBody(string code, string signature)
@@ -990,11 +1136,12 @@ static class Program
 		Check(Regex.IsMatch(cs, @"if \(reason != null\) noteSkip\(""entry blocked: "), "entryAllowed counts every blocked entry in the skip summaries");
 		Check(Regex.Matches(cs, @"noteSkip\(""size 0 \(sizeForRisk\)""\)").Count >= 5 && cs.Contains("logSizeZero(\"riskBasedPositionSize\"") && cs.Contains("logSizeZero(\"equityBasedPositionSize\"") && cs.Contains("logSizeZero(\"volumeBasedPositionSize\""), "every sizing function that returns 0 counts or logs a 'size 0' skip");
 		Check(cs.Contains("logSkip(\"lookback unreadable\""), "ringAgo logs 'lookback unreadable' when the ring cannot serve the bar");
-		int budgetHosts = 0, gateHosts = 0, cutHosts = 0, d2Hosts = 0, ovHosts = 0;
+		int budgetHosts = 0, gateHosts = 0, cutHosts = 0, d2Hosts = 0, ovHosts = 0, sizerHosts = 0;
 		var bad = new List<string>();
 		foreach (string f in files)
 		{
 			string name = Path.GetFileName(f), t = File.ReadAllText(f), c = Regex.Replace(t, @"//[^\n]*", "");
+			if (c.Contains("sizerNeeds(SizerInputs.Of(")) sizerHosts++;   // T-SR2: the sizer replaces budget() / overRiskBudget (its size 0 skip is checked below)
 			if (Regex.IsMatch(c, @"private bool budget\(double (a|entry), double (b|stop)\)"))
 			{
 				budgetHosts++;
@@ -1006,7 +1153,9 @@ static class Program
 			{
 				gateHosts++;
 				bool hasGate = Regex.IsMatch(c, @"\[Input\]\s*public\s+ESandboxGate\s+Gate\b");   // a full-spec rebuild (PS-02) has no Gate input: its hostGate is the flat-by cutoff only
+				bool sr2 = Regex.IsMatch(c, @"\[Input\]\s*public\s+EEntryGate\s+Gate\b");   // T-SR2: entryGateAllows logs both outcomes (checked on the base); PS-01 keeps its own arms
 				if (hasGate && (!c.Contains("logGateSkip((EEntryGate)(int)Gate, buy, notReady") || !c.Contains("if (!ok) logGateSkip("))) bad.Add(name + " hostGate does not log a not-ready / blocked gate");
+				if (sr2 && !c.Contains("return entryGateAllows(Gate, buy);") && (!c.Contains("logGateSkip(Gate, buy, notReady") || !c.Contains("if (!ok) logGateSkip("))) bad.Add(name + " hostGate does not log a not-ready / blocked gate");
 			}
 			if (c.Contains("private bool entryCutoff()")) { cutHosts++; if (!c.Contains("noteSkip(\"entry window (flat-by)\")")) bad.Add(name + " entryCutoff does not count its skips"); }
 			if (Regex.IsMatch(c, @"private bool overRiskBudget\(")) { ovHosts++; if (!c.Contains("riskOverBudget(Cfg.contracts, stopDist, Cfg.riskBudgetFraction)")) bad.Add(name + " overRiskBudget does not use riskOverBudget"); }
@@ -1015,7 +1164,7 @@ static class Program
 		}
 		foreach (string b in bad) Console.WriteLine("FAIL " + b);
 		Check(bad.Count == 0, "skip log: every host routes budget, gate, entry window and missing-data skips through the shared helpers (" + bad.Count + " problems)");
-		Check(budgetHosts >= 150 && gateHosts >= 89 && cutHosts >= 76 && ovHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
+		Check(budgetHosts + sizerHosts >= 150 && sizerHosts >= 29 && gateHosts >= 89 && cutHosts >= 76 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
 		string ps23 = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_23_", StringComparison.Ordinal)));
 		Check(Regex.IsMatch(ps23, @"private bool budget\(double a, double b\) \{ return riskBudgetOk\(a, b\); \}") && ps23.Contains("if (!budget(entry, stop)) { m_done = true; return; }"), "PS_23 (IC 25,000 case): the budget skip still ends the day and now logs through riskBudgetOk");
 		// Side input: every host that declares Side and sends an entry must call sideAllows (Analyst #169: A2-13 sent A213SE with Side=Long).
@@ -1024,17 +1173,18 @@ static class Program
 		foreach (string f in files)
 		{
 			string name = Path.GetFileName(f), t = File.ReadAllText(f);
-			if (!Regex.IsMatch(t, @"\[Input\]\s*public\s+ESandboxSide\s+Side\s*\{")) continue;
+			bool sr2Side = Regex.IsMatch(t, @"\[Input\]\s*public\s+ETradeSide\s+Side\s*\{");   // T-SR2: the shared ETradeSide home, no cast
+			if (!sr2Side && !Regex.IsMatch(t, @"\[Input\]\s*public\s+ESandboxSide\s+Side\s*\{")) continue;
 			sideHosts++;
 			bool sends = Regex.IsMatch(t, @"\b(m_le|m_se|m_leStp|m_seStp|m_leLmt|m_seLmt).{0,40}Send\s*\(");
 			if (!sends) continue;   // LE-05 / VX-02 declare Side but send no entry (stubs)
-			if (t.Contains("sideAllows((ETradeSide)(int)Side,")) sideWired++;
+			if (t.Contains(sr2Side ? "sideAllows(Side," : "sideAllows((ETradeSide)(int)Side,")) sideWired++;
 			else sideBad.Add(name);
 		}
 		foreach (string b in sideBad) Console.WriteLine("FAIL " + b + " declares Side and sends an entry but never calls sideAllows");
 		Check(sideBad.Count == 0 && sideWired >= 14 && sideHosts >= 16,   /* PS-02 full spec: a nested ESide input, checked below */ "Side input honoured via sideAllows: " + sideWired + " entry hosts, " + sideHosts + " declarations (" + sideBad.Count + " omissions)");
 		string a213src = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_A2_13_", StringComparison.Ordinal)));
-		Check(Regex.Matches(a213src, @"if \(!sideAllows\(\(ETradeSide\)\(int\)Side, side > 0\)\) return;").Count == 2, "A2_13 hold() and fail() both honour Side via sideAllows");
+		Check(Regex.Matches(a213src, @"if \(!sideAllows\(Side, side > 0\)\) return;").Count == 2, "A2_13 hold() and fail() both honour Side via sideAllows");
 		// PS-02 full-spec rebuild (spec 01 Rev 1.6, batch-1 plan): typed nested inputs instead of the sandbox enums, Side honoured
 		// with a SKIP side-off line, GX failed-break / EX-05 hooks, the cost floor that fails loudly, and no position-size cap.
 		string ps02 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_02_", StringComparison.Ordinal))), @"//[^\n]*", "");
@@ -1045,9 +1195,9 @@ static class Program
 			"PS_02 exits: GX ScaleOutThenRunner 50%, failed break through GxInvalidate, EX-05 trail through GxTrailLow / GxTrailHigh");
 		Check(ps02.Contains("p.cost.known && p.costFloorTicks > 0") && ps02.Contains("Error: unknown-field:cost") && !Regex.IsMatch(ps02, @"costFloorTicks\s*=\s*14"), "PS_02 reads the profile cost floor and fails loudly without one (no 14-tick fallback)");
 		Check(!Regex.IsMatch(ps02, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts|q\s*=\s*Math\.Min"), "PS_02 has no arbitrary position-size cap (owner rule)");
-		Check(!Regex.IsMatch(ps02, @"\[Input\]\s*public\s+int\s+Contracts\b") && !ps02.Contains("MaxRiskPct") && !ps02.Contains("OverBudget") && ps02.Contains("stopLossBasedPositionSize(Bars, c, widened, RiskFractionPct / 100.0, false, false)") && ps02.Contains("sizeForRisk(Bars, c, widened, RiskFractionPct / 100.0, new SizingLimits(), widened)")
-			&& ps02.Contains("private const string SizeZeroReason = \"size 0 (risk too small for stop)\";"), "PS_02 sizes from RiskFractionPct only (owner 2026-12-03): no fixed Contracts, no max-risk skip, size 0 skips with its reason");
-		Check(ps02.Contains("sizing(risk \" + _Ps02Rules.Num(RiskFractionPct) + \"% of equity:") && !ps02.Contains("sizeForRisk \" +") && ps02.Contains("overlapText(n)") && ps02.Contains("tier1Blind("), "PS_02 CFG says the same sizing on the chart and in Portfolio Trader; no-balance reports the pair overlaps; the coverage warning names the tier-1 kinds it is blind to");
+		Check(!Regex.IsMatch(ps02, @"\[Input\]\s*public\s+int\s+Contracts\b") && !ps02.Contains("MaxRiskPct") && !ps02.Contains("OverBudget") && !ps02.Contains("stopLossBasedPositionSize(") && !ps02.Contains("sizeForRisk(")
+			&& ps02.Contains("int q = proposeSize(side, c, structural, widened);") && ps02.Contains("private const string SizeZeroReason = \"size 0 (sizer)\";"), "PS_02 sizes through the #159 shared sizer (S7: RiskFractionPct is its RiskPct; percent of equity, percent risk and percent of volume only): no fixed Contracts, no max-risk skip, qR on the widened stop, size 0 skips with its reason");
+		Check(ps02.Contains("sizing(sizer \" + SizingMode + \" risk \" + _Ps02Rules.Num(RiskFractionPct) + \"% of equity, allocation and ADV caps") && !ps02.Contains("sizeForRisk \" +") && ps02.Contains("overlapText(n)") && ps02.Contains("tier1Blind("), "PS_02 CFG says the same sizing on the chart and in Portfolio Trader; no-balance reports the pair overlaps; the coverage warning names the tier-1 kinds it is blind to");
 		Check(ps02.Contains("EntropyFilter = _Ps02Rules.DefaultEntropyFilter") && ps02.Contains("public const bool DefaultEntropyFilter = false") && ps02.Contains(@"entropy("" + (EntropyFilter ? ""on"" : ""off"")"), "PS_02 EntropyFilter default is off (Ettienne 2026-12-06); the input is kept and the CFG line prints entropy(off|on)");
 		Check(ps02.Contains("EventConfig.allowPartialCoverage = true") && ps02.Contains("coverageWarn(day);") && !ps02.Contains("earlyCloseBlocks") && !ps02.Contains("EarlyCloseEntryMinutes"), "PS_02 trades through calendar coverage gaps with a once-per-day Warning, and has no private early-close entry window (NoEntryMinutesBeforeFlat only)");
 		Check(ps02.Contains("PriceActionConfig.dataStream = m_sig;") && ps02.IndexOf("PriceActionConfig.dataStream = m_sig;", StringComparison.Ordinal) < ps02.IndexOf("base.StartCalc();", StringComparison.Ordinal), "PS_02 points PRICEACTION at the 5m signal stream before base.StartCalc");

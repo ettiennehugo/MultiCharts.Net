@@ -1021,11 +1021,11 @@ static class Program
 		}
 		Check(Src("_CustomSignal.Strategy.CS").Contains("protected double equityBase()"), "equityBase is on _CustomSignal and is not used for sizing");
 
-		// #159 shared sizer: nothing calls it yet (hosts keep ScaleQty until T-SR2), so no strategy's trades change in this PR
+		// #159 shared sizer: no root study calls it (T-SR2 migrates the sandbox hosts by batch; SandboxCompile pins the batch list)
 		{
 			var callers = Directory.GetFiles(s_root, "*.CS").Select(Path.GetFileName)
 				.Where(f => f != "_CustomSignal.Strategy.CS" && (Src(f).Contains("proposeSize(") || Src(f).Contains("sizerNeeds("))).ToList();
-			Check(callers.Count == 0, "#159 no study calls proposeSize / sizerNeeds yet: " + string.Join(", ", callers));
+			Check(callers.Count == 0, "#159 no root study calls proposeSize / sizerNeeds: " + string.Join(", ", callers));
 			string szCs = Src("_CustomSignal.Strategy.CS");
 			string start = Body(szCs, "private void startSizer()") ?? "";
 			Check(start.StartsWith("{") && start.Contains("if (!m_sizerOn) return;") && start.IndexOf("if (!m_sizerOn) return;") < start.IndexOf("_PortSize.Validate("), "#159 startSizer is a no-op unless sizerNeeds was called");
