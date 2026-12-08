@@ -671,5 +671,89 @@ namespace PowerLanguage.Function
 			lock (m_lock)
 				return $"TICK shared Trade feed {what} history({m_history}) outOfWindow({m_outOfWindow}) realtime({m_rt}) realtimeOff({m_rtOff}) planTo({m_planTo:yyyy-MM-dd HH:mm:ss})";
 		}
+
+		// T-OF2: the empty-session Warning on the shared path. M-TICK has no TickChunkFeed of its own when shared, so the F-OF Trade chunks
+		// (stream 0) stand in for its sessions: a session is empty when every live Trade chunk of its F-OF day is Done with no tick in
+		// (ReqFrom, planTo], the window SharedTradeFeed.History forwards. The Warning names the session the way M-TICK's own feed does, with the
+		// windows of M-TICK's session plan (PlanSessions, firstBar - 1 day .. last bar), so the text is the opted-out one (on a futures host the
+		// F-OF Globex-day plan starts the first day at the Globex boundary and ends the RT day a day past the last bar).
+		private readonly List<TickChunkFeed.EmptySessionWindow> m_refSessions = new List<TickChunkFeed.EmptySessionWindow>();
+		private readonly List<TickChunkFeed.EmptySessionWindow> m_emptySessions = new List<TickChunkFeed.EmptySessionWindow>();
+		private readonly HashSet<int> m_emptyDays = new HashSet<int>();
+		private bool m_tradeFinished;
+
+		/// <summary>The windows of M-TICK's own session plan (bar zone), in time order. Without them the Warning names the F-OF chunk window.</summary>
+		public void SetReferenceSessions(IList<_OrderFlow.DayChunk> sessions)
+		{
+			lock (m_lock)
+			{
+				m_refSessions.Clear();
+				if (sessions != null)
+					foreach (_OrderFlow.DayChunk d in sessions) m_refSessions.Add(new TickChunkFeed.EmptySessionWindow(d.FromEt, d.ToEt));
+			}
+		}
+
+		/// <summary>Sessions found empty on the shared path, in the order they were found (the Warning counter is the position + 1).</summary>
+		public List<TickChunkFeed.EmptySessionWindow> EmptySessions()
+		{
+			lock (m_lock) return new List<TickChunkFeed.EmptySessionWindow>(m_emptySessions);
+		}
+
+		/// <summary>Every live F-OF Trade chunk is finished (done, failed or skipped).</summary>
+		public bool TradeChunksFinished { get { lock (m_lock) return m_tradeFinished; } }
+
+		/// <summary>Calc thread, caller holds the F-OF lock: re-reads the F-OF Trade chunks. A day (DayIndex) is empty once it has a live
+		/// Trade chunk, every live Trade chunk of it is Done, and none holds a tick in (ReqFrom, planTo]. Recorded once per day, in day order
+		/// when several days are found on one call. Failed or skipped chunks are not "completed empty" (as TickChunkFeed.OnHistory).</summary>
+		public void ObserveTradeChunks(_OrderFlow.TickChunkScheduler sched)
+		{
+			if (sched == null) return;
+			var days = new SortedDictionary<int, DayTally>();
+			foreach (_OrderFlow.TickChunk c in sched.All())
+			{
+				if (c.Stream != 0 || c.Replaced) continue;
+				DayTally t;
+				if (!days.TryGetValue(c.DayIndex, out t)) days[c.DayIndex] = t = new DayTally { From = DateTime.MaxValue, To = DateTime.MinValue };
+				t.Live++;
+				if (c.State == _OrderFlow.ChunkState.Done) t.Done++;
+				if (c.Finished) t.Finished++;
+				if (c.Ticks > 0) t.Ticks += c.Ticks;
+				DateTime f = c.ReqFrom != DateTime.MinValue ? c.ReqFrom : c.FromEt, to = c.ReqTo != DateTime.MinValue ? c.ReqTo : c.ToEt;
+				if (f < t.From) t.From = f;
+				if (to > t.To) t.To = to;
+			}
+			lock (m_lock)
+			{
+				m_tradeFinished = true;
+				foreach (var kv in days)
+				{
+					DayTally t = kv.Value;
+					if (t.Finished < t.Live) m_tradeFinished = false;
+					if (t.Live == 0 || t.Done < t.Live || t.Ticks > 0 || m_emptyDays.Contains(kv.Key)) continue;
+					m_emptyDays.Add(kv.Key);
+					TickChunkFeed.EmptySessionWindow w = ReferenceWindow(t.From, t.To);
+					bool dup = false;
+					foreach (TickChunkFeed.EmptySessionWindow e in m_emptySessions) if (e.From == w.From && e.To == w.To) { dup = true; break; }
+					if (!dup) m_emptySessions.Add(w);
+				}
+				if (days.Count == 0) m_tradeFinished = false;
+			}
+		}
+
+		private sealed class DayTally { public int Live, Done, Finished; public long Ticks; public DateTime From, To; }
+
+		// Under m_lock: the reference session with the largest overlap with (from, to]; the chunk window itself when there is none.
+		private TickChunkFeed.EmptySessionWindow ReferenceWindow(DateTime from, DateTime to)
+		{
+			int best = -1; long bestOv = 0;
+			for (int i = 0; i < m_refSessions.Count; i++)
+			{
+				DateTime a = from > m_refSessions[i].From ? from : m_refSessions[i].From;
+				DateTime b = to < m_refSessions[i].To ? to : m_refSessions[i].To;
+				long ov = b > a ? (b - a).Ticks : 0;
+				if (ov > bestOv) { bestOv = ov; best = i; }
+			}
+			return best >= 0 ? m_refSessions[best] : new TickChunkFeed.EmptySessionWindow(from, to);
+		}
 	}
 }

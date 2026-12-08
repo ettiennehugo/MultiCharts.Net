@@ -566,6 +566,81 @@ static class Program
 		// Reset clears everything
 		s.Reset(); Check(!s.HistoryComplete && !s.Last.valid, "Reset");
 
+		// ---- T-OF2: the empty-session Warning on the shared path (from the F-OF Trade chunks, M-TICK's own session windows) ----
+		{
+			// @ES 5m, 2024-11-04..11-29 chart, Exchange zone: the native check's opted-out run logged
+			// "TICK session 2024-11-02 17:05..2024-11-04 16:00 completed empty (empty sessions so far 1)". The first Data1 bar is Sun 11-03 17:05.
+			var tickDays = new List<_OrderFlow.DayChunk>();
+			DateTime prev = new DateTime(2024, 11, 2, 17, 5, 0);
+			for (DateTime d = new DateTime(2024, 11, 4); d <= new DateTime(2024, 11, 29); d = d.AddDays(1))
+			{
+				if (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday) continue;
+				DateTime end = d == new DateTime(2024, 11, 29) ? new DateTime(2024, 11, 29, 12, 15, 0) : d.AddHours(16);
+				tickDays.Add(new _OrderFlow.DayChunk { GlobexDate = d, FromEt = prev, ToEt = end });
+				prev = end;
+			}
+			Check(tickDays.Count == 20, "T-OF2 empty: 20 M-TICK sessions (got " + tickDays.Count + ")");
+			// F-OF Globex-day plan on the futures host (Eastern plan clock, 17:00 ET boundary = 16:00 CT): Monday 11-04 starts Sun 11-03 16:00 CT,
+			// the RT day ends a day past the last bar
+			var ofDays = _OrderFlow.PlanGlobexDays(new DateTime(2024, 11, 4), new DateTime(2024, 11, 29), null, new TimeSpan(17, 0, 0));
+			Check(ofDays.Count == 20, "T-OF2 empty: 20 F-OF Globex days (got " + ofDays.Count + ")");
+			var ofSched = new _OrderFlow.TickChunkScheduler(ofDays, new[] { 0, 1, 2 }, 2, 0, 7000);
+			var shE = new SharedTradeFeed(S(), true, new DateTime(2024, 11, 29, 12, 15, 0));
+			shE.SetReferenceSessions(tickDays);
+			shE.ObserveTradeChunks(ofSched);
+			Check(shE.EmptySessions().Count == 0 && !shE.TradeChunksFinished, "T-OF2 empty: nothing issued yet, no empty session");
+			int issued = 0;
+			foreach (_OrderFlow.TickChunk c in ofSched.Next(DateTime.MinValue, false, null))
+			{
+				c.ReqFrom = c.FromEt.AddHours(-1); c.ReqTo = c.Rt ? c.ToEt.AddDays(1).AddHours(-1) : c.ToEt.AddHours(-1);   // ET plan -> CT request zone
+				issued++;
+			}
+			Check(issued == 6, "T-OF2 empty: 2 days x 3 streams issued (got " + issued + ")");
+			foreach (_OrderFlow.TickChunk c in ofSched.All())
+				if (c.State == _OrderFlow.ChunkState.InFlight) ofSched.Complete(c, true, c.Stream == 0 && c.DayIndex == 0 ? 0 : 100, null);
+			shE.ObserveTradeChunks(ofSched);
+			var emp = shE.EmptySessions();
+			Check(emp.Count == 1, "T-OF2 empty: the empty Monday Trade chunk (Bid/Ask ignored) is one empty session (got " + emp.Count + ")");
+			var wl = TickChunkFeed.EmptySessionWarnings("@ES", emp);
+			Check(wl.Count == 1 && wl[0] == "TICK session 2024-11-02 17:05..2024-11-04 16:00 completed empty (empty sessions so far 1): " +
+				"no 1-tick history was returned for @ES from 2024-11-02 17:05 to 2024-11-04 16:00: the 1-tick data may need downloading in QuoteManager for that window before the backtest. " +
+				"Bars of empty sessions stay invalid", "T-OF2 empty: shared-path Warning text = the opted-out text: " + (wl.Count > 0 ? wl[0] : "-"));
+			shE.ObserveTradeChunks(ofSched); shE.ObserveTradeChunks(ofSched);
+			Check(shE.EmptySessions().Count == 1, "T-OF2 empty: re-reading the chunks (every bar) does not repeat the session");
+
+			// every day empty: cap 10 per-session Warnings, then one summary once all Trade chunks are finished
+			var ofAll = new _OrderFlow.TickChunkScheduler(ofDays, new[] { 0, 1, 2 }, 4, 0, 8000);
+			var shAll = new SharedTradeFeed(S(), true, new DateTime(2024, 11, 29, 12, 15, 0));
+			shAll.SetReferenceSessions(tickDays);
+			int guardE = 0;
+			while (guardE++ < 100)
+			{
+				var nx = ofAll.Next(DateTime.MinValue, false, null);
+				if (nx.Count == 0) break;
+				foreach (_OrderFlow.TickChunk c in nx) { c.ReqFrom = c.FromEt.AddHours(-1); c.ReqTo = c.Rt ? c.ToEt.AddDays(1).AddHours(-1) : c.ToEt.AddHours(-1); ofAll.Complete(c, true, c.Stream == 0 ? 0 : 7, null); }
+			}
+			shAll.ObserveTradeChunks(ofAll);
+			var empAll = shAll.EmptySessions();
+			Check(empAll.Count == 20 && shAll.TradeChunksFinished, "T-OF2 empty: 20 empty Trade days, all finished (got " + empAll.Count + ", finished " + shAll.TradeChunksFinished + ")");
+			var wlAll = TickChunkFeed.EmptySessionWarnings("@ES", empAll);
+			Check(wlAll.Count == 11 && wlAll[10] == TickChunkFeed.EmptySessionsCappedWarning(20), "T-OF2 empty: 10 per-session Warnings + one summary, as opted out");
+			bool ordered = true;
+			for (int i = 0; i < empAll.Count; i++) if (empAll[i].From != tickDays[i].FromEt || empAll[i].To != tickDays[i].ToEt) ordered = false;
+			Check(ordered, "T-OF2 empty: each empty day names its own M-TICK session window, in order");
+
+			// split retry: a Trade day replaced by sub-windows, all done and empty -> one empty session; a sub-window with ticks -> not empty
+			var sp = new _OrderFlow.TickChunkScheduler(ofDays.GetRange(0, 2), new[] { 0 }, 2, 2, 9000);
+			var shSp = new SharedTradeFeed(S(), true, new DateTime(2024, 11, 29, 12, 15, 0));
+			var nx0 = sp.Next(DateTime.MinValue, false, null);
+			foreach (_OrderFlow.TickChunk c in nx0) { c.ReqFrom = c.FromEt; c.ReqTo = c.ToEt; sp.Complete(c, false, 0, null); }
+			shSp.ObserveTradeChunks(sp);
+			Check(shSp.EmptySessions().Count == 0, "T-OF2 empty: a failed day replaced by sub-windows is not completed empty");
+			foreach (_OrderFlow.TickChunk c in sp.Next(DateTime.MinValue, false, null)) { c.ReqFrom = c.FromEt; c.ReqTo = c.ToEt; sp.Complete(c, true, c.DayIndex == 1 && c.Sub == 2 ? 5 : 0, null); }
+			shSp.ObserveTradeChunks(sp);
+			Check(shSp.EmptySessions().Count == 1 && shSp.EmptySessions()[0].From == ofDays[0].FromEt, "T-OF2 empty: empty sub-windows of one day are one empty session; a day with a tick is not (got " + shSp.EmptySessions().Count + ")");
+		}
+
+
 		Console.WriteLine($"TickTests: {s_pass} passed, {s_fail} failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}

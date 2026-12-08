@@ -1603,6 +1603,11 @@ namespace PowerLanguage.Strategy
 				return false;
 			}
 			m_tickShare = new SharedTradeFeed(m_tickStream, TickConfig.realTime, lastBar);
+			// T-OF2: the shared-path empty-session Warning names M-TICK's own session windows (the plan the opted-out path requests)
+			{
+				int curS = Bars.FullSymbolData.Current, countS = Bars.FullSymbolData.Count;
+				m_tickShare.SetReferenceSessions(TickChunkFeed.PlanSessions(barCloses(curS, countS), firstBar.AddDays(-1), TimeSpan.FromMinutes(TickConfig.sessionGapMinutes)));
+			}
 			m_tickShared = true;
 			ensureFlowLoader();
 			bool chunked; int days;
@@ -1818,8 +1823,22 @@ namespace PowerLanguage.Strategy
 		// naming that session's own window. After EmptySessionWarningCap lines, one summary Warning (at AllFinished or stop).
 		private void tickEmptyWarning(bool ending = false)
 		{
-			if (m_tickFeed == null) return;
-			List<TickChunkFeed.EmptySessionWindow> all = m_tickFeed.EmptySessions();
+			List<TickChunkFeed.EmptySessionWindow> all;
+			bool allFinished;
+			if (m_tickFeed != null)
+			{
+				all = m_tickFeed.EmptySessions();
+				allFinished = m_tickFeed.AllFinished;
+			}
+			else if (m_tickShared && m_tickShare != null && m_of != null)
+			{
+				// T-OF2: shared path, no M-TICK feed: the F-OF Trade chunks say which sessions completed empty
+				SharedTradeFeed sh = m_tickShare;
+				lock (m_of.Lock) { if (m_of.Chunks != null) sh.ObserveTradeChunks(m_of.Chunks); }
+				all = sh.EmptySessions();
+				allFinished = sh.TradeChunksFinished;
+			}
+			else return;
 			if (all.Count == 0) return;
 			bool drained = false;
 			while (m_tickEmptySeen < all.Count)
@@ -1828,10 +1847,10 @@ namespace PowerLanguage.Strategy
 				m_tickEmptySeen++;
 				if (m_tickEmptyWarned >= TickChunkFeed.EmptySessionWarningCap) continue;
 				m_tickEmptyWarned++;
-				if (!drained) { m_tickStream.DrainNotes(); drained = true; }
+				if (!drained) { if (m_tickStream != null) m_tickStream.DrainNotes(); drained = true; }
 				if (traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, TickChunkFeed.EmptySessionWarning(m_tickSym, e.From, e.To, m_tickEmptySeen));
 			}
-			if (!m_tickEmptySummaryWarned && all.Count > TickChunkFeed.EmptySessionWarningCap && (m_tickFeed.AllFinished || ending))
+			if (!m_tickEmptySummaryWarned && all.Count > TickChunkFeed.EmptySessionWarningCap && (allFinished || ending))
 			{
 				m_tickEmptySummaryWarned = true;
 				if (!drained) m_tickStream.DrainNotes();
@@ -1851,7 +1870,7 @@ namespace PowerLanguage.Strategy
 		private void stopTick()
 		{
 			TickChunkFeed f = m_tickFeed;
-			if (f != null) tickEmptyWarning(true);
+			if (f != null || (m_tickShared && m_tickShare != null)) tickEmptyWarning(true);   // T-OF2: also the shared path
 			stopTickLoads();
 			if (m_tickStream != null)
 			{
