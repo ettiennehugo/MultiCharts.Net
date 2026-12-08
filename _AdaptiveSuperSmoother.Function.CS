@@ -73,11 +73,8 @@ namespace PowerLanguage
 						return Instrument.Close[0];
 					else
 					{
-						//compute efficiency ratio to determine noise level
-						double path = 0;
-						for (int i = 0; i < EfficiencyRatioPeriod; i++)
-							path += Math.Abs(Instrument.Close[i] - Instrument.Close[i + 1]);
-						EfficiencyRatio = efficiencyRatio(Math.Abs(Instrument.Close[0] - Instrument.Close[EfficiencyRatioPeriod - 1]), path);   //SS-OVF: flat closes gave 0/0 = NaN
+						//compute efficiency ratio to determine noise level (SS-OVF: flat closes gave 0/0 = NaN; net spans Close[0]..Close[ERP] like the path, Ettienne 2026-12-08)
+						EfficiencyRatio = efficiencyRatioWindow(i => Instrument.Close[i], EfficiencyRatioPeriod);
 
 						//compute the smoothing constant
 						SmoothingPeriod = smoothingPeriod(EfficiencyRatio, FastPeriod, SlowPeriod);
@@ -99,6 +96,16 @@ namespace PowerLanguage
 			//methods
 
 			// <rb-pure> SS-OVF
+			/// <summary>Window-aligned efficiency ratio over the closes of one bar (ago[0] = current close, ago[k] = close k bars back): path = sum |ago[i] - ago[i+1]| for i in 0..period-1
+			/// (covers ago(0)..ago(period)), net = |ago(0) - ago(period)| (Ettienne 2026-12-08: align both windows). 0 on a flat window, in [0, 1].</summary>
+			public static double efficiencyRatioWindow(Func<int, double> ago, int period)
+			{
+				if (ago == null || period <= 0) throw new ArgumentException("efficiencyRatioWindow needs a close reader and period > 0 (period " + period + ")");
+				double path = 0;
+				for (int i = 0; i < period; i++)
+					path += Math.Abs(ago(i) - ago(i + 1));
+				return efficiencyRatio(Math.Abs(ago(0) - ago(period)), path);
+			}
 			/// <summary>SS-OVF: Kaufman efficiency ratio net / path, kept in [0, 1]. 0 (the noisiest, FastPeriod) when the path is zero (flat closes) or an input is NaN or Infinity,
 			/// instead of 0/0 = NaN, which made every coefficient and then every later filter value NaN.</summary>
 			public static double efficiencyRatio(double net, double path)

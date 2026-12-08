@@ -1109,7 +1109,7 @@ static class Program
 				{
 					if (i < slow || i <= erp || i < 4) { f[i] = close[i]; legacy[i] = close[i]; continue; }
 					double path = 0; for (int k = 0; k < erp; k++) path += Math.Abs(close[i - k] - close[i - k - 1]);
-					double net = Math.Abs(close[i] - close[i - (erp - 1)]);
+					double net = Math.Abs(close[i] - close[i - erp]);   //aligned window (legacy in this loop = only the 0/0 guard is missing)
 					if (path == 0) flatWindows++;
 					double er = AdaptiveSS.efficiencyRatio(net, path);
 					if (!AdaptiveSS.coefficients(AdaptiveSS.smoothingPeriod(er, fast, slow), out a1, out b1, out c1, out c2, out c3)) coefBad++;
@@ -1133,10 +1133,38 @@ static class Program
 			}
 			string fn = Src("_AdaptiveSuperSmoother.Function.CS");
 			string fnCalc = Body(fn, "protected override double CalcBar()") ?? "";
-			Check(fnCalc.Contains("Instrument.CurrentBar <= EfficiencyRatioPeriod") && fnCalc.Contains("efficiencyRatio(") && fnCalc.Contains("seedIfInvalid(this[1]") && fnCalc.Contains("seedIfInvalid(this[2]") && fnCalc.Contains("coefficients(SmoothingPeriod")
+			Check(fnCalc.Contains("Instrument.CurrentBar <= EfficiencyRatioPeriod") && fnCalc.Contains("efficiencyRatioWindow(i => Instrument.Close[i], EfficiencyRatioPeriod)") && fnCalc.Contains("seedIfInvalid(this[1]") && fnCalc.Contains("seedIfInvalid(this[2]") && fnCalc.Contains("coefficients(SmoothingPeriod")
 				&& !fnCalc.Contains("Math.Exp(") && !fnCalc.Contains("EfficiencyRatio /="), "SS-OVF function CalcBar: warm-up reads Close[ERP] safely, guarded ratio, guarded coefficients, reseeded recursion");
 			Check(fnCalc.Contains("throw new InvalidOperationException(\"AdaptiveSuperSmoother smoothing period("), "SS-OVF an unusable period throws a message naming the values (no silent NaN)");
 
+			// 5. Window alignment (Ettienne 2026-12-08: "Yes, align both windows in #191"): path sums |ago(i)-ago(i+1)| for i in 0..ERP-1 and covers ago(0)..ago(ERP), so net = |ago(0)-ago(ERP)|
+			{
+				// newest first: ago[0] = 110, ago[1] = 108, ago[2] = 109, ago[3] = 104, ago[4] = 100
+				double[] seq = { 110, 108, 109, 104, 100 };
+				Func<int, double> ago = k => seq[k];
+				// ERP 3: path = |110-108| + |108-109| + |109-104| = 2 + 1 + 5 = 8; net = |110-104| = 6 -> 0.75. Legacy net |110-109| = 1 -> 0.125
+				Check(Near(AdaptiveSS.efficiencyRatioWindow(ago, 3), 6.0 / 8.0), "SS-OVF window: ERP 3 known sequence gives ER 6/8 = 0.75");
+				double legacyNet = Math.Abs(seq[0] - seq[3 - 1]), legacyPathW = 8;
+				Check(Near(legacyNet / legacyPathW, 0.125) && !Near(legacyNet / legacyPathW, 6.0 / 8.0), "SS-OVF window legacy: net over ERP-1 bars gave 1/8 = 0.125");
+				// ERP 4: path = 8 + |104-100| = 12; net = |110-100| = 10 -> 5/6
+				Check(Near(AdaptiveSS.efficiencyRatioWindow(ago, 4), 10.0 / 12.0), "SS-OVF window: ERP 4 known sequence gives ER 10/12");
+				// monotone runs: net equals path, ER = 1 (legacy was short by the oldest step)
+				double[] up = { 105, 104, 103, 102, 101, 100 }, down = { 100, 101, 102, 103, 104, 105 };
+				foreach (int per in new[] { 1, 2, 3, 4, 5 })
+				{
+					Check(AdaptiveSS.efficiencyRatioWindow(k => up[k], per) == 1, "SS-OVF window: monotone up, ERP " + per + " -> ER 1");
+					Check(AdaptiveSS.efficiencyRatioWindow(k => down[k], per) == 1, "SS-OVF window: monotone down, ERP " + per + " -> ER 1");
+				}
+				Check(AdaptiveSS.efficiencyRatioWindow(k => 100.0, 3) == 0, "SS-OVF window: flat window -> ER 0, not NaN");
+				// a round trip: up then back to the start -> net 0
+				double[] rt = { 100, 102, 104, 102, 100 };
+				Check(AdaptiveSS.efficiencyRatioWindow(k => rt[k], 4) == 0, "SS-OVF window: round trip -> ER 0");
+				Check(Throws<ArgumentException>(() => AdaptiveSS.efficiencyRatioWindow(null, 3)) && Throws<ArgumentException>(() => AdaptiveSS.efficiencyRatioWindow(k => 1.0, 0)), "SS-OVF window: bad arguments throw");
+				string fnW = Src("_AdaptiveSuperSmoother.Function.CS");
+				string fnWCalc = Body(fnW, "protected override double CalcBar()") ?? "";
+				Check(fnWCalc.Contains("EfficiencyRatio = efficiencyRatioWindow(i => Instrument.Close[i], EfficiencyRatioPeriod);") && !fnWCalc.Contains("EfficiencyRatioPeriod - 1")
+					&& fnWCalc.Contains("Instrument.CurrentBar <= EfficiencyRatioPeriod"), "SS-OVF window: CalcBar uses the aligned window helper and the warm-up stays CurrentBar > ERP");
+			}
 			// 2. _EfficiencyRatio: the path started at -1.0 price unit
 			double legacyPath = -1.0 + 0.75, netMove = 0.5;   // MNQ: 3 ticks of path, 2 ticks net
 			Check(netMove / legacyPath < 0, "SS-OVF legacy: the -1.0 start made the ratio negative on a small-range symbol");
