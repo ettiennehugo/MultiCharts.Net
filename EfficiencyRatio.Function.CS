@@ -1,15 +1,14 @@
 ﻿using System;
 using System.Drawing;
 using System.Linq;
-using System.Collections.Generic;
 
 namespace PowerLanguage
 {
 	namespace Function
 	{
 		/// <summary>
-		/// Computes Perry Kaufman's efficiency ratio for the price movement over a period of time. It uses the start price to the end price movement divided
-		/// over the total movement in price (high to low on each bar) over the period.
+		/// Computes Perry Kaufman's efficiency ratio for the price movement over a period of time: the net close-to-close change over Length bars divided
+		/// by the sum of the absolute close-to-close changes over the same Length bars (ER-ALIGN, Ettienne 2026-12-08).
 		/// </summary>
 		public sealed class EfficiencyRatio : FunctionSimple<System.Double>
 		{
@@ -19,60 +18,30 @@ namespace PowerLanguage
 			//inputs
 			[Input] public int Length { get; set; }
 
-			//attributes
-			private bool m_initRatios;
-			private List<Tuple<Double, Double, Double>> m_ratioTuples;
-
 			public EfficiencyRatio(CStudyControl _master) : base(_master) { }
 			public EfficiencyRatio(CStudyControl _master, int _ds) : base(_master, _ds) { }
 
 			protected override void Create()
 			{
 				Length = LENGTH;
-				m_ratioTuples = new List<Tuple<Double, Double, Double>>();
 			}
 
 			protected override void StartCalc()
 			{
 				if (Length <= 0) throw new Exception("Length must be positive.");
-				m_initRatios = true;
-				m_ratioTuples.Clear();
 			}
 
 			protected override System.Double CalcBar()
 			{
 				Double result = 0.0;
 
+				//warm-up: the window reads Close[Length], so more than Length bars are needed (ER-ALIGN)
 				if (Bars.Status == EBarState.Close && Bars.CurrentBar > Length)
 				{
-					if (m_initRatios)
-					{
-						//initialize the data list used to incrementally compute the efficiency ratio
-						for (int i = Length - 1; i > 0; i--)
-							m_ratioTuples.Add(new Tuple<Double, Double, Double>(Bars.Open[i], Bars.Close[i], Math.Abs(Bars.Close[i] - Bars.Close[i - 1])));
-						m_initRatios = false;
-					}
-					else
-					{
-						//remove stale oldest entry in the list and add latest entry for the current bar
-						m_ratioTuples.RemoveAt(0);
-						m_ratioTuples.Add(new Tuple<Double, Double, Double>(Bars.Open[0], Bars.Close[0], Math.Abs(Bars.Close[0] - Bars.Close[1])));
-					}
-
-					//compute the efficiency ratio
-					Double start = m_ratioTuples[0].Item1;
-					Double end = -1.0;
-					Double totalPriceMove = -1.0;
-
-					foreach (var ratio in m_ratioTuples)
-					{
-						end = ratio.Item2;
-						totalPriceMove += ratio.Item3;
-					}
-
-					// 1 == very efficient vs 0 == very inefficient
-					if (totalPriceMove != 0.0)
-						result = Math.Abs(end - start) / totalPriceMove;
+					//ER-ALIGN (Ettienne 2026-12-08): Kaufman ER net = |Close[0] - Close[Length]| over the same Length close-to-close steps as the path,
+					//ending at the current bar, in [0, 1], 0 on a flat window. The tuple list kept Length-1 steps, took the net from the oldest stored Open
+					//to the newest stored close (Close[1] on the first computed bar) and started the path at -1.0.
+					result = _AdaptiveSuperSmoother.efficiencyRatioWindow(i => Bars.Close[i], Length);
 				}
 
 				return result;
