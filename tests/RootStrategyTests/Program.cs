@@ -1170,7 +1170,7 @@ static class Program
 			Check(netMove / legacyPath < 0, "SS-OVF legacy: the -1.0 start made the ratio negative on a small-range symbol");
 			Check(Near(EffRatio.efficiencyRatio(0.5, 0.75), 0.5 / 0.75) && EffRatio.efficiencyRatio(0.5, 0) == 0 && EffRatio.efficiencyRatio(2, 1) == 1 && EffRatio.efficiencyRatio(double.NaN, 1) == 0, "SS-OVF _EfficiencyRatio in [0, 1], 0 on no path");
 			string er0 = Src("_EfficiencyRatio.Function.CS");
-			Check(er0.Contains("Double totalPriceMove = 0.0;") && !er0.Contains("totalPriceMove = -1.0") && er0.Contains("efficiencyRatio(Math.Abs(end - start), totalPriceMove)"), "SS-OVF _EfficiencyRatio path starts at 0");
+			Check(!er0.Contains("totalPriceMove = -1.0") && er0.Contains("_AdaptiveSuperSmoother.efficiencyRatioWindow(i => Instrument.Close[i], Length)"), "SS-OVF _EfficiencyRatio path starts at 0 (ER-ALIGN: the tuple path is gone, the shared window helper is used)");
 
 			// 3. shared sizing: (int) of a quotient is a checked cast in MultiCharts
 			string prob;
@@ -1207,6 +1207,123 @@ static class Program
 				string s = Body(Src(f + ".Strategy.CS"), "private int riskSizeWithMinStop(double ma, bool isLong)") ?? "";
 				Check(s.Contains("atrWarm(Bars.CurrentBar, MIN_STOP_ATR_LENGTH) ? minStopDistance(") && s.Contains("logSkip(\"min stop ATR not ready\""), "SS-OVF " + f + " waits for ATR(14) to be warm and logs the skip");
 			}
+		}
+
+		// ---- ER-ALIGN: one efficiency-ratio definition for EfficiencyRatio, _EfficiencyRatio, _RelativeEfficiency and _KAMA (Ettienne 2026-12-08: "Yes, fix all of them in a separate PR") ----
+		{
+			// newest first: ago[0] = 110, ago[1] = 108, ago[2] = 109, ago[3] = 104, ago[4] = 100
+			double[] seq = { 110, 108, 109, 104, 100 };
+			Func<int, double> ago = k => seq[k];
+			// Length 3: path = |110-108| + |108-109| + |109-104| = 8; net = |110-104| = 6 -> 0.75
+			Check(Near(AdaptiveSS.efficiencyRatioWindow(ago, 3), 6.0 / 8.0), "ER-ALIGN known sequence, Length 3 -> ER 6/8 = 0.75");
+			// Length 4: path = 8 + |104-100| = 12; net = |110-100| = 10 -> 5/6
+			Check(Near(AdaptiveSS.efficiencyRatioWindow(ago, 4), 10.0 / 12.0), "ER-ALIGN known sequence, Length 4 -> ER 10/12");
+
+			// legacy tuple window (EfficiencyRatio / _EfficiencyRatio / _RelativeEfficiency), simulated bar by bar over the same closes
+			double[] closes = { 100, 104, 109, 108, 110, 111, 107, 112 };
+			double[] opens = { 99, 101, 105, 110, 107, 110.5, 111, 108 };
+			int L = 3;
+			System.Collections.Generic.List<double[]> tuples = new System.Collections.Generic.List<double[]>(); bool init = true;
+			double legacyLast = 0, alignedLast = 0; bool legacyOutOfRange = false;
+			for (int b = 1; b <= closes.Length; b++)
+			{
+				Func<int, double> C = k => closes[b - 1 - k];
+				Func<int, double> O = k => opens[b - 1 - k];
+				double legacy = 0.0;
+				if (b > L)
+				{
+					if (init)
+					{
+						for (int i = L - 1; i > 0; i--) tuples.Add(new[] { O(i), C(i), Math.Abs(C(i) - C(i - 1)) });
+						init = false;
+					}
+					else { tuples.RemoveAt(0); tuples.Add(new[] { O(0), C(0), Math.Abs(C(0) - C(1)) }); }
+					double start = tuples[0][0], end = -1.0, total = -1.0;
+					foreach (double[] tup in tuples) { end = tup[1]; total += tup[2]; }
+					if (total != 0.0) legacy = Math.Abs(end - start) / total;
+				}
+				if (legacy < 0 || legacy > 1) legacyOutOfRange = true;
+				legacyLast = legacy;
+				alignedLast = b > L ? AdaptiveSS.efficiencyRatioWindow(C, L) : 0.0;
+			}
+			// Length 3 over closes 111, 107, 112 and the close before them (110): path = |112-107| + |107-111| + |111-110| = 10, net = |112-110| = 2
+			Check(Near(alignedLast, 2.0 / 10.0), "ER-ALIGN aligned ER on the last bar = 2/10 = 0.2 (got " + alignedLast + ")");
+			Check(legacyOutOfRange || !Near(legacyLast, alignedLast), "ER-ALIGN legacy tuple ER differs from the aligned ER (legacy " + legacyLast + ", aligned " + alignedLast + ")");
+
+			// monotone runs: ER = 1; flat windows: ER = 0, finite
+			double[] up = { 105, 104, 103, 102, 101, 100 }, down = { 100, 101, 102, 103, 104, 105 };
+			foreach (int per in new[] { 1, 2, 3, 4, 5 })
+			{
+				Check(AdaptiveSS.efficiencyRatioWindow(k => up[k], per) == 1, "ER-ALIGN monotone up, Length " + per + " -> ER 1");
+				Check(AdaptiveSS.efficiencyRatioWindow(k => down[k], per) == 1, "ER-ALIGN monotone down, Length " + per + " -> ER 1");
+				Check(AdaptiveSS.efficiencyRatioWindow(k => 20123.25, per) == 0, "ER-ALIGN flat window (MNQ-like price), Length " + per + " -> ER 0");
+			}
+
+			// long run with flat stretches, tiny and large moves: every ER finite and in [0, 1]
+			Random rnd = new Random(20261208);
+			double[] run = new double[3000];
+			double px = 20000;
+			for (int i = 0; i < run.Length; i++)
+			{
+				if (i % 97 >= 80) { /* flat stretch */ }
+				else px += (rnd.NextDouble() - 0.5) * (i % 211 == 0 ? 400 : 2);
+				run[i] = px;
+			}
+			int bad = 0, flatSeen = 0;
+			foreach (int per in new[] { 1, 5, 10, 20 })
+				for (int b = per + 1; b <= run.Length; b++)
+				{
+					int erBar = b;
+					double er = AdaptiveSS.efficiencyRatioWindow(k => run[erBar - 1 - k], per);
+					if (double.IsNaN(er) || double.IsInfinity(er) || er < 0 || er > 1) bad++;
+					if (er == 0) flatSeen++;
+				}
+			Check(bad == 0, "ER-ALIGN ER finite and in [0, 1] on every bar of a 3000-bar run with flat stretches (bad " + bad + ")");
+			Check(flatSeen > 0, "ER-ALIGN the long run contains flat windows (" + flatSeen + ")");
+
+			// KAMA recursion with the aligned ER: finite on flat data, on a flat-then-trend series and on the long run
+			foreach (double[] series in new[] { Enumerable.Repeat(20000.0, 300).ToArray(), run })
+			{
+				foreach (int erLen in new[] { 1, 10 })
+				{
+					double[] kama = new double[series.Length];
+					double fast = 2.0 / 3.0, slow = 2.0 / 31.0;
+					for (int b = 1; b <= series.Length; b++)
+					{
+						int erBar = b;
+						if (b <= erLen) { kama[b - 1] = series[b - 1]; continue; }
+						double er = AdaptiveSS.efficiencyRatioWindow(k => series[erBar - 1 - k], erLen);
+						double sc = er * (fast - slow) + slow; sc = sc * sc;
+						double prev = kama[b - 2];
+						kama[b - 1] = prev + sc * (series[b - 1] - prev);
+					}
+					bool finite = true;
+					foreach (double v in kama) if (double.IsNaN(v) || double.IsInfinity(v)) finite = false;
+					Check(finite, "ER-ALIGN KAMA finite, ERLength " + erLen + ", series length " + series.Length + (series[0] == series[series.Length - 1] && series.Length == 300 ? " (flat)" : ""));
+				}
+			}
+			// flat data: KAMA stays at the price (ER 0 -> slowest smoothing, but no move to smooth)
+			{
+				double[] flatKama = Enumerable.Repeat(20000.0, 50).ToArray();
+				double k = flatKama[0];
+				for (int b = 11; b <= flatKama.Length; b++) { double er = AdaptiveSS.efficiencyRatioWindow(j => flatKama[b - 1 - j], 10); double sc = er * (2.0 / 3.0 - 2.0 / 31.0) + 2.0 / 31.0; sc *= sc; k = k + sc * (flatKama[b - 1] - k); }
+				Check(k == 20000.0, "ER-ALIGN KAMA on flat data equals the price");
+			}
+
+			// source: each function uses the shared window helper, the tuple list and the -1.0 seeds are gone, KAMA warm-up matches
+			foreach (string f in new[] { "EfficiencyRatio.Function.CS", "_EfficiencyRatio.Function.CS", "_RelativeEfficiency.Function.CS" })
+			{
+				string s = Src(f);
+				Check(s.Contains("_AdaptiveSuperSmoother.efficiencyRatioWindow(") && !s.Contains("m_ratioTuples") && !s.Contains("= -1.0;") && !s.Contains("Tuple<"), "ER-ALIGN " + f + " uses the shared window helper; tuple list and -1.0 seeds removed");
+			}
+			string kamaSrc = Src("_KAMA.Function.CS");
+			string kamaCalc = Body(kamaSrc, "protected override System.Double CalcBar()") ?? "";
+			Check(kamaCalc.Contains("EfficiencyRatio = _AdaptiveSuperSmoother.efficiencyRatioWindow(i => Price[i], EfficiencyRatioLength);") && kamaCalc.Contains("if (Bars.CurrentBar <= EfficiencyRatioLength)")
+				&& !kamaCalc.Contains("EfficiencyRatioLength - 1") && !kamaCalc.Contains("1e-10"), "ER-ALIGN _KAMA uses the shared window helper, warm-up CurrentBar > ERLength, no ERLength-1 net, no 1e-10 path substitute");
+			string relSrc = Src("_RelativeEfficiency.Function.CS");
+			Check(relSrc.Contains("Instrument1.CurrentBar > Length && Instrument2.CurrentBar > Length") && relSrc.Contains("m_relativeEfficiency.Value = efficiencyRatio1 / efficiencyRatio2;"), "ER-ALIGN _RelativeEfficiency warm-up on both streams; still ER1 / ER2");
+			string assSrc = Src("_AdaptiveSuperSmoother.Function.CS");
+			Check(assSrc.Contains("public static double efficiencyRatioWindow(Func<int, double> ago, int period)"), "ER-ALIGN shared efficiencyRatioWindow helper present in _AdaptiveSuperSmoother (rb-pure region extracted by gen.sh)");
 		}
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
