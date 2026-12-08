@@ -77,20 +77,15 @@ namespace PowerLanguage
 				if (Bars.Status == EBarState.Close)
 					//check whether we have enough bars to compute the function, we need at least efficienty ratio length bars
 					//to compute an output
-					if (Bars.CurrentBar < EfficiencyRatioLength)
+					//warm-up: the efficiency ratio reads Price[EfficiencyRatioLength], so more than EfficiencyRatioLength bars are needed (ER-ALIGN: was < and read one bar too deep)
+					if (Bars.CurrentBar <= EfficiencyRatioLength)
 						result = Price[0];
 					else
 					{
 						//compute the efficiency ratio of the price movement
-						EfficiencyRatio = 0;
-						for (int i = 0; i < EfficiencyRatioLength; i++)
-							EfficiencyRatio += Math.Abs(Price[i] - Price[i + 1]);
-
-						//avoid division by zero
-						if (EfficiencyRatio == 0)
-							EfficiencyRatio = 1e-10; //small value to avoid division by zero and not too small to result in an overflow
-
-						EfficiencyRatio = Math.Abs(Price[0] - Price[EfficiencyRatioLength - 1]) / EfficiencyRatio;
+						//ER-ALIGN (Ettienne 2026-12-08): Kaufman ER, net = |Price[0] - Price[ERLength]| over the same ERLength steps as the path (was Price[ERLength - 1]),
+						//guarded division (0 on a flat window instead of the 1e-10 path substitute) and kept in [0, 1], via the shared _AdaptiveSuperSmoother.efficiencyRatioWindow helper
+						EfficiencyRatio = _AdaptiveSuperSmoother.efficiencyRatioWindow(i => Price[i], EfficiencyRatioLength);
 
 						//compute the smoothing constant
 						SmoothingConstant = EfficiencyRatio * (fastSmoothing - slowSmoothing) + slowSmoothing;
