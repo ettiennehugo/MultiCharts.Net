@@ -211,13 +211,13 @@ namespace PowerLanguage.Function
 		public readonly double tick, bigPointValue;
 		public readonly string currency;
 		public readonly int contractMonths;
-		public readonly EExpiryRule expiry;
-		public readonly ERollRule roll;
+		public readonly EExpiryRule? expiry;   // null = no expiry rule (a Stock / ETF row, T-S1a); a Future row always carries one (Validate)
+		public readonly ERollRule? roll;       // null = no roll rule (as expiry)
 		public readonly int rollDays;
 		public readonly ECalendar calendar;
 		public readonly string cluster, source, verify;   // verify: null = sourced; else the open VERIFY items of the row
-		public InstrumentPresetRow(string root, EAssetClass cls, double tick, double bigPointValue, string currency, int contractMonths, EExpiryRule expiry,
-			ERollRule roll, int rollDays, ECalendar calendar, string cluster, string source, string verify)
+		public InstrumentPresetRow(string root, EAssetClass cls, double tick, double bigPointValue, string currency, int contractMonths, EExpiryRule? expiry,
+			ERollRule? roll, int rollDays, ECalendar calendar, string cluster, string source, string verify)
 		{
 			this.root = root; assetClass = cls; this.tick = tick; this.bigPointValue = bigPointValue; this.currency = currency; this.contractMonths = contractMonths;
 			this.expiry = expiry; this.roll = roll; this.rollDays = rollDays; this.calendar = calendar; this.cluster = cluster; this.source = source; this.verify = verify;
@@ -230,6 +230,9 @@ namespace PowerLanguage.Function
 			if (!(bigPointValue > 0) || double.IsInfinity(bigPointValue)) e.Add("bigPointValue=" + InstrumentText.Num(bigPointValue));
 			if (currency != "USD") e.Add("currency=" + (currency ?? "null"));
 			if ((contractMonths & ~MonthMask.All) != 0 || (assetClass == EAssetClass.Future && contractMonths == 0)) e.Add("contractMonths=" + InstrumentText.Int(contractMonths));
+			// a Future row is a listed contract (expiry and roll rule); a non-Future row (Stock / ETF presets, 2026-12-08) is not: no expiry, roll or contract months
+			if (assetClass == EAssetClass.Future && (expiry == null || roll == null)) e.Add("expiry / roll (a Future row needs both)");
+			if (assetClass != EAssetClass.Future && (expiry != null || roll != null || contractMonths != 0)) e.Add("expiry / roll / contractMonths (a " + InstrumentText.ClassName(assetClass) + " row has none)");
 			if (rollDays < 0 || rollDays > 30) e.Add("rollDays=" + InstrumentText.Int(rollDays));
 			// PR-M4 (R6, §11.1 item 1): every row carries an expiry rule, so it needs a business-day calendar; an override with
 			// Observed / None is rejected here (unknown-field:config) instead of reaching Build's 'calendar' refusal
@@ -239,7 +242,7 @@ namespace PowerLanguage.Function
 		public string Canon()
 		{
 			return root + "|" + InstrumentText.ClassName(assetClass) + "|" + InstrumentText.Fact(tick) + "|" + InstrumentText.Fact(bigPointValue) + "|" + currency + "|" + MonthMask.Text(contractMonths)
-				+ "|" + InstrumentText.ExpiryName(expiry) + "|" + InstrumentText.RollName(roll, rollDays) + "|" + InstrumentText.CalendarName(calendar) + "|" + cluster;
+				+ "|" + (expiry == null ? "-" : InstrumentText.ExpiryName(expiry.Value)) + "|" + (roll == null ? "-" : InstrumentText.RollName(roll.Value, rollDays)) + "|" + InstrumentText.CalendarName(calendar) + "|" + cluster;
 		}
 	}
 
@@ -275,6 +278,14 @@ namespace PowerLanguage.Function
 			new InstrumentPresetRow("6E", EAssetClass.Future, 0.00005, 125000, "USD", MonthMask.Of(Eq), EExpiryRule.ThirdWedMinus2Bd, ERollRule.BusinessDaysBeforeExpiry, 5, ECalendar.CmeFx, "FX_EUR",
 				"CME 6E specs; CME Rulebook ch. 261 / rule 26101.G; bpv CONFIRMED 01M6HTKV3SV1Q5QDXBFTCH8D3K.txt; roll 5 business days (~1 week) before expiry (Ettienne 2026-11-04)",
 				null),
+			// Stock / ETF presets (Confirmed by Ettienne 2026-12-08, "stock preset rows"): they exist so the cost floor is computed (a Stock cost row alone gave floor(Unknown src=no-preset)).
+			// No expiry, roll rule or contract months (null / 0); the calendar is the NYSE business-day calendar (also the no-preset default for a stock); no cluster, so the
+			// portfolio seed stays the root as before (PortfolioClusters.Seed), not EQIDX. tick 0.01 / bpv 1 are what MC reports for stocks (SPY fixture 01M6HSDC62GCMK5ZANKB61PD5T: minMove 1, priceScale 100, bpv 1).
+			// Deviation from m-instr §9.2.5 T-S1a, which proposed deriving a stock floor from the detected tick instead of rows; rows were chosen (the row type now allows a null expiry / roll).
+			new InstrumentPresetRow("SPY", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"MC stock SPY (ARCA): tick 0.01, bpv 1 (fixture 01M6HSDC62GCMK5ZANKB61PD5T)", null),
+			new InstrumentPresetRow("AMD", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"Stock AMD (NASDAQ): tick 0.01, bpv 1 as every US stock in MC", "VERIFY detected tick 0.01 / bpv 1 on AMD in MC (no INSTR fixture dump yet)"),
 		};
 
 		public static IList<InstrumentPresetRow> Rows { get { return Array.AsReadOnly(s_rows); } }
@@ -445,8 +456,20 @@ namespace PowerLanguage.Function
 		public bool enabled = true;              // false: buildProfiles() skipped (no profiles, no refusals; host tick from MinMove / PriceScale)
 		public bool applyCostFloor = false;      // PR-M7, opt-in (§9.3)
 		public InstrumentPresetRow overrides = null;
-		public Dictionary<string, long> costs = new Dictionary<string, long>(StringComparer.Ordinal) { { CostKey(EAssetClass.Future, "ES"), 1700 }, { CostKey(EAssetClass.Future, "MES"), 250 } };
-		public string costSource = "Ettienne 2026-10-31";
+		/// <summary>Round trip per contract (Future) or per share (Stock), integer cents. The method is IBKR commission + exchange / NFA fees for both sides, plus one tick of
+		/// slippage per round trip for futures (0.5 tick per side); stocks use one $0.01 tick per side. Published IBKR schedule at ≤ 1,000 contracts / month, not account-verified.
+		///   ES   1700 = 2 × $2.25 + one $12.50 tick (Ettienne 2026-10-31 / 11-01).
+		///   MES   250 = 2 × ($0.25 + $0.35 + ~$0.02) + one $1.25 tick (Ettienne 2026-11-01).
+		///   NQ    948 = 2 × ($0.85 IBKR + $1.38 CME + $0.01 NFA = $2.24) + one $5.00 tick     → floor 19 ticks (4.75 pts). Confirmed by Ettienne 2026-12-08.
+		///   MNQ   172 = 2 × ($0.25 IBKR + $0.35 CME + $0.01 NFA = $0.61) + one $0.50 tick     → floor 35 ticks (8.75 pts). Confirmed by Ettienne 2026-12-08.
+		///   SPY     3 = per share: IBKR Pro Fixed 2 × $0.005 + one $0.01 tick per side ($0.02) = $0.03 (TAF, CAT, SEC fee left out) → floor 30 ticks ($0.30). Confirmed by Ettienne 2026-12-08.
+		///   AMD     3 = as SPY.                                                                                                       → floor 30 ticks ($0.30). Confirmed by Ettienne 2026-12-08.
+		/// A stock row is a whole-cent figure until the tenths-of-a-cent unit lands (m-instr §9.1 rule 2, T-C1b: then 30 mills each). m-instr §9.1 / §9.2 has the derivation and sources.</summary>
+		public Dictionary<string, long> costs = new Dictionary<string, long>(StringComparer.Ordinal) {
+			{ CostKey(EAssetClass.Future, "ES"), 1700 }, { CostKey(EAssetClass.Future, "MES"), 250 },
+			{ CostKey(EAssetClass.Future, "NQ"), 948 }, { CostKey(EAssetClass.Future, "MNQ"), 172 },
+			{ CostKey(EAssetClass.Stock, "SPY"), 3 }, { CostKey(EAssetClass.Stock, "AMD"), 3 } };
+		public string costSource = "Ettienne 2026-10-31";   // unchanged on purpose: it is printed in every INSTR cost(...) text and hashed in configHash; per-row dates are in the summary above
 		public Dictionary<string, string> dataNotes = new Dictionary<string, string>(StringComparer.Ordinal);
 
 		/// <summary>
@@ -771,7 +794,7 @@ namespace PowerLanguage.Function
 			switch (p.roll)
 			{
 				case ERollRule.EquityIndexCustomary: { DateTime f = ThirdFriday(y, m); return f >= EquityRollMondayFrom ? f.AddDays(-4) : f.AddDays(-8); }
-				case ERollRule.BusinessDaysBeforeExpiry: return back(Expiry(p.expiry, y, m, bd, s, errorSink), p.rollDays, bd);
+				case ERollRule.BusinessDaysBeforeExpiry: return back(Expiry(p.expiry.Value, y, m, bd, s, errorSink), p.rollDays, bd);
 				case ERollRule.BeforeFirstNotice: { DateTime pm = new DateTime(y, m, 1).AddMonths(-1); return back(lastBd(pm.Year, pm.Month, bd), p.rollDays, bd); }
 				default: return null;
 			}
@@ -784,7 +807,7 @@ namespace PowerLanguage.Function
 			DateTime d = day.Date; int y = d.Year, m = d.Month;
 			for (int k = 0; k < 24; k++)
 			{
-				if (MonthMask.Has(p.contractMonths, m) && Nominal(p.expiry, y, m, isBusinessDay, s, errorSink) >= d) { year = y; month = m; return; }
+				if (MonthMask.Has(p.contractMonths, m) && Nominal(p.expiry.Value, y, m, isBusinessDay, s, errorSink) >= d) { year = y; month = m; return; }
 				if (++m > 12) { m = 1; y++; }
 			}
 			year = 0; month = 0;
@@ -796,7 +819,7 @@ namespace PowerLanguage.Function
 		public static bool SeriesWindow(InstrumentPresetRow p, DateTime tradingDay, Func<DateTime, bool> isBusinessDay, InstrumentSubject s, Action<string> errorSink, out DateTime expiry)
 		{
 			int y, m; ContractFor(p, tradingDay, isBusinessDay, s, errorSink, out y, out m);
-			expiry = Nominal(p.expiry, y, m, isBusinessDay, s, errorSink);
+			expiry = Nominal(p.expiry.Value, y, m, isBusinessDay, s, errorSink);
 			DateTime? r = Roll(p, y, m, isBusinessDay, s, errorSink);
 			if (r == null) return false;
 			DateTime rule = r.Value, from = rule.AddDays(-(((int)rule.DayOfWeek + 6) % 7)), d = tradingDay.Date;
@@ -1386,8 +1409,8 @@ namespace PowerLanguage.Function
 			p.presetId = pr == null ? null : pr.root;
 			p.calendar = pr == null ? InstrumentPresets.DefaultCalendar(i.assetClass) : pr.calendar;
 			p.contractMonths = pr == null ? 0 : pr.contractMonths;
-			p.expiry = pr == null ? (EExpiryRule?)null : pr.expiry;
-			p.roll = pr == null ? (ERollRule?)null : pr.roll;
+			p.expiry = pr == null ? null : pr.expiry;
+			p.roll = pr == null ? null : pr.roll;
 			p.rollDays = pr == null ? 0 : pr.rollDays;
 			p.cluster = pr == null ? null : pr.cluster;
 			// R6 / §6.4 S4: a preset with expiry / roll rules needs an assigned business-day calendar (no silent weekday default)

@@ -1305,7 +1305,7 @@ namespace PowerLanguage.Strategy
 			{
 				int y, m;
 				InstrumentRules.ContractFor(row, day, bd, sub, err, out y, out m);
-				expiry = InstrumentRules.Expiry(row.expiry, y, m, bd, sub, err);
+				expiry = InstrumentRules.Expiry(row.expiry.Value, y, m, bd, sub, err);
 				DateTime? r = InstrumentRules.Roll(row, y, m, bd, sub, err);
 				roll = r ?? expiry;
 				return r.HasValue;

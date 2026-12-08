@@ -188,7 +188,8 @@ static class Program
 			var cls = ClassOfFixture(d.Cat);
 			var p = InstrumentProfile.Build(In(d.Name, cls, "", d.MinMove, d.PriceScale, d.Bpv), null, null);
 			var pr = InstrumentPresets.Find(p.root, cls);
-			Check(cls == EAssetClass.Stock ? pr == null : pr != null && p.presetId == pr.root, "T3 fixture preset " + d.File + " " + d.Name);
+			// 2026-12-08: SPY (a Stock) now has a preset row too (tick 0.01, bpv 1); every dumped symbol resolves to its own row
+			Check(pr != null && p.presetId == pr.root, "T3 fixture preset " + d.File + " " + d.Name);
 			Check(p.rootSource == "parsed", "T3 fixture rootSrc parsed (no MC root dumped) " + d.File);
 		}
 		var six = InstrumentProfile.Build(In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000), null, null);
@@ -209,7 +210,7 @@ static class Program
 		int n = 0;
 		for (int y = 2016; y <= 2027; y++) for (int m = 3; m <= 12; m += 3)
 		{
-			Check(InstrumentRules.Expiry(es.expiry, y, m, EventRules.IsNyseBusinessDay, RS, null) == EventRules.RuleExpiryDate(y, m), "T4 ES expiry " + y + "-" + m); n++;
+			Check(InstrumentRules.Expiry(es.expiry.Value, y, m, EventRules.IsNyseBusinessDay, RS, null) == EventRules.RuleExpiryDate(y, m), "T4 ES expiry " + y + "-" + m); n++;
 			Check(InstrumentRules.Expiry(EExpiryRule.ThirdFridaySoq, y, m, EventRules.IsNyseBusinessDay, RS, null) == EventRules.RuleExpiryDate(y, m), "T4 MES/NQ/MNQ share ThirdFridaySoq");
 		}
 		Check(n == 48, "T4 48 ES rows");
@@ -224,7 +225,7 @@ static class Program
 			Check(p.calendar == (c[0] == "CL" ? ECalendar.CmeEnergy : c[0] == "GC" ? ECalendar.CmeMetals : c[0] == "ZN" ? ECalendar.CmeRates : ECalendar.CmeFx), "T4 " + c[0] + " preset uses its CME product calendar");
 			var bd = InstrumentCalendars.Require(p.calendar, RS, null);   // the preset's calendar, not an injected default
 			int y = int.Parse(c[2], Inv), m = int.Parse(c[3], Inv);
-			DateTime got = InstrumentRules.Expiry(p.expiry, y, m, bd, RS, null);
+			DateTime got = InstrumentRules.Expiry(p.expiry.Value, y, m, bd, RS, null);
 			Check(Ds(got) == c[4], "T4 " + c[1] + " expiry " + Ds(got) + " want " + c[4]);
 			DateTime roll = InstrumentRules.Roll(p, y, m, bd, RS, null).Value;
 			Check(Ds(roll) == c[5], "T4 " + c[1] + " roll " + Ds(roll) + " want " + c[5]);
@@ -443,7 +444,7 @@ static class Program
 		{
 			int cy, cm;
 			InstrumentRules.ContractFor(clRowB, day, clB.isBusinessDay, clSub, clErr, out cy, out cm);
-			expiry = InstrumentRules.Expiry(clRowB.expiry, cy, cm, clB.isBusinessDay, clSub, clErr);
+			expiry = InstrumentRules.Expiry(clRowB.expiry.Value, cy, cm, clB.isBusinessDay, clSub, clErr);
 			DateTime? rr = InstrumentRules.Roll(clRowB, cy, cm, clB.isBusinessDay, clSub, clErr);
 			roll = rr ?? expiry;
 			return rr.HasValue;
@@ -646,7 +647,7 @@ static class Program
 		ex = Throws(s => p.WithSessions(null, g, FB, s), "T8 none");
 		Check(ex != null && ex.Reason == "sessions:none", "T8 null sessions -> sessions:none");
 		var stk = InstrumentProfile.Build(In("SPY", EAssetClass.Stock, "SPY", 1, 100, 1), null, null);
-		Check(stk.calendar == ECalendar.Nyse && stk.presetId == null && stk.sizingUnit == ESizingUnit.Shares && stk.expiry == null && stk.roll == null && !stk.cost.known && stk.costFloorTicks == -1, "T8 SPY: Nyse, no preset, Shares, cost Unknown");
+		Check(stk.calendar == ECalendar.Nyse && stk.presetId == "SPY" && stk.sizingUnit == ESizingUnit.Shares && stk.expiry == null && stk.roll == null && stk.contractMonths == 0 && stk.cluster == null && stk.cost.known && stk.cost.roundTripCents == 3 && stk.costFloorTicks == 30 && stk.floorSource == null, "T8 SPY (2026-12-08 preset): Nyse, preset SPY, Shares, no expiry / roll / months, cost 3 cents, floor 30");
 		var cl2 = InstrumentProfile.Build(In("@CL", EAssetClass.Future, "CL", 1, 100, 1000), null, null);
 		Check(cl2.calendar == ECalendar.CmeEnergy && cl2.isBusinessDay != null && cl2.roll == ERollRule.BusinessDaysBeforeExpiry && cl2.rollDays == 2 && MonthMask.Text(cl2.contractMonths) == "FGHJKMNQUVXZ", "T8 CL preset");
 		foreach (var row in InstrumentPresets.Rows) Check(row.Validate() == null, "T8 preset row valid " + row.root + " " + row.Validate());
@@ -692,7 +693,8 @@ static class Program
 		Check(e != null && e.Reason == "unknown-field:config", "T9 invalid config refuses");
 		// PR-M4 D1: costs keyed <Class>:<ROOT>; a root-only key or an unknown class is refused (unknown-field:config)
 		Check(InstrumentConfig.CostKey(EAssetClass.Future, "ES") == "Future:ES" && InstrumentConfig.CostKey(EAssetClass.Stock, "ES") == "Stock:ES", "T9 D1 CostKey = <Class>:<ROOT>");
-		Check(new InstrumentConfig().costs.Count == 2 && new InstrumentConfig().costs["Future:ES"] == 1700 && new InstrumentConfig().costs["Future:MES"] == 250, "T9 D1 defaults Future:ES 1700, Future:MES 250");
+		var dflt = new InstrumentConfig().costs;
+		Check(dflt.Count == 6 && dflt["Future:ES"] == 1700 && dflt["Future:MES"] == 250 && dflt["Future:NQ"] == 948 && dflt["Future:MNQ"] == 172 && dflt["Stock:SPY"] == 3 && dflt["Stock:AMD"] == 3, "T9 D1 defaults ES 1700, MES 250, NQ 948, MNQ 172, SPY 3, AMD 3 (NQ / MNQ / SPY / AMD Confirmed by Ettienne 2026-12-08)");
 		foreach (var key in new[] { "ES", "Futures:ES", "Unsupported:ES", "Future:", "Future:es", "Future: ES", "future:ES", ":ES", "Future:ES:X" })
 		{
 			var rk = new InstrumentConfig(); rk.costs[key] = 1700;
@@ -705,8 +707,8 @@ static class Program
 		{ var ok = new InstrumentConfig(); ok.costs[InstrumentConfig.CostKey(cls, "ABC")] = 100; Check(ok.Validate() == null, "T9 D1 " + InstrumentText.ClassName(cls) + ":ABC accepted"); }
 		Check(new InstrumentConfig().CostFor(EAssetClass.Future, "ES").roundTripCents == 1700 && !new InstrumentConfig().CostFor(EAssetClass.Stock, "ES").known
 			&& !new InstrumentConfig().CostFor(EAssetClass.Unsupported, "ES").known && !new InstrumentConfig().CostFor(EAssetClass.Future, null).known, "T9 D1 CostFor reads only the symbol's own class row");
-		Check(new InstrumentConfig().Canon().Contains(";costs=[Future:ES:1700,Future:MES:250,];"), "T9 D1 Canon costs=[Future:ES:1700,Future:MES:250,]: " + new InstrumentConfig().Canon());
-		var a = new InstrumentConfig(); var b = new InstrumentConfig { costs = new Dictionary<string, long> { { "Future:MES", 250 }, { "Future:ES", 1700 } } };
+		Check(new InstrumentConfig().Canon().Contains(";costs=[Future:ES:1700,Future:MES:250,Future:MNQ:172,Future:NQ:948,Stock:AMD:3,Stock:SPY:3,];"), "T9 D1 Canon costs=[Future:ES:1700,Future:MES:250,Future:MNQ:172,Future:NQ:948,Stock:AMD:3,Stock:SPY:3,]: " + new InstrumentConfig().Canon());
+		var a = new InstrumentConfig(); var b = new InstrumentConfig { costs = new Dictionary<string, long> { { "Stock:SPY", 3 }, { "Stock:AMD", 3 }, { "Future:NQ", 948 }, { "Future:MNQ", 172 }, { "Future:MES", 250 }, { "Future:ES", 1700 } } };
 		Check(a.Canon() == b.Canon(), "T9 Canon order-independent");
 		b.applyCostFloor = true; Check(a.Canon() != b.Canon(), "T9 Canon covers applyCostFloor");
 		// overrides replace the preset row for that root + class
@@ -1260,7 +1262,7 @@ static class Program
 		var esDay = Daily(DayOfWeek.Monday, DayOfWeek.Friday, new TimeSpan(8, 30, 0), new TimeSpan(15, 0, 0), false);
 		Check(RthSplit.Of(esDay, EAssetClass.Future, "ES").source == ERthSource.ChartDaySession && RthSplit.Of(esDay, EAssetClass.Future, "ES").Text() == "08:30-15:00 src=ChartDaySession", "SR-7 ES on a day-only chart keeps the chart session as its RTH");
 		string pins = Sr7PinTable();
-		Check(pins.Contains("SR7 pin ES 6cff053d1b215324 rth=09:30-16:15 src=EquityIndexLegacy") && pins.Contains("SR7 pin NQ 66769764ad8f503b ") && pins.Contains("SR7 pin MES 7e0a0ff9fe37c9da ") && pins.Contains("SR7 pin MNQ 632c63359a788595 "), "SR-7 ES / NQ / MES / MNQ profileHash and Canon pins unchanged");
+		Check(pins.Contains("SR7 pin ES 6cff053d1b215324 rth=09:30-16:15 src=EquityIndexLegacy") && pins.Contains("SR7 pin NQ 89069696aac6d0f7 ") && pins.Contains("SR7 pin MES 7e0a0ff9fe37c9da ") && pins.Contains("SR7 pin MNQ 68db88c4b2cc4a9e "), "SR-7 ES / MES pins unchanged; NQ / MNQ re-pinned 2026-12-08 (old 66769764ad8f503b / 632c63359a788595: their cost= and floor= moved from - / -1 to 948 / 19 and 172 / 35)");
 		foreach (var r in new[] { "NES", "NNQ" })
 		{
 			var legacy = RthSplit.Of(g, EAssetClass.Future, r);
@@ -1290,7 +1292,7 @@ static class Program
 		Check(pins.Contains("SR7 pin CL 5985caef35ce81ff rth=08:00-13:30 src=RootTable") && pins.Contains("SR7 pin GC 7d48fac568ec54d6 rth=07:20-12:30 src=RootTable")
 			&& pins.Contains("SR7 pin ZN d233ccb0a269278e rth=07:20-14:00 src=RootTable") && pins.Contains("SR7 pin 6E 0d22df3db09cd6cd rth=07:20-14:00 src=RootTable")
 			&& pins.Contains("SR7 pin YM a5b95f2712f8d0fa rth=08:30-15:15 src=RootTable") && pins.Contains("SR7 pin RTY 98b782ef208f594d rth=08:30-15:15 src=RootTable")
-			&& pins.Contains("SR7 pin AAPL 91941ee29db8aa53 rth=09:30-16:00 src=RootTable") && pins.Contains("SR7 pin SPY 818aec62895c0788 rth=09:30-16:00 src=RootTable"), "SR-7 new pins for CL, GC, ZN, 6E, YM, RTY, AAPL, SPY");
+			&& pins.Contains("SR7 pin AAPL 91941ee29db8aa53 rth=09:30-16:00 src=RootTable") && pins.Contains("SR7 pin SPY c29a71fa824693d4 rth=09:30-16:00 src=RootTable"), "SR-7 new pins for CL, GC, ZN, 6E, YM, RTY, AAPL, SPY (SPY re-pinned 2026-12-08, old 818aec62895c0788: preset=SPY, cost=3, floor=30)");
 
 		// rthSplit (bar time) and exchangeRth (exchange time) of a CL profile on an Exchange chart and on a Local-ET chart
 		var cl = RowIn("CL");
@@ -1389,9 +1391,63 @@ static class Program
 		Check(nul.Validate() != null && nul.Validate().Contains("marginsLong null") && nul.MarginCentsFor(EAssetClass.Future, "ES", 1) == -1 && nul.MarginCentsFor(EAssetClass.Future, "ES", -1) == 2552404, "#159 marginsLong null refused");
 	}
 
+
+	// ---------------------------------------------------------------- cost rows NQ / MNQ / SPY / AMD (Confirmed by Ettienne 2026-12-08)
+	static void CostRows20261208()
+	{
+		Func<string, InstrumentProfile.Inputs, List<string>, InstrumentProfile> build = (what, inp, errs) =>
+		{
+			try { return InstrumentProfile.Build(inp, null, errs.Add); }
+			catch (InstrumentException ex) { Check(false, what + " threw " + ex.Reason + ": " + ex.Message); return null; }
+		};
+		var errs0 = new List<string>();
+		var nq = build("NQ", In("@NQ", EAssetClass.Future, "NQ", 25, 100, 20), errs0);
+		var mnq = build("MNQ", In("@MNQ", EAssetClass.Future, "MNQ", 25, 100, 2), errs0);
+		Check(nq != null && nq.cost.known && nq.cost.roundTripCents == 948 && nq.costFloorTicks == 19 && Math.Abs(nq.costFloorTicks * nq.tick - 4.75) < 1e-9 && nq.floorSource == null, "CR NQ 948 cents -> floor 19 ticks = 4.75 points");
+		Check(mnq != null && mnq.cost.known && mnq.cost.roundTripCents == 172 && mnq.costFloorTicks == 35 && Math.Abs(mnq.costFloorTicks * mnq.tick - 8.75) < 1e-9 && mnq.floorSource == null, "CR MNQ 172 cents -> floor 35 ticks = 8.75 points");
+		foreach (var root in new[] { "SPY", "AMD" })
+		{
+			var errs = new List<string>();
+			var inp = In(root, EAssetClass.Stock, root, 1, 100, 1); inp.exchange = root == "SPY" ? "ARCA" : "NASDAQ"; inp.exchangeZone = ET; inp.exchangeZoneId = "Eastern Standard Time"; inp.barZone = ET;
+			var p = build("Build " + root, inp, errs);
+			Check(p != null && errs.Count == 0, "CR " + root + " Build resolves with no error lines: " + string.Join(" | ", errs));
+			if (p == null) continue;
+			Check(p.assetClass == EAssetClass.Stock && p.presetId == root && p.root == root && p.tick == 0.01 && p.bigPointValue == 1 && p.currency == "USD" && p.sizingUnit == ESizingUnit.Shares
+				&& p.calendar == ECalendar.Nyse && p.isBusinessDay != null && p.expiry == null && p.roll == null && p.contractMonths == 0 && p.cluster == null, "CR " + root + " profile facts: Stock, tick 0.01, bpv 1, Shares, Nyse, no expiry / roll / months / cluster");
+			Check(p.cost.known && p.cost.roundTripCents == 3 && p.costFloorTicks == 30 && p.floorSource == null && Math.Abs(p.costFloorTicks * p.tick - 0.30) < 1e-9, "CR " + root + " 3 cents per share -> floor 30 ticks = $0.30");
+			S[] day = Daily(DayOfWeek.Monday, DayOfWeek.Friday, new TimeSpan(9, 30, 0), new TimeSpan(16, 0, 0), false);
+			var errs2 = new List<string>();
+			var ps = p.WithSessions(day, day, FB, errs2.Add);
+			Check(errs2.Count == 0 && ps.exchangeRth != null && ps.exchangeRth.source == ERthSource.RootTable, "CR " + root + " WithSessions: no errors, RootTable rth still resolves");
+			Check(ps.InstrLine(1, "Stock", "Exchange", "Volume").Contains(" preset(" + root + ") ") && ps.InstrLine(1, "Stock", "Exchange", "Volume").Contains(" cost(0.03 src=Ettienne 2026-10-31) floor(30) "), "CR " + root + " INSTR line carries preset, cost(0.03 ...) and floor(30): " + ps.InstrLine(1, "Stock", "Exchange", "Volume"));
+			Check(ps.cluster == null, "CR " + root + " no profile cluster, so the portfolio seed stays the root (PortfolioClusters.Seed falls back to it), not EQIDX");
+		}
+		// the class stays part of the key: a stock ticker with a futures root name never reads the futures row, and a Future NQ never reads Stock:
+		Check(!new InstrumentConfig().CostFor(EAssetClass.Stock, "NQ").known && !new InstrumentConfig().CostFor(EAssetClass.Future, "SPY").known && !new InstrumentConfig().CostFor(EAssetClass.Future, "AMD").known, "CR cost rows are class-keyed");
+		// the rows themselves: valid, and a stock row cannot carry expiry / roll / contract months, a Future row cannot lack them
+		Check(InstrumentPresets.Find("SPY", EAssetClass.Stock).Validate() == null && InstrumentPresets.Find("AMD", EAssetClass.Stock).Validate() == null && InstrumentPresets.Find("SPY", EAssetClass.Future) == null, "CR stock rows validate, no Future:SPY");
+		Check(new InstrumentPresetRow("SPY", EAssetClass.Stock, 0.01, 1, "USD", 0, EExpiryRule.ThirdFridaySoq, null, 0, ECalendar.Nyse, null, "t", null).Validate() != null
+			&& new InstrumentPresetRow("SPY", EAssetClass.Stock, 0.01, 1, "USD", MonthMask.Of("HMUZ"), null, null, 0, ECalendar.Nyse, null, "t", null).Validate() != null
+			&& new InstrumentPresetRow("ES", EAssetClass.Future, 0.25, 50, "USD", MonthMask.Of("HMUZ"), null, ERollRule.EquityIndexCustomary, 0, ECalendar.CmeEquityIndex, "EQIDX", "t", null).Validate() != null, "CR Validate: stock row with expiry / months refused, Future row without expiry refused");
+		// the preset cross-check now applies to a stock: a wrong detected tick or bpv is refused loudly, never silently priced
+		var mt = Throws(sk => InstrumentProfile.Build(In("SPY", EAssetClass.Stock, "SPY", 5, 100, 1), null, sk), "CR SPY tick 0.05");
+		Check(mt != null && mt.Reason == "mismatch:tick", "CR SPY with a 0.05 tick -> mismatch:tick");
+		var mb = Throws(sk => InstrumentProfile.Build(In("AMD", EAssetClass.Stock, "AMD", 1, 100, 100), null, sk), "CR AMD bpv 100");
+		Check(mb != null && mb.Reason == "mismatch:bigPointValue", "CR AMD with bpv 100 -> mismatch:bigPointValue");
+		// a stock with no row of its own (AAPL) still has no preset and no floor
+		var aapl = InstrumentProfile.Build(In("AAPL", EAssetClass.Stock, "AAPL", 1, 100, 1), null, null);
+		Check(aapl.presetId == null && !aapl.cost.known && aapl.costFloorTicks == -1 && aapl.floorSource == FloorSource.NoCost, "CR AAPL (no row) keeps floor(Unknown src=no-cost)");
+		// the floor arithmetic itself, per row, from the cost table and the preset tick value
+		foreach (var kv in new Dictionary<string, int> { { "Future:NQ", 19 }, { "Future:MNQ", 35 }, { "Stock:SPY", 30 }, { "Stock:AMD", 30 } })
+		{
+			string[] k = kv.Key.Split(':'); var cls = k[0] == "Future" ? EAssetClass.Future : EAssetClass.Stock; var row = InstrumentPresets.Find(k[1], cls);
+			Check(CostModel.FloorTicks(new InstrumentConfig().costs[kv.Key], row.tick, row.bigPointValue, RS, null) == kv.Value, "CR FloorTicks " + kv.Key + " = " + kv.Value);
+		}
+	}
+
 	static int Main()
 	{
-		foreach (var t in new Action[] { T2Roots, T3Checks, T4Expiry, T5Digest, T6Windows, T7TradingDay, T8Derived, FxCrypto, T9Costs, T11Texts, T13Hash, T16SessionEnds, T12Lines, M3Wiring, D2ExchangeTime, M6aWindow, M6eWeekly, M6fCluster, M7Floor, FlatCalendar, Sr7Rows, Margins159 })
+		foreach (var t in new Action[] { T2Roots, T3Checks, T4Expiry, T5Digest, T6Windows, T7TradingDay, T8Derived, FxCrypto, T9Costs, CostRows20261208, T11Texts, T13Hash, T16SessionEnds, T12Lines, M3Wiring, D2ExchangeTime, M6aWindow, M6eWeekly, M6fCluster, M7Floor, FlatCalendar, Sr7Rows, Margins159 })
 		{
 			try { t(); } catch (Exception ex) { Check(false, t.Method.Name + " threw " + ex.GetType().Name + ": " + ex.Message + ex.StackTrace); }
 		}
