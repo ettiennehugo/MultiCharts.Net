@@ -1,5 +1,7 @@
 # PS-02 · Balance break at acceptance close — implementation spec
 
+**Rev 1.7 (draft), 8 Dec 2026 (ET)** — mechanics-only smaller `StopWidthW` (Ettienne 2026-12-08, PS-02 decision 1; code in PR #192): new §8 input `MechanicsStopWidth` (bool, default false, last in the input list); with it true a mechanics run may use `StopWidthW` in (0, 0.25), e.g. 0.05, and StartCalc logs one Info line "MECHANICS RUN"; §8.2 notes the flag is not split by side.
+
 **Rev 1.6 (draft), 11 Nov 2026 (EST)** — owner short-side answers applied (Ettienne 2026-11-11 09:52 ET: *"1. Yes, flag it and don't trade it.  2. Yes, and big-winner rule applies to it.  3. Accept them for now and we can clarify them using testing - note that in the signals that testing needs to confirm the short side trades. 4. Get their own values.  5. Yes, trail the whole position, log an info message.  6. Make it an input setting using an enum  7. Yes keep it the same - we might have to change it later on for the short side so make a note of that."*): Long/Short input pairs (§8.2); T1-SKIPPED rule (Prog §7.2a); losing-side rule (Prog §6 item 12).
 
 **Rev 1.5 (draft), 11 Nov 2026 (EST)** — short side written out rule by rule in new §5a (Ettienne 2026-11-11 09:36 ET: *"Please review the strategies thoroughly and make sure that where shorts are involved, we have clarity around handling the short scenario's."*); conventions in Prog §7.9. No long rule changed.
@@ -30,7 +32,7 @@
 - **Role in the programme.** The simplest profile host. PS-01 (next spec) reuses this event cohort and tests whether waiting for a pullback adds value (final-synthesis §6.6 rung L3).
 
 ## 2. Instruments and timeframes
-- **Primary:** @ES, then @NQ (separate runs, never pooled to hide a losing arm). Later replications: CL (pit 09:00–14:30 value, Cat. §2.1) and 6E, only after M8/M9 and cost rows (Prog §4, §7.6). Catalogue also lists GC/ZN.
+- **Primary:** @ES, then @NQ (separate runs, never pooled to hide a losing arm). Later replications: CL (pit 09:00–14:30 value, Cat. §2.1) and 6E, only after M8/M9 and cost rows (Prog §4, §7.6). **Rev 1.7:** the CL and 6E cost rows are now in code (PR #192: CL 1472, floor 15 ticks; 6E 1117, floor 18 ticks; m-instr §9.1). Catalogue also lists GC/ZN.
 - **Data1:** @ES 5-minute, dxFeed continuous **unadjusted**, 24h CME Globex session template, exchange time zone (Example 27 setup). Composite and V-score use the Own RTH profile (`DevelopingSource = EDevelopingSource.Own`, `OwnProfileWindow = EOwnProfileWindow.Rth`).
 - **Warm-up:** 250 sessions if the A2-41 quality score is used (trailing median); otherwise n + 20 sessions (composite + 20-day ATR). After each roll splice the composite needs n fresh sessions (≈ 5-session warm-up, Cat. PS-01 data line).
 
@@ -125,7 +127,7 @@ All `[Input]` properties. "Tuned" means research-tuned within the registered cat
 | `CompositeSessions` | int | 3 | sessions | 3–5 (else Error + no trades) | Fixed (A2-41 sweeps {3,5} in BookSpec only) | n in `Composite`/`IsBalanced`/V-score |
 | `BalanceOverlapPct` | double | 60 | % | 50–80 (else Error) | Fixed | VA overlap needed for balance |
 | `AcceptCloses` | int | 2 | 5m closes | {1, 2} (else Error) | Tuned | Closes beyond edge + δ before entry |
-| `StopWidthW` | double | 0.25 | × W | {0.25, 0.50} (BookSpec forces 0.30) | Tuned | Distance back inside the composite |
+| `StopWidthW` | double | 0.25 | × W | {0.25, 0.50} (BookSpec forces 0.30). **Rev 1.7:** with `MechanicsStopWidth = true`, a mechanics run may also use a value in (0, 0.25), e.g. 0.05. With the flag false, a value below 0.25 is an invalid-inputs Error naming `MechanicsStopWidth` | Tuned | Distance back inside the composite |
 | `EntropyFilter` | bool | true | — | on/off | Tuned | Skip composites with Hnorm > `MaxEntropy` |
 | `MaxEntropy` | double | 0.93 | normalised entropy | 0.80–1.00 | Fixed (Keller B4 §8.4) | Entropy veto threshold |
 | `DeltaMinTicks` | int | 2 | ticks | 1–8 | Fixed | Floor of δ = max(ticks, 0.10 × ATR5) |
@@ -145,6 +147,7 @@ All `[Input]` properties. "Tuned" means research-tuned within the registered cat
 | `AcceptancePolicy` | enum `EAcceptancePolicy { CatalogueDefault, BigWinnerTrend }` | CatalogueDefault | — | enum | Fixed before any result | Logged; drives the offline evaluator |
 | `MaxSingleTradeNetProfitPct` | double | 10 | % of net | (0, 100] | Fixed (owner) | Concentration cap, logged for the evaluator |
 | `OutlierRemovalPct` | double | 1 | % of winners | (0, 10] | Fixed (owner) | Top-winner trim for the stress |
+| `MechanicsStopWidth` | bool | false | — | true / false; last in the input list | Fixed (mechanics tests only) | **Rev 1.7, Ettienne 2026-12-08 decision 1 (PR #192).** Mechanics runs only: lets `StopWidthWLong` / `StopWidthWShort` take a value in (0, 0.25), e.g. 0.05, to force the cost-floor widening. When true, StartCalc logs one Info line "MECHANICS RUN" (`traceAlways`, whatever `TraceLevel`); a mechanics run is not a normal run, so its results are not used for acceptance. When false and a `StopWidthW*` is below 0.25, the result is an invalid-inputs Error naming `MechanicsStopWidth` ("Error: invalid inputs, no trades this run: ..."). Use `Variant = Primary` for the mechanics check: BookSpec ignores `StopWidthW*` (0.30 W). |
 
 Tuned numeric parameters = `AcceptCloses`, `StopWidthW`, plus the on/off `EntropyFilter` = the catalogue's 8-config sweep.
 
@@ -183,6 +186,8 @@ Each input below is replaced by a Long/Short pair. Wherever §4, §5, §5a, §8 
 | `FailCloses` | `FailClosesLong` / `FailClosesShort` | int | 2 / 2 | as the single input it replaces |
 | `VolBeyondPct` | `VolBeyondPctLong` / `VolBeyondPctShort` | double | 25 / 25 | as the single input it replaces |
 
+**Rev 1.7:** `MechanicsStopWidth` is **not split by side**: one flag governs both `StopWidthWLong` and `StopWidthWShort` (each side's value is still checked on its own).
+
 ## 9. Logging and journal lines
 Prog §8, with ID prefix `PS-02`. Setup fields: `W`, `vah`, `val`, `V`, `Hnorm`, `delta`, `acceptCount`. Exit lines carry R, MFE and MAE (Prog §8; Keller B4 §8.4 step 9). Stratifier fields `lvnBeyond`, `hvnBeyond`, `devPocVsCompPoc`, `volBeyondPct` on every accepted break. Skip reasons: `accept-flow` (when the check is on), `no-composite`, `no-balance`, `entropy`, `v-against`, `outside-window`, `event-blackout`, `roll-window`, `roll-warmup`, `risk-budget`, `noise` (BookSpec), `too-wide` (BookSpec), `mm-denied` (PT; read from the MM status if available, else inferred as no fill). `logSignal("PS02", side, close, stop, ctx, taken)` on every accepted break, including skipped ones.
 
@@ -208,7 +213,7 @@ Prog §6 defaults, plus the Cat. PS-02 kill and the A2-41 kill for BookSpec. Pol
 - [ ] Failed-break exit counter (`FailCloses`), optional acceptance flow check, optional runner destination (HVN / naked POC).
 - [ ] Position block: precedence per Prog §7.4; split from the actual position; EX-05 trail after T1; re-send stop/T1 every bar; `portfolioStop` on change.
 - [ ] Early-close and event checks; `NewsExitMinutes` rule via `EventCalendar.MinutesTo(EEventTier.T1)` (Prog §7.6) with `NEWS-EXIT` / `SKIP news-window` lines; roll warm-up counter.
-- [ ] Depends on the shared cost-row item (Prog §9 item 1) for NQ/CL/6E floors.
+- [ ] Depends on the shared cost-row item (Prog §9 item 1) for NQ/CL/6E floors. **Rev 1.7:** NQ (#185 / m-instr rev 2.11), CL and 6E (PR #192) rows are now in code (floors 19, 15, 18).
 - [ ] Off-MC tests: acceptance counter, split rule (q = 1, 2, 3), precedence table, trail monotonicity.
 - [ ] Native: temporary `Compile Include`, compile, smoke chart (To ≤ 12/31/2024), remove include; `git diff -- PLStudies.csproj` empty.
 - [ ] Long/Short input pairs per §8.2 (short defaults = long defaults); `T1-SKIPPED` rule and Info line (Prog §7.2a) where the spec has a T1.
