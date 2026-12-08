@@ -46,12 +46,12 @@
 // Warmup: the average or profile the rule names.
 //
 // ## 9. Entry and filters
-// All of these must be true: the catalogue trigger and the 1 percent budget when an order is sent.
-// Skip when: rollOn on a futures profile idea, the profile or average is not ready, or the budget fails.
+// All of these must be true: the catalogue trigger and a sizer q of at least 1 when an order is sent.
+// Skip when: rollOn on a futures profile idea, the profile or average is not ready, or the sizer returns q 0.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract when this file trades.
-// Risk limit: skip when 1 contract times the widened stop times BigPointValue exceeds 1 percent of equity.
+// Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). Every entry order sends q; GX plans q lots.
+// Risk limit: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity (pm.book in Portfolio Trader); q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
 // Size is never shrunk to fit a stop: yes. The floor is InstrumentProfile.costFloorTicks times tickSize().
 //
 // ## 11. Orders, execution, and costs
@@ -97,6 +97,15 @@
 // Effect: Not applicable
 // Interactions: Not applicable
 // Fixed or research-tuned: the catalogue core, not a sweep. The sweep stays in the catalogue.
+//
+// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
 //
 // ## 18. Acceptance policy
 // Policy: catalogue-default
@@ -151,17 +160,25 @@ namespace PowerLanguage.Strategy
 		private double m_runHi, m_runLo, m_runCl, m_stop, m_buyHigh;
 		private bool m_seen, m_done, m_buying;
 		private readonly RestingEntry m_resting; private double m_restPx; private bool m_restBuy; private int m_restQty = 1;
-		public _A2_62_Taylor3Day(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); }
+		// #159 / T-SR2: the shared sizer's per-strategy Inputs (programme overview §7.8.1 item 9), passed to sizerNeeds in StartCalc.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
+		public _A2_62_Taylor3Day(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 		protected override void Create()
 		{
 			base.Create(); RollDetection = ERollDetection.Table; RollTableFromProfile = true;
-			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "A262LE", EOrderAction.Buy));
-			m_ll = OrderCreator.Limit(new SOrderParameters(Contracts.Default, "A262LL", EOrderAction.Buy));
+			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "A262LE", EOrderAction.Buy));
+			m_ll = OrderCreator.Limit(new SOrderParameters(Contracts.UserSpecified, "A262LL", EOrderAction.Buy));
 			m_lx = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "A262LX", EOrderAction.Sell, OrderExit.FromAll));
 			m_ls = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "A262LS", EOrderAction.Sell, OrderExit.FromAll));
 			m_lt = OrderCreator.Limit(new SOrderParameters(Contracts.Default, "A262LT", EOrderAction.Sell, OrderExit.FromAll));
 		}
 		protected override void StartCalc() {
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   // #159: before base.StartCalc (validation and the loud failures run there)
 
 		if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;
  NeedsDaily = true; DailyConfig.atrRestartOnRoll = false;   /* owner 2026-11-16: carry the 20-day ATR over the roll (PR #46) */ DailyConfig.atrLength = 20; m_hi.Clear(); m_lo.Clear(); m_cl.Clear(); m_seen = false; m_day = DateTime.MinValue; m_anchorN = m_origin = -1; m_cls = m_why = ""; /* Coder 2026-11-22: a recalc reuses this object, so the day history is cleared */ DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc(); }
@@ -218,9 +235,9 @@ namespace PowerLanguage.Strategy
 			{
 				double entry = Bars.Close[0];
 				m_stop = widen(entry, priorLo - 0.5 * atr);
-				if (!budget(entry, m_stop)) { m_why = "budget"; m_done = true; m_resting.On = false; return; }
+				if (!sized(entry, m_stop)) { m_why = "sizerQ0"; m_done = true; m_resting.On = false; return; }
 				m_resting.On = false; m_done = true; m_why = "sentLowerOpen";
-				(entryOpen() ? m_le : null)?.Send(); m_ls.Send(m_stop);
+				(entryOpen() ? m_le : null)?.Send(m_q); m_ls.Send(m_stop);
 				return;
 			}
 			// Coder 2026-11-22 (Analyst Set2 follow-up: 0 trades): the low must come before the high. The buy limit at the prior RTH low
@@ -229,9 +246,9 @@ namespace PowerLanguage.Strategy
 			if (Session.rthHigh >= priorHi) { m_resting.On = false; m_done = true; m_why = "highFirst"; return; }
 			if (m_resting.On) return;   // resting; sandboxBook resends it
 			m_stop = widen(priorLo, priorLo - 0.5 * atr);
-			if (!budget(priorLo, m_stop)) { m_why = "budget"; m_done = true; return; }
-			m_restPx = priorLo; m_restBuy = true; m_resting.On = true; m_restQty = 1; m_buyHigh = 0; m_why = "limitSent";
-			(entryOpen() ? m_ll : null)?.Send(priorLo);
+			if (!sized(priorLo, m_stop)) { m_why = "sizerQ0"; m_done = true; return; }
+			m_restPx = priorLo; m_restBuy = true; m_resting.On = true; m_restQty = m_q; m_buyHigh = 0; m_why = "limitSent";
+			(entryOpen() ? m_ll : null)?.Send(priorLo, m_q);
 		}
 		// Coder 2026-11-22 (Analyst Set2 follow-up: 0 trades): the catalogue cycle. Re-anchor every 20 sessions: the buying day is the
 		// session after the lowest RTH low of the 10 completed sessions before the anchor, then every 3rd session forward (causal).
@@ -273,10 +290,9 @@ namespace PowerLanguage.Strategy
 			double floor = ticks * tickSize();
 			return entry - stop < floor ? entry - floor : stop;
 		}
-		private bool budget(double entry, double stop)
-		{
-			return riskBudgetOk(entry, stop, 1, 0.01, false);
-		}
+		// #159 / T-SR2: the shared sizer's q for the pending entry (0 = skip; proposeSize writes the rate-limited "size 0 (<cap>)" line).
+		private int m_q;
+		private bool sized(double entry, double stop) { m_q = proposeSize(entry > stop ? 1 : -1, entry, stop); return m_q >= 1; }
 
 		private DateTime m_bookDay = DateTime.MinValue;
 		private bool sandboxBook()
@@ -292,7 +308,7 @@ namespace PowerLanguage.Strategy
 			// so the limit was cancelled after its first bar. Long only: there is no short resting order.
 			if (m_restBuy)
 			{
-				(entryOpen() ? m_ll : null)?.Send(m_restPx, m_restQty);
+				(entryOpen() && sized(m_restPx, m_stop) ? m_ll : null)?.Send(m_restPx, m_q);
 			}
 			return true;
 		}

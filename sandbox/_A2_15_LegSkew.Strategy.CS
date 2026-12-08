@@ -46,12 +46,12 @@
 // Warmup: the ATR or average named in the rule.
 //
 // ## 9. Entry and filters
-// All of these must be true: the catalogue setup and the 1 percent risk-budget check.
-// Skip when: the budget fails, a required average is not ready, or the rule's filter fails.
+// All of these must be true: the catalogue setup and a sizer q of at least 1.
+// Skip when: the sizer returns q 0, a required average is not ready, or the rule's filter fails.
 //
 // ## 10. Position sizing and risk
-// Size: 1 contract. journalArm records the planned entry.
-// Risk limit: skip when 1 contract times the widened stop times BigPointValue exceeds 1 percent of equity.
+// Size: inherited from _PS_01_BalanceBreakPullback: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), with that file's six sizer Inputs (SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream; T-SR2 batch 1).
+// Risk limit: inherited: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity; q < 1 skips with a rate-limited "size 0 (<cap>)" line.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs

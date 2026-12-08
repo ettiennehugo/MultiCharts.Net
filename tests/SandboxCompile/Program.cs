@@ -299,18 +299,18 @@ static class Program
 			Check(rs >= 0 && book.IndexOf(".Send(", rs, StringComparison.Ordinal) > rs, k + " sandboxBook resend sends the entry");
 		}
 		Check(MethodBody(code("A2_54"), @"void\s+CalcBar\s*\(\s*\)").Contains("sandboxBook()"), "A2_54 CalcBar runs its resting book");
-		// A2-35 (catalogue Rev 6): acceptance on 5m closes, size 1 with the 1 percent budget on 1 contract.
+		// A2-35 (catalogue Rev 6): acceptance on 5m closes. T-SR2 batch 3: the 2-lot hosts (A2-28/32/35/45/46) send the sizer's q and plan q lots.
 		string a235 = code("A2_35");
 		Check(MethodBody(a235, @"void\s+accept\s*\(\s*DateTime\s+et\s*\)").Contains("et.Minute % 5 != 0"), "A2_35 acceptance counts 5-minute closes only");
-		Check(a235.Contains("m_le.Send(2)") && Regex.IsMatch(a235, @"(\b2\s*\*\s*risk|riskOverBudget\(2,\s*risk)") && Regex.IsMatch(a235, @"exitPlan\([^;]*,\s*2,\s*mkt"), "A2_35 enters 2 contracts (catalogue T1 50 percent), budgets 2 and plans 2 lots");
+		Check(a235.Contains("m_le.Send(m_q)") && a235.Contains("if (!sized(entry, stop))") && Regex.IsMatch(a235, @"exitPlan\([^;]*,\s*m_q,\s*mkt") && !Regex.IsMatch(a235, @"\.Send\(2\)"), "A2_35 (T-SR2) enters the sizer's q (was 2), sizes on its own stop and plans q lots (T1 50 percent)");
 		string a232 = code("A2_32");
-		Check(a232.Contains("m_le.Send(2)") && !Regex.IsMatch(a232, @"\.Send\(1\)") && Regex.IsMatch(a232, @"((?<![\d.])2\s*\*\s*risk|riskOverBudget\(2,\s*risk)") && Regex.IsMatch(a232, @"exitPlan\([^;]*,\s*2,\s*mkt") && a232.Contains("ETargetMode.ScaleOutThenRunner") && a232.Contains("Minute % 15 != 0"), "A2_32 enters 2 contracts (owner 2026-11-22), budgets 2, plans 2 lots (T1 + runner), counts 15-minute closes");
+		Check(a232.Contains("m_le.Send(m_q)") && !Regex.IsMatch(a232, @"\.Send\([12]\)") && a232.Contains("if (!sized(entry, stop))") && Regex.IsMatch(a232, @"exitPlan\([^;]*,\s*m_q,\s*mkt") && a232.Contains("ETargetMode.ScaleOutThenRunner") && a232.Contains("Minute % 15 != 0"), "A2_32 (T-SR2) enters the sizer's q (was 2, owner 2026-11-22), plans q lots (T1 + runner), counts 15-minute closes");
 		// A study that sends 2 contracts plans 2 lots in GX (it planned 1 and left a contract without exits).
 		foreach (string k in src.Keys)
 			if (Regex.IsMatch(src[k], @"\.Send\(2\)") && src[k].Contains("exitPlan("))
 				Check(!Regex.IsMatch(src[k], @"exitPlan\([^;]*,\s*1,\s*mkt"), k + " plans as many GX lots as it sends");
 		Check(Regex.IsMatch(code("A2_45"), @"GxConfig\.T1ScalePct = 60") && code("A2_45").Contains("m_far, up ?"), "A2_45 runs the second lot to the far shelf edge");
-		Check(Regex.IsMatch(code("A2_28"), @"(2\s*\*\s*risk|riskBudgetOk\(entry,\s*stop,\s*2\))") && code("A2_28").Contains("double edge = m_muMinor + m_side * m_sdMinor;"), "A2_28 budgets 2 contracts and tests its own side's edge");
+		Check(code("A2_28").Contains("if (!sized(entry, structural))") && code("A2_28").Contains("m_le.Send(m_q)") && code("A2_28").Contains("double edge = m_muMinor + m_side * m_sdMinor;"), "A2_28 (T-SR2) sizes its q on the structural stop (was 2 contracts) and tests its own side's edge");
 		foreach (string k in new[] { "YV_11", "A2_28", "A2_11", "A2_61", "A2_30", "A2_09", "A2_46", "PS_09" })
 			Check(code(k).Contains("HtfClosedBar(2,"), k + " reads closed Data2 bars (HtfClosedBar(2, ...))");
 		Check(raw.ContainsKey("A2_46") && raw["A2_46"].Contains("// Chart: Data1 = 1-minute. Data2 = 5-minute"), "A2_46 declares Data2 = 5-minute");
@@ -401,7 +401,7 @@ static class Program
 				}
 			}
 		}
-		Check(code("A2_04").Contains("m_lxLmt.Send(m_target, 1)") && code("A2_04").Contains("Contracts.UserSpecified, \"A204LT\"") && !Regex.IsMatch(raw["A2_04"], @"Size(:| stays) 1 contract"), "A2_04 2 lots: T1 one lot at 1 R, the runner on the stop / sVWAP / 11:30 flat, header agrees");
+		Check(code("A2_04").Contains("m_lxLmt.Send(m_target, Math.Abs(StrategyInfo.MarketPosition) / 2)") && code("A2_04").Contains("(entryOpen() ? m_le : null)?.Send(m_q);") && code("A2_04").Contains("Contracts.UserSpecified, \"A204LT\"") && !Regex.IsMatch(raw["A2_04"], @"Size(:| stays) 1 contract"), "A2_04 (T-SR2) q lots: T1 half of them at 1 R (was 1 of 2), the runner on the stop / sVWAP / 11:30 flat, header agrees");
 		Check(code("MT_07").Contains("private const int HtfDs = 3;") && code("MT_07").Contains("dvpRailPrice(HtfDs, ELevelKind.DvpVah, 0)") && code("MT_07").Contains("HtfClosedBar(HtfDs, 0,") && Regex.IsMatch(code("MT_07"), @"DvpConfig\.streams\s*=\s*new\[\]\s*\{\s*2\s*,\s*3\s*\}") && code("PS_25").Contains("htfStep();"), "MT_07 tests the 60m (Data3) close against the 60m DVP stream's VAH after the engines step");
 		// Analyst MT-07 retest (22 of 36 on the +2 sigma target, 13 on the bar after entry): PS-25 runs on the 15m Data2 stream in MT-07.
 		Check(Regex.IsMatch(code("MT_07"), @"override\s+int\s+signalDs\(\)\s*\{\s*return\s+2;\s*\}") && code("PS_25").Contains("protected virtual int signalDs() { return 1; }")
@@ -428,7 +428,7 @@ static class Program
 				Check(!sb.Contains("_SandboxRules.PastFlat(") && !sb.Contains("flatByDue("), kv.Key + " sandboxBook window uses the GX entry cutoff (next-bar), not the own-exit flatByDue");
 				if (sb.Contains("gxPastFlatCutoff(-1")) books++;
 			}
-			Check(Regex.Matches(code("A2_49"), @"if \(overRiskBudget\(r\)\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 risk-budget skips are taken=false signal events (Analyst run 4ca93ff2)");
+			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
 			Check(books >= 90, "sandboxBook windows on the GX cutoff: " + books);
@@ -485,11 +485,30 @@ static class Program
 		"_KD_01_AcceptBeyondRail", "_KD_03_ThreeFamilyConfluence", "_KD_04_DetrendedFitRegime", "_KD_07_NoFadeVeto", "_KD_09_FamilyCountConfluence",
 		"_KD_11_BeyondValueNode", "_AV_10_AVWAPProfileConfluence", "_AV_13_AVWAPStretchExit", "_VW_07_PriorDayVWAP" };
 
-	// T-SR2 batch 2: studies that derive from a batch-2 strategy and inherit its sizer (no sizing code of their own).
-	static readonly Dictionary<string, string> SizerInheritors2 = new Dictionary<string, string>(StringComparer.Ordinal) {
-		{ "_MT_03_CompositeValueGate", "_PS_08_NarrowIbBreak" }, { "_A2_78_DailyKillSwitch", "_OF_07_BurstExtremeBreak" }, { "_MT_07_HtfDetrendedRail", "_PS_25_AcceptBeyondRail" } };
+	// #159 / T-SR2 batch 3 (COD-18, stacked on batch 2): auction / day-type / session (A2), time-of-session (TS). A2_69 is held back
+	// (no stop in the core, so qR has no risk distance; Ettienne to decide).
+	static readonly string[] SizerBatch3 = {
+		"_A2_04_OvernightInventory", "_A2_27_BimodalVoidTraverse", "_A2_28_MinorExcess", "_A2_30_RisingEntropy", "_A2_32_SigmaMixture",
+		"_A2_35_EventReformation", "_A2_45_SinglePrintShelf", "_A2_46_VolumeGapCommitment", "_A2_49_MiddayBreakout", "_A2_51_ShockBarFade",
+		"_A2_52_TimeConfirmedOpening", "_A2_53_RTHGapFade", "_A2_56_FirstHourBreak", "_A2_57_TwoTimeframeTurn", "_A2_58_FastInSlowFade",
+		"_A2_60_MeyersNormalisedRange", "_A2_62_Taylor3Day", "_A2_65_Raschke1stCross", "_A2_66_RaschkeKaufman2nd", "_A2_67_IntradayRSIOf",
+		"_A2_68_X5BarRun", "_A2_70_OpenFadeHvGate", "_TS_01_EuropeanOpenDrift", "_TS_02_LondonOpenBreak", "_TS_03_CloseDrift",
+		"_TS_05_ZNPostRelease", "_TS_06_OvernightInventoryCorrection" };
 
-	static string[] SizerBatches() { var l = new List<string>(SizerBatch1); l.AddRange(SizerBatch2); return l.ToArray(); }
+	// T-SR2 batch 3: the no-order layers (A2 overlays, TS-07 and the L2 order-book vetoes). The same treatment as batch 2: no sizer
+	// Inputs (Ettienne 2026-12-07, t623u), the dead budget() template removed, the unused arm() template takes q.
+	static readonly string[] NoOrderLayers3 = {
+		"_A2_73_BreakevenStopAt", "_A2_74_FreeRollSell", "_A2_75_RollingHitRate", "_A2_76_SellIntoThe", "_A2_77_FailedFollowThrough",
+		"_A2_79_IntradayVolatilityContraction", "_TS_07_OpeningNoiseObservation", "_L2_01_CancellationVetoBefore", "_L2_02_BookShapeRegime", "_L2_03_ResilienceHalfLife",
+		"_L2_04_IcebergVsGenuine", "_L2_05_PreEventDepth", "_L2_06_QueueDepthRule", "_L2_07_TwoSidedCancellation" };
+	static string[] NoOrderLayers() { var l = new List<string>(NoOrderLayers2); l.AddRange(NoOrderLayers3); return l.ToArray(); }
+
+	// T-SR2 batches 2-3: studies that derive from a batch-2 strategy and inherit its sizer (no sizing code of their own).
+	static readonly Dictionary<string, string> SizerInheritors2 = new Dictionary<string, string>(StringComparer.Ordinal) {
+		{ "_MT_03_CompositeValueGate", "_PS_08_NarrowIbBreak" }, { "_A2_78_DailyKillSwitch", "_OF_07_BurstExtremeBreak" }, { "_MT_07_HtfDetrendedRail", "_PS_25_AcceptBeyondRail" },
+		{ "_A2_15_LegSkew", "_PS_01_BalanceBreakPullback" }, { "_TS_04_CLGCPit", "_PS_01_BalanceBreakPullback" } };   // batch 3: header-only (their base is batch 1)
+
+	static string[] SizerBatches() { var l = new List<string>(SizerBatch1); l.AddRange(SizerBatch2); l.AddRange(SizerBatch3); return l.ToArray(); }
 
 	// T-SR2 batch 1 (COD-18): every batch-1 strategy sizes through the shared sizer and carries no sandbox-era sizing.
 	// sizerNeeds(SizerInputs.Of(...)) is the first StartCalc statement (before base.StartCalc), the six Inputs exist with the
@@ -498,7 +517,7 @@ static class Program
 	static void SizerMigrationChecks(List<string> files)
 	{
 		var batch = new HashSet<string>(SizerBatches(), StringComparer.Ordinal);
-		var layers = new HashSet<string>(NoOrderLayers2, StringComparer.Ordinal);
+		var layers = new HashSet<string>(NoOrderLayers(), StringComparer.Ordinal);
 		int layerSeen = 0, inheritSeen = 0;
 		var entryRx = new Regex(@"(\w+)\s*=\s*OrderCreator\.(\w+)\(\s*new\s+SOrderParameters\((?<p>[^;]*?)EOrderAction\.(Buy|SellShort)\s*\)\s*\)");
 		var outside = new List<string>();
@@ -521,7 +540,7 @@ static class Program
 			{
 				layerSeen++;
 				Check(!calls && !Regex.IsMatch(code, @"OrderCreator\.|\bbudget\(|riskBudgetOk\(|riskOverBudget\(|equityAvailable\(|\bESandbox\w*|Cfg\.contracts\b")
-					&& code.Contains("exitPlan(buy, entry, stop, qty, mkt, name);") && File.ReadAllText(path).Contains("// Size: none: this module sends no order"),
+					&& (!code.Contains("exitPlan(") || code.Contains("exitPlan(buy, entry, stop, qty, mkt, name);")) && File.ReadAllText(path).Contains("// Size: none: this module sends no order"),
 					name + " (T-SR2 no-order layer) has no orders, no sizer, no budget template; its arm() template takes q; the header says it sends no order");
 				continue;
 			}
@@ -559,11 +578,11 @@ static class Program
 				}
 			}
 		}
-		Check(seen == SizerBatches().Length, "T-SR2 batches 1-2: all " + SizerBatches().Length + " strategies found (" + seen + ")");
-		Check(inheritSeen == SizerInheritors2.Count, "T-SR2 batch 2: all " + SizerInheritors2.Count + " inheritors found (" + inheritSeen + ")");
-		Check(layerSeen == NoOrderLayers2.Length, "T-SR2 batch 2: all " + NoOrderLayers2.Length + " no-order layers found (" + layerSeen + ")");
+		Check(seen == SizerBatches().Length, "T-SR2 batches 1-3: all " + SizerBatches().Length + " strategies found (" + seen + ")");
+		Check(inheritSeen == SizerInheritors2.Count, "T-SR2 batches 2-3: all " + SizerInheritors2.Count + " inheritors found (" + inheritSeen + ")");
+		Check(layerSeen == NoOrderLayers().Length, "T-SR2 batches 2-3: all " + NoOrderLayers().Length + " no-order layers found (" + layerSeen + ")");
 		Check(outside.Count == 0, "T-SR2: only batch strategies call sizerNeeds / proposeSize (" + string.Join(", ", outside) + ")");
-		Check(sends >= 100, "T-SR2 batches 1-2: entry Sends checked for the quantity: " + sends);
+		Check(sends >= 140, "T-SR2 batches 1-3: entry Sends checked for the quantity: " + sends);
 	}
 
 	static FieldInfo FieldUp(Type t, string name)
@@ -631,7 +650,9 @@ static class Program
 			Check(FieldUp(t, "m_adv").GetValue(o) != null, name + " with AdvDataStream 2 starts the sizer (ADV20 feed built)");
 			if (FieldUp(t, "m_adv").GetValue(o) == null) continue;
 			object q = MethodUp(t, "proposeSize", 4).Invoke(o, new object[] { 1, 5000.0, 4990.0, double.NaN });
-			object tally = FieldUp(t, "m_skip").GetValue(o);
+			FieldInfo tf = null;   // the base's SkipTally m_skip (a host may declare its own m_skip, e.g. A2-56's bool)
+			for (Type b = t; b != null && tf == null; b = b.BaseType) { FieldInfo f = b.GetField("m_skip", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly); if (f != null && f.FieldType.GetMethod("RunLine") != null) tf = f; }
+			object tally = tf.GetValue(o);
 			string run = (string)tally.GetType().GetMethod("RunLine").Invoke(tally, null);
 			Check((int)q == 0 && run == "skip summary (run): size 0 (AdvWarmup)=1, total=1", name + " ADV warm-up proposal is q 0 and logged as a skip: " + run);
 		}
