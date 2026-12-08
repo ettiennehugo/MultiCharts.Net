@@ -1,17 +1,18 @@
 # D-10 implementation spec: the seven order-flow / VP placeholder strategies
 
-**Rev 1.2 (draft), Tuesday 2026-12-08 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. Docs only: this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges. Rev 1.1 answered Coder's review of rev 1.0 (head `607ac1d`). Rev 1.2 answers Coder's re-review of rev 1.1 (head `f0c7078`); see the changelog.
+**Rev 1.3 (draft), Tuesday 2026-12-08 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. Docs only: this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges. Rev 1.1 answered Coder's review of rev 1.0 (head `607ac1d`). Rev 1.2 answered Coder's re-review of rev 1.1 (head `f0c7078`). Rev 1.3 records Ettienne's acceptance of all 13 §10 recommendations (§10); see the changelog.
 
 **Request.** Coder relayed on 2026-12-08 that Ettienne asked for this directly (t635u). Analyst writes the D-10 spec, Coder reviews it and implements it, and the same split applies to every spec from now on. D-10 itself was decided on 2026-11-30 (card t786s3672): *"Mark them as placeholders now and give implementation its own spec"* (`specs/root-strategy-bugfix-spec.md` L151, RB-46 L90, §2 item 5 L133). This is that spec.
 
 **Base.** `origin/main` @ `180560f` (the #185 merge). Every `file:line` below was read at that SHA.
 
-**Decisions.** Every new default and risk value in this spec is a **PROPOSED** value. Each one has a rationale, and all of them are collected in §10, "Open questions for Ettienne". Coder does not start code until Ettienne has answered §10, or has accepted the recommendations as written.
+**Decisions.** On 2026-12-08 Ettienne accepted all 13 §10 recommendations as listed (relayed by Coder: *"Accept all 13 D-10 recommendations as listed"*), and Coder approved rev 1.2. §10 is now the decisions list. In the body, a value marked **decided (§10 Dn)** is one of them. A default that is not one of the 13 and is not fixed elsewhere keeps its earlier status as a spec choice.
 
 ## Changelog
 | Rev | Date | Change |
 |---|---|---|
 | 1.0 (draft) | 2026-12-08 | First draft: shared design (§2), one section per strategy pair (§3–§6), tests and MiniPC acceptance (§7), coding plan (§8), conflicts and gaps (§9), open questions (§10). |
+| 1.3 (draft) | 2026-12-08 | Ettienne accepted all 13 §10 recommendations (relayed by Coder). §10 converted from "Open questions" to "Decisions (Ettienne 2026-12-08)"; body labels changed from PROPOSED to decided. Tier B of §7.2 rewritten: no dxFeed tick download; if too few good bid/ask sessions remain, the three order-flow strategies get a mechanics-only 2024 check. Follow-up work listed (DeltaDiv LELX migration, shared SIZE skip line). Programme overview `specs/strategies/00-programme-overview.md` §7.8.1 item 5 aligned with the code (decision 13). |
 | 1.2 (draft) | 2026-12-08 | Coder re-review fixes, each checked against `180560f`. Resting-entry `On` is set by the strategy on the qualifying bar (§2.8); `RestingEntry.Step(anchor, windowOpen)` named; `RecalcPending` pauses a resend instead of ending the order; `RestingEntry` fields reset in StartCalc; away flag skipped while ATR = 0 (§4.3); own skip key for the `DevProfileDataStream` check; §3.1 Data2 no longer lists Atr20d; POC anchor defined. |
 | 1.1 (draft) | 2026-12-08 | Coder review fixes, each checked against `180560f`. Own RTH profile setup and the prior-profile usability rule for §3, §5, §6 (§2.2, §2.3). `CurrentVwap1/2` instead of `DevelopingExtra().vwapN` (§3.2). Session-windowed calibrator (§2.5). StackedImbl state machine defined (§4.2–4.3). Recalc/replay rule, GX call order and resting-order cancellation (§2.2, §2.8). Missing "§2.6 ATR stop sanity" reference dropped. Markers and tests (§7.1), same-session CVD rule (§6.2), proxy label (§5.2), skip-key and floor wording, A-4 / A-6 / Tier B text, header fix for `_DeltaDivRevFuturesSESX` L20. No new open question; Q6, Q8 and Q13 reworded. |
 
@@ -34,7 +35,7 @@
 All seven derive from `_VolumeProfileFuturesBase` today, and this spec keeps that base (§2.2).
 
 **Out of scope.**
-- `_DeltaDivRevFuturesLELX` and `_DeltaDivRevFuturesLELX2`. They already trade, and RB-39…42 cover them. §9 item 4 and §10 Q4 cover the asymmetry this spec creates with the new SESX.
+- `_DeltaDivRevFuturesLELX` and `_DeltaDivRevFuturesLELX2`. They already trade, and RB-39…42 cover them. §9 item 4 and §10 D4 cover the asymmetry this spec creates with the new SESX.
 - The sandbox catalogue implementations of the same ideas (`sandbox/_OF_01_StackedImbalanceRetest`, `_OF_04_AbsorptionAtAn`, `_OF_05_CVDDivergenceAt`, `_DV_01_DailyPOCFirst`). This spec doesn't change them (§2.1).
 - Any change to shared code: `_CustomSignal`, the VP bases, `_OrderFlow`, `_PortMM`, `_GenericExit`, `_InstrumentProfile`. There is one exception, the small MC-free calibrator class in §2.5. It goes in a file that's already in the csproj and adds no `[Input]` to a base class.
 
@@ -53,7 +54,7 @@ All seven derive from `_VolumeProfileFuturesBase` today, and this spec keeps tha
 | Engines run only when a strategy uses them, self-calibrate from history while running, auto-detect the instrument via `IInstrument`, and log the config applied | `OrderFlowEnabled = true` only in the three order-flow pairs (POC pullback leaves it `false`). `NeedsDaily` is set only where Atr20d is read. The thresholds are rolling percentiles over closed history (§2.5). The instrument comes from the M-INSTR profile (`InstrumentProfileOf(1)`, the same as `gxFloorTicks` L6966–6975). One `CFG` line is written at the first CalcBar (§2.10). |
 | Individual native `[Input]`s, no input classes; header §17 per input | §2.11 and each strategy's inputs table. No `Cfg` object for strategy parameters, unlike `_OF_01`'s `Of01Config` L163–169. |
 | Consistent core header sections plus a plain-English lifecycle walkthrough | The 22-section template (`sandbox/ResearchStrategyHeader.template.txt` L13–151; standard `docs/research-strategy-header.md`). The walkthrough goes in §4 "Trade walkthrough" and §22 "Notes" (§2.1). |
-| Filenames `_<ID>_<StudyName>.Strategy.CS` when a catalogue ID exists | The stubs **keep their names**; §2.1 explains why. §10 Q1 asks Ettienne to confirm. |
+| Filenames `_<ID>_<StudyName>.Strategy.CS` when a catalogue ID exists | The stubs **keep their names**; §2.1 explains why (decided, §10 D1). |
 | Entry-only logic relies on GX, or on a control exit with ControlExitBars (1m 30, 5m 12, 15m 8, 60m 6, daily 5); trailing stops symmetric for shorts | Exits are embedded GX through `exitPlan` (§2.7), with `ExitControl` and `ControlExitBarsM1…D1` as host inputs (GX spec §4.9 L335–360; `_GenericExit` L80–85). There is no trailing stop in v1. If one is added later, it uses `GxConfig.TrailMode`, which already mirrors for shorts. |
 | New `.CS` files need a `Compile Include` in the csproj | Keeping the names means **no new `.CS` file and no csproj change** (§2.1, §8). If Ettienne picks renaming in Q1, the implementer must swap exactly seven `Compile Include` lines. Analyst does not do that here. |
 | Logging uses per-line `File.AppendAllText` | Use only the base `trace` / `logSkip` / `journalArm`. The base writes one `File.AppendAllText` per line (`_CustomSignal` L113–128). No `StreamWriter` and no buffered writer. |
@@ -87,7 +88,7 @@ All seven derive from `_VolumeProfileFuturesBase` today, and this spec keeps tha
 
 ### 2.1 Names, catalogue IDs and the header
 
-- **Keep the seven existing file and class names. PROPOSED; §10 Q1.** Reasons:
+- **Keep the seven existing file and class names (decided, §10 D1).** Reasons:
   1. Each is the owner's own rule set, not the catalogue rule. Catalogue-ID files already exist in `sandbox/` for the catalogue versions: OF-01 → `_OF_01_StackedImbalanceRetest`, OF-04 → `_OF_04_AbsorptionAtAn`, OF-05 → `_OF_05_CVDDivergenceAt`, DV-01 → `_DV_01_DailyPOCFirst` (same YouTube source `uDvT4uDWgB4` as the POC stub). `specs/strategies/06-of-01-stacked-imbalance-retest.md` L41 calls `_StackedImblContLELX` "different rules … a possible later registration". A `_OF_01_*` name on the owner variant would collide with the catalogue file or misdescribe it.
   2. The files are already production `Compile Include` entries (`PLStudies.csproj` L492–502). Saved workspaces may reference the class names. Renaming costs seven csproj edits for no behaviour gain.
   3. The template's naming rule (`ResearchStrategyHeader.template.txt` L3) applies "when a catalogue ID exists" for the idea as implemented. These are variants without their own ID.
@@ -155,7 +156,7 @@ All seven derive from `_VolumeProfileFuturesBase` today, and this spec keeps tha
 | Data2 | **Daily**, same symbol | yes | (a) ADV20 for the sizer's qV, all seven strategies: `AdvDataStream = 2` (ThreeCap fails loudly at StartCalc without a daily series, `_CustomSignal` L5810–5819). (b) M-DAILY Atr20d, **§5 only** (`DailyConfig.dataStream = 2`, §2.2 step 4). |
 | Data3 | Optional higher timeframe (30m / 60m / 240m), same symbol | no | Confluence level source through the inherited VWAP slot 2 (§2.3b). Off by default (`Vwap2Type = Disabled`). This is the stubs' "[optional] Secondary … confluence" line. |
 
-Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondary cumulative delta chart". With the T-OF1 host that chart is **not needed**, because CVD comes from `CumDelta()` on Data1 (§6; §10 Q4). The stubs' "primary … or contract based counts" option is allowed (non-time bars). The footprint engine supports them (`BarInput.TimeBased` L146–148), but acceptance uses time bars only.
+Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondary cumulative delta chart". With the T-OF1 host that chart is **not needed**, because CVD comes from `CumDelta()` on Data1 (§6; decided, §10 D4). The stubs' "primary … or contract based counts" option is allowed (non-time bars). The footprint engine supports them (`BarInput.TimeBased` L146–148), but acceptance uses time bars only.
 
 ### 2.3b Profile and VWAP levels (shared by §3, §5 and §6 `Structural`)
 
@@ -174,12 +175,11 @@ Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondar
 - `Absorption()` already returns Unavailable unless the bar has a ladder and quality is **High or better** (L541).
 - `StackedImbalances()` and `DiagonalImbalances()` need a ladder (`FootprintBar.HasLadder` L185: Aggressor / McBidAsk / Quote / TickRule). BarUpDown never has one.
 - Each order-flow strategy has a typed input `MinFlowQuality` (`_OrderFlow.FlowQuality`). A signal bar whose value or result has `Quality > MinFlowQuality` (worse), is Unavailable, or is `Developing` is skipped with the key `flow quality`. That skip is counted once per bar and logged once per day per reason.
-- Proposed defaults:
+- Defaults (decided, §10 D3):
   - **High** for Absorption and StackedImbl. That means MC-BidAsk or Quote. TickRule imbalances are artefacts (catalogue OF-01 "Fails when"; OF-04 tier ≥ 3).
   - **Medium** for DeltaDiv: TickRule or better, never BarUpDown.
-  - §10 Q3.
 - Catalogue and base-class rule: anything before the tick window is BarUpDown (Low), so "never use it for footprint / imbalance / absorption signals" (`specs/base-class-spec.md` L537). The defaults above enforce this.
-- `FlowSource` input (`EFlowTickSource`), default `DataLoader`. Use `None` for mechanics runs that must not request any tick history (§7 Tier A). §10 Q2 asks Ettienne whether a `DataLoader` tick request counts as a data download under his rule.
+- `FlowSource` input (`EFlowTickSource`), default `DataLoader`. Use `None` for mechanics runs that must not request any tick history (§7 Tier A). **Decided (§10 D2): no dxFeed tick download.** Analyst does not run acceptance with `FlowSource = DataLoader`. The acceptance runs use `FlowSource = None`, and the three order-flow strategies get a mechanics-only 2024 check (§7.2 Tier B).
 
 ### 2.5 Self-calibration ("engines calibrate from history while running")
 
@@ -191,7 +191,7 @@ Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondar
 - **What is fed.** Only closed RTH bars of Data1, after that bar's signal has been evaluated; never a bar with `rollOn(1)`; only bars whose value is available (a ladder for StackedImbl, `Quality <= MinFlowQuality` for the delta calibrator). Each calibrator is listed in its strategy section.
 - Before warm-up completes, every setup skips with `warm-up` and the detail `calibrator(<name>) sessions(<completed>/<need>)`, where `need` is `NeededSessions`.
 - Calibrators reset only in StartCalc (§2.2 step 7). They do **not** reset at a session or roll, because a percentile over 20 sessions spans rolls by design.
-- `CalibSessions` (default 20, ≥ 5) is the window in RTH sessions (§10 Q7). No bar-count conversion is needed.
+- `CalibSessions` (default 20, ≥ 5) is the window in RTH sessions (decided, §10 D7). No bar-count conversion is needed.
 - Cost: a 5-minute ES session adds about 78 × 40 × 2 ≈ 6 000 ladder values; 20 sessions hold about 125 000 doubles. That is acceptable, and one sort per session roll is cheap.
 
 ### 2.6 Stop, cost floor and sizing (same for all seven)
@@ -235,8 +235,8 @@ Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondar
 
 - **Entries RTH only:** `IsRth()` (`_VolumeProfileFuturesBase` L256). The setup state (zones, the absorption candidate, swings) is still tracked in ETH, and the entry order is sent only in RTH, as in `_OF_01` L251.
 - **Position:** flat or one. No scale-in, no reversal. Each class trades one side.
-- **Re-entry:** `MaxEntriesPerSession` (int; 0 = unlimited) counts entries per Globex trading day (`tradingDayKey`). Skip key `session entry limit`. Proposed defaults are in each table (§10 Q9).
-- **Event blackout:** not in v1. These are root owner studies, and the stubs don't mention news. §10 Q10.
+- **Re-entry:** `MaxEntriesPerSession` (int; 0 = unlimited) counts entries per Globex trading day (`tradingDayKey`). Skip key `session entry limit`. Decided (§10 D9): Absorption 2, StackedImbl 2, POC 1, DeltaDiv 0 (unlimited).
+- **Event blackout:** none in v1 (decided, §10 D10). These are root owner studies, and the stubs don't mention news.
 - **Resting entries and how an old order is cancelled.** MultiCharts orders live one bar, so a resting limit or stop stays alive only while the strategy sends it again each bar. A resting order from an earlier setup is therefore cancelled by **not sending it again**.
   - The decision comes from the `_CustomSignal` wrapper `RestingEntry` (`_CustomSignal` L2982–3007), not from the four-argument `RestingEntryState.Step` (`_EntryGates` L58–63). The strategy creates one `m_resting = new RestingEntry(this)` in its constructor and calls **`m_resting.Step(anchor, windowOpen)`** (L2998–3006). The wrapper reads `StrategyInfo.MarketPosition` and `TradesToday` itself.
   - **Only the host sets `On`.** `RestingEntryState.Step` returns `Look` when `!On` (`_EntryGates` L26–27, L52), and nothing inside `Step` ever turns `On` on. The sandbox hosts set `m_resting.On = true` in the same statement in which they send the resting order (`_PS_10` L210: `m_resting.On = true; … m_le.Send(entry, m_restQty);`).
@@ -313,7 +313,7 @@ Strategy-specific keys are listed in §3–§6.
 | `RiskPct` | double | `_PortSize.RiskPctDefault` (1) | % equity | 0 < x ≤ 1 | qR. |
 | `MaxAdvPct` | double | `_PortSize.MaxAdvPctDefault` (20) | % ADV20 | 0 < x ≤ 100 | qV. |
 | `FixedContracts` | int | `_PortSize.FixedContractsDefault` | contracts | ≥ 1 | Mechanics mode only. |
-| `AdvDataStream` | int | **2** | Data index | daily, not Data1 | The shared default is 0 = unset (`_OF_01` L190), so this spec **sets 2** because Data2 is the required daily stream (§2.3). PROPOSED, §10 Q11. |
+| `AdvDataStream` | int | **2** | Data index | daily, not Data1 | The shared default is 0 = unset (`_OF_01` L190), so this spec **sets 2** because Data2 is the required daily stream (§2.3). Decided, §10 D11. |
 | `NoEntryMinutesBeforeFlat` | int | 25 | minutes | ≥ 0 (negative = 0) | Owner 2026-11-22 value (`_OF_01` L94–101). |
 | `MaxEntriesPerSession` | int | per strategy | entries | ≥ 0, 0 = unlimited | §2.8. |
 | `TargetR` | double | per strategy | R | > 0 | GX single target in R (§2.7). |
@@ -406,19 +406,19 @@ The absorption result is `Developing` until the next bar has closed (L553–555)
 
 ### 3.6 Inputs (in addition to §2.11)
 
-| Input | Type | Default (PROPOSED) | Units | Constraints | Behaviour / rationale |
+| Input | Type | Default | Units | Constraints | Behaviour / rationale |
 |---|---|---|---|---|---|
 | `EdgeTicks` | int | 2 | ticks | ≥ 1 | Absorption edge band. Engine default (L538). |
 | `AbsorbVolMult` | double | 2.0 | × mean level volume | ≥ 1 | Engine default. |
 | `HoldTicks` | int | 1 | ticks | ≥ 0 | Close must hold this far off the extreme. Engine default. |
-| `VolPctl` | double | 90 | percentile | 50–99.9 | Stub "high volume … volume percentile". P90 ≈ catalogue OF-04 "volume z ≥ 2". §10 Q7. |
-| `ZoneTicks` | int | 4 | ticks | ≥ 0 | Distance from the extreme to a level. One ES point. §10 Q7. |
-| `EntryValidBars` | int | 3 | bars | ≥ 1 | Scalp. The limit dies quickly. |
+| `VolPctl` | double | 90 | percentile | 50–99.9 | Stub "high volume … volume percentile". P90 ≈ catalogue OF-04 "volume z ≥ 2". Decided, §10 D7. |
+| `ZoneTicks` | int | 4 | ticks | ≥ 0 | Distance from the extreme to a level. One ES point. Decided, §10 D7. |
+| `EntryValidBars` | int | 3 | bars | ≥ 1 | Scalp. The limit dies quickly. Decided, §10 D7. |
 | `StopBufferTicks` | int | 1 | ticks | ≥ 0 | Beyond the absorption extreme (stub). Same as the LELX DeltaDiv default (L239). |
-| `TargetR` | double | 2.0 | R | > 0 | Middle of the stub's 1.5–3. §10 Q5. |
-| `MaxEntriesPerSession` | int | 2 | entries | ≥ 0 | Scalp, so more than one attempt. §10 Q9. |
-| `MinFlowQuality` | FlowQuality | `High` | n/a | n/a | The engine needs High anyway (L541). |
-| `CalibSessions` | int | 20 | completed RTH sessions | ≥ 5 | §2.5. |
+| `TargetR` | double | 2.0 | R | > 0 | Middle of the stub's 1.5–3. Decided, §10 D5. |
+| `MaxEntriesPerSession` | int | 2 | entries | ≥ 0 | Scalp, so more than one attempt. Decided, §10 D9. |
+| `MinFlowQuality` | FlowQuality | `High` | n/a | n/a | The engine needs High anyway (L541). Decided, §10 D3. |
+| `CalibSessions` | int | 20 | completed RTH sessions | ≥ 5 | §2.5. Decided, §10 D7. |
 
 ### 3.7 Lifecycle walkthrough (header §4 text, LE)
 1. **Create.** Order flow switches on, GX orders and the buy-limit entry are created, and roll detection is set to the CME table.
@@ -479,10 +479,10 @@ Call bar t the **creation bar** `c` when it creates a zone.
 ### 4.3 Entry arms (LE). Both are available; `EntryArm` selects them.
 
 **Definitions, used by both arms.** All are evaluated on each closed bar `t > c`, in the order of the numbered steps below. `ATR_t = averageTrueRange(Bars, 14)` (`_CustomSignal` L6190: simple mean of 14 true ranges; returns 0 until 15 bars exist, which is `warm-up` with detail `atr14(0)`) computed **on bar t**.
-- **Inside bar (LE):** the bar **overlaps** the zone: `Low[t] ≤ zHi` and `High[t] ≥ zLo`. With the break rule below (a bar with `Low[t] < zLo` kills the zone first) an inside bar that survives therefore has `zLo ≤ Low[t] ≤ zHi`. "Fully inside" is not required; the stub says "trade inside the zone" and "test the zone", and a wick into the zone is a test. PROPOSED, §10 Q8.
+- **Inside bar (LE):** the bar **overlaps** the zone: `Low[t] ≤ zHi` and `High[t] ≥ zLo`. With the break rule below (a bar with `Low[t] < zLo` kills the zone first) an inside bar that survives therefore has `zLo ≤ Low[t] ≤ zHi`. "Fully inside" is not required; the stub says "trade inside the zone" and "test the zone", and a wick into the zone is a test. Decided, §10 D8.
 - **Away flag:** latched once and kept until the zone ends. It is set on the first bar j > c with **`ATR_j > 0`** and `High[j] ≥ zHi + AwayAtr × ATR_j`, using the ATR of **the bar that makes the excursion**, not the creation bar's. A later bar never re-evaluates it.
   - **Skip the away test while `ATR_j == 0`** (fewer than 15 bars of Data1). Otherwise the threshold is `zHi + 0`, and any bar with `High ≥ zHi` would latch the flag. Such a bar leaves the flag unchanged.
-- **Consecutive inside count:** the number of **consecutive** inside bars. A bar that is not inside (`Low[t] > zHi`) resets it to 0. It only counts while the away flag is not set; once the flag is set the count is frozen and Arm B can no longer arm on this zone. PROPOSED, §10 Q8 (the alternative is a cumulative count).
+- **Consecutive inside count:** the number of **consecutive** inside bars. A bar that is not inside (`Low[t] > zHi`) resets it to 0. It only counts while the away flag is not set; once the flag is set the count is frozen and Arm B can no longer arm on this zone. Decided, §10 D8 (a cumulative count was the alternative and is not used).
 
 **Per-bar order of evaluation on bar t (zone live, flat, no live resting order):**
 1. **Break check.** `Low[t] < zLo` → zone broken. Stop here.
@@ -521,7 +521,7 @@ An order that expires unfilled leaves the zone Active. Each arm may place **at m
 
 ### 4.4 Stop, target
 - **Structural stop:** LE `zLo − StopBufferTicks × tick`; SE `zHi + StopBufferTicks × tick` (stub: "zone low … + a buffer"). Then widened (§2.6).
-- **Target:** `TargetR` R through GX. HVN/VAH targets: §10 Q8.
+- **Target:** `TargetR` R through GX (decided, §10 D5). HVN/VAH structural targets are opt-in only and not in v1 for this pair (decided, §10 D8).
 
 ### 4.5 Strategy-specific skip keys
 - `no stack` (noteSkip only).
@@ -534,7 +534,7 @@ An order that expires unfilled leaves the zone Active. Each arm may place **at m
 
 ### 4.6 Inputs (in addition to §2.11)
 
-| Input | Type | Default (PROPOSED) | Units | Constraints | Behaviour / rationale |
+| Input | Type | Default | Units | Constraints | Behaviour / rationale |
 |---|---|---|---|---|---|
 | `Ratio` | double | 3.0 | × diagonal | ≥ 3 (engine floor, L577) | Dale and the catalogue use 300 %. |
 | `MinStack` | int | 3 | levels | ≥ 3 (engine floor, L606) | Stub: "at least a specific number of levels". |
@@ -542,12 +542,12 @@ An order that expires unfilled leaves the zone Active. Each arm may place **at m
 | `EntryArm` | `EStackArm` (new nested enum `{ Both = 0, ReturnTest = 1, InsideTest = 2 }`) | `Both` | n/a | n/a | Stub 2.1 / 2.2. |
 | `AwayAtr` | double | 1.0 | × ATR(14) Data1, ATR of the excursion bar | > 0 | Catalogue OF-01 "moves ≥ 1 ATR5 away". |
 | `TestBarIndex` | int | 2 | n-th consecutive inside bar | 2 or 3 | Stub "second/third bar". Consecutive count, §4.3. |
-| `ZoneMaxBars` | int | 36 | bars | ≥ 1 | Zone life, 3 h on 5m. Keller's "a stack from 3 hours ago is stale" (06-of-01 spec). Ends the zone and any order on it. §10 Q8. |
+| `ZoneMaxBars` | int | 36 | bars | ≥ 1 | Zone life, 3 h on 5m. Keller's "a stack from 3 hours ago is stale" (06-of-01 spec). Ends the zone and any order on it. Decided, §10 D8. |
 | `EntryValidBars` | int | 3 | bars | ≥ 1 | Order life for the stop (Arm A) and the limit (Arm B), capped by the remaining zone life (§4.3). |
-| `StopBufferTicks` | int | 2 | ticks | ≥ 0 | Stub "+ a buffer". §10 Q8. |
-| `TargetR` | double | 2.0 | R | > 0 | §10 Q5. |
-| `MaxEntriesPerSession` | int | 2 | entries | ≥ 0 | §10 Q9. |
-| `MinFlowQuality` | FlowQuality | `High` | n/a | n/a | §2.4. |
+| `StopBufferTicks` | int | 2 | ticks | ≥ 0 | Stub "+ a buffer". Decided, §10 D8. |
+| `TargetR` | double | 2.0 | R | > 0 | Decided, §10 D5. |
+| `MaxEntriesPerSession` | int | 2 | entries | ≥ 0 | Decided, §10 D9. |
+| `MinFlowQuality` | FlowQuality | `High` | n/a | n/a | §2.4. Decided, §10 D3. |
 
 ### 4.7 Lifecycle walkthrough (LE)
 1. **On each closed 5-minute bar,** the footprint engine reports any runs of three or more buy imbalances at 300 %, where each level's volume is above the 70th percentile of recent ladder volume. The lowest such run becomes the zone.
@@ -580,7 +580,7 @@ The exit has take profit equal to stop loss, and TP/SL must be no more than 10�
   - **Caveat 1, empty before 09:30.** After the 18:00 Globex reset the Own window is empty until the first RTH bar. `RthProfile()` is null then, so §5 skips with `warm-up` (`developing profile(null)`). Entries are RTH-only, so this costs nothing.
   - **Caveat 2, partial windows.** `PriorRthProfile()` does not drop `isPartial` windows (`_VolumeProfileFuturesBase` L551–556; `migrationProfiles` drops them at L544, but this accessor does not). **Decision:** a partial prior window is skipped (`warm-up`, `prior profile(partial)`), per `priorProfileUsable()` (§2.3b). On a 2024 run that is only the first session after the start of history.
   - The same helper rejects a prior profile that spans a roll.
-- The stub says "VP over daily sessions (span = 138 bars for full futures day)". RTH vs full Globex session is §10 Q6. The proposal is RTH, which matches DV-01 sandbox L15 and `PriorRthProfile`.
+- The stub says "VP over daily sessions (span = 138 bars for full futures day)". The profile is the prior **RTH** profile (decided, §10 D6), which matches DV-01 sandbox L15 and `PriorRthProfile`.
 
 ### 5.2 Entry conditions (LE), evaluated on each closed Data1 bar of the current RTH session
 
@@ -595,7 +595,7 @@ The bars are evaluated with:
 - *Why.*
   1. The POC is the heaviest node of the profile by definition, it is exact on closed bars, and it needs no node detection, which is unstable early in the session when the histogram has few rows.
   2. Using the stub's own ADR scale for the away offset keeps the three scales (away, stop, band) on one source, `Atr20d`. It avoids a second multi-bar ATR source that production bases do not have.
-- *Consequence.* The volume centre moves more slowly than price, so this rule usually arms later than DV-01, and it can skip a day where price moved away and snapped back with no volume built. It is a deliberate approximation. §10 Q6 asks whether Ettienne accepts it or wants the DV-01 form (an `RthProfile().hvns` node above `P` plus a one-ATR price excursion), which is a small change to this step.
+- *Consequence.* The volume centre moves more slowly than price, so this rule usually arms later than DV-01, and it can skip a day where price moved away and snapped back with no volume built. It is a deliberate approximation. **Accepted for v1 and labelled as a proxy (decided, §10 D6).** The DV-01 form (an `RthProfile().hvns` node above `P` plus a one-ATR price excursion) is not used.
 
 1. **Formed.** All of: `priorProfileUsable()` (§2.3b: non-null, `pocComplete`, `!isPartial`, no roll), `RthProfile()` non-null, and `A` > 0. Otherwise `warm-up` (or `prior profile crosses roll`).
 2. **First test not yet used.** Since today's RTH open, no closed bar has had `Low ≤ P` (LE). If one did before the arm (step 3) was met, the day is done (`first test used`).
@@ -623,14 +623,14 @@ The bars are evaluated with:
 
 ### 5.5 Inputs (in addition to §2.11; no order-flow inputs)
 
-| Input | Type | Default (PROPOSED) | Units | Constraints | Behaviour / rationale |
+| Input | Type | Default | Units | Constraints | Behaviour / rationale |
 |---|---|---|---|---|---|
-| `AwayAdrFrac` | double | 0.15 | × Atr20d | > 0 | How far today's developing POC must sit beyond the prior POC. A **proxy** for the stub's "HVN above + one 5-bar ATR away" (§5.2). It reuses the stub's ADR scale. §10 Q6. |
-| `StopAdrFrac` | double | 0.15 | × Atr20d | 0.10–0.20 | Middle of the stub's 10–20 %. DV-01 sandbox uses the same value (L15). |
-| `MaxStopAdrFrac` | double | 0.20 | × Atr20d | ≥ `StopAdrFrac` | Stub upper bound. Skip if the floor pushes the stop beyond it. |
-| `FrontRunTicks` | int | 0 | ticks | ≥ 0 | 0 = limit exactly at the POC (stub "when price hits POC"). |
-| `TargetR` | double | 1.0 | R | > 0 | Stub. |
-| `MaxEntriesPerSession` | int | 1 | entries | 0–1 recommended | Stub "first test only". |
+| `AwayAdrFrac` | double | 0.15 | × Atr20d | > 0 | How far today's developing POC must sit beyond the prior POC. A **proxy** for the stub's "HVN above + one 5-bar ATR away" (§5.2). It reuses the stub's ADR scale. Decided, §10 D6. |
+| `StopAdrFrac` | double | 0.15 | × Atr20d | 0.10–0.20 | Middle of the stub's 10–20 %. DV-01 sandbox uses the same value (L15). Decided, §10 D6. |
+| `MaxStopAdrFrac` | double | 0.20 | × Atr20d | ≥ `StopAdrFrac` | Stub upper bound. Skip if the floor pushes the stop beyond it. Decided, §10 D6. |
+| `FrontRunTicks` | int | 0 | ticks | ≥ 0 | 0 = limit exactly at the POC (stub "when price hits POC"). Decided, §10 D6. |
+| `TargetR` | double | 1.0 | R | > 0 | Stub: TP = SL. Decided, §10 D5. |
+| `MaxEntriesPerSession` | int | 1 | entries | 0–1 | Stub "first test only". Decided, §10 D9. |
 
 ### 5.6 Lifecycle walkthrough (LE)
 1. **After each completed RTH session,** the Own RTH profile engine has yesterday's profile and its POC. A partial or roll-crossing prior profile is skipped.
@@ -648,7 +648,7 @@ The bars are evaluated with:
 **Source.** Stub L10–21: Volume Profile Book 1 ch. 6.1. Price stalls at a local high while cumulative delta gains bearish momentum. The stop goes above the local high, and the target is a reward factor of 1.5–3 (HVN/VAH exits "TBD").
 
 **Mirror of `_DeltaDivRevFuturesLELX`.** The pivot, stall and divergence rules mirror LELX L442–592 one for one. Three things differ, all for the standing rules:
-- (a) delta comes from the T-OF1 host, not a Data2 delta chart (§10 Q4);
+- (a) delta comes from the T-OF1 host, not a Data2 delta chart (decided, §10 D4);
 - (b) size comes from the #159 sizer, not `riskBasedPositionSize` + `capByNotional` (L676–680);
 - (c) the exit is embedded GX with the floor, not raw stop/limit orders.
 
@@ -685,8 +685,8 @@ The swing is remembered whether or not it traded (mirror of L511).
 - **Entry:** sell short market next bar (LELX uses `MarketNextBar`, L252). The planned entry is `Close[0]`. A market order fills on the next bar, so there is no resting order to cancel. `exitPlan` is called on the signal bar as in §2.6 item 5.
 - **Structural stop:** `High[k] + StopBufferTicks × tick` (header text of the stub, L20, is corrected to "above", §2.1). Then widened (§2.6). The strategy sends no stop of its own; GX does (§2.2 "GX call order").
 - **Target.** `TargetMode` input, `EDdrTarget { RMultiple = 0, Structural = 1 }`:
-  - `RMultiple` (**default, PROPOSED**): GX single target at `TargetR` R.
-  - `Structural`: the nearest level **below** the entry whose distance is ≥ `TargetR` × R. Sources: `PriorRthProfile()` POC, VAL and HVN peaks (only when `priorProfileUsable()` passes, §2.3b), and today's `RthProfile()` POC and VAL (null → omitted). This mode needs the **Own RTH profile setup of §2.2 step 3**; without it there is no prior-profile source and the mode would never find a target. An unusable source is left out of the candidate set. GX `FinalTargetUnit = Points`. If none qualifies, skip with `no target clears hurdle`. This is the SESX counterpart of LELX's `trySelectTarget` hurdle (L688–700), simplified to the profiles the base already exposes. It answers the stub's "HVN/VAH exits" TBD, but stays opt-in (§10 Q8).
+  - `RMultiple` (**default**, decided §10 D5 / D8): GX single target at `TargetR` R.
+  - `Structural`: the nearest level **below** the entry whose distance is ≥ `TargetR` × R. Sources: `PriorRthProfile()` POC, VAL and HVN peaks (only when `priorProfileUsable()` passes, §2.3b), and today's `RthProfile()` POC and VAL (null → omitted). This mode needs the **Own RTH profile setup of §2.2 step 3**; without it there is no prior-profile source and the mode would never find a target. An unusable source is left out of the candidate set. GX `FinalTargetUnit = Points`. If none qualifies, skip with `no target clears hurdle`. This is the SESX counterpart of LELX's `trySelectTarget` hurdle (L688–700), simplified to the profiles the base already exposes. It answers the stub's "HVN/VAH exits" TBD, but stays opt-in (decided, §10 D8).
 
 ### 6.4 Strategy-specific skip keys
 - `higher low not stall` → SE `lower high not stall`.
@@ -701,18 +701,18 @@ Each is written once per reason per day. The per-swing Debug traces mirror LELX'
 
 ### 6.5 Inputs (in addition to §2.11)
 
-| Input | Type | Default (PROPOSED) | Units | Constraints | Behaviour / rationale |
+| Input | Type | Default | Units | Constraints | Behaviour / rationale |
 |---|---|---|---|---|---|
 | `PivotStrength` | int | 3 | bars | ≥ 1 | Same as LELX (L235). |
 | `EqualHighTicks` | int | 1 | ticks | ≥ 0 | Mirror of `EqualLowTicks` (L236). |
-| `DeltaFallMult` | double | 1.0 | × median \|bar delta\| | ≥ 0 | Self-calibrated threshold. §10 Q3. |
+| `DeltaFallMult` | double | 1.0 | × median \|bar delta\| | ≥ 0 | Self-calibrated threshold. Decided, §10 D3. |
 | `MaxEntryDistanceTicks` | int | 8 | ticks | ≥ 1 | Same as LELX (L238). |
 | `StopBufferTicks` | int | 1 | ticks | ≥ 0 | Same as LELX (L239). |
 | `RequireBearishClose` | bool | true | n/a | n/a | Mirror of `RequireBullishClose` (L240). |
 | `TargetMode` | `EDdrTarget` | `RMultiple` | n/a | n/a | §6.3. `Structural` also switches on the Own RTH profile setup (§2.2 step 3). |
-| `TargetR` | double | 2.0 | R | > 0 | Same as LELX `ProfitFactor` (L234). |
-| `MaxEntriesPerSession` | int | 0 | entries | ≥ 0 | LELX default `OneTradePerGlobexDay = false` (L243). |
-| `MinFlowQuality` | FlowQuality | `Medium` | n/a | n/a | TickRule or better. BarUpDown only when set to `Low` for research (§10 Q3). |
+| `TargetR` | double | 2.0 | R | > 0 | Same as LELX `ProfitFactor` (L234). Decided, §10 D5. |
+| `MaxEntriesPerSession` | int | 0 | entries | ≥ 0 | 0 = unlimited. LELX default `OneTradePerGlobexDay = false` (L243). Decided, §10 D9. |
+| `MinFlowQuality` | FlowQuality | `Medium` | n/a | n/a | TickRule or better. BarUpDown only when set to `Low` for research. Decided, §10 D3. |
 | `CvdReset` | ResetMode | `Session` | n/a | n/a | §6.1. |
 | `CalibSessions` | int | 20 | completed RTH sessions | ≥ 5 | §2.5. |
 
@@ -778,16 +778,12 @@ LELX's `AllowOutsideRth`, `AllowAsia`, `FlatMinutesBeforeClose`, `TargetScanCoun
 | A-7 | any above | all | Sizing: every `SIZE Info` sized line has `q ≥ 1` and a bind name, with no forced 1. `SizingMode = FixedContracts` 2 → every entry qty 2. A `size 0 (…)` skip names its cap. |
 | A-8 | all | all | Skip lines: each `SKIP <key>: …` appears at most once per key per trading day. Each host skip detail contains `risk$/ct(` and `rule(`. The per-day summary lines exist. Report where the logs end if a run truncates. |
 
-**Tier B: signal tier inside the 2024 bid/ask window** (Absorption, StackedImbl, DeltaDiv at default quality). **Data-gated.** Run it only after §10 Q2 is answered.
-1. **Window check (read-only).** On `@ES` 1m, run `_AbsorptionRevFuturesLELX` with `FlowSource = DataLoader`. `FlowCfg.McBidAsk` defaults to Off, so **no** `OF McBidAsk loaded` line is expected. Read the per-session `OF` source tally lines (Aggressor / Quote / TickRule / BarUpDown counts per session) to find the first session whose bars reach High quality in 2024. The programme overview records `@ES` bid/ask from **2024-10-28** (L116). The dxFeed window is about 2 years and may **slide** (live-check Check 4 L112), so as of 2026-12-08 little or no 2024 tick history may remain. Record the start per root: ES, NQ, MES, MNQ.
-2. **If at least 20 High-quality RTH sessions exist in 2024 for a root:**
-   - run Absorption LE/SE (1m), StackedImbl LE/SE (5m) and DeltaDiv SE (1m) over that span;
-   - pass = no exceptions, and each study shows either ≥ 1 entry or a skip summary explaining zero entries by key (§2.9 / §3.5 / §4.5 / §6.4);
-   - every entry's quality is ≤ `MinFlowQuality` (journal);
-   - stops ≥ floor;
-   - shorts only from SESX and longs only from LELX;
-   - trade counts and net P&L **sign** reported per study and root.
-3. **If fewer than 20 sessions exist:** Tier B is **not testable on 2024**. Report it as data-gated. Do **not** substitute 2025–2026 data.
+**Tier B: order-flow acceptance without a tick download** (Absorption, StackedImbl, DeltaDiv). **Decided (§10 D2): no dxFeed tick download.** Analyst runs no acceptance with `FlowSource = DataLoader`, because that makes DataLoader 1-tick Trade/Bid/Ask history requests to dxFeed.
+
+1. **No window check that requests ticks.** The earlier plan ran `_AbsorptionRevFuturesLELX` with `FlowSource = DataLoader` to find the first 2024 session with High-quality footprints. That is dropped.
+2. **What is known without a request.** The programme overview records `@ES` bid/ask from **2024-10-28** (L116). The dxFeed window is about 2 years and may **slide** (live-check Check 4 L112), so as of 2026-12-08 little or no 2024 tick history may remain. The start for NQ, MES and MNQ is not recorded.
+3. **Signal-tier runs are not part of the 2024 acceptance.** Running Absorption, StackedImbl and DeltaDiv at default quality needs tick history from dxFeed, which decision D2 rules out. If good bid/ask sessions are ever known from records already on hand, a signal-tier run would still need a new decision from Ettienne; this spec does not plan one.
+4. **Mechanics-only 2024 check (the expected case, too few good bid/ask sessions remain in 2024):** the three order-flow strategies (Absorption LE/SE, StackedImbl LE/SE, DeltaDiv SESX) get a **mechanics-only 2024 check**. That is Tier A with `FlowSource = None` (A-1, A-3, A-4, A-7, A-8): compile, StartCalc, the `INSTR` and `CFG` lines, 0 entries at default quality with the `flow quality` skip, the A-4 fallback, sizing and skip-log checks. Report it as **"mechanics-only, signal tier not tested on 2024"**. Do **not** substitute 2025–2026 data.
 
 These are mechanics and behaviour checks. They are not edge evidence: the catalogue requires W-T with K-SH placebos (L1507), which 2024-only data cannot supply.
 
@@ -801,8 +797,9 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
 | 2 | D10-2 | DeltaDiv SESX (§6) and `DdrSeRules`. |
 | 3 | D10-3 | Absorption pair (§3) and StackedImbl pair (§4). |
 
-- No csproj change in any of them, because the names are kept. If §10 Q1 = rename, each PR swaps exactly its files' `Compile Include` lines, and nothing else changes in the csproj.
-- Each PR: headless suites green; then Analyst Tier A on the MiniPC; Tier B only for D10-2/3 once Q2 is answered.
+- No csproj change in any of them, because the names are kept (decided, §10 D1).
+- Each PR: headless suites green; then Analyst Tier A on the MiniPC. For D10-2/3 the order-flow acceptance is the mechanics-only 2024 check of §7.2 Tier B (decided, §10 D2: no dxFeed tick download).
+- **Follow-up work, outside D-10** (separate later PRs, not scheduled here): (a) bring `_DeltaDivRevFuturesLELX` up to current sizing, the cost floor and GX, and to the host CVD, so the pair is symmetric (decided, §10 D4); (b) add dollar risk to the shared `SIZE … skipped` line (`_PortSize.Line`, decided §10 D12).
 - Coder does not merge. Ettienne merges.
 
 ---
@@ -810,7 +807,7 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
 ## 9. Conflicts and gaps found
 
 1. **RB-45 is only partly applied.** `_StackedImblContSESX.Strategy.CS` L19 still says "without breaking the extreme **low**" (the SE rule is the high). L18 and L21 are correct, and `_AbsorptionRevFuturesSESX` L20 is fixed. `_DeltaDivRevFuturesSESX` L20 also has the same kind of error ("Stop loss goes below the local high"; for a short it is above), fixed in the header rewrite (§2.1).
-2. **The absorption definitions differ.** The stub uses a bar **volume percentile** (L17). The host `Absorption()` uses footprint edge volume against the bar's mean level volume (L532–564). The catalogue OF-04 uses volume z ≥ 2 with |Δprice| ≤ 2 ticks (L1558). §3 requires both the host test and the percentile. §10 Q7.
+2. **The absorption definitions differ.** The stub uses a bar **volume percentile** (L17). The host `Absorption()` uses footprint edge volume against the bar's mean level volume (L532–564). The catalogue OF-04 uses volume z ≥ 2 with |Δprice| ≤ 2 ticks (L1558). §3 requires both the host test and the percentile (decided, §10 D7).
 3. **The edge direction is disputed.** Catalogue OF-04 grades absorption *fades* B(−) and expects continuation (L1554–1557). The stub trades the reversal. The spec follows the stub, and §7 tests mechanics only.
 4. **DeltaDiv LE/SE asymmetry.** `_DeltaDivRevFuturesLELX`:
    - reads CVD from a Data2 MC cumulative-delta chart (L402–440, throws if `DeltaType.None`);
@@ -818,45 +815,44 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
    - applies no M-INSTR floor;
    - places raw stop/limit orders, not GX.
 
-   The new SESX follows the standing rules and therefore differs. Migrating LELX is a follow-up (§10 Q4).
+   The new SESX follows the standing rules and therefore differs. Migrating LELX is follow-up work in a later PR (decided, §10 D4).
 5. **2024 order-flow data may not exist.**
    - Footprint-quality (tick + bid/ask) history starts at 2024-10-28 for @ES (overview L116). The start for NQ, MES and MNQ is not recorded.
    - The dxFeed window is about 2 years and may slide (`base-class-spec.md` L500; live-check L112). As of 2026-12-08 it may begin around 2024-12.
    - Absorption needs High quality (L541), and stacks need a ladder (L185), so on minute-only history they **cannot trade**. Hence the Tier A / B split (§7.2).
-6. **Tick requests and the download rule.** Order flow with `FlowSource = DataLoader` makes DataLoader 1-tick Trade/Bid/Ask requests to dxFeed. Analyst does not run those without Ettienne's OK (§10 Q2).
-7. **The sizer code differs from the overview text.**
+6. **Tick requests and the download rule.** Order flow with `FlowSource = DataLoader` makes DataLoader 1-tick Trade/Bid/Ask requests to dxFeed. **Decided (§10 D2): no dxFeed tick download**, so Analyst runs no acceptance with `FlowSource = DataLoader` (§7.2 Tier B).
+7. **The sizer code differed from the overview text (resolved in rev 1.3).**
    - Overview §7.8.1 item 5 says the risk cap qR uses the **structural** stop, and the floor never changes q, with a separate 1 % widened-risk skip.
    - `_PortSize.Propose` computes qR from the **widened** distance whenever it is wider (`_PortMM` L750–763), and has no separate 1 % skip. That skip exists only in the legacy `sizeForRisk` L5697–5701.
    - The code is the stricter of the two (risk at the floor stop ≤ RiskPct).
    - The code's own doc comment (`_PortMM` L737–738) cites this behaviour as **"Confirmed by Ettienne 2026-12-07 (item 6)"**: the risk cap is measured on the widened stop when it is valid, and the trade is skipped only when the floored q is 0. So this is the current, confirmed behaviour.
-   - This spec uses the code as it is. The overview §7.8.1 is **left untouched** until Ettienne answers Q13.
-8. **The `SIZE … skipped` line has no dollar risk.** `_PortSize.Line` (L797–810) prints the stop distance and the bind, but not risk $, which the standing skip-log rule asks for. The D-10 host skip lines add `risk$/ct`. Changing the shared line is outside D-10 (§10 Q12).
+   - This spec uses the code as it is. **Decided (§10 D13):** Ettienne confirmed qR on the cost-floor-widened stop with no separate 1 % skip. Rev 1.3 aligns the overview `specs/strategies/00-programme-overview.md` §7.8.1 item 5 with the code. Other overview passages that still state the old 1 % widened-risk skip (§4 "Cost floor" L91, §7.5 L192, §7.8.1 items 7 and 8 (L288–289), and the §7.8.2 item 3 table (L304, L306)) are **not** changed by this PR; see §10 D13.
+8. **The `SIZE … skipped` line has no dollar risk.** `_PortSize.Line` (L797–810) prints the stop distance and the bind, but not risk $, which the standing skip-log rule asks for. The D-10 host skip lines add `risk$/ct`. Changing the shared line is outside D-10 and is follow-up work in a separate PR (decided, §10 D12).
 9. **The `_OF_01` sandbox doesn't follow the input rules.** It uses a `Cfg` object for strategy parameters (L163–169), and its `AdvDataStream` default is 0 (unset), which fails ThreeCap at StartCalc unless a daily stream is configured (L5811–5812). This spec doesn't copy either. It is noted because `_OF_01` is the nearest model.
 10. **The stub data lines are stale.**
     - `_DeltaDivRevFuturesSESX` L14 requires a Data2 delta chart, which the host makes unnecessary.
-    - The POC stub's "span = 138 bars" (L12) assumes a full Globex day, while the proposal uses RTH (§10 Q6).
+    - The POC stub's "span = 138 bars" (L12) assumes a full Globex day, while the decided rule uses RTH (§10 D6).
     - Every stub omits the daily Data2 that the sizer now requires.
 11. **The base classes declare inputs.** `_VolumeProfileBase` declares VWAP-slot `[Input]`s (L508–519). That's fine and nothing new, but it means the VWAP confluence in §3 is configured through inherited inputs, not strategy inputs.
 
 ---
 
-## 10. Open questions for Ettienne (all values PROPOSED; each is your call)
+## 10. Decisions (Ettienne 2026-12-08)
 
-1. **Q1, names.** Keep the seven file and class names, with header "Catalogue ID: none (owner variant of …)" (§2.1)? **Recommend keep.** The alternative is `_OF_04_…` / `_OF_01_…` / `_DV_01_…` / `_OF_05_…` names, which collide with the sandbox catalogue files and need seven csproj swaps.
-2. **Q2, tick data.** May Analyst run Tier B with `FlowSource = DataLoader`? That makes dxFeed 1-tick Trade/Bid/Ask history requests for late-2024 sessions. And if fewer than 20 High-quality sessions remain in 2024, do you accept "data-gated, not testable on 2024" for Absorption, StackedImbl and DeltaDiv at default quality?
-3. **Q3, flow quality and the DeltaDiv threshold.**
-   - `MinFlowQuality`: High for Absorption and StackedImbl, Medium for DeltaDiv. BarUpDown (Low) is allowed only by setting it explicitly for research.
-   - `DeltaFallMult = 1.0` × the median |bar delta| over 20 sessions, replacing the fixed contracts threshold.
-4. **Q4, DeltaDiv source and LELX parity.** SESX uses the host `CumDelta` on Data1 (recommended: no extra chart, quality-tagged, RB-41 reset-safe). Should LELX later move to the host, the #159 sizer, the floor and GX in a follow-up PR, so the pair is symmetric? Or should SESX instead mirror LELX's Data2 delta chart exactly?
-5. **Q5, reward.** `TargetR` = 2.0 for Absorption, StackedImbl and DeltaDiv (middle of the stubs' 1.5–3; the LELX default), and 1.0 for POC (stub: TP = SL).
-6. **Q6, POC.** Use the prior **RTH** profile (recommended; DV-01 does the same) or the full Globex day (stub "138 bars")? `AwayAdrFrac` 0.15, `StopAdrFrac` 0.15, `MaxStopAdrFrac` 0.20 × Atr20d, and limit exactly at the POC (`FrontRunTicks` 0). Also: accept the §5.2 **proxy** (today's developing POC ≥ 0.15 × Atr20d from the prior POC, standing in for "an HVN built above + a one-5-bar-ATR move away"), or require the DV-01 form?
-7. **Q7, absorption thresholds.** `VolPctl` 90 (≈ catalogue z ≥ 2), `ZoneTicks` 4, `EntryValidBars` 3, `CalibSessions` 20, and both the host absorption test and the percentile required.
-8. **Q8, stack and target details.**
-   - `ZoneMaxBars` 36 (3 h on 5m) and `StopBufferTicks` 2.
-   - State-machine choices in §4.2–4.3, taken as proposed unless you say otherwise: an inside bar means the bar **overlaps** the zone (not fully inside); the Arm B count is of **consecutive** inside bars (a non-touching bar resets it; the alternative is a cumulative count); a new stack replaces only an untouched zone.
-   - Should HVN/VAH structural targets be the default anywhere? Proposed: an opt-in `TargetMode = Structural` on DeltaDiv only, with R targets elsewhere in v1.
-9. **Q9, entries per session.** Absorption 2, StackedImbl 2, POC 1, DeltaDiv 0 (unlimited, as LELX).
-10. **Q10, news blackout.** None in v1 (the stubs don't mention it). Should the GX `NewsExitMinutes` / event blackout be added as on DV-01?
-11. **Q11, `AdvDataStream`.** Default it to **2** in these seven files, with a daily Data2 required, rather than the shared default 0 (unset).
-12. **Q12, the shared SIZE skip line.** Add `risk$(q × dist × bpv)` to `_PortSize.Line`, so the sizer's own skip lines carry dollar risk as your skip-log rule asks? That would be a separate small PR, not D-10.
-13. **Q13, the sizer and the overview.** The code's current behaviour is qR on the widened stop with no separate 1 % skip, and its own comment (`_PortMM` L737–738) records it as confirmed by you on 2026-12-07 (item 6). The overview §7.8.1 item 5 still says otherwise (§9 item 7). Confirm the code's behaviour is what you want, so the overview text can be aligned. The overview is left untouched until you answer.
+**Source.** Ettienne accepted all 13 recommendations as listed. Coder relayed his words: *"Accept all 13 D-10 recommendations as listed"*. Coder has also approved rev 1.2. The numbering D1–D13 keeps the old Q1–Q13 numbering. Body text refers to these as "decided, §10 Dn".
+
+| # | Topic | Decision |
+|---|---|---|
+| D1 | Names | The seven existing file and class names stay, with header "Catalogue ID: none (owner variant of …)" (§2.1). No csproj change. |
+| D2 | Tick data | **No dxFeed tick download.** If too few good bid/ask sessions remain, the three order-flow strategies (Absorption, StackedImbl, DeltaDiv) get a **mechanics-only 2024 check** (§7.2 Tier B). |
+| D3 | Flow quality and DeltaDiv threshold | `MinFlowQuality` = **High** for Absorption and StackedImbl, **Medium** for DeltaDiv. `DeltaFallMult` = **1.0 × median \|bar delta\|**. |
+| D4 | DeltaDiv source and LELX parity | The DeltaDiv short (SESX) uses the **host CVD** from the order-flow helpers (`CumDelta` on Data1). Bringing the long (LELX) up to current sizing, the cost floor and GX goes in a **later PR**; follow-up work (§8). |
+| D5 | Reward | `TargetR` = **2.0** for Absorption, StackedImbl and DeltaDiv; **1.0** for POC pullback. |
+| D6 | POC pullback | Prior **RTH** profile. Stop and target **0.15 × Atr20d**; the trade is skipped above **0.20 × Atr20d**; the limit goes **exactly at the POC** (`FrontRunTicks` 0). The **developing-POC proxy is accepted for v1 and labelled as a proxy** (§5.2). |
+| D7 | Absorption thresholds | **90th** volume percentile (`VolPctl`), **4-tick** zone (`ZoneTicks`), limit valid for **3 bars** (`EntryValidBars`), **20-session** calibration (`CalibSessions`). |
+| D8 | Stack and target details | Zone life **36 bars** (`ZoneMaxBars`), **2-tick** stop buffer (`StopBufferTicks`). **Structural targets opt-in only** (`TargetMode = Structural` on DeltaDiv; R targets elsewhere in v1). State machine as recommended (§4.2–4.3): an **overlapping** bar counts as inside; the Arm B count is **consecutive**; only a **Fresh** (untouched) zone is replaced by a new stack. |
+| D9 | Entries per session | `MaxEntriesPerSession`: Absorption **2**, StackedImbl **2**, POC **1**, DeltaDiv **0 = unlimited**. |
+| D10 | News blackout | **None in v1.** |
+| D11 | `AdvDataStream` | Default **2** in these seven files, with a daily Data2 required. |
+| D12 | Shared SIZE skip line | Dollar risk goes on the shared `SIZE … skipped` line in a **separate PR**; follow-up work (§8). |
+| D13 | Sizer and the overview | **Confirmed:** qR sizes on the **cost-floor-widened stop**, with **no separate 1 % skip** (`_PortMM` L737–763; the code comment L737–738 cites Ettienne 2026-12-07 item 6). Rev 1.3 aligns the programme overview `specs/strategies/00-programme-overview.md` §7.8.1 item 5 with the code, citing the 2026-12-07 item 6 confirmation and this 2026-12-08 decision. **Not changed here:** the overview still states the old 1 % widened-risk skip in §4 "Cost floor" (L91), §7.5 (L192) and §7.8.1 items 7 and 8 (L288–289), and the §7.8.2 item 3 table (L304, L306). Those are outside the item-5 scope of this decision and are left for whoever owns the overview. |
