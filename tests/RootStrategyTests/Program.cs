@@ -22,6 +22,7 @@ using EhlersWin = Extracted.EhlersWin;
 using PapbWin = Extracted.PapbWin;
 using TlBe = Extracted.TrendLineBe;
 using Ppb = Extracted.PpbRules;
+using DdrSe = Extracted.DdrSeRules;
 using PowerLanguage.Function;
 
 // Batch 1 (RB-01..RB-18), batch 2 (RB-19..RB-46) and batch 3 (RB-47..RB-62) of specs/root-strategy-bugfix-spec.md: the <rb-pure> helpers kept in the strategy files, plus source
@@ -560,8 +561,7 @@ static class Program
 		// (D-10 spec §8: D10-1 implements the POC pair, D10-2 DeltaDiv SESX, D10-3 Absorption and StackedImbl; each PR drops its files here)
 		foreach (string f in new[] {
 			"_AbsorptionRevFuturesLELX.Strategy.CS", "_AbsorptionRevFuturesSESX.Strategy.CS",
-			"_StackedImblContLELX.Strategy.CS", "_StackedImblContSESX.Strategy.CS",
-			"_DeltaDivRevFuturesSESX.Strategy.CS" })
+			"_StackedImblContLELX.Strategy.CS", "_StackedImblContSESX.Strategy.CS" })
 		{
 			string raw = File.ReadAllText(Path.Combine(s_root, f));
 			string s = Src(f);
@@ -1202,6 +1202,114 @@ static class Program
 			Func<string, string> code = tx => Regex.Replace(tx.Substring(Math.Max(0, tx.IndexOf("[IOGMode("))), @"\s+", " ");
 			Check(code(normLe).Replace("public class _POCPullbackXX : _VolumeProfileFuturesBase { ", "public class _POCPullbackXX : _VolumeProfileFuturesBase {") == code(norm).Replace("public class _POCPullbackXX : _VolumeProfileFuturesBase { ", "public class _POCPullbackXX : _VolumeProfileFuturesBase {"),
 				"D10 2.7 POC SE code is the exact mirror of LE (only the side flag, order action, ID and class differ)");
+		}
+
+		// -------- D-10 D10-2 (specs/d10-orderflow-strategies-spec.md §6): _DeltaDivRevFuturesSESX, DdrSeRules --------
+		{
+			double tk = 0.25;
+			// §6.2 item 1: swing high at ago = k over 0..2k (mirror of LELX L452-467)
+			Check(DdrSe.swingHighAt(new[] { 10.0, 10.5, 11.0, 12.0, 11.5, 11.0, 10.0 }, 3), "D10 6.2 swing high: High[k] >= every High[0..2k]");
+			Check(DdrSe.swingHighAt(new[] { 12.0, 10.5, 11.0, 12.0, 11.5, 11.0, 10.0 }, 3), "D10 6.2 swing high: an equal high in the window still confirms (>=, mirror of LELX's strict undercut)");
+			Check(!DdrSe.swingHighAt(new[] { 12.25, 10.5, 11.0, 12.0, 11.5, 11.0, 10.0 }, 3) && !DdrSe.swingHighAt(new[] { 10.0, 10.5, 11.0, 12.0, 11.5, 11.0, 12.5 }, 3),
+				"D10 6.2 swing high: a higher high on either side rejects");
+			Check(!DdrSe.swingHighAt(new[] { 1.0, 2.0, 3.0 }, 3) && !DdrSe.swingHighAt(new[] { 0.0, 0.0, 0.0 }, 1) && !DdrSe.swingHighAt(new[] { 1.0, double.NaN, 1.0 }, 1) && !DdrSe.swingHighAt(null, 1) && !DdrSe.swingHighAt(new[] { 1.0, 2.0, 1.0 }, 0),
+				"D10 6.2 swing high: short window, non-positive / NaN high, k < 1 reject");
+			// item 3: stall or higher high
+			Check(DdrSe.stallOrHigherHigh(5000.25, 5000.0, 1, tk) && DdrSe.stallOrHigherHigh(5000.0, 5000.0, 1, tk) && DdrSe.stallOrHigherHigh(4999.75, 5000.0, 1, tk) && !DdrSe.stallOrHigherHigh(4999.5, 5000.0, 1, tk)
+				&& !DdrSe.stallOrHigherHigh(4999.75, 5000.0, 0, tk), "D10 6.2 stall: higher, equal or within EqualHighTicks of the previous high; a clearly lower high is no setup");
+			// item 4: same CVD period (Footprint(ago).ResetKey equality; null footprint is flow quality, not a reset)
+			DateTime gx = new DateTime(2024, 3, 12), gxEth = gx.AddTicks(1);
+			Check(DdrSe.samePeriod(false, false, gx, gx) == 0, "D10 6.2 same period: equal keys");
+			Check(DdrSe.samePeriod(false, false, gx, gx.AddDays(-1)) == 3 && DdrSe.samePeriod(false, false, gx, gxEth) == 3, "D10 6.2 same period: unequal keys (earlier Globex date; CvdReset = Rth RTH vs ETH +1 tick) -> cvd across reset");
+			Check(DdrSe.samePeriod(true, false, DateTime.MinValue, gx) == 1 && DdrSe.samePeriod(false, true, gx, DateTime.MinValue) == 2 && DdrSe.samePeriod(true, true, DateTime.MinValue, DateTime.MinValue) == 1,
+				"D10 6.2 same period: a null footprint (swing or previous) is flow quality, checked before the key");
+			// item 5: CVD usability (FlowQuality ints: Exact 0, High 1, Medium 2, Low 3, Unknown 4)
+			Check(DdrSe.cvdUsable(true, false, false, 2, 2) && DdrSe.cvdUsable(true, false, false, 0, 2) && !DdrSe.cvdUsable(true, false, false, 3, 2) && !DdrSe.cvdUsable(false, false, false, 0, 2)
+				&& !DdrSe.cvdUsable(true, true, false, 0, 2) && !DdrSe.cvdUsable(true, false, true, 0, 2), "D10 6.2 CVD usable: available, not truncated, final, quality <= MinFlowQuality (Low / BarUpDown rejected at Medium)");
+			Check(Src("_OrderFlow.Function.CS").Contains("public enum FlowQuality { Exact = 0, High = 1, Medium = 2, Low = 3, Unknown = 4 }"), "D10 6.2 FlowQuality ints the SE host passes to cvdUsable");
+			Check(Near(DdrSe.minDeltaFall(1.0, 120), 120) && Near(DdrSe.minDeltaFall(1.5, 120), 180) && double.IsNaN(DdrSe.minDeltaFall(1.0, double.NaN)), "D10 6.2 MinDeltaFall = DeltaFallMult x median |bar delta| (NaN before warm-up)");
+			Check(DdrSe.bearishDivergence(380, 500, 120) && !DdrSe.bearishDivergence(381, 500, 120) && DdrSe.bearishDivergence(-620, -500, 120) && !DdrSe.bearishDivergence(500, 500, 0.0001),
+				"D10 6.2 bearish divergence: c_s <= c_p - MinDeltaFall");
+			Check(DdrSe.cvdFalling(370, 380) && !DdrSe.cvdFalling(380, 380) && !DdrSe.cvdFalling(390, 380), "D10 6.2 momentum: c_0 < c_s");
+			// items 6-7
+			Check(DdrSe.noChase(5000.0, 5000.0, 8, tk) && DdrSe.noChase(4998.0, 5000.0, 8, tk) && !DdrSe.noChase(4997.75, 5000.0, 8, tk) && !DdrSe.noChase(5000.25, 5000.0, 8, tk),
+				"D10 6.2 no chase: close at or below the swing high, at most MaxEntryDistanceTicks below it");
+			Check(DdrSe.bearishClose(4999.0, 4999.5) && !DdrSe.bearishClose(4999.5, 4999.5) && !DdrSe.bearishClose(5000.0, 4999.5), "D10 6.2 bearish close: Close < Open");
+			// §6.3 stop and structural target
+			Check(Near(DdrSe.ddrStructuralStop(5000.0, 1, tk), 5000.25) && Near(DdrSe.ddrStructuralStop(5000.0, 0, tk), 5000.0), "D10 6.3 structural stop: High[k] + StopBufferTicks x tick (above)");
+			Check(Ppb.widenStop(false, 4999.0, 4999.5, 14, tk) == 5002.5 && Ppb.widenStop(false, 4999.0, 5004.0, 14, tk) == 5004.0, "D10 2.6 SE floor widening on the DDR stop (max of structural, entry + floor)");
+			var lv = new[] { 4990.0, 4995.0, 4993.0, 5001.0, 0.0, double.NaN };
+			Check(Near(DdrSe.structuralTarget(5000.0, 2.5, 2.0, lv), 4995.0), "D10 6.3 Structural: the nearest level below the entry that is >= TargetR x R away");
+			Check(Near(DdrSe.structuralTarget(5000.0, 3.0, 2.0, lv), 4993.0) && double.IsNaN(DdrSe.structuralTarget(5000.0, 6.0, 2.0, lv)) && double.IsNaN(DdrSe.structuralTarget(5000.0, 2.5, 2.0, new double[0]))
+				&& double.IsNaN(DdrSe.structuralTarget(5000.0, 0, 2.0, lv)), "D10 6.3 Structural: a closer level fails the hurdle; none qualifies -> NaN (no target clears hurdle); levels above, 0 and NaN ignored");
+			// §6.5 inputs
+			Check(DdrSe.ddrInputProblem(3, 1, 1.0, 8, 1, 2.0, 0, 20) == null && DdrSe.ddrInputProblem(1, 0, 0, 1, 0, 0.1, 5, 5) == null, "D10 6.5 the decided defaults and the range edges are in range");
+			Check(DdrSe.ddrInputProblem(0, 1, 1.0, 8, 1, 2.0, 0, 20) != null && DdrSe.ddrInputProblem(3, -1, 1.0, 8, 1, 2.0, 0, 20) != null && DdrSe.ddrInputProblem(3, 1, -0.1, 8, 1, 2.0, 0, 20) != null
+				&& DdrSe.ddrInputProblem(3, 1, 1.0, 0, 1, 2.0, 0, 20) != null && DdrSe.ddrInputProblem(3, 1, 1.0, 8, -1, 2.0, 0, 20) != null && DdrSe.ddrInputProblem(3, 1, 1.0, 8, 1, 0, 0, 20) != null
+				&& DdrSe.ddrInputProblem(3, 1, 1.0, 8, 1, 2.0, -1, 20) != null && DdrSe.ddrInputProblem(3, 1, 1.0, 8, 1, 2.0, 0, 4) != null && DdrSe.ddrInputProblem(3, 1, double.NaN, 8, 1, 2.0, 0, 20) != null,
+				"D10 6.5 each out-of-range input is reported (CalibSessions >= 5)");
+
+			// host source rules
+			const string fD = "_DeltaDivRevFuturesSESX.Strategy.CS";
+			string rawD = File.ReadAllText(Path.Combine(s_root, fD)), sD = Src(fD);
+			Check(Regex.IsMatch(sD, @"\[IOGMode\(IOGMode\.Disabled\)\]\s*public class _DeltaDivRevFuturesSESX : _VolumeProfileFuturesBase"), "D10 2.2 DDR SE IOG disabled, base kept");
+			Check(!rawD.Contains("Entry: none (placeholder)") && rawD.Contains("// Implementation: D10-2; this file trades"), "D10 6 DDR SE is no longer a placeholder");
+			Check(sD.Contains("public enum EDdrTarget { RMultiple = 0, Structural = 1 }"), "D10 6.3 EDdrTarget with explicit member values");
+			string createD = Body(sD, "override void Create()") ?? "";
+			Check(createD.Contains("OrderFlowEnabled = true;") && createD.Contains("OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, ID, EOrderAction.SellShort))")
+				&& createD.Contains("RollDetection = ERollDetection.Table;") && createD.Contains("RollTableFromProfile = true;") && createD.Contains("createGxOrders();"), "D10 2.2 / 6.3 DDR SE Create: order flow on, sell short market next bar, roll table, GX orders");
+			Check(sD.Contains("private const string ID = \"DDRSE\";") && sD.Contains("private const bool BUY = false;"), "D10 6 DDR SE side and ID");
+			string startD = Body(sD, "override void StartCalc()") ?? "";
+			int dIn = startD.IndexOf("ddrInputProblem("), dSz = startD.IndexOf("sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream))"),
+				dTs = startD.IndexOf("FlowTickSource = FlowSource;"), dRm = startD.IndexOf("FlowCfg.ResetMode = CvdReset;"), dOwn = startD.IndexOf("if (TargetMode == EDdrTarget.Structural)"),
+				dRoll = startD.IndexOf("if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;"), dBase = startD.IndexOf("base.StartCalc();");
+			Check(dIn >= 0 && dSz > dIn && dTs > dSz && dRm > dTs && dOwn > dRm && dRoll > dOwn && dBase > dRoll, "D10 2.2 DDR SE StartCalc order: inputs, sizer, flow source, CVD reset, Structural-only Own RTH profile, roll, base.StartCalc");
+			string ownBlk = Body(startD, "if (TargetMode == EDdrTarget.Structural)") ?? "";
+			Check(ownBlk.Contains("DevelopingSource = EDevelopingSource.Own;") && ownBlk.Contains("OwnProfileWindow = EOwnProfileWindow.Rth;") && !startD.Contains("NeedsDaily"), "D10 2.2 step 3-4 DDR SE: Own RTH profile only for Structural; no M-DAILY");
+			Check(startD.Substring(Math.Max(0, dBase)).Contains("m_lastBar = -1;") && startD.Contains("m_absDelta = new _OrderFlow.SessionPercentile(CalibSessions);") && startD.Contains("m_hasPrevSwing = false;") && startD.Contains("m_candBar = -1;")
+				&& startD.Contains("m_armed = false;"), "D10 2.2 step 7 DDR SE: calibrator, swing chain, candidate and arm reset after base.StartCalc");
+			Check(sD.Contains("MaxEntriesPerSession = 0;") && sD.Contains("TargetR = 2.0;") && sD.Contains("AdvDataStream = 2;") && sD.Contains("NoEntryMinutesBeforeFlat = 25;") && sD.Contains("MinFlowQuality = _OrderFlow.FlowQuality.Medium;")
+				&& sD.Contains("CvdReset = _OrderFlow.ResetMode.Session;") && sD.Contains("CalibSessions = 20;") && sD.Contains("FlowSource = EFlowTickSource.DataLoader;")
+				&& sD.Contains("PivotStrength = 3; EqualHighTicks = 1; DeltaFallMult = 1.0; MaxEntryDistanceTicks = 8; StopBufferTicks = 1;") && sD.Contains("RequireBearishClose = true;") && sD.Contains("TargetMode = EDdrTarget.RMultiple;")
+				&& sD.Contains("SizingMode = ESizingMode.ThreeCap;"), "D10 6.5 / 2.11 DDR SE decided defaults (D3, D5, D7, D8, D9, D11)");
+			string calcD = Body(sD, "override void CalcBar()") ?? "";
+			int cSt = calcD.IndexOf("if (Bars.Status != EBarState.Close) return;"), cLb = calcD.IndexOf("m_lastBar = Bars.CurrentBar;"), cEx = calcD.IndexOf("exitBar();"), cCfg = calcD.IndexOf("writeCfg();"),
+				cSw = calcD.IndexOf("advanceSwing();"), cDe = calcD.IndexOf("decide();"), cFe = calcD.IndexOf("feedCalibrator();");
+			Check(FirstStatement(calcD) == "base.CalcBar()" && cSt > 0 && cLb > cSt && cEx > cLb && cCfg > cEx && cSw > cCfg && cDe > cSw && cFe > cDe && calcD.Contains("if (pos == 0 && m_candBar == Bars.CurrentBar) decide();"),
+				"D10 2.2 DDR SE CalcBar: base, closed bar, once per bar, exitBar, CFG, swing state, decision only when flat, calibrator fed after the signal");
+			string swD = Body(sD, "private void advanceSwing()") ?? "";
+			Check(swD.Contains("swingBar == m_lastSwingBar") && swD.Contains("swingBar <= m_prevSwingBar") && swD.Contains("if (!m_hasPrevSwing)") && swD.LastIndexOf("rememberSwing(swingBar, swingHigh);") > swD.IndexOf("m_candBar = Bars.CurrentBar;")
+				&& !swD.Contains(".Send("), "D10 6.2 items 1-2 DDR SE swing state: duplicate / out-of-order ignored, first swing arms the chain, every swing remembered, no order");
+			string feD = Body(sD, "private void feedCalibrator()") ?? "";
+			Check(feD.Contains("if (!IsRth() || rollOn(1)) return;") && feD.Contains("BarDelta(0)") && feD.Contains("d.Quality > MinFlowQuality") && feD.Contains("m_absDelta.Add(tradingDayKey(Bars.Time[0]), Math.Abs(d.Value));"),
+				"D10 2.5 / 6.2 DDR SE absDelta: |BarDelta(0)| of closed RTH bars at or better than MinFlowQuality, keyed by tradingDayKey, never on a roll bar");
+			string decD = Body(sD, "private void decide()") ?? "";
+			string[] order = { "stallOrHigherHigh(", "samePeriod(", "cvdOk(cS, \"swing\")", "m_absDelta.Ready", "bearishDivergence(", "cvdFalling(", "noChase(", "bearishClose(", "IsRth()", "IsExist(2)", "ensureFloor()",
+				"sessionEntryAllowed(", "rollSkip()", "entryCutoff()", "ddrStructuralStop(", "widenStop(BUY, entry, structural, m_floorTicks, tick)", "RecalcPending", "proposeSize(BUY ? 1 : -1, entry, structural, widened)", "m_entry.Send(q);", "armExit(entry, structural, q, targetPts);" };
+			int atD = -1; bool inOrder = true; string miss = "";
+			foreach (string o in order) { int i2 = decD.IndexOf(o, atD + 1, StringComparison.Ordinal); if (i2 < 0) { inOrder = false; miss = o; break; } atD = i2; }
+			Check(inOrder, "D10 6.2 / 6.3 DDR SE decision order: stall, period, CVD, warm-up, divergence, momentum, chase, close, RTH, Data2, floor, entries, roll, cutoff, stop, widen, recalc, size, send, GX " + miss);
+			Check(decD.Contains("Footprint(k), fpP = Footprint(prevAgo)") && decD.Contains("CumDelta(k), cP = CumDelta(prevAgo), c0 = CumDelta(0)") && decD.Contains("minDeltaFall(DeltaFallMult, m_absDelta.Percentile(50))")
+				&& decD.Contains("if (q < 1) return;") && !Regex.IsMatch(sD, @"q\s*=\s*1;|Math\.Max\(1,|MaxContracts|capByNotional|MaximumEquityPerPosPercent|riskBasedPositionSize"), "D10 6.2 / 2.6 DDR SE host CVD reads, median threshold, #159 sizer only, no cap, no forced 1");
+			Check(sD.Contains("if (RecalcPending) { noteSkip(\"flow recalc pending\"); return; }") && !sD.Contains("applyCostFloor") && !sD.Contains(".crossesRoll") && sD.Contains("profileCrossesRoll(prior)"),
+				"D10 2.2 / 2.6 / 2.3b DDR SE: RecalcPending drops the setup, applyCostFloor untouched, profileCrossesRoll(prior)");
+			string armD = Body(sD, "private void armExit(") ?? "";
+			Check(armD.Contains("EInitialStop.EntryProvided") && armD.Contains("ETargetMode.SingleTarget") && armD.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points; GxConfig.FinalTargetValue = targetPts;")
+				&& armD.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple; GxConfig.FinalTargetValue = TargetR;") && armD.Contains("EBreakEven.Off") && armD.Contains("ETrailMode.None") && armD.Contains("ESessionExit.FlatBy")
+				&& armD.Contains("flatByExchangeHhmm(-1)") && armD.Contains("ERollExit.FlattenBeforeSplice") && armD.Contains("GxConfig.ExitControl = ExitControl;") && armD.Contains("exitPlan(BUY, entry, structural, q, market(structural), ID)"),
+				"D10 2.7 / 6.3 DDR SE GX: EntryProvided stop, single target (R, or Points for Structural), no BE / trail, flat-by, roll flatten, control arm");
+			Check(calcD.Contains("if (m_armed && pos == 0 && m_prevPosition == 0) { exitDisarm(); m_armed = false; }"), "D10 2.2 DDR SE drops a still-flat GX arm when the market entry did not fill");
+			string slD = Body(sD, "private bool structuralLevel(") ?? "";
+			Check(slD.Contains("PriorRthProfile()") && slD.Contains("priorProfileProblem(") && slD.Contains("prior.poc") && slD.Contains("prior.val") && slD.Contains("prior.hvns") && slD.Contains("RthProfile()") && slD.Contains("dev.poc") && slD.Contains("dev.val")
+				&& slD.Contains("\"no target clears hurdle\"") && slD.Contains("\"profile stream not data1\""), "D10 6.3 DDR SE Structural sources: usable prior POC / VAL / HVN peaks and today's RTH POC / VAL");
+			foreach (string key in new[] { "lower high not stall", "cvd across reset", "no divergence", "cvd not falling", "chase", "close not bearish", "no target clears hurdle", "flow quality", "warm-up", "not RTH", "session entry limit", "no-cost-floor", "stop wrong side" })
+				Check(sD.Contains("logSkip(\"" + key + "\"") || sD.Contains("\"" + key + "\","), "D10 6.4 / 2.9 DDR SE skip key '" + key + "'");
+			Check(Regex.Matches(sD, @"_POCPullbackLELX\.skipDetail\(").Count >= 13, "D10 2.9 DDR SE details end with risk$/ct and rule (the shared skipDetail)");
+			foreach (Match m in Regex.Matches(sD, @"\[Input\] public [\w\.]+ (\w+) \{"))
+				Check(Regex.IsMatch(rawD, @"// Input: [^\n]*\b" + m.Groups[1].Value + @"\b"), "D10 2.1 DDR SE header §17 documents " + m.Groups[1].Value);
+			Check(!Regex.IsMatch(sD, @"\[Input\] public (?!int |double |bool |ESizingMode |EExitControl |EFlowTickSource |_OrderFlow\.FlowQuality |_OrderFlow\.ResetMode |EDdrTarget )"), "D10 2.11 DDR SE: every input is a native type or a typed enum");
+			Check(Regex.Matches(sD, @"\[Input\]").Count == 26, "D10 2.11 / 6.5 DDR SE declares the 15 shared, 4 order-flow and 7 own inputs");
+			Check(!File.ReadAllText(Path.Combine(s_root, "_DeltaDivRevFuturesLELX.Strategy.CS")).Contains("D10-2"), "D10 6 / D4: the DeltaDiv LELX is untouched");
 		}
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
