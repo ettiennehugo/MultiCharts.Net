@@ -130,7 +130,7 @@ Columns: ID · Sev · Flags · Where (`e9aff23`) · Current behaviour · Require
 2. **Batch 2: RB-19 … RB-46.** Medium/Low correctness in the Breakout, EP, Parabolic, TimeRange / Qullamaggie and DeltaDiv families. All of its decisions are made (D-4…D-9). RB-19…23 land in both `_BreakoutBase` and `_BreakoutAutoBase` (D-9).
 3. **Batch 3: RB-47 … RB-62.** Indicator signals, exits, utilities, the TrendLine BE stop and cleanup. RB-61 includes the csproj change Ettienne approved (exactly five entries removed; D-12). RB-62 also updates the slot register (D-13).
 4. **Batch 4 (new in Rev 1.1, from D-9): `_BreakoutAutoBase` refactor.** After batch 2 merges, rebase `_BreakoutAutoBase` onto `_BreakoutBase` and keep only MarketMode. Acceptance: native F7, and `_BreakoutAutoLELX` shows the same trades as after batch 2 on the same chart and settings (≤ 2024).
-5. **Not in this spec (from D-10):** implementing the seven VP / DeltaDiv stub strategies needs its own spec.
+5. **Not in this spec (from D-10):** implementing the seven VP / DeltaDiv stub strategies needs its own spec. That spec is [`d10-orderflow-strategies-spec.md`](d10-orderflow-strategies-spec.md).
 6. **Follow-up review (not in this spec):** `_TrendLine` (3804 lines), `_ChartTrading_Advanced` (1918), `_EconomicCalendar` (1409) and `_StructuralTargetPatterns` (1387) got only a pattern scan (no unseeded Random, `DateTime.Now` only in `_EconomicCalendar:672` event filtering, RTH constants at `_TrendLine:2755-2756`) plus RB-57/58. **Proposal:** a dedicated Analyst review of these four files against the same checklist. Ettienne first confirms which are still in use.
 
 ## 3. Decisions (all decided 2026-11-30)
