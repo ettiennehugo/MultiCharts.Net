@@ -25,7 +25,7 @@ UTC = ZoneInfo("UTC")
 KV = re.compile(r"([\w$]+)\(([^()]*)\)")
 SKIP = re.compile(r"PS-02 SKIP ([^:]+): (.*)")
 REASONS = {"accept-flow", "no-composite", "no-balance", "entropy", "v-against", "outside-window", "event-blackout", "roll-window",
-           "roll-warmup", "size 0 (risk too small for stop)", "noise", "too-wide", "mm-denied", "side-off", "news-window", "no-cost-floor",
+           "roll-warmup", "size 0 (risk too small for stop)", "size 0 (sizer)", "noise", "too-wide", "mm-denied", "side-off", "news-window", "no-cost-floor",
            "plan-rejected"}
 HOLDOUT = datetime(2025, 1, 1)
 ENTRY_START, ENTRY_END, FLAT = time(9, 45), time(14, 30), time(15, 55)
@@ -140,7 +140,7 @@ def explain_missing_new(day, skips, cfg):
     """An old-port trade with no rebuild trade on that day: the rebuild's SKIP line names the expected difference."""
     reasons = [r for r, _ in skips.get(day, [])]
     order = [("event-blackout", "E03-event-blackout"), ("news-window", "E03-event-blackout"), ("roll-window", "E04-roll-window"),
-             ("roll-warmup", "E04-roll-warmup"), ("size 0 (risk too small for stop)", "E10-risk-sizing"), ("noise", "E01-delta-atr5"),
+             ("roll-warmup", "E04-roll-warmup"), ("size 0 (risk too small for stop)", "E10-risk-sizing"), ("size 0 (sizer)", "E10-risk-sizing"), ("noise", "E01-delta-atr5"),
              ("too-wide", "E01-delta-atr5"), ("outside-window", "E06-accept-over-rth"),
              ("v-against", "E06-accept-over-rth"), ("no-cost-floor", "E08-stop-geometry")]
     # no-composite / no-balance / entropy are the port's own filters too: such a day is not auto-explained (investigate it)
@@ -252,6 +252,36 @@ class Rules:
                 bad += len(fails)
         return bad
 
+    def below_risk(self, rows):
+        if rows:
+            print("sizing: %d ARM(s) below the risk quantity (sizer cap, not a failure):" % len(rows))
+            for w in rows[:10]:
+                print("    " + w)
+
+
+def print_floor_widening(arms, floor, tick):
+    """Diagnostic (not an assertion): how many ARMs had the stop widened to the cost floor. Uses the ARM's floorWidened(yes|no)
+    field when present; for older traces, compares |entry - widenedStop| with |entry - stop|."""
+    n = {+1: 0, -1: 0}
+    w = {+1: 0, -1: 0}
+    rows = []
+    for a in arms:
+        side = int(fnum(a.get("side"), 1))
+        side = -1 if side < 0 else +1
+        n[side] += 1
+        flag = a.get("floorWidened")
+        if flag is None:
+            e, st, wd = fnum(a.get("entry")), fnum(a.get("stop")), fnum(a.get("widenedStop"))
+            widened = abs(e - wd) > abs(e - st) + 1e-9
+        else:
+            widened = flag == "yes"
+        if widened:
+            w[side] += 1
+            rows.append(a)
+    print("floor widening: floorTicks(%d) tick(%s); long %d of %d ARMs widened, short %d of %d" % (floor, tick, w[+1], n[+1], w[-1], n[-1]))
+    for a in rows[:10]:
+        print("    widened ARM %s side(%s) entry(%s) stop(%s) widenedStop(%s)" % (a["et"], a.get("side"), a.get("entry"), a.get("stop"), a.get("widenedStop")))
+
 
 def assertions(journal, trace, cfg, early_close=None, tick=0.25):
     """early_close: {date: time ET} for CME early closes (flat-by = close - 5 minutes); defaults to the 15:55 ET flat-by."""
@@ -264,7 +294,9 @@ def assertions(journal, trace, cfg, early_close=None, tick=0.25):
     bes = [dict(kv(e["msg"]), et=e["et"]) for e in trace if "PS-02 BE " in e["msg"]]
     trails = [dict(kv(e["msg"]), et=e["et"]) for e in trace if "PS-02 TRAIL " in e["msg"]]
     skipped = [e for e in trace if "T1-SKIPPED" in e["msg"]]
+    R.below_risk_rows = []
     floor = int(fnum(cfg.get("floorTicks"), 0))
+    print_floor_widening(arms, floor, tick)
     # entry window and one attempt per day
     per_day = defaultdict(int)
     for a in arms:
@@ -282,8 +314,11 @@ def assertions(journal, trace, cfg, early_close=None, tick=0.25):
         eq, pct, rd = fnum(a.get("equity")), fnum(a.get("riskPct")), fnum(a.get("R$"))
         if q >= 1 and eq == eq and pct == pct and rd == rd:
             unit, budget = rd / q, eq * pct / 100.0
-            R.check("sizing", s, q * unit <= budget * (1 + 1e-6) and (q + 1) * unit > budget * (1 - 1e-6),
-                    "ARM %s qty %d risk $%.2f vs %.2f%% of equity $%.2f (unit $%.2f): not floor(budget / unit)" % (a["et"], q, rd, pct, eq, unit))
+            # T-SR2 / #159: the shared sizer q = min(qA, qR, qV) may size below the risk quantity (allocation / ADV cap); above it is always wrong
+            R.check("sizing", s, q * unit <= budget * (1 + 1e-6),
+                    "ARM %s qty %d risk $%.2f vs %.2f%% of equity $%.2f (unit $%.2f): above floor(budget / unit)" % (a["et"], q, rd, pct, eq, unit))
+            if (q + 1) * unit <= budget * (1 - 1e-6):
+                R.below_risk_rows.append("ARM %s qty %d below the risk quantity floor(budget / unit) (unit $%.2f, budget $%.2f): a sizer cap, see the SIZE Info line" % (a["et"], q, unit, budget))
         R.check("scale-outs", s, int(fnum(a.get("t1Qty"), -1)) == (q // 2 if q > 1 else (1 if cfg.get("singleLot", "ExitAtT1") == "ExitAtT1" else 0)), "ARM %s qty %d t1Qty %s" % (a["et"], q, a.get("t1Qty")))
     for d, n in per_day.items():
         R.check("entry-window", +1, n <= 1, "%s has %d entries (one attempt per day)" % (d, n))
@@ -358,7 +393,9 @@ def main(argv=None):
         d, hhmm = part.split("=")
         early[datetime.strptime(d, "%Y-%m-%d").date()] = time(int(hhmm) // 100, int(hhmm) % 100)
     trace = read_trace(args.trace, tz)
-    bad = assertions(read_journal(args.journal, tz), trace, cfg_of(trace), early, args.tick).report()
+    rep = assertions(read_journal(args.journal, tz), trace, cfg_of(trace), early, args.tick)
+    bad = rep.report()
+    rep.below_risk(rep.below_risk_rows)
     print("journal assertions failed: %d" % bad)
     return 1 if bad else 0
 

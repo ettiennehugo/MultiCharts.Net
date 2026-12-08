@@ -43,7 +43,7 @@ The trace CSV is process-wide: filter it to the run's `runId` first when several
 | E05 | `NoEntryMinutesBeforeFlat` 25 against the date-aware flat-by cutoff (already in the port) | the same, unchanged (catalogue 2.1: no new entries after 15:30, flat by 15:55; an early close moves it to session end - 5 - 25). The 60-minute early-close window is dropped | Ettienne 2026-12-03 | none; listed so nobody looks for the dropped 60-minute window |
 | E06 | acceptance closes counted only inside 09:45-14:30 | counted over all RTH 5m closes; the signal bar must close in the window | spec 01 section 4 item 4 reads "consecutive closed 5m bars"; the window applies to the signal bar (item 3) | an entry can come 1 bar earlier at 09:45 (two closes from 09:40); after 14:30 the day ends with `SKIP outside-window` |
 | E07 | target order PS02LT / PS02ST | T1 order PS02LT1 / PS02ST1 (GX ScaleOutThenRunner); PS02LT / PS02ST is the optional runner destination | GX naming (spec 01 section 5) | same price and time, different exit order name |
-| E08 | cost floor hard-coded at 14 ticks | the M-INSTR profile floor (ES 14); a missing cost row is an Error with no trades | Prog 9 item 1 / M-INSTR 9.1 | none on ES; NQ has no cost row yet (T-C1), so the rebuild refuses NQ |
+| E08 | cost floor hard-coded at 14 ticks | the M-INSTR profile floor (ES 14); a missing cost row is an Error with no trades | Prog 9 item 1 / M-INSTR 9.1 | none on ES; NQ has a cost row since #185 (Future:NQ 948, floor 19; MNQ 172, floor 35; Stock:SPY / Stock:AMD 3, floor 30; Confirmed by Ettienne 2026-12-08), so the rebuild runs on NQ and MNQ with a 19- / 35-tick floor. CL / 6E still have no row and are refused |
 | E09 | no failed-break exit | FailedBreakExit: 2 closes < vah - delta exits at market (INVALIDATION), before and after T1 | spec 01 section 5 (EX-10) | off in PARITY; PRIMARY only |
 | E10 | 1 contract; skip when 1 contract risks more than 1% of equity (widened stop) | qty = floor(equity x RiskFractionPct / 100 / (\|entry - widened stop\| x BPV)) on the chart (`stopLossBasedPositionSize`) and in Portfolio Trader (`sizeForRisk`, equity base from Portfolio); qty 0 skips with `size 0 (risk too small for stop)`; no other cap | Ettienne 2026-12-03 ("Sizing should be determined by the risk percentage") | the OLD skip (1 contract above 1% risk) is the same condition as qty 0 at 1%, so those days match; q >= 2 trades differ after the first exit (E02) |
 | E11 | 0.30 W stop, noise / too-wide skips always on | Primary 0.25 W, no noise / too-wide skips (BookSpec keeps them), EX-05 runner trail | spec 01 sections 4, 5 | PRIMARY only |
@@ -58,7 +58,7 @@ skips with `no-composite` or `no-balance` is **not** auto-explained: investigate
 ## 4. Per-rule journal assertions (`assert`)
 
 Each rule is reported for long and short separately: `entry-window` (ARM in 09:45-14:30 ET, at most one entry per Globex day),
-`sizing` (ARM quantity = floor(equity x riskPct / risk per contract)), `stops` (widened stop no tighter than the structural stop, at least the profile floor from the entry), `targets` (T1 beyond the
+`sizing` (ARM quantity = floor(equity x riskPct / risk per contract); since T-SR2 / #159 the size is the shared sizer q = min(qA, qR, qV), so a q below the risk figure is a cap, not a failure: check the `SIZE Info` line's bind), `stops` (widened stop no tighter than the structural stop, at least the profile floor from the entry), `targets` (T1 beyond the
 entry; PS02LT1 fills at or better than T1), `scale-outs` (ARM t1Qty = floor(q / 2), q = 1 per SingleLotMode; the PS02LT1 row
 is half the position), `break-even` (BookSpec only, after T1), `trailing` (TRAIL stops one-way, only after T1 / T1-SKIPPED),
 `time-stops` (none), `flat-by` (every exit the same day, by 15:55 ET or early close - 5), `same-bar` (no exit before the entry),
@@ -80,3 +80,15 @@ Findings:
 - The entropy veto was the strongest filter: 44 of the 54 balanced days fail `Hnorm <= 0.93`, and every day that passed sat at 0.914-0.927, so the threshold lay inside the distribution. `Hnorm` here is H / ln(dense 1-tick rows of the composite), not necessarily Keller's binning, so 0.93 may not transfer. That is why the default is now off.
 - `no-balance` skips carry the overlap of each consecutive pair (`VA overlap of the narrower, oldest pair first: 71.2% 38.5%`); the native median overlap among those skips was 9%.
 - Risk sizing at IC $100,000 and 1% ($1,000) skips any stop wider than about 80 ticks per contract (`size 0 (risk too small for stop)`).
+
+## 6. Floor-widening diagnostic and the open PS-02 items (2026-12-08)
+
+**Why no stop was widened natively (Analyst, #185 check).** The Primary structural stop is `edge -/+ StopWidthW x W` with StopWidthW 0.25 (0.50 allowed, BookSpec 0.30), measured from the signal close, which is beyond the edge. So the structural distance is at least 0.25 W. Composites on ES are 12-45 points wide, i.e. 0.25 W is 3-11 points = 12-45 ticks, against an ES floor of 14 ticks. The floor can only bind on a narrow composite, so it is expected that the path was not exercised, not a wiring fault.
+
+**Journal field (logging only, no trade change).** Every `PS-02 ARM` line now ends with `floorTicks(<n>) floorWidened(yes|no)`. `floorWidened` is yes when the sent stop is farther from the planned entry than the structural stop. `ps02_d2.py assert` prints one summary line, `floor widening: floorTicks(..) tick(..); long x of n ARMs widened, short y of m`, and lists the widened ARMs. Older traces without the field are counted by comparing the distances.
+
+**Exercising the widening on purpose.** Two ways, neither changes a default:
+1. Run PS_02 on `@MES` (floor 20 ticks = 5.00 points) instead of `@ES` (14 ticks = 3.50 points): the floor is 1.43x larger in points, so a narrow composite is likelier to bind. Still not guaranteed.
+2. Guaranteed: allow a smaller stop multiple for a mechanics run (decision for Ettienne, see the open-items list). The code accepts only `StopWidthWLong / StopWidthWShort` in {0.25, 0.50} (`_Ps02Rules.Validate`), and spec 01 section 8 lists the same set, so a tighter stop such as 0.05 W cannot be set today.
+
+**Skip vocabulary.** Since T-SR2 / #159 PS_02 logs `PS-02 SKIP size 0 (sizer): ...` when the shared sizer returns 0. The D2 tool's reason list now accepts it (tagged E10-risk-sizing), beside the old `size 0 (risk too small for stop)`.
