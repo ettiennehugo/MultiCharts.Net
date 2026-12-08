@@ -569,4 +569,107 @@ namespace PowerLanguage.Function
 
 		private static string fmt(DateTime t) { return t == DateTime.MaxValue || t == DateTime.MinValue ? "-" : t.ToString("yyyy-MM-dd HH:mm:ss.fff"); }
 	}
+
+	// ============================================================================================
+	// T-OF2 (specs/toolkit-orderflow-sandboxrules-spec.md §A item 7, decision E3): one 1-tick Trade request, two consumers.
+	// With M-TICK and F-OF both on the chart used to issue two DataLoader Trade requests for the same symbol. When shared, the F-OF Trade
+	// stream (chunk stream 0) is the only request: _CustomSignal forwards its released ticks here (SharedTradeFeed) and M-TICK reads its
+	// readiness from the F-OF chunk scheduler (_OrderFlow.TickChunkScheduler.TradeReady). Bid and Ask stay F-OF only. MC-free (tests/TickTests).
+	// ============================================================================================
+
+	/// <summary>T-OF2: the facts the share decision needs (all plain bools; the host fills them from its config and the chart request).</summary>
+	internal struct TradeShareInputs
+	{
+		public bool TickEnabled;          // TickConfig.enabled
+		public bool FlowEnabled;          // OrderFlowEnabled (the F-OF host state and engine exist)
+		public bool OptIn;                // FlowCfg.ShareTradeTicksWithTick (true = share)
+		public bool FlowUsesDataLoader;   // FlowTickSource == DataLoader: F-OF issues the Trade requests at all
+		public bool FlowChunked;          // FlowCfg.TickChunkByDay: F-OF requests per-session chunks (the legacy single request is not shared)
+		public bool TickChunked;          // TickConfig.chunkByDay: M-TICK requests per-session chunks (false = its BarsBack A/B request)
+		public bool FromToChart;          // Bars.Request.Range is FromTo (M-TICK only chunks a FromTo chart)
+		public bool FlowSkipsLateDays;    // FlowCfg.TickChunkLate == Skip && TickChunkWaitMs <= 0: F-OF drops days the calc already passed
+		public bool FlowLoaderStarted;    // F-OF already issued its requests this pass (their released ticks can no longer be forwarded)
+	}
+
+	/// <summary>T-OF2 decision (pure).</summary>
+	internal static class TradeTickShare
+	{
+		/// <summary>null = share the F-OF Trade request. Otherwise the condition that keeps the two requests apart, in the words of the journal
+		/// line. A nothing-to-share case (M-TICK or F-OF off) is reported too: the host logs only when both are on. Each condition other than the
+		/// opt-out is one that would make an output differ from two separate requests: F-OF's Skip-late mode drops days that M-TICK's own request
+		/// would still deliver; a legacy / BarsBack request has no per-session readiness to share; a started loader has already released ticks.</summary>
+		public static string Decline(TradeShareInputs i)
+		{
+			if (!i.TickEnabled) return "M-TICK is off";
+			if (!i.FlowEnabled) return "F-OF is off";
+			if (!i.OptIn) return "opted out (FlowCfg.ShareTradeTicksWithTick=false)";
+			if (!i.FlowUsesDataLoader) return "F-OF tick source is not DataLoader (it issues no Trade request)";
+			if (!i.FlowChunked) return "F-OF requests one legacy window (FlowCfg.TickChunkByDay=false)";
+			if (!i.TickChunked) return "M-TICK requests its BarsBack history (TickConfig.chunkByDay=false)";
+			if (!i.FromToChart) return "the chart request is not FromTo, so M-TICK requests its BarsBack history";
+			if (i.FlowSkipsLateDays) return "F-OF skips late days (FlowCfg.TickChunkLate=Skip and TickChunkWaitMs=0), so a skipped day would leave M-TICK without ticks";
+			if (i.FlowLoaderStarted) return "F-OF already started its loader this pass";
+			return null;
+		}
+	}
+
+	/// <summary>T-OF2: counts the Trade requests (BeginLoadData calls with QuoteField Trade) a chart pass issues, per owner. The native check reads
+	/// <see cref="Line"/> from the journal: shared = of(N) tick(0); opted out = of(N) tick(N).</summary>
+	internal sealed class TradeRequestLedger
+	{
+		private int m_tick, m_of;
+		public bool Shared;
+		public int Tick { get { return System.Threading.Interlocked.CompareExchange(ref m_tick, 0, 0); } }
+		public int Of { get { return System.Threading.Interlocked.CompareExchange(ref m_of, 0, 0); } }
+		public void AddTick() { System.Threading.Interlocked.Increment(ref m_tick); }
+		public void AddOf() { System.Threading.Interlocked.Increment(ref m_of); }
+		public string Line() { return $"TRADE-REQ 1-tick Trade requests issued this pass: of({Of}) tick({Tick}) total({Of + Tick}) shared({Shared})"; }
+	}
+
+	/// <summary>T-OF2: hands the released F-OF Trade ticks to _TickStream with exactly the window rules M-TICK's own feed applies: a history tick counts
+	/// when it lies in (reqFrom, planTo] (planTo = the chart's last bar at plan time; ticks past it are counted, never used, as TickChunkFeed.OnHistory),
+	/// and a real-time tick counts only when TickConfig.realTime is on. Any thread (the host calls it under its F-OF lock).</summary>
+	internal sealed class SharedTradeFeed
+	{
+		private readonly object m_lock = new object();
+		private readonly _TickStream m_stream;
+		private readonly bool m_realTime;
+		private readonly DateTime m_planTo;
+		private long m_history, m_outOfWindow, m_rt, m_rtOff;
+
+		public SharedTradeFeed(_TickStream stream, bool realTime, DateTime planTo) { m_stream = stream; m_realTime = realTime; m_planTo = planTo; }
+
+		public long HistoryForwarded { get { lock (m_lock) return m_history; } }
+		public long OutOfWindow { get { lock (m_lock) return m_outOfWindow; } }
+		public long RealtimeForwarded { get { lock (m_lock) return m_rt; } }
+
+		/// <summary>One released F-OF Trade chunk (time order, as delivered).</summary>
+		public void History(IList<TickPrint> ticks, DateTime reqFrom)
+		{
+			if (ticks == null || ticks.Count == 0) return;
+			var keep = new List<TickPrint>(ticks.Count);
+			long off = 0;
+			foreach (TickPrint k in ticks)
+			{
+				if (k.t <= reqFrom || k.t > m_planTo) { off++; continue; }
+				keep.Add(k);
+			}
+			lock (m_lock) { m_history += keep.Count; m_outOfWindow += off; }
+			m_stream.EnqueueRange(keep);
+		}
+
+		/// <summary>One real-time F-OF Trade tick (after its chunk's history was released).</summary>
+		public void Realtime(TickPrint t)
+		{
+			if (!m_realTime) { lock (m_lock) m_rtOff++; return; }
+			lock (m_lock) m_rt++;
+			m_stream.Enqueue(t.t, t.p, t.s);
+		}
+
+		public string Line(string what)
+		{
+			lock (m_lock)
+				return $"TICK shared Trade feed {what} history({m_history}) outOfWindow({m_outOfWindow}) realtime({m_rt}) realtimeOff({m_rtOff}) planTo({m_planTo:yyyy-MM-dd HH:mm:ss})";
+		}
+	}
 }

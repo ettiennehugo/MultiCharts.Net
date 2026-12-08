@@ -21,6 +21,97 @@ static class Program
 		string e = s.Configure(); if (e != null) throw new Exception(e); return s;
 	}
 
+	// ---- T-OF2 simulation: the F-OF Trade chunks feeding M-TICK (shared) against two separate Trade requests ----
+	sealed class ShareSim
+	{
+		public int OfTradeRequests, TickRequests;
+		public List<TickBarStats> Bars = new List<TickBarStats>();
+		public List<TickPrint> OfDelivered = new List<TickPrint>();   // the Trade ticks the F-OF engine received, in order
+		public List<string> TickJournal = new List<string>();
+		public string Ledger;
+	}
+
+	static bool SameStats(TickBarStats a, TickBarStats b)
+	{
+		Func<double, double, bool> eq = (x, y) => (double.IsNaN(x) && double.IsNaN(y)) || x == y;
+		return a.valid == b.valid && a.quality == b.quality && a.prints == b.prints && a.maxPrintsPerSecond == b.maxPrintsPerSecond
+			&& eq(a.interPrintMedianMs, b.interPrintMedianMs) && eq(a.interPrintP10Ms, b.interPrintP10Ms) && eq(a.burstZ, b.burstZ) && a.burst == b.burst
+			&& a.largePrints == b.largePrints && eq(a.volume, b.volume) && (a.sizeHistogram == null) == (b.sizeHistogram == null);
+	}
+
+	// Five sessions of 5-minute bars (Mar 11-15 2024, 09:35..16:00), the Thursday has no ticks at all (missing local history). The loader hands each
+	// request the ticks in its window plus one tick on the lower boundary (excluded by (from, to]) and one past the upper end (counted, never used).
+	static ShareSim RunShareSim(bool share, int seed)
+	{
+		var sim = new ShareSim();
+		var closes = new List<DateTime>();
+		for (int d = 11; d <= 15; d++)
+			for (DateTime t = new DateTime(2024, 3, d, 9, 35, 0); t <= new DateTime(2024, 3, d, 16, 0, 0); t = t.AddMinutes(5)) closes.Add(t);
+		var days = TickChunkFeed.PlanSessions(closes, closes[0].AddDays(-1), TimeSpan.FromMinutes(30));
+		var rnd = new Random(seed);
+		var all = new List<TickPrint>();
+		foreach (DateTime c in closes)
+		{
+			if (c.Day == 14) continue;
+			int n = rnd.Next(3, 9);
+			for (int i = 0; i < n; i++) all.Add(TP(c.AddSeconds(-rnd.Next(0, 299)).AddMilliseconds(rnd.Next(0, 999)), 100 + rnd.Next(0, 40) * 0.25, rnd.Next(1, 30)));
+		}
+		all = all.OrderBy(k => k.t).ToList();
+		Func<DateTime, DateTime, List<TickPrint>> loader = (from, to) =>
+		{
+			var l = all.Where(k => k.t >= from && k.t <= to.AddSeconds(30)).ToList();   // boundary tick at 'from' and a few past 'to'
+			return l;
+		};
+
+		// F-OF: Trade, Bid, Ask streams (only stream 0 is a Trade request and feeds M-TICK)
+		var ledger = new TradeRequestLedger { Shared = share };
+		var sched = new _OrderFlow.TickChunkScheduler(days, new[] { 0, 1, 2 }, 1, 4, 1000);
+		var sA = S(null, sim.TickJournal);   // M-TICK stream (shared: fed from the F-OF release)
+		var feedShared = new SharedTradeFeed(sA, true, closes[closes.Count - 1]);
+		// separate M-TICK request
+		var sB = S(null, sim.TickJournal);
+		var feedSep = new TickChunkFeed(sB, days, 1, 4, 5000, 0, false);
+		_TickStream tickStream = share ? sA : sB;
+
+		int guard = 0;
+		while (sched.Pending() > 0 && guard++ < 1000)
+		{
+			foreach (_OrderFlow.TickChunk c in sched.Next(DateTime.MinValue, false, null))
+			{
+				c.ReqFrom = c.FromEt; c.ReqTo = c.ToEt;
+				if (c.Stream == 0) { sim.OfTradeRequests++; ledger.AddOf(); }
+				var got = c.Stream == 0 ? loader(c.FromEt, c.ToEt).Where(k => k.t > c.ReqFrom && k.t <= c.ReqTo).ToList() : new List<TickPrint>();
+				sched.Complete(c, true, got.Count, got);
+			}
+			foreach (_OrderFlow.TickChunk c in sched.ReleasableInOrder())
+			{
+				var buf = c.Payload as List<TickPrint>; c.Payload = null;
+				if (c.Stream != 0 || buf == null) continue;
+				sim.OfDelivered.AddRange(buf);
+				if (share) feedShared.History(buf, c.ReqFrom);
+			}
+		}
+		if (!share)
+		{
+			int g2 = 0;
+			while (feedSep.Pending() > 0 && g2++ < 1000)
+				foreach (_OrderFlow.TickChunk c in feedSep.Next(DateTime.UtcNow))
+				{
+					sim.TickRequests++; ledger.AddTick();
+					feedSep.OnHistory(c.Id, loader(c.ReqFrom, c.ReqTo), true);
+				}
+		}
+		foreach (DateTime end in closes)
+		{
+			bool? ready; int waitId;
+			if (share) { lock (sched) ready = sched.TradeReady(end, out waitId); }
+			else ready = feedSep.Ready(end, out waitId);
+			sim.Bars.Add(tickStream.Aggregate(end.AddMinutes(-5), end, ready));
+		}
+		sim.Ledger = ledger.Line();
+		return sim;
+	}
+
 	static void Main()
 	{
 		var bad = new TickConfig { historyTicks = 0, sizeBuckets = new double[] { 5, 2 }, burstMinSamples = 1 }.Validate();
@@ -381,6 +472,95 @@ static class Program
 				triple.Add(day, "size 0 (riskBasedPositionSize)", out unused);
 			}
 			Check(triple.Total == 3 * n, "RB-48 contrast: logging the helper reasons as well would triple-count (total=" + triple.Total + ")");
+		}
+
+		// ================= T-OF2: one Trade request, two consumers (spec item 7, acceptance 4, decision E3) =================
+		{
+			// the opt-out defaults to sharing (spec: shared when both are on, FlowCfg.ShareTradeTicksWithTick = true)
+			Check(new _OrderFlow.FlowConfig().ShareTradeTicksWithTick, "T-OF2: FlowCfg.ShareTradeTicksWithTick defaults to true (shared when both are on)");
+
+			// the decision: every condition that keeps the requests apart names itself; the all-clear shares
+			var ok = new TradeShareInputs { TickEnabled = true, FlowEnabled = true, OptIn = true, FlowUsesDataLoader = true, FlowChunked = true, TickChunked = true, FromToChart = true, FlowSkipsLateDays = false, FlowLoaderStarted = false };
+			Check(TradeTickShare.Decline(ok) == null, "T-OF2 decide: both on, defaults, chunked FromTo chart -> share");
+			var dx = ok; dx.TickEnabled = false; Check(TradeTickShare.Decline(dx) == "M-TICK is off", "T-OF2 decide: M-TICK off");
+			dx = ok; dx.FlowEnabled = false; Check(TradeTickShare.Decline(dx) == "F-OF is off", "T-OF2 decide: F-OF off");
+			dx = ok; dx.OptIn = false; Check(TradeTickShare.Decline(dx).Contains("ShareTradeTicksWithTick=false"), "T-OF2 decide: opt-out");
+			dx = ok; dx.FlowUsesDataLoader = false; Check(TradeTickShare.Decline(dx).Contains("not DataLoader"), "T-OF2 decide: F-OF tick source not DataLoader");
+			dx = ok; dx.FlowChunked = false; Check(TradeTickShare.Decline(dx).Contains("TickChunkByDay=false"), "T-OF2 decide: F-OF legacy single request");
+			dx = ok; dx.TickChunked = false; Check(TradeTickShare.Decline(dx).Contains("TickConfig.chunkByDay=false"), "T-OF2 decide: M-TICK BarsBack A/B request");
+			dx = ok; dx.FromToChart = false; Check(TradeTickShare.Decline(dx).Contains("not FromTo"), "T-OF2 decide: non-FromTo chart");
+			dx = ok; dx.FlowSkipsLateDays = true; Check(TradeTickShare.Decline(dx).Contains("skips late days"), "T-OF2 decide: F-OF Skip-late mode (a skipped day would leave M-TICK without ticks)");
+			dx = ok; dx.FlowLoaderStarted = true; Check(TradeTickShare.Decline(dx).Contains("already started"), "T-OF2 decide: F-OF loader already running");
+			var cfgSkip = new _OrderFlow.FlowConfig();
+			Check(cfgSkip.TickChunkLate == _OrderFlow.ETickChunkLate.Skip && cfgSkip.TickChunkWaitMs == 0, "T-OF2: the F-OF defaults are Skip-late with no wait (the host declines sharing on them and says so)");
+
+			// one request instead of two, identical outputs
+			ShareSim shared = RunShareSim(true, 11), apart = RunShareSim(false, 11);
+			int windows = TickChunkFeed.PlanSessions(Enumerable.Range(11, 5).SelectMany(dd => Enumerable.Range(0, 78).Select(i => new DateTime(2024, 3, dd, 9, 35, 0).AddMinutes(5 * i))), new DateTime(2024, 3, 10, 9, 35, 0), TimeSpan.FromMinutes(30)).Count;
+			Check(windows == 5, "T-OF2 sim: five session windows (got " + windows + ")");
+			Check(shared.OfTradeRequests == windows && shared.TickRequests == 0, $"T-OF2 shared: one Trade request per window (of {shared.OfTradeRequests}, tick {shared.TickRequests})");
+			Check(apart.OfTradeRequests == windows && apart.TickRequests == windows, $"T-OF2 opted out: two Trade requests per window (of {apart.OfTradeRequests}, tick {apart.TickRequests})");
+			Check(shared.Ledger == "TRADE-REQ 1-tick Trade requests issued this pass: of(5) tick(0) total(5) shared(True)", "T-OF2 ledger line, shared: " + shared.Ledger);
+			Check(apart.Ledger == "TRADE-REQ 1-tick Trade requests issued this pass: of(5) tick(5) total(10) shared(False)", "T-OF2 ledger line, opted out: " + apart.Ledger);
+			Check(shared.Bars.Count == apart.Bars.Count && shared.Bars.Count > 300, "T-OF2 sim: same bar count");
+			int diff = 0; for (int i = 0; i < shared.Bars.Count && i < apart.Bars.Count; i++) if (!SameStats(shared.Bars[i], apart.Bars[i])) diff++;
+			Check(diff == 0, $"T-OF2: M-TICK outputs of every bar identical to a separate request ({diff} differ)");
+			Check(shared.Bars.Count(b => b.valid) > 250 && shared.Bars.Count(b => !b.valid) == 78, "T-OF2: the tickless Thursday is invalid in both (valid " + shared.Bars.Count(b => b.valid) + ")");
+			Check(shared.Bars.Sum(b => b.prints) == apart.Bars.Sum(b => b.prints) && shared.Bars.Sum(b => b.prints) > 1000, "T-OF2: same print total");
+			// F-OF: the same chunks, requests and delivered Trade ticks either way (the F-OF side is not touched by sharing)
+			Check(shared.OfDelivered.Count == apart.OfDelivered.Count && shared.OfDelivered.Zip(apart.OfDelivered, (x, y) => x.t == y.t && x.p == y.p && x.s == y.s).All(b => b), "T-OF2: F-OF receives the identical Trade tick sequence in both modes");
+			ShareSim shared2 = RunShareSim(true, 99), apart2 = RunShareSim(false, 99);
+			int diff2 = 0; for (int i = 0; i < shared2.Bars.Count; i++) if (!SameStats(shared2.Bars[i], apart2.Bars[i])) diff2++;
+			Check(diff2 == 0 && shared2.OfTradeRequests * 2 == apart2.OfTradeRequests + apart2.TickRequests, $"T-OF2: second seed identical ({diff2} differ) and half the Trade requests");
+		}
+
+		// TradeReady: the F-OF scheduler answers M-TICK's readiness like TickChunkFeed.Ready (done+released+non-empty, waitId while loading, null past the plan)
+		{
+			var tr0 = new DateTime(2024, 3, 11, 9, 35, 0);
+			var dd = new List<_OrderFlow.DayChunk> {
+				new _OrderFlow.DayChunk { GlobexDate = new DateTime(2024, 3, 11), FromEt = tr0.AddDays(-1), ToEt = new DateTime(2024, 3, 11, 16, 0, 0) },
+				new _OrderFlow.DayChunk { GlobexDate = new DateTime(2024, 3, 12), FromEt = new DateTime(2024, 3, 11, 16, 0, 0), ToEt = new DateTime(2024, 3, 12, 16, 0, 0) } };
+			var sc = new _OrderFlow.TickChunkScheduler(dd, new[] { 0, 1, 2 }, 2, 4, 100);
+			int w;
+			Check(sc.TradeReady(tr0, out w) == false && w != 0, "TradeReady: pending, not yet issued: not ready, waits on the chunk id (as TickChunkFeed.Ready)");
+			var iss = sc.Next(DateTime.MinValue, false, null);
+			var t0 = iss.First(c => c.Stream == 0 && c.DayIndex == 0);
+			Check(sc.TradeReady(tr0, out w) == false && w == t0.Id, "TradeReady: in flight: not ready, waits on the Trade chunk id");
+			sc.Complete(t0, true, 5, null);
+			Check(sc.TradeReady(tr0, out w) == false && w == t0.Id, "TradeReady: done but not released: still waits");
+			sc.ReleasableInOrder();
+			Check(sc.TradeReady(tr0, out w) == true && w == 0, "TradeReady: done and released: ready");
+			Check(sc.TradeReady(new DateTime(2024, 3, 11, 16, 0, 0), out w) == true, "TradeReady: the window's last bar (ToEt inclusive) is covered");
+			Check(sc.TradeReady(new DateTime(2024, 3, 13, 9, 0, 0), out w) == null && w == 0, "TradeReady: past the plan: null (stream rule)");
+			var t1 = iss.First(c => c.Stream == 0 && c.DayIndex == 1);
+			sc.Complete(t1, false, 0, null);   // first failure: split into 4 sub-windows
+			Check(sc.TradeReady(new DateTime(2024, 3, 12, 10, 0, 0), out w) == false && w != 0 && w != t1.Id, "TradeReady: a failed day waits on its first sub-window");
+			foreach (var sub in sc.Next(DateTime.MinValue, false, null).Where(c => c.Stream == 0)) sc.Complete(sub, true, 3, null);
+			sc.ReleasableInOrder();
+			Check(sc.TradeReady(new DateTime(2024, 3, 12, 10, 0, 0), out w) == true, "TradeReady: after the sub-windows are done and released: ready");
+			var sce = new _OrderFlow.TickChunkScheduler(dd.Take(1).ToList(), new[] { 0 }, 1, 0, 200);
+			var ce = sce.Next(DateTime.MinValue, false, null)[0]; sce.Complete(ce, true, 0, null); sce.ReleasableInOrder();
+			Check(sce.TradeReady(tr0, out w) == false && w == 0, "TradeReady: a day with no tick is missing data, not ready, nothing to wait for");
+			var scs = new _OrderFlow.TickChunkScheduler(dd, new[] { 0 }, 1, 0, 300);
+			scs.Next(new DateTime(2024, 3, 11, 16, 0, 0), true, new List<_OrderFlow.TickChunk>());   // skip-late is never combined with sharing; a Skipped chunk is not ready
+			Check(scs.TradeReady(tr0, out w) == false && w == 0, "TradeReady: a Skipped (late) chunk is not ready and nothing is worth waiting for");
+			Check(new _OrderFlow.TickChunkScheduler(new List<_OrderFlow.DayChunk>(), new[] { 0 }, 1, 0, 1).TradeReady(tr0, out w) == false, "TradeReady: empty plan: not ready");
+		}
+
+		// SharedTradeFeed: the same window rules as TickChunkFeed.OnHistory, RT only when TickConfig.realTime
+		{
+			var stf = S(); var sh = new SharedTradeFeed(stf, true, T0.AddMinutes(10));
+			sh.History(new List<TickPrint> { TP(T0), TP(T0.AddSeconds(1)), TP(T0.AddMinutes(10)), TP(T0.AddMinutes(10).AddSeconds(1)) }, T0);
+			Check(sh.HistoryForwarded == 2 && sh.OutOfWindow == 2, $"SharedTradeFeed: (reqFrom, planTo] only (kept {sh.HistoryForwarded}, out {sh.OutOfWindow})");
+			sh.Realtime(TP(T0.AddMinutes(11)));
+			Check(sh.RealtimeForwarded == 1, "SharedTradeFeed: real-time tick forwarded when TickConfig.realTime");
+			var r5 = stf.Aggregate(T0, T0.AddMinutes(11), null);
+			Check(r5.valid && r5.prints == 3, "SharedTradeFeed: the forwarded ticks reach the stream (3 prints)");
+			var stf2 = S(); var shOff = new SharedTradeFeed(stf2, false, T0.AddMinutes(10));
+			shOff.Realtime(TP(T0.AddMinutes(11)));
+			Check(shOff.RealtimeForwarded == 0 && shOff.Line("x").Contains("realtimeOff(1)"), "SharedTradeFeed: TickConfig.realTime=false drops the real-time tick (counted)");
+			shOff.History(null, T0); shOff.History(new List<TickPrint>(), T0);
+			Check(shOff.HistoryForwarded == 0, "SharedTradeFeed: null / empty batch is a no-op");
 		}
 
 		// Reset clears everything

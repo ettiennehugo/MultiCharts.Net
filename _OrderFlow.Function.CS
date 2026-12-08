@@ -125,6 +125,11 @@ namespace PowerLanguage.Function
 			public TimeSpan TickChunkBoundaryEt = new TimeSpan(17, 0, 0);
 			/// <summary>An in-flight chunk with no callback for this many seconds is failed (and split like any failure); 0 = no timeout.</summary>
 			public int TickChunkTimeoutSec = 300;
+			/// <summary>T-OF2 (spec item 7, decision E3): when M-TICK (TickConfig.enabled) and F-OF are both on, the F-OF Trade (stream 0) chunks also
+			/// feed _TickStream, so the chart makes one 1-tick Trade request per window instead of two. true (default) = share, false = opt out
+			/// (M-TICK then issues its own Trade requests, as before T-OF2). Bid and Ask stay F-OF only. Sharing is declined, with one journal line
+			/// naming the condition, whenever it could change an output (see TradeTickShare.Decline in _TickStream.Function.CS).</summary>
+			public bool ShareTradeTicksWithTick = true;
 		}
 
 		/// <summary>Data the caller has for the bar being closed (Data1 values).</summary>
@@ -1166,6 +1171,25 @@ namespace PowerLanguage.Function
 					if (closeEt <= c.ToEt || c.Rt) return c;
 				}
 				return null;
+			}
+
+			/// <summary>T-OF2: the M-TICK readiness rule (TickChunkFeed.Ready) applied to this scheduler's Trade stream (stream 0), so M-TICK can
+			/// run off the F-OF Trade chunks. true = the chunk covering the bar closing at closeEt is Done, released and non-empty; false = missing, failed,
+			/// skipped, empty or still loading (waitId = its id while pending / in flight / done but not released, else 0); null = after the plan
+			/// (closeEt past the last chunk's ToEt: a live chart's real-time bars; the caller uses the stream rule). Caller locks.</summary>
+			public bool? TradeReady(DateTime closeEt, out int waitId)
+			{
+				waitId = 0;
+				int si = Array.IndexOf(Streams, 0);
+				if (si < 0 || Days == 0) return false;
+				DateTime planTo = DateTime.MinValue;
+				foreach (var c in m_byStream[si]) if (!c.Replaced && c.ToEt > planTo) planTo = c.ToEt;
+				if (closeEt > planTo) return null;
+				TickChunk cover = CoverAt(si, closeEt);
+				if (cover == null) return false;
+				if (cover.State == ChunkState.Done && cover.Released) return cover.Ticks > 0;
+				if (!cover.Finished || cover.State == ChunkState.Done) waitId = cover.Id;
+				return false;
 			}
 
 			/// <summary>Chunks not finished, or finished Done but not yet released.</summary>

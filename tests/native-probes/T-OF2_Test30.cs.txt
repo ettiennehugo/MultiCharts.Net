@@ -1,0 +1,50 @@
+// T-OF2 native-check probe (PR cursor/t-of2-shared-trade-ticks). NOT compiled by any project: copy the body below the usings over the
+// body of the inert _Test30.Strategy.CS (keep the class name _Test30 and its constructor), F7 in the PowerLanguage Editor. Place nothing else
+// in the slot; free it afterwards by copying the committed inert _Test30.Strategy.CS back (never git checkout in the MiniPC clone).
+//
+// What it does: enables M-TICK and F-OF together on a _VolumeProfileFuturesBase chart (no orders, no sizer). [Input] ShareTicks drives
+// FlowCfg.ShareTradeTicksWithTick (true = shared, false = opted out: the pre-T-OF2 two requests). FlowCfg.TickChunkWaitMs is set so the
+// F-OF "Skip late days" mode (the F-OF default, which the host declines to share on) is off. Every closed Data1 bar writes one
+// "T-OF2 PROBE" Journal line with the M-TICK aggregate and the F-OF footprint, so a shared run and an opted-out run can be diffed.
+using System;
+using System.Globalization;
+using PowerLanguage.Function;
+
+namespace PowerLanguage.Strategy
+{
+	[IOGMode(IOGMode.Disabled)]
+	public class _Test30 : _VolumeProfileFuturesBase
+	{
+		[Input] public bool ShareTicks { get; set; }
+
+		public _Test30(object _ctx) : base(_ctx) { ShareTicks = true; }
+
+		protected override void Create()
+		{
+			base.Create();
+			TickConfig.enabled = true;            // M-TICK on
+			OrderFlowEnabled = true;              // F-OF on (Trade, Bid and Ask streams: the default FlowCfg.QuotesExpected = true)
+			FlowCfg.TickChunkWaitMs = 120000;     // F-OF waits for each Globex day's chunks: no "Skip late days", the condition under which sharing is allowed
+		}
+
+		protected override void StartCalc()
+		{
+			FlowCfg.ShareTradeTicksWithTick = ShareTicks;   // before base.StartCalc: the F-OF host reads it on the first CalcBar
+			base.StartCalc();
+		}
+
+		protected override void CalcBar()
+		{
+			base.CalcBar();   // M-TICK step, then the F-OF update (futures base order)
+			if (Bars.Status != EBarState.Close || !traceOn(ETraceLevel.Journal)) return;
+			TickBarStats t = TickStats;
+			_OrderFlow.FootprintBar fp = Footprint(0);
+			CultureInfo ci = CultureInfo.InvariantCulture;
+			trace(ETraceLevel.Journal,
+				"T-OF2 PROBE bar(" + Bars.Time[0].ToString("yyyy-MM-dd HH:mm", ci) + ") " +
+				"tick(valid=" + (t != null && t.valid) + " prints=" + (t != null ? t.prints : -1) + " maxPps=" + (t != null ? t.maxPrintsPerSecond : -1) +
+				" medMs=" + (t != null ? t.interPrintMedianMs.ToString("0.###", ci) : "-") + " p10Ms=" + (t != null ? t.interPrintP10Ms.ToString("0.###", ci) : "-") + ") " +
+				"of(" + (fp == null ? "null" : "source=" + fp.Source + " quality=" + fp.Quality + " buy=" + fp.Buy.ToString("0.###", ci) + " sell=" + fp.Sell.ToString("0.###", ci) + " trades=" + fp.Trades) + ")");
+		}
+	}
+}
