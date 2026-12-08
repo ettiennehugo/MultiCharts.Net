@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Compiles _CustomSignal, _GenericExit and the test host with GX_OFFMC off, against the real
        engine types (ExitMarket is the struct) and MC stubs. Not part of PLStudies.csproj.
-       The host and _SandboxRules are copied out of sandbox/ so the csproj Include does not point at that folder. -->
+       The host is copied out of sandbox/ so the csproj Include does not point at that folder. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
@@ -48,14 +48,12 @@
     <Compile Include="..\..\_GenericExit.Strategy.CS" Link="Linked\_GenericExit.cs" />
     <Compile Include="Generated\CustomSignal.cs" Link="Linked\_CustomSignal.cs" />
     <Compile Include="Generated\Host.cs" Link="Linked\Host.cs" />
-    <Compile Include="Generated\SandboxRules.cs" Link="Linked\SandboxRules.cs" />
   </ItemGroup>
   <Target Name="StageSources" BeforeTargets="CoreCompile"
-          Inputs="..\..\_CustomSignal.Strategy.CS;..\..\sandbox\_GX_00_TestHost.Strategy.CS;..\..\sandbox\_SandboxRules.Function.CS"
-          Outputs="Generated\CustomSignal.cs;Generated\Host.cs;Generated\SandboxRules.cs">
+          Inputs="..\..\_CustomSignal.Strategy.CS;..\..\sandbox\_GX_00_TestHost.Strategy.CS"
+          Outputs="Generated\CustomSignal.cs;Generated\Host.cs">
     <MakeDir Directories="Generated" />
     <Copy SourceFiles="..\..\sandbox\_GX_00_TestHost.Strategy.CS" DestinationFiles="Generated\Host.cs" />
-    <Copy SourceFiles="..\..\sandbox\_SandboxRules.Function.CS" DestinationFiles="Generated\SandboxRules.cs" />
     <!-- Roslyn binds the simple name TradeManager to the PowerLanguage.TradeManager namespace.
          Alias that one using so the real file's calls typecheck. Every other line is the real file. -->
     <Exec Command="sed 's/using PowerLanguage.TradeManager;/using TradeManager = McTradeManager;/' ../../_CustomSignal.Strategy.CS &gt; Generated/CustomSignal.cs" />

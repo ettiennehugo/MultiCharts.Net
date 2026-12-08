@@ -134,6 +134,13 @@ static class Program
 
 	static string StripComment(string l) { return Regex.Replace(l, @"//.*$", "").Trim(); }
 
+	// ---- T-SR3 lint §B.4 (specs/toolkit-orderflow-sandboxrules-spec.md) ----
+	static readonly Regex SandboxRulesRef = new Regex(@"_SandboxRules\b|\bESandbox(?:Side|Gate|Exit)\b|\bERest\b", RegexOptions.CultureInvariant);
+	static readonly Regex PitTable = new Regex(@"\b(?:LagMinutes|PitWindows|ApplyPit|RegularCloseEt)\s*\(|""NYMEX""[^;{}]*""COMEX""|""COMEX""[^;{}]*""NYMEX""", RegexOptions.CultureInvariant);
+	static readonly HashSet<string> PitTableHomes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "_CustomSignal.Strategy.CS", "_InstrumentProfile.Function.CS", "_GenericExit.Strategy.CS" };
+
+	static string StripBlockComments(string text) { return Regex.Replace(text, @"/\*.*?\*/", m => Regex.Replace(m.Value, @"[^\n]", ""), RegexOptions.Singleline); }
+
 	// ---- research sandbox (docs/research-strategy-header.md) ----
 	// Production projects list every file. A wildcard, or any Compile path that names the sandbox folder, would pull unproven
 	// studies into the one MultiCharts assembly. The template is comments only and is not a study file.
@@ -541,6 +548,51 @@ static class Program
 
 		// (7) research drafts in sandbox/ stay out of the production project (docs/research-strategy-header.md)
 		SandboxGuard(root);
+
+		// (8) T-SR3, toolkit-orderflow-sandboxrules-spec §B.4: _SandboxRules is deleted and must not come back.
+		{
+			// build output and staging copies (Generated / bin / obj, git-ignored) are not repo files
+			var buildDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".git", "Generated", "bin", "obj" };
+			var all = Directory.GetFiles(root, "*", SearchOption.AllDirectories)
+				.Where(f => !Path.GetRelativePath(root, f).Split(Path.DirectorySeparatorChar).SkipLast(1).Any(d => buildDirs.Contains(d))).ToList();
+			var named = all.Where(f => string.Equals(Path.GetFileName(f), "_SandboxRules.Function.CS", StringComparison.OrdinalIgnoreCase)).ToList();
+			foreach (string f in named) Console.WriteLine("  B.4 file: " + Path.GetRelativePath(root, f));
+			Check(named.Count == 0, "B.4.1 no file named _SandboxRules.Function.CS anywhere in the repo (" + named.Count + ")");
+
+			// studies and functions (.CS at the root and in sandbox/); test sources (.cs) name the retired symbols in their own guard checks
+			var cs = Directory.GetFiles(root, "*.CS").Concat(Directory.Exists(Path.Combine(root, "sandbox")) ? Directory.GetFiles(Path.Combine(root, "sandbox"), "*.CS") : new string[0])
+				.Where(f => Path.GetExtension(f) == ".CS").Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
+			var refs = new List<string>(); var pit = new List<string>();
+			foreach (string f in cs)
+			{
+				string name = Path.GetFileName(f);
+				string code = StripBlockComments(File.ReadAllText(f));
+				string[] lines = code.Split('\n');
+				for (int i = 0; i < lines.Length; i++)
+				{
+					string l = StripComment(lines[i]);
+					if (SandboxRulesRef.IsMatch(l)) refs.Add(name + ":" + (i + 1) + " `" + l + "`");
+				}
+				if (!PitTableHomes.Contains(name) && PitTable.IsMatch(code)) pit.Add(name);
+			}
+			foreach (string h in refs) Console.WriteLine("  B.4 reference: " + h);
+			foreach (string h in pit) Console.WriteLine("  B.4 pit table: " + h);
+			Check(cs.Count >= 200 && refs.Count == 0, "B.4.2 no .CS study or function references _SandboxRules or ESandboxSide / ESandboxGate / ESandboxExit / ERest (" + refs.Count + " hits in " + cs.Count + " files)");
+			Check(pit.Count == 0, "B.4.3 no .CS file outside _CustomSignal, _InstrumentProfile and _GenericExit declares an exchange-lag or pit-hours table (" + pit.Count + ")");
+
+			// self-tests
+			Check(SandboxRulesRef.IsMatch("int q = _SandboxRules.ScaleQty(ExitMode, false);") && SandboxRulesRef.IsMatch("[Input] public ESandboxGate Gate { get; set; }")
+				&& SandboxRulesRef.IsMatch("ERestStep s = ERest.Done;") && SandboxRulesRef.IsMatch("public ESandboxSide Side;") && SandboxRulesRef.IsMatch("ESandboxExit x;"),
+				"B.4 self-test: _SandboxRules. and the three ESandbox enums are flagged");
+			Check(SandboxRulesRef.IsMatch("ERest r = ERest.Look;") && !SandboxRulesRef.IsMatch("ERestStep r = ERestStep.Look;") && !SandboxRulesRef.IsMatch("EEntryGate g; EGxPreset p; ETradeSide t;"),
+				"B.4 self-test: the retired ERest is flagged, the T-SR1 homes ERestStep / EEntryGate / EGxPreset / ETradeSide are not");
+			Check(StripComment("int x = 1; // _SandboxRules.FlatBy(0)").IndexOf("_SandboxRules", StringComparison.Ordinal) < 0
+				&& !SandboxRulesRef.IsMatch(StripBlockComments("/* old: _SandboxRules.PastFlat(t) */ int y;")),
+				"B.4 self-test: // and /* */ comments are not references");
+			Check(PitTable.IsMatch("static int LagMinutes(string ex) { return 60; }") && PitTable.IsMatch("void PitWindows() {}") && PitTable.IsMatch("x = ApplyPit(a);") && PitTable.IsMatch("RegularCloseEt(n)")
+				&& PitTable.IsMatch("string[] ex = { \"NYMEX\", \"COMEX\" };") && !PitTable.IsMatch("string[] ex = { \"NYMEX\", \"CME\" };"),
+				"B.4 self-test: a LagMinutes / PitWindows / ApplyPit / RegularCloseEt member or a NYMEX + COMEX string array is a pit table");
+		}
 
 		Console.WriteLine($"RepoLintTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;

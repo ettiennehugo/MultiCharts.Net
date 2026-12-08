@@ -1037,7 +1037,7 @@ static class Program
 		Check(holds == 35 && byHeader == 11 && approved == HoldApprovedByOwner.Count, "hold studies: " + holds + " (19 owner multi-day, " + byHeader + " multi-day by header, " + approved + " intraday-window holds approved by the owner)");
 	}
 
-	// Runs _SandboxRules from the semantic-compile assembly (reflection, so this project keeps no reference to it).
+	// Runtime probes on the semantic-compile assembly SandboxLib (reflection, so this project keeps no reference to it).
 	static void RuntimeFlatChecks(string root)
 	{
 		string bin = Path.Combine(root, "tests", "SandboxCompile", "Generated", "bin");
@@ -1045,25 +1045,14 @@ static class Program
 		if (Directory.Exists(bin)) foreach (string p in Directory.GetFiles(bin, "SandboxLib.dll", SearchOption.AllDirectories)) { DateTime w = File.GetLastWriteTimeUtc(p); if (w > best) { best = w; dll = p; } }
 		Check(dll != null, "SandboxLib.dll found for the runtime flat-by checks");
 		if (dll == null) return;
-		Type r = Assembly.LoadFrom(dll).GetType("PowerLanguage.Strategy._SandboxRules");
-		Check(r != null, "_SandboxRules type loaded");
-		if (r == null) return;
-		// The old flat-by members are gone (no [Obsolete] shims). Their behaviour is pinned in tests/GxMcCompile (golden/flatby-old.csv).
-		foreach (string gone in new[] { "FlatBy", "EtToExchangeHhmm", "PastFlat", "SessionEndEt", "EarlyFlatDue", "FlatByReason",
-			"RingAgo", "GateAllows", "GateNeeds", "GateReadsDaily", "GateNotReady", "ScaleExit", "Rest", "MidT1Points", "Allows",
-			"RegularCloseEt", "DaytimeEnd", "PitWindows", "ApplyPit",   // SR-7: converged into the M-INSTR RthRows rows
-			"FlatByEtHhmm", "LagMinutes", "Token", "Shift", "Root",   // SR-8: GX resolves FlatByHHMM = -1 from the row, in the exchange zone
-			"ScaleQty" })   // T-SR2: the #159 sizer sets the quantity
-			Check(r.GetMethod(gone) == null, "_SandboxRules." + gone + " is removed");
-		// SR-8: the sandbox keeps no flat-by member at all (private helpers included)
-		foreach (System.Reflection.MethodInfo mi in r.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly))
-			Check(false, "_SandboxRules declares no member after T-SR2 (found " + mi.Name + ")");
-		// T-SR2: the old sandbox enums are removed, not kept as [Obsolete] shims (T-SR3 deletes the then-empty file)
+		Assembly lib = Assembly.LoadFrom(dll);
+		// T-SR3: the file sandbox/_SandboxRules.Function.CS is deleted; its type and the old sandbox enums must not come back (lint §B.4).
+		Check(lib.GetType("PowerLanguage.Strategy._SandboxRules") == null, "T-SR3: _SandboxRules is deleted from SandboxLib");
 		foreach (string gone in new[] { "ESandboxSide", "ESandboxGate", "ESandboxExit", "ERest" })
-			Check(r.Assembly.GetType("PowerLanguage.Strategy." + gone) == null, gone + " is removed (T-SR2)");
-		WiredStudyFlatProbes(r);
+			Check(lib.GetType("PowerLanguage.Strategy." + gone) == null, gone + " is removed (T-SR2)");
+		WiredStudyFlatProbes(lib);
 		// Owner 2026-11-22 16:39 CT (A2-28): T1 halfway between entry and mu_major when the void is behind the entry.
-		Type eng = r.Assembly.GetType("PowerLanguage.Function._ExitEngine");
+		Type eng = lib.GetType("PowerLanguage.Function._ExitEngine");
 		MethodInfo mid = eng == null ? null : eng.GetMethod("MidT1Points");
 		Check(mid != null, "_ExitEngine.MidT1Points exists");
 		if (mid != null)
@@ -1081,9 +1070,9 @@ static class Program
 	// (ExitSession.ChooseFlatBy over the row's value end) and exitBar() lets GX close at the first FlatByHHMM after the fill. Early closes
 	// and holiday halts are GX's (PR #146, tested in ExitEngineTests there).
 	// Representative: OF-08 and RG-04 on @ES 1-minute (CME, Central exchange clock), a regular day and a fill after the cutoff.
-	static void WiredStudyFlatProbes(Type rules)
+	static void WiredStudyFlatProbes(Assembly rules)
 	{
-		Type es = rules.Assembly.GetType("PowerLanguage.Function.ExitSession");
+		Type es = rules.GetType("PowerLanguage.Function.ExitSession");
 		MethodInfo choose = es == null ? null : es.GetMethod("ChooseFlatBy", new[] { typeof(int), typeof(bool), typeof(string), typeof(int) });
 		MethodInfo deadline = es == null ? null : es.GetMethod("FlatByDeadline", new[] { typeof(DateTime), typeof(int) });
 		Check(es != null && choose != null && deadline != null, "GX ExitSession.ChooseFlatBy and FlatByDeadline load from SandboxLib");
