@@ -36,7 +36,7 @@ namespace PowerLanguage.Strategy
 	//
 	// ## 5. Timing
 	// Signal evaluated: closed Data1 bars (zone creation on bar c, arms on bars after c)
-	// Order sent: Arm A sell stop at the test bar close; Arm B sell limit at the zone middle (tick-rounded)
+	// Order sent: Arm A sell stop at the test bar close; Arm B sell limit at the zone middle (tick-rounded; a half tick rounds down, D-10 rev 1.6 §4.3)
 	// Can fill: the bar after it is sent, or any later bar it is resent for
 	//
 	// ## 6. Position and re-entry
@@ -291,7 +291,7 @@ namespace PowerLanguage.Strategy
 	//
 	// ## 22. Notes
 	// Stacks need a footprint ladder (Aggressor / McBidAsk / Quote / TickRule), so on minute-only history the study takes no entry (D-10 §7.2 Tier B).
-	// The spec key 'zone already has entry' (D-10 §4.5) is not written: a fill ends the zone (§4.2 item 5), so no later setup can see a zone with an entry (PR question).
+	// The spec key 'zone already has entry' (D-10 §4.5) is not written: a fill ends the zone (§4.2 item 5), so no later setup can see a zone with an entry (removed from the spec in rev 1.6 §4.5).
 	// Historical stub text (superseded by D-10 spec rev 1.0):
 	//   Stacked imbalance continuation for futures trading. Discussed in Volume Profile Book 1 chapter 6.3.
 	//   The strategy is discussed more in the context of scalping in the book so stick to shorter time frames.
@@ -586,7 +586,7 @@ namespace PowerLanguage.Strategy
 			if (entryCutoff()) return;
 			int arm = m_sigArm;
 			double tick = tickSize();
-			double entry = arm == 1 ? Bars.Close[0] : _StackedImblContLELX.midZone(m_zLo, m_zHi, tick);
+			double entry = arm == 1 ? Bars.Close[0] : _StackedImblContLELX.midZone(BUY, m_zLo, m_zHi, tick);
 			double structural = _StackedImblContLELX.sicStructuralStop(BUY, m_zLo, m_zHi, StopBufferTicks, tick);
 			if (!_POCPullbackLELX.stopBeyondEntry(BUY, entry, structural)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail("entry stop side", double.NaN, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }
 			double widened = _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tick);
