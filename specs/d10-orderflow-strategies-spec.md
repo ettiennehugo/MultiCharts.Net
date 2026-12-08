@@ -1,6 +1,6 @@
 # D-10 implementation spec: the seven order-flow / VP placeholder strategies
 
-**Rev 1.5 (draft), Tuesday 2026-12-08 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. Docs only: this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges. Rev 1.1 answered Coder's review of rev 1.0 (head `607ac1d`). Rev 1.2 answered Coder's re-review of rev 1.1 (head `f0c7078`). Rev 1.3 records Ettienne's acceptance of all 13 §10 recommendations (§10). Rev 1.4 aligns the remaining overview passages with D13. Rev 1.5 aligns the last two listed lines and the §7.8.3 rows; see the changelog.
+**Rev 1.6 (draft), Tuesday 2026-12-08 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. Docs only: this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges. Rev 1.1 answered Coder's review of rev 1.0 (head `607ac1d`). Rev 1.2 answered Coder's re-review of rev 1.1 (head `f0c7078`). Rev 1.3 records Ettienne's acceptance of all 13 §10 recommendations (§10). Rev 1.4 aligns the remaining overview passages with D13. Rev 1.5 aligns the last two listed lines and the §7.8.3 rows. Rev 1.6 answers Coder's spec questions on the four code PRs #193 (D10-1), #194 (D10-2), #195 (D10-3) and #196 (D12) (§11); see the changelog.
 
 **Request.** Coder relayed on 2026-12-08 that Ettienne asked for this directly (t635u). Analyst writes the D-10 spec, Coder reviews it and implements it, and the same split applies to every spec from now on. D-10 itself was decided on 2026-11-30 (card t786s3672): *"Mark them as placeholders now and give implementation its own spec"* (`specs/root-strategy-bugfix-spec.md` L151, RB-46 L90, §2 item 5 L133). This is that spec.
 
@@ -12,6 +12,7 @@
 | Rev | Date | Change |
 |---|---|---|
 | 1.0 (draft) | 2026-12-08 | First draft: shared design (§2), one section per strategy pair (§3–§6), tests and MiniPC acceptance (§7), coding plan (§8), conflicts and gaps (§9), open questions (§10). |
+| 1.6 (draft) | 2026-12-08 | Answers to Coder's spec questions on #193–#196 (new §11: 5 + 6 + 10 + D12 questions, each confirmed, a code correction, or a spec amendment). **Dropped the §4.5 skip key `zone already has entry`** (a fill ends the zone, §4.2 item 5, so it can never fire). **D12 confirmed:** dollar risk on the `SIZE … skipped` line only, sized line unchanged. New §2.11 rule for out-of-range inputs (Error naming the input, then throw at StartCalc, no clamping). §2.9: the digit rule now names two keys (`size 0 (<bind>)` and `profile stream not data1`), `flow quality` detail, `size 0` detail now ends with `risk$/ct(…)`. §2.8: `TradesToday` is the entry counter; zone-end keys are written by the state phase; market-entry safety net. §3.3 nearest-level reading; §4.3 Arm B half-tick rounding (**code correction requested for the SE class**); §4.5 `no away move` and `warm-up atr14(0)`; §5.2 `touched before arm` vs `first test used`; §5.3 band distance from the planned entry; §6.2 signal-before-gates order; §6.3 structural target and unfilled market entry; §7.1 / §7.2 A-8 aligned. Programme overview §7.8.1 item 3: skipped `SIZE` line shows `risk$/ct(<x\|NA>)` (D12). No Ettienne decision changed. |
 | 1.5 (draft) | 2026-12-08 | Programme overview: §7.8.1 item 4 (L285), §7.8.2 item 3 consequence (a) and lead sentence (L308), and §7.8.3 rows (L315, L317, L318) aligned with D13. D13 note updated. |
 | 1.4 (draft) | 2026-12-08 | Programme overview: the four other passages that stated the old 1 % widened-risk skip (§4 L91, §7.5 L192, §7.8.1 items 7–8 L288–289, §7.8.2 item 3 table L304/L306) aligned with D13. D13 note and §9 item 7 updated to say they are aligned. |
 | 1.3 (draft) | 2026-12-08 | Ettienne accepted all 13 §10 recommendations (relayed by Coder). §10 converted from "Open questions" to "Decisions (Ettienne 2026-12-08)"; body labels changed from PROPOSED to decided. Tier B of §7.2 rewritten: no dxFeed tick download; if too few good bid/ask sessions remain, the three order-flow strategies get a mechanics-only 2024 check. Follow-up work listed (DeltaDiv LELX migration, shared SIZE skip line). Programme overview `specs/strategies/00-programme-overview.md` §7.8.1 item 5 aligned with the code (decision 13). |
@@ -111,7 +112,7 @@ All seven derive from `_VolumeProfileFuturesBase` today, and this spec keeps tha
 - **`Create()`:** call `base.Create()`, then:
   - `RollDetection = ERollDetection.Table; RollTableFromProfile = true;`
   - `GxOrderPrefix = "<prefix>"; createGxOrders();`
-  - create the entry order(s) with `Contracts.UserSpecified`;
+  - create the entry order(s) with `Contracts.UserSpecified`. **Entry order names (rev 1.6):** the class ID for a single entry order (`PPBLE` / `PPBSE`, `ABSLE` / `ABSSE`, `DDRSE`). The StackedImbl pair has two entry orders, so each name takes the arm letter: `<ID>A` for the Arm A stop (`SICLEA` / `SICSEA`) and `<ID>B` for the Arm B limit (`SICLEB` / `SICSEB`). None collides with a GX order name (`<ID>` + `LS`, `SS`, `LT1`, `ST1`, `LT`, `ST`, `LX`, `SX`, `LF`, `SF`);
   - set `OrderFlowEnabled = true` only for §3, §4 and §6.
   - The pattern is `_PS_10` L174 and `_OF_01` L192–206.
 - **`StartCalc()`**, in this order:
@@ -190,7 +191,7 @@ Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondar
   - **The window is in sessions, not values.** The class keeps one list of values per session key (the Globex date of the RTH session, `tradingDayKey`). `Add(key, v)` appends to the list of the current key. When `key` changes, the current list is closed and becomes the newest **completed** session, and the oldest completed session is dropped once more than `sessions` are held. A bar-count ring would be wrong here: StackedImbl adds about 2 × (ladder rows) values per bar, so a value-count window would span a few sessions or fewer, not 20.
   - `Percentile(p)` is nearest-rank over the values of the **completed** sessions only. The sorted copy is built once per session roll and cached, not per bar. It returns NaN until `Ready`, which is `CompletedSessions >= ceil(sessions / 2)` (10 of 20).
   - Because the current session is never in the sorted set, **bar t's own values (for StackedImbl, bar 0's own ladder rows) and every earlier bar of the same session are excluded from the threshold used on bar t.** A bar never calibrates against itself or its own session. This is stricter than "add after evaluate" and the class enforces it by construction.
-- **What is fed.** Only closed RTH bars of Data1, after that bar's signal has been evaluated; never a bar with `rollOn(1)`; only bars whose value is available (a ladder for StackedImbl, `Quality <= MinFlowQuality` for the delta calibrator). Each calibrator is listed in its strategy section.
+- **What is fed.** Only closed RTH bars of Data1, after that bar's signal has been evaluated; never a bar with `rollOn(1)`; only bars whose value is available (a ladder for StackedImbl, `Quality <= MinFlowQuality` for the delta calibrator). Each calibrator is listed in its strategy section. **StackedImbl `levelVol` (rev 1.6):** every ladder row of a closed RTH bar that has a ladder is fed, whatever the bar's quality. BarUpDown never has a ladder (§2.4), so only TickRule or better data feeds it. The signal itself still needs `Quality ≤ MinFlowQuality` (§4.2 item 1).
 - Before warm-up completes, every setup skips with `warm-up` and the detail `calibrator(<name>) sessions(<completed>/<need>)`, where `need` is `NeededSessions`.
 - Calibrators reset only in StartCalc (§2.2 step 7). They do **not** reset at a session or roll, because a percentile over 20 sessions spans rolls by design.
 - `CalibSessions` (default 20, ≥ 5) is the window in RTH sessions (decided, §10 D7). No bar-count conversion is needed.
@@ -237,7 +238,7 @@ Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondar
 
 - **Entries RTH only:** `IsRth()` (`_VolumeProfileFuturesBase` L256). The setup state (zones, the absorption candidate, swings) is still tracked in ETH, and the entry order is sent only in RTH, as in `_OF_01` L251.
 - **Position:** flat or one. No scale-in, no reversal. Each class trades one side.
-- **Re-entry:** `MaxEntriesPerSession` (int; 0 = unlimited) counts entries per Globex trading day (`tradingDayKey`). Skip key `session entry limit`. Decided (§10 D9): Absorption 2, StackedImbl 2, POC 1, DeltaDiv 0 (unlimited).
+- **Re-entry:** `MaxEntriesPerSession` (int; 0 = unlimited) counts entries per Globex trading day (`tradingDayKey`). **Counter (rev 1.6):** the host's `TradesToday` (`_CustomSignal` L5543), the entries of the current `tradingDayKey` counted from the positions, including a trade that opens and closes inside one bar. It is the same source `RestingEntry` reads (item 6). Skip key `session entry limit`. Decided (§10 D9): Absorption 2, StackedImbl 2, POC 1, DeltaDiv 0 (unlimited).
 - **Event blackout:** none in v1 (decided, §10 D10). These are root owner studies, and the stubs don't mention news.
 - **Resting entries and how an old order is cancelled.** MultiCharts orders live one bar, so a resting limit or stop stays alive only while the strategy sends it again each bar. A resting order from an earlier setup is therefore cancelled by **not sending it again**.
   - The decision comes from the `_CustomSignal` wrapper `RestingEntry` (`_CustomSignal` L2982–3007), not from the four-argument `RestingEntryState.Step` (`_EntryGates` L58–63). The strategy creates one `m_resting = new RestingEntry(this)` in its constructor and calls **`m_resting.Step(anchor, windowOpen)`** (L2998–3006). The wrapper reads `StrategyInfo.MarketPosition` and `TradesToday` itself.
@@ -258,6 +259,7 @@ Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondar
   6. **Fill.** `position != 0` returns `InPosition`, and a rise in `TradesToday` marks the fill (`_EntryGates` L58–63). Either way `On` becomes false and the order is never resent. `Filled && FillAnchor == anchor` then returns `Done` on any later bar of the same setup, so a stale setup cannot re-enter.
      - `TradesToday` restarts at 0 on each new trading day (`_CustomSignal` L5425–5428). If `SeenEntries` still held yesterday's count, today's rise would go unseen. So on the first closed bar of a new Globex trading day (`tradingDayKey(Bars.Time[0])` changed) the strategy sets `m_resting.Filled = false` and `m_resting.SeenEntries = 0`, as `_PS_10` L273 does (wrapper doc L2979–2980). It also sets `On = false`, because no D-10 resting order lives across a Globex day (§3, §4 and §5 all end their orders by then).
   7. **Expiry or invalidation** (`windowOpen` false → `Done`, which sets `On` false) → send nothing, call `exitDisarm()` so GX's built-in stop is not kept (`_CustomSignal` L7409), and log the key (`limit expired`, `zone broken`, `zone expired`, `entry window (flat-by)`).
+     - **Who writes the key (rev 1.6).** The key for the end of a setup's own state (`zone broken`, `zone expired`; a day change or a roll ends a zone silently) is written by the **state phase** on the bar that ends it. The decision phase then sees `Done` and only calls `exitDisarm()`; it writes `limit expired` or `entry window (flat-by)` itself, and never writes a zone-end key a second time.
      - **A new setup never replaces a live resting order.** While `On` is true, a newly qualifying setup is dropped and counted with `noteSkip("order pending")`. After `Done` the next setup uses a new `anchor`.
      - `Done` for an expired order is **not** "the day is done": it ends that order only. The POC pair's once-per-day rule is its own state (§5.2 step 2), not `RestingEntry`.
   8. **`RecalcPending`: pause the resend, do not end the order.**
@@ -270,29 +272,30 @@ Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondar
      - `GlobexDate` converts the bar time to US Eastern and returns the calendar date, or the next calendar date when the Eastern time of day is at or after the Globex open 18:00 (`_CmeSessionClock` L178–182, L248–251; L60). So the 18:00–23:59 ET bars belong to the next day's date.
      - `anchor = g.Year * 10000 + g.Month * 100 + g.Day;` This is between 20000101 and 99991231 and fits an `int`.
      - One anchor per Globex trading day. On the next Globex day the anchor differs, so yesterday's `Filled` / `FillAnchor` cannot return `Done` for today even before the day-change reset of item 6 runs. Within one day a fill on this anchor returns `Done` for every later bar, which backs up the POC pair's own one-entry-per-day state (§5.2 step 2).
+  10. **Market entries (§6, rev 1.6).** A market-next-bar entry has no resting order to resend, so it does not use `RestingEntry`. As a safety net the strategy calls `exitDisarm()` on the next closed bar when the position is still flat and was flat at the previous close (the entry did not fill, for example a rejected order in live trading). In a backtest the order always fills. When the trade opens and exits inside its fill bar, the position is flat at the next close too, but `exitBar()` has already processed the exit, so the call is a no-op.
 
 ### 2.9 Skip keys and log text
 
 - Every host skip uses `logSkip(ETraceLevel.Info, "<key>", "<detail>")`. Errors use the Error-level overload.
-- `<key>` is a fixed string from a closed set, with **no measured values**, so the per-day rate limit groups by key (L5507). The one family with a digit is the sizer's own `size 0 (<bind>)`, produced by `_PortSize.SkipReason` (`_PortMM` L793), where `<bind>` is one of the fixed bind names (Allocation, Risk, Adv, AdvWarmup, Invalid). The digit is part of the fixed text. All values go in the detail. The headless test (§7.1) checks that no other key contains a digit.
+- `<key>` is a fixed string from a closed set, with **no measured values**, so the per-day rate limit groups by key (L5507). Two fixed keys contain a digit (rev 1.6): the sizer's own `size 0 (<bind>)`, produced by `_PortSize.SkipReason` (`_PortMM` L793), where `<bind>` is one of the fixed bind names (Allocation, Risk, Adv, AdvWarmup, Invalid), and `profile stream not data1` (§2.2 step 3). The digit is part of the fixed text in both. All values go in the detail. The headless test (§7.1) checks that no other key contains a digit.
 - `<detail>` always ends with ` risk$/ct(<x|NA>) rule(<input or rule name>=<value>)`. `NA` is used when no stop exists yet.
 - Prices in details print with the invariant culture. Analyst redacts them in reports; this is not a code concern.
 
 | Key | When | Level | Detail (besides risk$/rule) |
 |---|---|---|---|
-| `warm-up` | a calibrator, Atr20d, the developing profile or the prior profile is not ready | Info | `calibrator(<name>) sessions(<k>/<need>)`, `prior profile(null|incomplete|partial)`, `developing profile(null)` or `atr20d(0)` |
-| `flow quality` | the order-flow value is Unavailable, Developing or worse than `MinFlowQuality` | Info | `src(<FlowSource>) q(<FlowQuality>) min(<MinFlowQuality>)` |
+| `warm-up` | a calibrator, Atr20d, the developing profile or the prior profile is not ready | Info | `calibrator(<name>) sessions(<k>/<need>)`, `prior profile(null|incomplete|partial)`, `developing profile(null)`, `atr20d(0)` or `atr14(0)` (§4.3, a live zone while ATR(14) is 0) |
+| `flow quality` | the order-flow value is Unavailable, Developing or worse than `MinFlowQuality` | Info | `src(<source>) q(<FlowQuality>) min(<MinFlowQuality>)`. **Rev 1.6:** `<source>` is the source of the footprint actually read (BarUpDown under `FlowSource = None`, the value A-3 expects), not the input name. Optional suffixes: ` no ladder`, ` footprint(<ago>) null`, ` truncated`, ` developing`. The §6 CVD checks prefix the value that failed: `cvd(swing)`, `cvd(prev)` or `cvd(now)`. |
 | `flow recalc pending` | `RecalcPending` | Info (noteSkip only) | none |
 | `no-cost-floor` | no M-INSTR floor | Error once, then Info | `root(<root>)` |
 | `stop too wide` | widened stop beyond the strategy maximum | Info | `stopTicks(<n>) maxTicks(<n>)` |
 | `stop wrong side` | structural stop not beyond the entry | Info | `entry stop side` |
-| `size 0 (<bind>)` | `proposeSize` returned 0. Written and counted by `proposeSize` itself (`logSkip`, L5899); the strategy adds nothing | Info (Error for `Invalid`) | the sizer's `SIZE Info: … skipped …` line |
+| `size 0 (<bind>)` | `proposeSize` returned 0. Written and counted by `proposeSize` itself (`logSkip`, L5899); the strategy adds nothing | Info (Error for `Invalid`) | the sizer's `SIZE Info: … skipped …` line. **Rev 1.6 (D12, #196):** it ends with ` risk$/ct(<0.00\|NA>)`, the dollar risk per contract on the widened distance (`NA` when no valid stop). The sized line is unchanged |
 | `order pending` | a setup qualified while a resting entry is live (§2.8) | Info (noteSkip only) | none |
 | `prior profile crosses roll` | `profileCrossesRoll(prior)` (§2.3b) | Info | `priorStart(<n>) bar(<n>)` |
 | `entry window (flat-by)` | cutoff | Info (noteSkip) | as `_PS_10` L254 |
 | `roll day` | `rollSkip()` | Info | base text |
 | `session entry limit` | `MaxEntriesPerSession` reached | Info | `entries(<n>)` |
-| `not RTH` | setup complete outside RTH | Info | `time(<bar time>)` |
+| `not RTH` | the setup passed **every** signal rule but completed outside RTH (§6.2 item 8: the signal rules are evaluated before the gates, so an ETH bar that fails a signal rule writes that rule's key instead) | Info | `time(<bar time>)` |
 | `data series missing` | Data2 missing | Error | `logMissingData("Data2 daily")` (L5578) |
 | `profile stream not data1` | `DevProfileDataStream != 1` while the Own RTH profile setup is required (§2.2 step 3) | Error once, then Info | `DevProfileDataStream(<n>) must be 1` |
 | `limit expired` | a resting entry not filled within `EntryValidBars` | Info | `bars(<n>)` |
@@ -321,6 +324,8 @@ Strategy-specific keys are listed in §3–§6.
 | `TargetR` | double | per strategy | R | > 0 | GX single target in R (§2.7). |
 | `ExitControl` | `EExitControl` | `None` | n/a | n/a | Control arm (§2.7). |
 | `ControlExitBarsM1` / `M5` / `M15` / `H1` / `D1` | int | 30 / 12 / 8 / 6 / 5 | bars | ≥ 0 (0 = off for that timeframe) | Owner-approved 2026-11-11 (GX spec L337–349). |
+
+**Out-of-range inputs (rev 1.6).** The ranges in the §2.11, §3.6, §4.6, §5.5 and §6.5 tables are enforced at StartCalc. A value outside its range writes one `Error` line, `<ID> Error: input out of range - <input>(<value>) must be <range> (D-10 spec §<n>); no trades`, and the strategy then throws (`ArgumentException`), so the study stops before any bar. Nothing is clamped, replaced or defaulted. This includes `CalibSessions` < 5. Exceptions: `NoEntryMinutesBeforeFlat` is not checked (negative = 0, and `gxPastFlatCutoff` clamps it), and the sizer inputs keep the shared sizer's own handling (`AllocationPct`: Warning, default used). It differs on purpose from the unknown cost floor (§2.6 item 2), which depends on the data and ends as one Error plus `no-cost-floor` skips: a bad input is a setup mistake, and a run that quietly trades nothing would be read as "0 entries" evidence.
 
 The order-flow pairs (§3, §4, §6) also declare:
 
@@ -375,8 +380,8 @@ The absorption result is `Developing` until the next bar has closed (L553–555)
 
    The engine's rule (L532–563): Σ Bid within `EdgeTicks` of the bar's trade low ≥ `AbsorbVolMult` × the mean level volume; close ≥ low + `HoldTicks`; and bar t did not trade below that low.
 3. **High volume.** The total volume of bar `ago = 1` (`Bars.Ticks[1]`, the bar total, L138–141) is ≥ `Percentile(VolPctl)` of the `absVol` calibrator (a `SessionPercentile`, §2.5). It holds the total volume of closed **RTH** Data1 bars of the last `CalibSessions` **completed** sessions; the current session, including bar 1 itself, is not in it. Warm-up detail: `calibrator(absVol) sessions(<k>/<need>)`.
-4. **At the zone.** For some level ℓ ∈ L: `|Footprint(1).TradeLow − ℓ| ≤ ZoneTicks × tick`. The nearest such ℓ is logged.
-5. **Entering from above.** `Bars.High[2] > ℓ`. The bar before the absorption bar was above the level, so price came *into* support and did not start below it.
+4. **At the zone.** Let ℓ be the level of L **nearest** to `Footprint(1).TradeLow` (rev 1.6). Require `|Footprint(1).TradeLow − ℓ| ≤ ZoneTicks × tick`; otherwise skip with `no zone level`. ℓ is logged.
+5. **Entering from above.** `Bars.High[2] > ℓ`, for that same nearest ℓ (rev 1.6: a farther level that is also inside the zone is not tried). The bar before the absorption bar was above the level, so price came *into* support and did not start below it.
 6. RTH, and `!gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat)`.
 
 **SE mirror.**
@@ -498,6 +503,7 @@ Call bar t the **creation bar** `c` when it creates a zone.
 
 **Arm B, "keeps testing" (stub 2.2).**
 - *Order:* a buy **limit** at `mid = round_to_tick((zLo + zHi) / 2)`.
+- *Half-tick rounding (rev 1.6).* `zLo` and `zHi` are on the tick grid, so the middle is on a tick or exactly half a tick off (when the zone spans an odd number of ticks). A half tick rounds toward the side price arrives from, so SE is the exact mirror of LE: **LE rounds up** (toward `zHi`), **SE rounds down** (toward `zLo`). Rounding both sides away from zero is not a mirror.
 - *Validity:* the same rule as Arm A: `min(EntryValidBars, remaining zone life)`.
 
 **Which limit governs validity.** Two limits apply to every order, and the shorter one wins:
@@ -509,7 +515,7 @@ An order that expires unfilled leaves the zone Active. Each arm may place **at m
 **Both arms:**
 - RTH only.
 - Entry cutoff.
-- One entry per zone.
+- One entry per zone: a fill ends the zone (§4.2 item 5), so a zone that has an entry cannot be traded again.
 - `MaxEntriesPerSession`.
 - The order is sent on the qualifying bar (with `On = true`) and resent each later bar through `RestingEntry` (§2.8, `anchor` = creation bar `c` × 2 + arm id); a bar that does not resend it cancels it, and `exitDisarm()` is called when it ends unfilled.
 
@@ -518,7 +524,7 @@ An order that expires unfilled leaves the zone Active. Each arm may place **at m
 - *Inside bar:* `High[t] ≥ zLo` and `Low[t] ≤ zHi`; with the break rule, `zLo ≤ High[t] ≤ zHi`.
 - *Away flag:* `Low[j] ≤ zLo − AwayAtr × ATR_j`.
 - *Test:* `High[t] ≥ zLo`, `High[t] ≤ zHi`, bearish close. Then a sell stop at `Close[t]`.
-- Arm B: the limit at mid.
+- Arm B: the limit at mid, a half tick rounds **down** (see Arm B above).
 - Broken: a trade above `zHi`.
 
 ### 4.4 Stop, target
@@ -529,9 +535,10 @@ An order that expires unfilled leaves the zone Active. Each arm may place **at m
 - `no stack` (noteSkip only).
 - `zone broken`.
 - `zone expired`.
-- `no away move` (Arm A only).
+- `no away move` (`EntryArm = ReturnTest` only, rev 1.6): a bar with the test geometry (§4.3 Arm A) before the away flag is set. With `Both` or `InsideTest` that bar is an Arm B inside bar, so the key is not written.
 - `test bar not bullish` / `test bar not bearish`.
-- `zone already has entry`.
+- `warm-up` with detail `atr14(0)` (rev 1.6): written by the zone state phase while a zone is live and ATR(14) is 0 (§4.3).
+- **Removed in rev 1.6:** `zone already has entry`. A fill ends the zone (§4.2 item 5), so no later setup can see a zone that has an entry and the key can never fire. The rule "one entry per zone" stays, as that invariant.
 - `order pending` (§2.8; noteSkip only), `zone replaced` and `zone active` (noteSkip only, §4.2 item 4).
 
 ### 4.6 Inputs (in addition to §2.11)
@@ -600,9 +607,9 @@ The bars are evaluated with:
 - *Consequence.* The volume centre moves more slowly than price, so this rule usually arms later than DV-01, and it can skip a day where price moved away and snapped back with no volume built. It is a deliberate approximation. **Accepted for v1 and labelled as a proxy (decided, §10 D6).** The DV-01 form (an `RthProfile().hvns` node above `P` plus a one-ATR price excursion) is not used.
 
 1. **Formed.** All of: `priorProfileUsable()` (§2.3b: non-null, `pocComplete`, `!isPartial`, no roll), `RthProfile()` non-null, and `A` > 0. Otherwise `warm-up` (or `prior profile crosses roll`).
-2. **First test not yet used.** Since today's RTH open, no closed bar has had `Low ≤ P` (LE). If one did before the arm (step 3) was met, the day is done (`first test used`).
+2. **First test not yet used.** Since today's RTH open, no closed bar has had `Low ≤ P` (LE). If one did before the arm (step 3) was met, the day is done (`touched before arm`, rev 1.6). Later bars of a finished day write nothing.
 3. **Away and volume built above.** `D ≥ P + AwayAdrFrac × A`, and `Session.rthLow > P`. Today's volume centre has built above the prior POC and price hasn't touched it yet.
-4. **Order.** Once 1–3 hold, place a buy **limit at P** (`FrontRunTicks` above P; default 0), through `RestingEntry` (§2.8, `anchor` = the POC anchor, item 9 there). It is resent each bar until it fills, the cutoff arrives, or step 2 fails (a bar with `Low ≤ P` after which the strategy is still flat means the touch happened without a fill, and that counts as `first test used`). When it ends unfilled, nothing is sent on the next bar, which cancels it, and `exitDisarm()` is called. The fill *is* the first touch.
+4. **Order.** Once 1–3 hold, place a buy **limit at P** (`FrontRunTicks` above P; default 0), through `RestingEntry` (§2.8, `anchor` = the POC anchor, item 9 there). It is resent each bar until it fills, the cutoff arrives, or step 2 fails (a bar with `Low ≤ P` after which the strategy is still flat means the touch happened without a fill, and that counts as `first test used`; both keys end the day). When it ends unfilled, nothing is sent on the next bar, which cancels it, and `exitDisarm()` is called. The fill *is* the first touch.
 5. One entry per day (`MaxEntriesPerSession = 1`, the stub's "first test only").
 
 **SE mirror.**
@@ -613,13 +620,13 @@ The bars are evaluated with:
 
 ### 5.3 Stop, target, band
 - **Structural stop:** LE `P − StopAdrFrac × A`; SE `P + StopAdrFrac × A`, rounded away from the entry to a whole tick. Then widened (§2.6).
-- **Band check (stub "≤ 10–20 % of ADR").** If the widened distance is greater than `MaxStopAdrFrac × A`, skip with `stop too wide` (detail `stopTicks maxTicks atr20d`). On ES the 14-tick floor is 3.5 pt, below 0.20 × a typical 2024 Atr20d. It may bind on MES (20 ticks) and MNQ (35 ticks) on quiet days, and the acceptance runs report how often (§7).
+- **Band check (stub "≤ 10–20 % of ADR").** The distance is measured from the planned entry (the limit price, `P ± FrontRunTicks`) to the widened stop, the same R as §2.6 item 6 and GX (rev 1.6; with the default `FrontRunTicks` 0 it is the distance from P). If the widened distance is greater than `MaxStopAdrFrac × A`, skip with `stop too wide` (detail `stopTicks maxTicks atr20d`). On ES the 14-tick floor is 3.5 pt, below 0.20 × a typical 2024 Atr20d. It may bind on MES (20 ticks) and MNQ (35 ticks) on quiet days, and the acceptance runs report how often (§7).
 - **Target:** `TargetR = 1.0` (stub: "same take profit as stop-loss"). The target is measured from the widened R, because GX plans R from its widened stop.
 
 ### 5.4 Strategy-specific skip keys
-- `first test used`.
+- `first test used`: the limit rested and price touched P without a fill (step 4).
 - `no away move`: `dTicks(<(D−P)/tick>) needTicks(<n>)`.
-- `touched before arm`.
+- `touched before arm`: price touched P before step 3 was met (step 2).
 - `prior profile crosses roll` (§2.3b).
 - `order pending` (§2.8; noteSkip only).
 
@@ -673,22 +680,22 @@ Let `k = PivotStrength`.
    - **Precise rule.** The swing at `ago = k` and the previous swing at `ago = prevAgo` are in the same period if and only if `Footprint(k) != null`, `Footprint(prevAgo) != null` and `Footprint(k).ResetKey == Footprint(prevAgo).ResetKey` (a `DateTime` equality).
    - **A missing footprint** (`Footprint(ago)` returns null, for example the bar has left the retained ring, or the stored footprint's bar number does not match, `_CustomSignal` L2789–2794) is not a reset: skip with `flow quality`, detail `footprint(<ago>) null`. **Unequal keys** skip with `cvd across reset`.
    - `CumDelta` itself sums back only to the reset (`_OrderFlow` L509), is Unavailable when any bar of the period has no usable split (L502, L512), and reports `Truncated` when the ring dropped bars of the same key (L518), so item 5's `IsAvailable` and `!Truncated` checks also cover a period longer than the ring.
-5. **CVD.** Read `c_s = CumDelta(k)`, `c_p = CumDelta(prevAgo)` and `c_0 = CumDelta(0)`. Each must be `IsAvailable`, `!Truncated` (L64–66), not `Developing`, and `Quality ≤ MinFlowQuality`. Otherwise skip with `flow quality`.
+5. **CVD.** Read `c_s = CumDelta(k)`, `c_p = CumDelta(prevAgo)` and `c_0 = CumDelta(0)`. Each must be `IsAvailable`, `!Truncated` (L64–66), not `Developing`, and `Quality ≤ MinFlowQuality`. Otherwise skip with `flow quality`; the detail names the failing value as `cvd(swing)`, `cvd(prev)` or `cvd(now)` and adds ` truncated` or ` developing` when set (rev 1.6, §2.9).
    - **Bearish divergence:** `c_s ≤ c_p − MinDeltaFall`. Higher price, lower CVD.
    - **Momentum:** `c_0 < c_s`. CVD is still falling after the swing, mirroring L566–571.
    - `MinDeltaFall` is **self-calibrated**: `DeltaFallMult × Percentile(50)` of the `absDelta` calibrator (a `SessionPercentile`, §2.5), which holds `|BarDelta(0).Value|` of closed RTH bars with `Quality ≤ MinFlowQuality` over the last `CalibSessions` **completed** sessions. Warm-up detail: `calibrator(absDelta) sessions(<k>/<need>)`. This replaces LELX's fixed `MinDeltaRise = 0` contracts, which doesn't scale across ES / MES / NQ / MNQ.
 6. **No chase.** `Close[0] ≤ High[k]` and `High[k] − Close[0] ≤ MaxEntryDistanceTicks × tick` (mirror of L573–584).
 7. **Bearish close** when `RequireBearishClose` is on: `Close[0] < Open[0]` (mirror of L585–589).
-8. Flat; RTH; cutoff; `MaxEntriesPerSession`; not a roll day; no `RecalcPending` (§2.2). The swing state (item 1–3) advances in the state phase on every closed bar and is rebuilt from StartCalc at a recalculation, so a replayed bar cannot register a swing twice.
+8. Flat; RTH; cutoff; `MaxEntriesPerSession`; not a roll day; no `RecalcPending` (§2.2). **Evaluation order (rev 1.6):** items 3–7 (the signal) are evaluated first and these gates after them. An ETH swing therefore writes its signal skip (for example `flow quality`), and `not RTH` appears only when the setup passed every signal rule. The order decides which key is written, never whether a trade is taken. The swing state (item 1–3) advances in the state phase on every closed bar and is rebuilt from StartCalc at a recalculation, so a replayed bar cannot register a swing twice.
 
 The swing is remembered whether or not it traded (mirror of L511).
 
 ### 6.3 Order, stop, target
-- **Entry:** sell short market next bar (LELX uses `MarketNextBar`, L252). The planned entry is `Close[0]`. A market order fills on the next bar, so there is no resting order to cancel. `exitPlan` is called on the signal bar as in §2.6 item 5.
+- **Entry:** sell short market next bar (LELX uses `MarketNextBar`, L252). The planned entry is `Close[0]`. A market order fills on the next bar, so there is no resting order to cancel (the unfilled safety net is §2.8 item 10). `exitPlan` is called on the signal bar as in §2.6 item 5.
 - **Structural stop:** `High[k] + StopBufferTicks × tick` (header text of the stub, L20, is corrected to "above", §2.1). Then widened (§2.6). The strategy sends no stop of its own; GX does (§2.2 "GX call order").
 - **Target.** `TargetMode` input, `EDdrTarget { RMultiple = 0, Structural = 1 }`:
   - `RMultiple` (**default**, decided §10 D5 / D8): GX single target at `TargetR` R.
-  - `Structural`: the nearest level **below** the entry whose distance is ≥ `TargetR` × R. Sources: `PriorRthProfile()` POC, VAL and HVN peaks (only when `priorProfileUsable()` passes, §2.3b), and today's `RthProfile()` POC and VAL (null → omitted). This mode needs the **Own RTH profile setup of §2.2 step 3**; without it there is no prior-profile source and the mode would never find a target. An unusable source is left out of the candidate set. GX `FinalTargetUnit = Points`. If none qualifies, skip with `no target clears hurdle`. This is the SESX counterpart of LELX's `trySelectTarget` hurdle (L688–700), simplified to the profiles the base already exposes. It answers the stub's "HVN/VAH exits" TBD, but stays opt-in (decided, §10 D8).
+  - `Structural`: the nearest level **below** the entry whose distance is ≥ `TargetR` × R. Sources: `PriorRthProfile()` POC, VAL and HVN peaks (only when `priorProfileUsable()` passes, §2.3b), and today's `RthProfile()` POC and VAL (null → omitted). This mode needs the **Own RTH profile setup of §2.2 step 3**; without it there is no prior-profile source and the mode would never find a target. An unusable source is left out of the candidate set. GX `FinalTargetUnit = Points`. **Unit (rev 1.6):** GX measures `Points` from the **fill**, while the level is chosen against the planned entry (`Close[0]`). On a next-bar open gap of g points the target therefore sits g points off the chosen level (beyond it on a gap in the trade's favour). This is accepted, as in `_PS_10` L230–232: the mode is opt-in (D8) and gaps inside RTH 1-minute bars are rare. A target anchored on the level itself would need a GX absolute-price target, which is outside D-10. If none qualifies, skip with `no target clears hurdle`. This is the SESX counterpart of LELX's `trySelectTarget` hurdle (L688–700), simplified to the profiles the base already exposes. It answers the stub's "HVN/VAH exits" TBD, but stays opt-in (decided, §10 D8).
 
 ### 6.4 Strategy-specific skip keys
 - `higher low not stall` → SE `lower high not stall`.
@@ -754,7 +761,7 @@ LELX's `AllowOutsideRth`, `AllowAsia`, `FlatMinutesBeforeClose`, `TargetScanCoun
      - the bearish divergence, chase and momentum checks, and the same-period rule for equal keys, unequal keys and a null footprint (§6.2);
      - `RestingEntry` sequencing (§2.8): `Look` → send and `On = true` → `Resend`; a fill; expiry → `Done`; a new `anchor` after `Done`; a `RecalcPending` pause that keeps `On` and does not count as a sent bar; the POC anchor across the 18:00 ET boundary;
      - floor widening for both sides (§2.6);
-     - skip-key strings are fixed: no measured values. The only key with a digit is the sizer's `size 0 (<bind>)` (§2.9).
+     - skip-key strings are fixed: no measured values. The only keys with a digit are the sizer's `size 0 (<bind>)` and `profile stream not data1` (§2.9).
 3. **`tests/SandboxCompile` / `GxMcCompile` / `RepoLintTests` green.** Lint: no `Enum.Parse`, no `typeof(...).GetProperty("…")`, no `[Input]` class type, `[IOGMode(IOGMode.Disabled)]` present on the seven classes, and no `static` mutable field in the seven classes (§2.2 step 7).
 
 ### 7.2 MiniPC native acceptance (Analyst, after Coder's PR; 2024 data only)
@@ -778,7 +785,7 @@ LELX's `AllowOutsideRth`, `AllowAsia`, `FlatMinutesBeforeClose`, `TargetScanCoun
 | A-5 | `@ES` / `@MES` 10m + daily | POC LE and SE, full 2024 | ≥ 1 entry each side on each root. Per session, at most 1 entry, filled at the prior-RTH POC (bar time and order name). The stop distance is never below the floor. `stop too wide` count reported per root. No entry after the cutoff. Every trade flat by the RTH flat-by. |
 | A-6 | as A-5 | POC LE, `ExitControl = FixedBars` | On 10m Data1, GX journals `CONTROL-BARS tf(<label>) mapped(M5) bars(12)` (`_GenericExit` L533; nearest listed timeframe at or below), and every exit comes at ≤ 12 bars or the stop. |
 | A-7 | any above | all | Sizing: every `SIZE Info` sized line has `q ≥ 1` and a bind name, with no forced 1. `SizingMode = FixedContracts` 2 → every entry qty 2. A `size 0 (…)` skip names its cap. |
-| A-8 | all | all | Skip lines: each `SKIP <key>: …` appears at most once per key per trading day. Each host skip detail contains `risk$/ct(` and `rule(`. The per-day summary lines exist. Report where the logs end if a run truncates. |
+| A-8 | all | all | Skip lines: each `SKIP <key>: …` appears at most once per key per trading day. Each host skip detail contains `risk$/ct(` and `rule(`; the sizer's `size 0 (<bind>)` line contains `risk$/ct(` (D12, #196) and its own `bind(` in place of `rule(`. The per-day summary lines exist. Report where the logs end if a run truncates. |
 
 **Tier B: order-flow acceptance without a tick download** (Absorption, StackedImbl, DeltaDiv). **Decided (§10 D2): no dxFeed tick download.** Analyst runs no acceptance with `FlowSource = DataLoader`, because that makes DataLoader 1-tick Trade/Bid/Ask history requests to dxFeed.
 
@@ -799,9 +806,10 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
 | 2 | D10-2 | DeltaDiv SESX (§6) and `DdrSeRules`. |
 | 3 | D10-3 | Absorption pair (§3) and StackedImbl pair (§4). |
 
+- **Status (rev 1.6).** The code PRs are open as drafts: D10-1 #193 (`0084f71`, on main), D10-2 #194 (`34ea934`, stacked on #193), D10-3 #195 (`afa436d`, stacked on #194) and D12 #196 (`1cdf1ee`, on main). §11 answers their spec questions.
 - No csproj change in any of them, because the names are kept (decided, §10 D1).
 - Each PR: headless suites green; then Analyst Tier A on the MiniPC. For D10-2/3 the order-flow acceptance is the mechanics-only 2024 check of §7.2 Tier B (decided, §10 D2: no dxFeed tick download).
-- **Follow-up work, outside D-10** (separate later PRs, not scheduled here): (a) bring `_DeltaDivRevFuturesLELX` up to current sizing, the cost floor and GX, and to the host CVD, so the pair is symmetric (decided, §10 D4); (b) add dollar risk to the shared `SIZE … skipped` line (`_PortSize.Line`, decided §10 D12).
+- **Follow-up work, outside D-10** (separate later PRs, not scheduled here): (a) bring `_DeltaDivRevFuturesLELX` up to current sizing, the cost floor and GX, and to the host CVD, so the pair is symmetric (decided, §10 D4); (b) add dollar risk to the shared `SIZE … skipped` line (`_PortSize.Line`, decided §10 D12; implemented in #196, rev 1.6).
 - Coder does not merge. Ettienne merges.
 
 ---
@@ -829,7 +837,7 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
    - The code is the stricter of the two (risk at the floor stop ≤ RiskPct).
    - The code's own doc comment (`_PortMM` L737–738) cites this behaviour as **"Confirmed by Ettienne 2026-12-07 (item 6)"**: the risk cap is measured on the widened stop when it is valid, and the trade is skipped only when the floored q is 0. So this is the current, confirmed behaviour.
    - This spec uses the code as it is. **Decided (§10 D13):** Ettienne confirmed qR on the cost-floor-widened stop with no separate 1 % skip. Rev 1.3 aligns the overview `specs/strategies/00-programme-overview.md` §7.8.1 item 5 with the code, and rev 1.4 aligns the four other passages that stated the old 1 % widened-risk skip: §4 "Cost floor" (L91), §7.5 (L192), §7.8.1 items 7 and 8 (L288–289) and the §7.8.2 item 3 table (L304, L306); rev 1.5 aligns §7.8.1 item 4 (L285), §7.8.2 item 3 consequence (a) and its lead sentence (L308), and the §7.8.3 rows (L315, L317, L318).
-8. **The `SIZE … skipped` line has no dollar risk.** `_PortSize.Line` (L797–810) prints the stop distance and the bind, but not risk $, which the standing skip-log rule asks for. The D-10 host skip lines add `risk$/ct`. Changing the shared line is outside D-10 and is follow-up work in a separate PR (decided, §10 D12).
+8. **The `SIZE … skipped` line has no dollar risk.** `_PortSize.Line` (L797–810) prints the stop distance and the bind, but not risk $, which the standing skip-log rule asks for. The D-10 host skip lines add `risk$/ct`. Changing the shared line is outside D-10 and is follow-up work in a separate PR (decided, §10 D12). **Rev 1.6:** done in #196, on the skipped line only (`risk$/ct(<0.00|NA>)` appended last, no value or quantity depends on it); the sized line is unchanged byte for byte.
 9. **The `_OF_01` sandbox doesn't follow the input rules.** It uses a `Cfg` object for strategy parameters (L163–169), and its `AdvDataStream` default is 0 (unset), which fails ThreeCap at StartCalc unless a daily stream is configured (L5811–5812). This spec doesn't copy either. It is noted because `_OF_01` is the nearest model.
 10. **The stub data lines are stale.**
     - `_DeltaDivRevFuturesSESX` L14 requires a Data2 delta chart, which the host makes unnecessary.
@@ -856,5 +864,66 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
 | D9 | Entries per session | `MaxEntriesPerSession`: Absorption **2**, StackedImbl **2**, POC **1**, DeltaDiv **0 = unlimited**. |
 | D10 | News blackout | **None in v1.** |
 | D11 | `AdvDataStream` | Default **2** in these seven files, with a daily Data2 required. |
-| D12 | Shared SIZE skip line | Dollar risk goes on the shared `SIZE … skipped` line in a **separate PR**; follow-up work (§8). |
+| D12 | Shared SIZE skip line | Dollar risk goes on the shared `SIZE … skipped` line in a **separate PR**; follow-up work (§8). Implemented in #196 on the skipped line only; the sized line is unchanged (rev 1.6). |
 | D13 | Sizer and the overview | **Confirmed:** qR sizes on the **cost-floor-widened stop**, with **no separate 1 % skip** (`_PortMM` L737–763; the code comment L737–738 cites Ettienne 2026-12-07 item 6). The programme overview `specs/strategies/00-programme-overview.md` is aligned with the code: §7.8.1 item 5 in rev 1.3; §4 "Cost floor" (L91), §7.5 (L192), §7.8.1 items 7 and 8 (L288–289) and the §7.8.2 item 3 table (L304, L306) in rev 1.4; §7.8.1 item 4 (L285), §7.8.2 item 3 consequence (a) and its lead sentence (L308), and the §7.8.3 "What this supersedes" rows (L315, L317, L318) in rev 1.5. Each cites D13 and keeps the legacy `sizeForRisk` note where it applies. The M-PORT book-level `maxTradeRisk` per-trade budget in Portfolio Trader (`_PortMM` L1456) and the chart add-risk skip (`SKIP add-risk`, L238) are separate rules and are unchanged. |
+
+
+---
+
+## 11. Rev 1.6: answers to Coder's spec questions on #193–#196 (Analyst, 2026-12-08)
+
+**Who decides.** These are Analyst's answers as the owner of the spec text. They resolve silences and ambiguities in rev 1.5. **No Ettienne decision (§10 D1–D13) is changed.** Each answer is one of: **Confirm** (the code's reading is right; the spec is amended only to say so), **Code** (Coder changes the code), **Amend** (the spec changes). Where the body above was edited, the section is named. Code reviewed at `0084f71` (#193), `34ea934` (#194), `afa436d` (#195) and `1cdf1ee` (#196).
+
+### 11.1 #193 D10-1 (5 questions)
+
+| # | Question | Answer | Reason |
+|---|---|---|---|
+| 1 | Key `profile stream not data1` has a digit, but §2.9 / §7.1 said `size 0 (<bind>)` is the only one | **Confirm + Amend** (§2.9, §7.1) | The key is fixed text, so it groups per day like any other. The digit rule now names both keys. |
+| 2 | `first test used` vs `touched before arm` | **Confirm + Amend** (§5.2 items 2 and 4, §5.4) | Two causes, two keys: a touch before the arm is `touched before arm`; a touch while the limit rests unfilled is `first test used`. Both end the day. §5.4 already listed both keys. |
+| 3 | Out-of-range inputs: Error then throw | **Confirm + Amend** (new §2.11 rule) | Spec gave ranges but no behaviour. A run that quietly trades nothing would read as "0 entries" evidence. `NoEntryMinutesBeforeFlat` stays unchecked (negative = 0). |
+| 4 | Band distance measured from the planned entry | **Confirm + Amend** (§5.3) | It is the R GX and the sizer use (§2.6 item 6). With `FrontRunTicks` 0 it equals the distance from P. |
+| 5 | Entry counter is the host's `TradesToday` | **Confirm + Amend** (§2.8) | It counts per `tradingDayKey`, includes a trade that opens and closes in one bar, and is what `RestingEntry` reads. |
+
+### 11.2 #194 D10-2 (6 questions)
+
+| # | Question | Answer | Reason |
+|---|---|---|---|
+| 1 | Out-of-range inputs, incl. `CalibSessions` < 5 | **Confirm** (§2.11 rule, as #193 Q3) | Same rule. |
+| 2 | Signal evaluated before the gates (ETH swing logs its signal skip, not `not RTH`) | **Confirm + Amend** (§6.2 item 8, §2.9 `not RTH`) | §6.2 lists the signal (items 3–7) before the gates (item 8). The order changes which key is written, never whether a trade is taken. |
+| 3 | `flow quality` detail prefixed `cvd(swing/prev/now)` plus `truncated` / `developing` | **Confirm + Amend** (§6.2 item 5, §2.9) | Three CVD values are checked, so the detail must name the one that failed. |
+| 4 | Structural target: GX `Points` is measured from the fill, the level from the planned entry | **Confirm + Amend** (§6.3) | The spec says `Points` and `_PS_10` does the same. Opt-in mode (D8), gaps rare. A level-anchored target needs a GX change, outside D-10. Listed in 11.5 as a judgement call. |
+| 5 | Unfilled market entry: `exitDisarm()` on the next closed bar | **Confirm + Amend** (new §2.8 item 10, §6.3) | Safety net only. When the trade fills and exits in its fill bar, `exitBar()` has already run, so the call is a no-op. |
+| 6 | Mechanics run at `MinFlowQuality = Low` | **Confirm** (no text change; §7.2 A-4 already says it) | At `Medium` every bar is rejected under `FlowSource = None` (A-4: 0 entries and `flow quality`). `Low` is labelled "mechanics only, BarUpDown". |
+
+### 11.3 #195 D10-3 (10 questions)
+
+| # | Question | Answer | Reason |
+|---|---|---|---|
+| 1 | Out-of-range inputs, incl. `CalibSessions` < 5 | **Confirm** (§2.11 rule) | Same rule as #193 Q3. |
+| 2 | StackedImbl order names `ID+"A"` (stop) and `ID+"B"` (limit) | **Confirm + Amend** (§2.2 Create) | No clash with a GX name (`LS SS LT1 ST1 LT ST LX SX LF SF`). Single-entry classes use the bare ID. |
+| 3 | `midZone` half-tick rounds away from zero for both sides | **Code (SE) + Amend** (§4.3) | Half a tick occurs whenever the zone spans an odd number of ticks, about half the time. Rounding both sides up is not a mirror: LE gets an easier fill, SE a harder one. Rule: LE rounds up (toward `zHi`), SE rounds down (toward `zLo`), toward the side price arrives from. |
+| 4 | `no away move` logged only under `ReturnTest` | **Confirm + Amend** (§4.5) | Under `Both` the same bar is an Arm B inside bar, so a line would be noise and misleading. |
+| 5 | Zone-end keys (`zone broken`, `zone expired`) written by the state phase | **Confirm + Amend** (§2.8 item 7) | One writer per key; the decision phase sees `Done` and only disarms. |
+| 6 | `flow quality` `src` comes from the footprint source (BarUpDown under `FlowSource = None`) | **Confirm + Amend** (§2.9) | A-3 expects `src BarUpDown`. §2.9 said `src(<FlowSource>)`, which would print `None`. |
+| 7 | Absorption zone test uses the nearest level | **Confirm + Amend** (§3.3 items 4–5) | Item 4 already says "the nearest such ℓ". Items 4 and 5 now use the same ℓ. Differs from "any level in the zone" only in rare multi-level cases. Listed in 11.5. |
+| 8 | `warm-up` `atr14(0)` logged while a zone is live and ATR is 0 | **Confirm + Amend** (§4.5, §2.9) | §4.3 already defines this skip; the key detail was missing from §2.9. |
+| 9 | Drop `zone already has entry` (Coder recommendation 1) | **Agree + Amend** (§4.3 "Both arms", §4.5) | §4.2 item 5 ends the zone on a fill, so no later setup can see a zone with an entry; an unfilled expired order is not an entry. The key can never fire. Rule "one entry per zone" stays as the invariant. Code is correct as written (the zone ends on a fill, also inside one bar). |
+| 10 | `levelVol` calibrator fed ladder rows regardless of quality | **Confirm + Amend** (§2.5) | §2.5 says "a ladder for StackedImbl". BarUpDown has no ladder, so only TickRule or better feeds it. The signal still needs `Quality ≤ MinFlowQuality`. |
+
+### 11.4 #196 D12 (1 question)
+
+| # | Question | Answer | Reason |
+|---|---|---|---|
+| 1 | Dollar risk on the skipped line only; sized line unchanged (Coder recommendation 2) | **Agree + Amend** (§2.9 `size 0` row, §7.2 A-8, §8, §9 item 8, §10 D12; overview §7.8.1 item 3) | §10 D12, §8 follow-up (b) and §9 item 8 all say the skipped line. The standing rule is about skipped entries. A sized line has q ≥ 1, so nothing was skipped. Code matches: `risk$/ct` is appended last only when `p.Skipped`, `NA` when no valid stop, format `0.00` invariant, the sized line is byte-identical. |
+
+D13 check: all four PRs size through `proposeSize(side, entry, structural, widened)`, so qR is measured on the cost-floor-widened stop with no separate 1 % skip. The overview D13 passages need no change. Only overview §7.8.1 item 3 was extended for D12.
+
+### 11.5 Needs Ettienne, code corrections, judgement calls
+
+- **Needs Ettienne: none.** None of the 21 questions or D12 changes risk, the cost model or the default trading rules beyond clarifying rev 1.5.
+- **Code corrections for Coder (one):** `_StackedImblContSESX` Arm B limit price: round a half tick **down** (LE keeps rounding up). `SicRules.midZone` needs a side flag, with a test pair for an odd-tick zone on each side (§4.3). The exact-mirror test (SE == LE with only the side flag swapped) must allow this one difference.
+- **Judgement calls Analyst made that touch trades only in edge cases** (no action needed unless Ettienne prefers the other option):
+  1. Arm B half-tick rounding (Q3 above). Option B: round both sides toward the stop (more conservative, harder fill).
+  2. Absorption nearest level (Q7). Option B: take any level in the zone that also passes the entering test (more entries).
+  3. DeltaDiv `Structural` target measured from the fill (§6.3). Option B: a GX absolute-price target (needs a GX change, a separate PR).
+  4. Invalid inputs stop the study with a throw rather than a quiet no-trade run (§2.11). Option B: Error plus no trades, as `_PS_02` does.
