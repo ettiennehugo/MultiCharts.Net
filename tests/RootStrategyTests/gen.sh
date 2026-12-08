@@ -31,3 +31,10 @@ emit KamaWin _KAMA.Strategy.CS
 emit EhlersWin _EhlersFilter.Strategy.CS
 emit PapbWin _PriceActionPullback.Strategy.CS
 emit TrendLineBe _TrendLine.Strategy.CS
+# D-10 spec §7.1 item 2: the <rb-pure> rules of the D-10 pairs (an empty class until that pair's PR adds its region)
+emit AbsRules _AbsorptionRevFuturesLELX.Strategy.CS
+emit SicRules _StackedImblContLELX.Strategy.CS
+emit PpbRules _POCPullbackLELX.Strategy.CS
+emit DdrSeRules _DeltaDivRevFuturesSESX.Strategy.CS
+# D-10 §7.1: the RestingEntry sequencing cases run on the real RestingEntryState (_EntryGates is MC-free; copied unchanged)
+cp "$root/_EntryGates.Function.CS" "$here/Generated/EntryGates.cs"
