@@ -1,5 +1,6 @@
 ﻿using System;
 
+using PowerLanguage.Function;
 namespace PowerLanguage.Strategy
 {
 	/// Episodic Pivot entry for instruments that have gapped up on earnings or some other catalyst.

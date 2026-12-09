@@ -1,5 +1,6 @@
 ﻿using System;
 
+using PowerLanguage.Function;
 namespace PowerLanguage.Strategy {
 	/// <summary>
 	/// High volume episodic pivot long entry, use this with stocks that are already in a strong uptrend it will wait for a high volume bullish DAILY bar to enter a long position. Pradeep Bond

@@ -1,6 +1,7 @@
 ﻿using PowerLanguage.TradeManager;
 using System;
 using System.Drawing;
+using PowerLanguage.Function;
 
 namespace PowerLanguage.Strategy
 {
