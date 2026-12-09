@@ -95,7 +95,7 @@ namespace PowerLanguage.Strategy
 		{
 			double close = Bars.Close[0];
 			double atr = m_minStopAtr.Value;
-			double dist = minStopDistance(close, ma, atr, MinStopAtrMult);
+			double dist = atrWarm(Bars.CurrentBar, MIN_STOP_ATR_LENGTH) ? minStopDistance(close, ma, atr, MinStopAtrMult) : 0;   //SS-OVF: ATR(14) is a seed-in-progress below bar 14 (too small, so the size explodes)
 			if (dist <= 0)
 			{
 				logSkip("min stop ATR not ready", "close(" + close.ToString("0.####") + ") ma(" + ma.ToString("0.####") + ") atr(" + atr.ToString("0.####") + ") MinStopAtrMult(" + MinStopAtrMult.ToString("0.####") + ") CurrentBar(" + Bars.CurrentBar + ")");

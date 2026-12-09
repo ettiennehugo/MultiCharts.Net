@@ -49,6 +49,7 @@ TOUCHED = [
     "_AdaptiveSuperSmootherLE.Strategy.CS",
     "_AdaptiveSuperSmootherSE.Strategy.CS",   # RB-48 SE extension (Ettienne 2026-12-08)
     "_SuperSmoother.Strategy.CS",
+    "_SuperSmootherCross.Strategy.CS",   # SS-OVF: RB-48 min stop + zero-size skip
     "_BuyAndHold.Strategy.CS",
     "_EhlersFilter.Strategy.CS",
     "_ExitStatic.Strategy.CS",

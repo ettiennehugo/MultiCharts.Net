@@ -63,7 +63,7 @@ namespace PowerLanguage
 					//compute the efficiency ratio
 					Double start = m_ratioTuples[0].Item1;
 					Double end = -1.0;
-					Double totalPriceMove = -1.0;
+					Double totalPriceMove = 0.0;   //SS-OVF: was -1.0, which offset the path by a full price unit (ratio > 1, negative or huge on a small-range symbol such as MNQ)
 
 					foreach (var ratio in m_ratioTuples)
 					{
@@ -72,14 +72,23 @@ namespace PowerLanguage
 					}
 
 					// 1 == very efficient vs 0 == very inefficient
-					if (totalPriceMove != 0.0)
-						result = Math.Abs(end - start) / totalPriceMove;
+					result = efficiencyRatio(Math.Abs(end - start), totalPriceMove);
 				}
 
 				return result;
 			}
 
 			//methods
+
+			// <rb-pure> SS-OVF
+			/// <summary>SS-OVF: net / path in [0, 1]; 0 when the path is zero or an input is NaN or Infinity.</summary>
+			public static double efficiencyRatio(double net, double path)
+			{
+				if (double.IsNaN(net) || double.IsInfinity(net) || double.IsNaN(path) || double.IsInfinity(path) || path <= 0) return 0;
+				double er = net / path;
+				return er < 0 ? 0 : (er > 1 ? 1 : er);
+			}
+			// </rb-pure>
 
 
 		}
