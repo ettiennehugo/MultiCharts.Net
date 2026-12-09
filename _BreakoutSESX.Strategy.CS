@@ -93,7 +93,7 @@ namespace PowerLanguage.Strategy
 						trace(ETraceLevel.Info, $"sendEntry - bearish range expansion detected - Range({range}) RangePct({rangePct}) AvgRange({m_averageRange.Value}) size({size})");
 						m_entry.Send(size); filterTally("ENTRY");
 					}
-					else filterTally("positionSize=0", "positionSize() returned 0 after a bearish range expansion (#159 ThreeCap sizer: see its SIZE skip line)");
+					else filterTally("positionSize=0", "positionSize() returned 0 after a bearish range expansion (see SIZE or SKIP Info line for reason)");
 				}
 			}
 		}
