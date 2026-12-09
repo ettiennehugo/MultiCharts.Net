@@ -41,16 +41,32 @@ namespace PowerLanguage.Strategy
     public const int DEFAULT_FAST_PERIOD = 40;
     public const int DEFAULT_SLOW_PERIOD = 120;
     private const int CROSS_LOOKBACK = 1;
-		public const double DEFAULT_MAX_RISK_EQUITY_PER_POS_PERCENT = 0.01d;
+		public const int DEFAULT_ADV_DATA_STREAM = 2;   //pr191-sizing-followup §3.3 (Ettienne 2026-12-08 Q2): no daily series today: the chart adds a daily Data2 of the traded instrument for ADV20
 		public const double DEFAULT_MIN_STOP_ATR_MULT = 1.0;   //RB-48 (Ettienne 2026-12-03), applied here for the overflow fix (SS-OVF)
 		public const int MIN_STOP_ATR_LENGTH = 14;
 
 		//Properties:
 		[Input] public int FastPeriod { get; set; }
     [Input] public int SlowPeriod { get; set; }
-		[Input] public bool RiskBasedPositionSizing { get; set; }
-		[Input] public double MaxRiskEquityPerPosPercent { get; set; }
 		[Input] public double MinStopAtrMult { get; set; }   //RB-48: floor on the stop distance, as a multiple of ATR(14); default 1.0
+		// ## 17. Parameters (pr191-sizing-followup rev 2.1: the #159 shared sizer inputs)
+		// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+		// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+		// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 2
+		// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+		// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+		// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+		// Required chart data: a separate DAILY series (1-day bars) of the traded instrument at Data2. ThreeCap needs it for ADV20; without it, or if it is not 1-day, the study stops at StartCalc with SIZE Error.
+		// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); AbsoluteSize > 0 (where it exists) overrides the sizer.
+		// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
+		// Input: MinStopAtrMult
+		// Purpose: floor on the sizing stop distance, × ATR(14) (RB-48). Default 1.0. The sizing stop is close ∓ max(|close-MA|, MinStopAtrMult×ATR(14)); no stop order is sent.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
 		[Input] public bool EnableLong { get; set; }
     [Input] public bool EnableShort { get; set; }
 
@@ -71,8 +87,7 @@ namespace PowerLanguage.Strategy
       //initialize additional inputs for strategy
       FastPeriod = DEFAULT_FAST_PERIOD;
       SlowPeriod = DEFAULT_SLOW_PERIOD;
-			RiskBasedPositionSizing = false;
-			MaxRiskEquityPerPosPercent = DEFAULT_MAX_RISK_EQUITY_PER_POS_PERCENT;
+			SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = DEFAULT_ADV_DATA_STREAM;   //#159 ThreeCap defaults (pr191-sizing-followup §3.1); AdvDataStream per §3.3 (Ettienne 2026-12-08 Q2)
 			MinStopAtrMult = DEFAULT_MIN_STOP_ATR_MULT;
 			EnableLong = true;
       EnableShort = true;
@@ -97,6 +112,7 @@ namespace PowerLanguage.Strategy
 
     protected override void StartCalc()
     {
+      sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   //#159: before base.StartCalc (validation and the loud failures run there)
       base.StartCalc();   //RB-18: initialise _CustomSignal state (holidays, profiles, journal, intraday state)
       //initialize indicators and objects used
       m_fastSuperSmoother.Length = FastPeriod;
@@ -136,17 +152,17 @@ namespace PowerLanguage.Strategy
     {
 			//determine whether we should send an entry order
 
-			//SS-OVF / RB-48: risk sizing uses max(|close-fast MA|, MinStopAtrMult×ATR(14)); the fast-slow delta stop is ~0 on a cross and sized HUGE positions.
-			//A zero size is skipped (the sizing helper writes the rate-limited skip line), not sent: an order for 0 contracts is invalid.
+			//SS-OVF / RB-48: the sizing distance is max(|close-fast MA|, MinStopAtrMult×ATR(14)); the fast-slow delta stop is ~0 on a cross and sized HUGE positions.
+			//pr191-sizing-followup §4.2: the size is the #159 ThreeCap proposal. A zero size is skipped (the sizer writes the rate-limited skip line), not sent: an order for 0 contracts is invalid.
 
 			if (EnableLong && m_fast.CrossesOver(m_slow, CROSS_LOOKBACK))
       {
-				int size = RiskBasedPositionSizing ? riskSizeWithMinStop(m_fastSuperSmoother[0], true) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
+				int size = sizeFromMinStop(m_fastSuperSmoother[0], +1);   //pr191-sizing-followup §4.2: #159 ThreeCap on the RB-48 sizing distance
 				if (size > 0) m_le.Send(size);
 			}
 			else if (EnableShort && m_fast.CrossesUnder(m_slow, CROSS_LOOKBACK))
       {
-				int size = RiskBasedPositionSizing ? riskSizeWithMinStop(m_fastSuperSmoother[0], false) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);
+				int size = sizeFromMinStop(m_fastSuperSmoother[0], -1);   //pr191-sizing-followup §4.2: #159 ThreeCap on the RB-48 sizing distance
 				if (size > 0) m_se.Send(size);
 			}
 		}
@@ -159,32 +175,21 @@ namespace PowerLanguage.Strategy
 			m_sx.Send();
 	}
 
-		// ---- RB-48 min stop (SS-OVF: _SuperSmootherCross was the one root super smoother strategy left on the old stop) ----
-		/// <summary>RB-48: risk size from max(|close-MA|, MinStopAtrMult×ATR(14)) and MaxRiskEquityPerPosPercent, MA = the fast SuperSmoother. The old stop was the fast-slow delta, which is ~0 on a
-		/// cross, so the size exploded. No equity-notional cap (Ettienne 2026-12-03: size from the acceptable input risk only). Returns 0 (and one logSkip) when the ATR floor is not
-		/// ready or the risk size is 0. stopLossBasedPositionSize is called with log: false so it does not also count a skip.</summary>
-		private int riskSizeWithMinStop(double ma, bool isLong)
+		/// <summary>pr191-sizing-followup §3.2 / §4.2: the #159 ThreeCap proposal. This signal sends no stop order (it exits on the signal),
+		/// so the sizer's structural stop is the RB-48 sizing distance: stop = close ∓ max(|close-MA|, MinStopAtrMult×ATR(14)). Before ATR(14)
+		/// is warm (or when the distance is not a positive finite number) the entry is skipped with the rate-limited "min stop ATR not ready"
+		/// line; a q of 0 from the sizer writes its own rate-limited "size 0 (<cap>)" line.</summary>
+		private int sizeFromMinStop(double ma, int side)
 		{
 			double close = Bars.Close[0];
 			double atr = m_minStopAtr.Value;
-			double dist = atrWarm(Bars.CurrentBar, MIN_STOP_ATR_LENGTH) ? minStopDistance(close, ma, atr, MinStopAtrMult) : 0;
-			if (dist <= 0)
+			double dist = atrWarm(Bars.CurrentBar, MIN_STOP_ATR_LENGTH) ? minStopDistance(close, ma, atr, MinStopAtrMult) : 0;   //SS-OVF: ATR(14) is a seed-in-progress below bar 14
+			if (!(dist > 0) || double.IsInfinity(dist))   //NaN-safe: a NaN close or MA fails here, not inside the sizer
 			{
 				logSkip("min stop ATR not ready", "close(" + close.ToString("0.####") + ") ma(" + ma.ToString("0.####") + ") atr(" + atr.ToString("0.####") + ") MinStopAtrMult(" + MinStopAtrMult.ToString("0.####") + ") CurrentBar(" + Bars.CurrentBar + ")");
 				return 0;
 			}
-			double stop = isLong ? close - dist : close + dist;
-			int size = stopLossBasedPositionSize(Bars, close, stop, MaxRiskEquityPerPosPercent, false, log: false);
-			if (size <= 0)
-			{
-				double riskPerContract = dist * Bars.Info.BigPointValue;
-				double equity = 0;
-				try { equity = equityBase(); } catch (Exception) { }
-				logSkip("size 0 (risk too small for min stop)", "close(" + close.ToString("0.####") + ") ma(" + ma.ToString("0.####") + ") atr(" + atr.ToString("0.####") + ") dist(" + dist.ToString("0.####") + ") riskPerContract(" + riskPerContract.ToString("0.##") + ") " + skipEquityFields(equity, MaxRiskEquityPerPosPercent));
-			}
-			else if (traceOn(ETraceLevel.Debug) && dist > Math.Abs(close - ma))
-				trace(ETraceLevel.Debug, $"riskSizeWithMinStop - ATR floor applied close({close}) ma({ma}) atr({atr}) dist({dist}) size({size})");
-			return size;
+			return proposeSize(side, close, sizingStop(close, dist, side));
 		}
 
 		// <rb-pure> RB-48 (tests/RootStrategyTests extracts this region)
@@ -197,11 +202,13 @@ namespace PowerLanguage.Strategy
 			return Math.Max(Math.Abs(close - ma), minStopAtrMult * atr);
 		}
 
-		/// <summary>Skip-log fields: the unscaled equity base and the risk fraction, named separately.</summary>
-		public static string skipEquityFields(double equityBase, double riskFraction)
+		/// <summary>pr191-sizing-followup §3.2: the sizing stop for the #159 sizer, close - dist for a long (side +1) and close + dist for a
+		/// short (side -1), so the structural stop is on the loss side of the entry and proposeSize does not mark it Invalid.</summary>
+		public static double sizingStop(double close, double dist, int side)
 		{
-			return "equityBase(" + equityBase.ToString("0.00") + ") riskFraction(" + riskFraction.ToString("0.####") + ")";
+			return side > 0 ? close - dist : close + dist;
 		}
+
 		// </rb-pure>
 }
 }
