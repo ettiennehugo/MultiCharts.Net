@@ -1,6 +1,6 @@
 # Three-cap sizing implementation spec: every trading signal defaults to the #159 shared sizer (follow-up to PR #191)
 
-**Rev 2.1 (final, owner decisions recorded), Tuesday 2026-12-08 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. This spec is not committed. Docs only: it changes no code and does not touch `PLStudies.csproj`. Ettienne merges.
+**Rev 2.2 (final, owner decisions and spec-owner decisions on #199 review notes 4, 7, 12 recorded), Tuesday 2026-12-08 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. This spec is not committed. Docs only: it changes no code and does not touch `PLStudies.csproj`. Ettienne merges.
 
 **Request.** Owner correction (t886u, 2026-12-08 8:41 PM), firm: *"NO NO NO NO NO, it already uses a 1% risk as part of the three cap checks, so the 1% risk is just one of the caps added to the risk control. From the sound of it the strategies are correct and reworked in that case. The first cap is the allocation of capital from the account, the second cap is the 1% risk sizing and the third cap (mostly for stocks) is the volume cap."* Owner at 8:42 PM: *"_TrendLine has its own scripting for the risk control so leave it out of this."*
 
@@ -11,6 +11,7 @@
 ## Changelog
 | Rev | Date | Change |
 |---|---|---|
+| 2.2 | 2026-12-08 | Spec-owner decisions on #199 review notes 4, 7, 12. **(4)** Normal warm-up and zero-size skips in the hosts (the `_ParabolicShortSESX` zero-size traces, the EP LELX size-0 Warning) are logged at **Debug**; the sizer's own SKIP Info line already records each skip's reason, risk and cap, so "0 Errors" means no Errors from normal operation (§4.5, §8). **(7)** A breakout stop on the wrong side of the entry (for example after a gap) is a normal market state: the breakout host checks before `proposeSize` and skips with an **Info** line, reason `stop on wrong side of entry`, with the side and the relation between entry and stop, no prices; no sizing call; no return to the old absolute-distance sizing; `SIZE Error` stays reserved for misconfiguration and broken invariants; a test covers it (§3.2, §4.3, §7 T12). **(12)** Skip reasons `risk not positive` (EP LELX, `StopLossBuffer` 0 before the open) and A2-09 `size 0 (no ATR20)` added to the §8 list as **Info** skips. Also recorded: A2-09 and A2-54 entries use `Contracts.UserSpecified`; A2-09 `atrRestartOnRoll = false` (PR #46 rule); A2-54 one sizing attempt per day (§4.7). Native pass criteria unchanged (§8). §10 gains the review-note decisions table. |
 | 2.1 (final) | 2026-12-08 | Ettienne answered the three open questions (card, 8:59 PM ET). **Q1:** the 10 legacy `SignalObject` signals stay unchanged in this PR; those still in use are re-based later, in a separate follow-up (out of scope). **Q2:** a daily series is required; `AdvDataStream` on each moved host defaults to the daily series index (2, or 3 where Data2 is taken); per-signal table and the sizer's missing / not-daily behaviour added (§3.3); each strategy's header §17 documents the requirement (§5). **Q3:** the old sizing-only inputs are removed on the moved signals; charts must re-insert those studies fresh (§3.5). Open-questions section → "Decisions (2026-12-08)" (§10). Backup: `pr191-sizing-followup.rev2.0.bak.md`. |
 | 2.0 (draft) | 2026-12-08 | Owner correction (t886u): the default is the **#159 three-cap sizer**, not a risk-only default. The 135 sandbox sizer hosts are **compliant** and unchanged. The rev 1.2 `defaultRiskSize` helper is dropped. Root non-compliant trading signals move onto the #159 sizer with its default `ThreeCap` settings. `_TrendLine` excluded (owner 8:42 PM). Test / probe signals excluded. Legacy `SignalObject` signals listed as one owner question. Stacking checked: the #159 sizer is present at `98b4944`. Branch `cursor/threecap-all-signals`. |
 | 1.2 (draft) | 2026-12-08 | Widened to every signal; proposed a risk-only default with a shared `defaultRiskSize` helper. **Superseded by rev 2.0.** Backup: `pr191-sizing-followup.rev1.2.bak.md`. |
@@ -190,6 +191,8 @@ At each entry: `q = proposeSize(side, entry, structuralStop[, widenedStop])`; se
 ### 3.2 Stop distance the sizer expects
 `proposeSize(side, entry, structuralStop, widenedStop = NaN)` requires a `structuralStop` on the loss side of `entry` (long: stop < entry; short: stop > entry). Otherwise the proposal is `Invalid` (Error line, q = 0). The risk cap uses the widened stop when one is valid and wider.
 
+**Breakouts, stop on the wrong side of the entry (rev 2.2, #199 review note 7).** A breakout's protective stop can end up on the wrong side of the entry (long: stop ≥ entry; short: stop ≤ entry), for example after a gap. That is a **normal market state, not an error**. The breakout host checks for it **before** calling `proposeSize` and skips the entry with an **Info** line: reason `stop on wrong side of entry`, plus the side and the relation between entry and stop, **with no prices** (§4.3). No sizing call is made, and the host must **not** go back to the old absolute-distance sizing (`Math.Abs(IntradayClose − m_projectedStopLossPrice)`). The sizer itself is unchanged: if it were called with such a stop it would still return `Invalid` and log an Error. `SIZE Error` stays reserved for misconfiguration and broken invariants. A test covers this (§7 T12).
+
 | Signal | Natural stop | Stop passed to `proposeSize` |
 |---|---|---|
 | Breakouts | Protective stop `m_projectedStopLossPrice` | `structuralStop = m_projectedStopLossPrice`; entry = `IntradayClose`; side = `m_longPosition ? +1 : −1` |
@@ -307,7 +310,7 @@ Every moved host gets the same wiring (§1.1): six #159 inputs declared, `ThreeC
 ### 4.3 Breakouts (`_BreakoutBase` + 3 children)
 | File | Change |
 |---|---|
-| `_BreakoutBase.Strategy.CS` | `positionSize()` L372–394 is rewritten to keep `AbsoluteSize > 0 → AbsoluteSize`, else `proposeSize(m_longPosition ? +1 : −1, IntradayClose, m_projectedStopLossPrice)`. Remove `equitySize`, `riskSize`, `volumeSize` and the min. Add the six sizer inputs (`AdvDataStream` default 2). **Remove** the old inputs `MaxEquityPercent`, `MaxRiskBasedPercent`, `MaxVolumePercent`, `UseRoundLots` (sizing only; validated at L165–167). |
+| `_BreakoutBase.Strategy.CS` | `positionSize()` L372–394 is rewritten to keep `AbsoluteSize > 0 → AbsoluteSize`, else `proposeSize(m_longPosition ? +1 : −1, IntradayClose, m_projectedStopLossPrice)`. Remove `equitySize`, `riskSize`, `volumeSize` and the min. Add the six sizer inputs (`AdvDataStream` default 2). **Remove** the old inputs `MaxEquityPercent`, `MaxRiskBasedPercent`, `MaxVolumePercent`, `UseRoundLots` (sizing only; validated at L165–167). **Rev 2.2 (#199 review note 7):** on the sizer path, before `proposeSize`, check whether `m_projectedStopLossPrice` is on the wrong side of `IntradayClose` (long: stop ≥ close; short: stop ≤ close). If so: `logSkip("stop on wrong side of entry", …)` at **Info** (the default `logSkip` level), where the detail gives the side (`+1` / `−1`) and the relation (long: `stop >= entry`; short: `stop <= entry`), with no prices; return 0; do **not** call `proposeSize`; do **not** size on the absolute distance. `AbsoluteSize > 0` is checked first, as today (that opt-in does not call the sizer). Test: §7 T12. |
 | `_BreakoutLELX` (L93), `_BreakoutSESX` (L90), `_BreakoutAutoLELX` (L154) | Call sites unchanged in shape (`int size = positionSize();`), plus their `filterTally("positionSize=0", …)`. |
 
 ### 4.4 Episodic Pivot (4 files + base)
@@ -320,6 +323,8 @@ Every moved host gets the same wiring (§1.1): six #159 inputs declared, `ThreeC
 ### 4.5 `_ParabolicShortSESX`
 Keep `AbsoluteSize > 0` (L411). Else `size = proposeSize(−1, close, IntradayHigh)` (L415–419 block replaced). Add the six sizer inputs (`AdvDataStream` default **3**). **Remove** `MaximumEquityPerPosPercent`, `RiskBasedEntryPercent` (0.0075), `MaximumVolumeBasedPercent`, `UseRoundLots`.
 
+**Log level of zero-size skips (rev 2.2, #199 review note 4).** Normal warm-up and zero-size skips in the hosts are logged at **Debug**: the two `_ParabolicShortSESX` zero-size traces (`entryFirstBearishBarShort`, `entryFirstLowerHigh`) and the EP LELX size-0 Warning. The sizer's own rate-limited SKIP Info line (`SKIP size 0 (<cap>): SIZE Info: …`) already records each skip's reason, risk and cap, so a second host-level Error or Warning would only duplicate it and break "0 Errors". So **"0 Errors" means no Errors from normal operation** (§8).
+
 ### 4.6 DeltaDiv (2 files)
 | File | Change |
 |---|---|
@@ -329,8 +334,8 @@ Keep `AbsoluteSize > 0` (L411). Else `size = proposeSize(−1, close, IntradayHi
 ### 4.7 Sandbox fixed-1 (2 files, not compiled)
 | File | Change |
 |---|---|
-| `sandbox/_A2_09_NoiseBandLong` | Entry `(entryOpen() ? m_le : null)?.Send()` (L242, `Contracts.Default`) → `q = proposeSize(+1, Bars.Close[0], Bars.Close[0] − atr20)` with `atr20` = M-DAILY `DailyContext.Atr20d` (`NeedsDaily = true`); no ATR20 yet → skip, logged; `Send(q)` when `q >= 1`. Add the six sizer inputs (`AdvDataStream` default **3**; Data2 is the 30-minute series, so the chart needs a daily Data3). Update the `// Size:` and `// Risk limit:` header lines and header §17 (§5). No old sizing input to remove. |
-| `sandbox/_A2_54_UpGapPullback` | Replace `m_restQty = 1` (L154, L204) with `m_restQty = proposeSize(side, entryPrice, m_stop)`; `m_stop` as at L198–201. Add the six sizer inputs (`AdvDataStream` default **2**; the chart needs a daily Data2). Update header lines and header §17 (§5). No old sizing input to remove. |
+| `sandbox/_A2_09_NoiseBandLong` | Entry `(entryOpen() ? m_le : null)?.Send()` (L242, `Contracts.Default`) → `q = proposeSize(+1, Bars.Close[0], Bars.Close[0] − atr20)` with `atr20` = M-DAILY `DailyContext.Atr20d` (`NeedsDaily = true`); no ATR20 yet → skip, logged; `Send(q)` when `q >= 1`. Add the six sizer inputs (`AdvDataStream` default **3**; Data2 is the 30-minute series, so the chart needs a daily Data3). Update the `// Size:` and `// Risk limit:` header lines and header §17 (§5). No old sizing input to remove. **Rev 2.2:** the entry order `m_le` uses `Contracts.UserSpecified` (it was `Contracts.Default`, which ignores `Send(n)`), so `Send(q)` sends q. `DailyConfig.atrRestartOnRoll = false` next to `NeedsDaily = true`, per the owner's PR #46 rule for any host that reads `Atr20d` (carry the 20-day ATR over the roll). No valid ATR20 yet → skip, logged at Info as `size 0 (no ATR20)` (§8). |
+| `sandbox/_A2_54_UpGapPullback` | Replace `m_restQty = 1` (L154, L204) with `m_restQty = proposeSize(side, entryPrice, m_stop)`; `m_stop` as at L198–201. Add the six sizer inputs (`AdvDataStream` default **2**; the chart needs a daily Data2). Update header lines and header §17 (§5). No old sizing input to remove. **Rev 2.2:** the entry orders `m_le` / `m_se` use `Contracts.UserSpecified` (they were `Contracts.Default`, which ignores `Send(px, n)`), so `Send(m_restPx, m_restQty)` sends the sized qty. **One sizing attempt per day:** when q is 0, `m_done = true` for that day (as A2-04), so the day's setup is not retried; `m_done` resets on the next day. |
 
 ### 4.8 Excluded or out of scope, unchanged
 `_TrendLine` (owner 8:42 PM), `_A2_63_RegimeGate`, `_TestGate0`, `_TestPortArm`, `_TestPortThrottle`, `sandbox/_GX_00_TestHost`, the 135 sandbox sizer hosts, all N/A files. **Out of scope (Q1):** the 10 legacy `SignalObject` signals (§6).
@@ -407,6 +412,7 @@ Existing source tests assert the old bespoke sizing and must be updated: `riskSi
 | T9 | Source: each moved host sets `AdvDataStream` to its default in the §3.3 table (2 for the super smoothers, breakouts, Episodic Pivot, A2-54; 3 for `_ParabolicShortSESX`, DeltaDiv, A2-09); `_PortSize.AdvDataStreamDefault` is still 0 | pass |
 | T10 | Source: each moved host's header §17 block names its `AdvDataStream` default and has the `Required chart data:` line for the daily series (§5) | pass |
 | T11 | Source: none of the moved hosts declares the old sizing-only inputs listed in §3.5 (super smoothers: `RiskBasedPositionSizing`, `MaxRiskEquityPerPosPercent`; breakouts: `MaxEquityPercent`, `MaxRiskBasedPercent`, `MaxVolumePercent`, `UseRoundLots`; Episodic Pivot and `_ParabolicShortSESX`: `MaximumEquityPerPosPercent`, `RiskBasedEntryPercent`, `MaximumVolumeBasedPercent`, `UseRoundLots`; `_DeltaDivRevFuturesLELX`: `RiskPercent`, `MaximumEquityPerPosPercent`; `_DeltaDivRevFuturesLELX2`: `MaximumEquityPerPosPercent`, `RiskBasedEntryPercent`); kept inputs (`AbsoluteSize`, entry-filter inputs, `MinStopAtrMult`, `ProfitFactor`) are still declared | pass |
+| T12 | Breakout wrong-side stop (rev 2.2, #199 review note 7). Source: `_BreakoutBase.positionSize()` checks the stop side before `proposeSize`, and on a wrong-side stop calls `logSkip("stop on wrong side of entry"` (Info) and returns 0 without calling `proposeSize`; no `Math.Abs(IntradayClose − m_projectedStopLossPrice)` sizing distance remains. Value / behaviour: long with stop ≥ entry and short with stop ≤ entry → skip, no sizing call, Info line with the side and the relation and no prices; stop on the loss side → `proposeSize` as before | pass |
 
 All `tests/*/run.sh` must pass, and `GxMcCompile` must compile the touched root studies as C# 7.3. Sandbox files are not compiled; they are checked by source tests only.
 
@@ -435,8 +441,10 @@ Sandbox files are not compiled; A2-09 and A2-54 are checked by source tests unle
 - Trade count > 0; every entry size is a whole number of contracts ≥ 1.
 - Every sized `SIZE Info` line shows `qA`, `qR`, `qV`, `q` and `bind(...)`; `q = min(qA, qR, qV)`.
 - Risk at the stop ≤ 1 % of E: `q × stopDistance × BPV ≤ 0.01 × E` (E = `InitialCapital + NetProfit`). Report as a percentage.
-- Skips only with a named sizer reason (`size 0 (Allocation|Risk|Adv|AdvWarmup|Invalid)`) or an existing signal skip (`min stop ATR not ready`).
-- 0 Errors, no Overflow, no red toasts.
+- Skips only with a named sizer reason (`size 0 (Allocation|Risk|Adv|AdvWarmup|Invalid)`) or a named host skip: the existing `min stop ATR not ready`, and (rev 2.2, #199 review note 12) `risk not positive` (EP LELX with `StopLossBuffer` 0 before the open) and A2-09 `size 0 (no ATR20)`, both **Info** skips, not Errors; plus (rev 2.2, #199 review note 7) the breakout `stop on wrong side of entry` **Info** skip (§3.2, §4.3). **Every skip is logged with its reason.**
+- 0 Errors, no Overflow, no red toasts. Normal warm-up and zero-size skips in the hosts are Debug (rev 2.2, #199 review note 4; §4.5), and the sizer's own SKIP Info line records each skip's reason, risk and cap, so **"0 Errors" means no Errors from normal operation**.
+
+**Rev 2.2: the native pass criteria are unchanged:** 0 Errors, no Overflow, trades > 0 on @ES 2024 at 1,000,000 Initial Capital with a daily series, and every skip logged with its reason.
 
 ---
 
@@ -458,6 +466,14 @@ Ettienne answered the three open questions of rev 2.0 on the card "Three-cap rol
 | Q1 | Legacy `SignalObject` signals (10): move to the #159 sizer? (§6) | *"Leave all ten unchanged for now; re-base the ones still in use later"* → **out of scope** for this PR; separate follow-up later. | §0, §2, §4.8, §6, T6 |
 | Q2 | `AdvDataStream` default for moved hosts without a daily series today (super smoothers, DeltaDiv, A2-09, A2-54) (§3.3) | *"Yes, require a daily series and default the input to it"* → daily series required; default 2, or 3 where Data2 is taken. Per-signal defaults in §3.3 (13 × 2, 4 × 3). | §3.3, §4, §5 (header §17), §8, T9, T10 |
 | Q3 | Remove the bespoke sizing inputs (`RiskBasedPositionSizing`, old percent inputs) or keep them declared but unused? | *"Remove them; re-insert studies fresh"* → old sizing-only inputs removed on the moved signals; charts re-insert those studies fresh. | §3.5, §4, §8, T11 |
+
+**Spec-owner decisions on #199 review notes (rev 2.2).** Coder's PR #199 description lists 15 review notes; three needed a spec-owner call before the native retest.
+
+| # | #199 review note | Spec-owner decision (Analyst, rev 2.2) | Where applied |
+|---|---|---|---|
+| 4 | Zero-size log levels: Parabolic's two zero-size Error traces and the EP LELX size-0 Warning (§4.5, §8) | **Accepted:** normal warm-up and zero-size skips in the hosts are logged at Debug; the sizer's SKIP Info line already records each skip. | §4.5, §8 |
+| 7 | Breakout stop on the wrong side of the close became a sizer `Invalid` Error skip (§4.3, §3.2) | **Changed:** normal market state, not an error. Pre-sizer **Info** skip `stop on wrong side of entry` (side and relation, no prices); no sizing call; no absolute-distance sizing; a test covers it. `SIZE Error` stays for misconfiguration and broken invariants. | §3.2, §4.3, §7 T12, §8 |
+| 12 | New skip reasons `risk not positive` (EP LELX) and A2-09 `size 0 (no ATR20)` (§8) | **Accepted:** both added to the §8 skip list as Info skips. | §8 |
 
 ---
 
