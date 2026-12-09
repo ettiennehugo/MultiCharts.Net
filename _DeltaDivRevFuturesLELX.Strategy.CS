@@ -11,7 +11,9 @@ namespace PowerLanguage.Strategy
 	///
 	/// Data1  Price. Execution stream. Volume profile is built here by the base.
 	/// Data2  Cumulative delta, same bar type and interval as Data1. Required, bar-aligned.
-	/// Data3+ Optional higher-timeframe price. Point ConfluenceDataStream2 / 3 at those
+	/// Data3  Daily, same instrument: ADV20 for the #159 sizer (AdvDataStream default 3, pr191-sizing-followup §3.3). Required with
+	///        ThreeCap. If Data3 carries a confluence series, add the daily series as Data4 and set AdvDataStream = 4.
+	/// Data4+ Optional higher-timeframe price. Point ConfluenceDataStream2 / 3 at those
 	///        streams (base properties, default -1 = off). This signal does not build a
 	///        confluence engine.
 	///
@@ -117,7 +119,7 @@ namespace PowerLanguage.Strategy
 			return qty > 0 && dollarRiskPerContract > 0 ? dollarRiskPerContract * qty : 0.0;
 		}
 
-		/// <summary>Minimum target profit $: ProfitFactor x actual dollar risk (not the RiskPercent budget).</summary>
+		/// <summary>Minimum target profit $: ProfitFactor x actual dollar risk (not a percent-of-equity budget).</summary>
 		public static double MinProfit(double profitFactor, double dollarRiskPerContract, int qty)
 		{
 			return profitFactor * RiskDollars(dollarRiskPerContract, qty);
@@ -170,6 +172,7 @@ namespace PowerLanguage.Strategy
 
 	public class _DeltaDivRevFuturesLELX : _VolumeProfileFuturesBase
 	{
+		public const int DEFAULT_ADV_DATA_STREAM = 3;   //pr191-sizing-followup §3.3 (Ettienne 2026-12-08 Q2): Data2 is the cumulative delta, so the daily ADV20 series is Data3
 		// A structural exit candidate. Eligibility is the conservative touch.
 		// The order price is that touch, or the anchor when TargetAtTouch is off.
 		private sealed class ExitCandidate
@@ -182,8 +185,7 @@ namespace PowerLanguage.Strategy
 			public string kind;
 		}
 
-		[Input] public double RiskPercent { get; set; }          // > 0 and <= 1. 0.01 = 1% of available equity
-		[Input] public double ProfitFactor { get; set; }         // > 0. min profit = risk equity * factor
+		[Input] public double ProfitFactor { get; set; }         // > 0. min profit = ProfitFactor x the dollar risk of the sized qty
 		[Input] public int PivotStrength { get; set; }           // >= 1
 		[Input] public int EqualLowTicks { get; set; }           // >= 0. stall tolerance vs prior swing low
 		[Input] public double MinDeltaRise { get; set; }         // >= 0. delta-chart units
@@ -193,12 +195,27 @@ namespace PowerLanguage.Strategy
 		[Input] public bool AllowOutsideRth { get; set; }
 		[Input] public bool AllowAsia { get; set; }
 		[Input] public bool OneTradePerGlobexDay { get; set; }
-		[Input] public double MaximumEquityPerPosPercent { get; set; } // > 0 and <= 1. Caps contracts at equityAvailable(this) / (price * BigPointValue), same as LELX2
 		[Input] public int TargetScanCount { get; set; }         // >= 1. passed to GetConfluenceTargets
 		[Input] public int ProfileLookback { get; set; }         // >= 1. completed profiles walked for POC/HVN
 		[Input] public double HvnStrengthFloor { get; set; }     // 0..1. Node.strength minimum
 		[Input] public bool TargetAtTouch { get; set; }          // order at touch; false = anchor/peak
 		[Input] public int FlatMinutesBeforeClose { get; set; }  //RB-40: market-exit this many minutes before the 16:00 ET RTH value close when AllowOutsideRth is false; default 5
+		// ## 17. Parameters (pr191-sizing-followup rev 2.1: the #159 shared sizer inputs)
+		// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+		// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+		// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 3
+		// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+		// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+		// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+		// Required chart data: a separate DAILY series (1-day bars) of the traded instrument at Data3. ThreeCap needs it for ADV20; without it, or if it is not 1-day, the study stops at StartCalc with SIZE Error.
+		// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); AbsoluteSize > 0 (where it exists) overrides the sizer.
+		// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
 
 		private IOrderMarket m_le;
 		private IOrderPriced m_lxStop;
@@ -230,7 +247,6 @@ namespace PowerLanguage.Strategy
 			base.Create();
 			UsesConfluenceZones = true;   // PR #47: ranks confluence targets; enables Atr20d for the zone split
 
-			RiskPercent = 0.01;
 			ProfitFactor = 2.0;
 			PivotStrength = 3;
 			EqualLowTicks = 1;
@@ -241,7 +257,7 @@ namespace PowerLanguage.Strategy
 			AllowOutsideRth = false;
 			AllowAsia = false;
 			OneTradePerGlobexDay = false;
-			MaximumEquityPerPosPercent = 1.0;
+			SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = DEFAULT_ADV_DATA_STREAM;   //#159 ThreeCap defaults (pr191-sizing-followup §3.1); AdvDataStream per §3.3 (Ettienne 2026-12-08 Q2)
 			TargetScanCount = 12;
 			ProfileLookback = 4;
 			HvnStrengthFloor = 0.35;
@@ -257,6 +273,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   //#159: before base.StartCalc (validation and the loud failures run there)
 			base.StartCalc();
 			validateInputs();
 			m_data2Missing = false;
@@ -298,8 +315,6 @@ namespace PowerLanguage.Strategy
 
 		private void validateInputs()
 		{
-			if (!(RiskPercent > 0.0) || RiskPercent > 1.0)
-				throw new ArgumentException("RiskPercent must be greater than 0 and less than or equal to 1.");
 			if (!(ProfitFactor > 0.0))
 				throw new ArgumentException("ProfitFactor must be greater than 0.");
 			if (PivotStrength < 1)
@@ -312,8 +327,6 @@ namespace PowerLanguage.Strategy
 				throw new ArgumentException("MaxEntryDistanceTicks must be 1 or greater.");
 			if (StopBufferTicks < 0)
 				throw new ArgumentException("StopBufferTicks must be 0 or greater.");
-			if (!(MaximumEquityPerPosPercent > 0.0) || MaximumEquityPerPosPercent > 1.0)
-				throw new ArgumentException("MaximumEquityPerPosPercent must be greater than 0 and less than or equal to 1.");
 			if (TargetScanCount < 1)
 				throw new ArgumentException("TargetScanCount must be 1 or greater.");
 			if (ProfileLookback < 1)
@@ -653,11 +666,10 @@ namespace PowerLanguage.Strategy
 		{
 			double close = Bars.Close[0];
 			double stopPrice = swingLow - StopBufferTicks * tick;
-			double riskEquity = equityAvailable(RiskPercent);   // risk budget $ (RiskPercent of equity)
 			trace(ETraceLevel.Debug, $"stop swing({swingLow}) bufferTicks({StopBufferTicks}) tick({tick}) stop({stopPrice}) close({close})");
 			if (close <= stopPrice)
 			{
-				trace(ETraceLevel.Info, $"skip size time({Bars.Time[0]:MM/dd/yyyy HH:mm}) reason(close not above stop) swing({swingLow}) close({close}) stop({stopPrice}) risk$(0) budget$({riskEquity})");
+				trace(ETraceLevel.Info, $"skip size time({Bars.Time[0]:MM/dd/yyyy HH:mm}) reason(close not above stop) swing({swingLow}) close({close}) stop({stopPrice}) risk$(0)");
 				return;
 			}
 
@@ -665,37 +677,29 @@ namespace PowerLanguage.Strategy
 			if (double.IsNaN(pointValue) || double.IsInfinity(pointValue) || pointValue <= 0)
 			{
 				trace(ETraceLevel.Error, "BigPointValue is missing or not positive. No trade.");
-				trace(ETraceLevel.Info, $"skip size time({Bars.Time[0]:MM/dd/yyyy HH:mm}) reason(BigPointValue missing) pointValue({pointValue}) risk$(0) budget$({riskEquity})");
+				trace(ETraceLevel.Info, $"skip size time({Bars.Time[0]:MM/dd/yyyy HH:mm}) reason(BigPointValue missing) pointValue({pointValue}) risk$(0)");
 				return;
 			}
 
-			// Dollar risk per contract (price distance x BigPointValue). stopLossBasedPositionSize now applies
-			// BigPointValue too and gives the same qty; sizeForRisk (CS-4) is the consolidated API.
-			// qty = floor( equityAvailable(RiskPercent) / dollarRiskPerContract ), round lots off.
+			// pr191-sizing-followup §4.6: the #159 ThreeCap proposal q = min(qA, qR, qV) at the close with the protective stop (the risk cap
+			// uses the cost-floor widened stop when it is wider). A q of 0 is skipped; the sizer writes the rate-limited "size 0 (<cap>)" line.
 			double dollarRiskPerContract = Math.Round(Math.Abs(close - stopPrice) * pointValue, 2);
-			int qty = riskBasedPositionSize(dollarRiskPerContract, RiskPercent, false);
-			// Cap by MaximumEquityPerPosPercent of equityAvailable at the full contract notional (as LELX2, deae040).
-			double contractNotional = close * pointValue;
-			int riskQty = qty;
-			qty = capByNotional(qty, contractNotional, MaximumEquityPerPosPercent);
-			trace(ETraceLevel.Debug, $"size dollarRiskPerContract({dollarRiskPerContract}) riskPercent({RiskPercent}) riskQty({riskQty}) notional({contractNotional:F2}) maxEquityPct({MaximumEquityPerPosPercent}) qty({qty}) pointValue({pointValue})");
+			int qty = proposeSize(+1, close, stopPrice);
+			trace(ETraceLevel.Debug, $"size dollarRiskPerContract({dollarRiskPerContract}) qty({qty}) pointValue({pointValue}) (#159 ThreeCap)");
 			if (qty < 1)
-			{
-				trace(ETraceLevel.Info, $"skip size time({Bars.Time[0]:MM/dd/yyyy HH:mm}) reason(qty below 1 riskQty({riskQty}) cause({(riskQty < 1 ? "riskBudget" : "notionalCap")})) swing({swingLow}) stop({stopPrice}) pointValue({pointValue}) dollarRiskPerContract({dollarRiskPerContract}) notional({contractNotional:F2}) qty({qty}) riskPerContract$({dollarRiskPerContract}) risk$({LelxRules.RiskDollars(dollarRiskPerContract, qty)}) budget$({riskEquity})");
 				return;
-			}
 
-			// Hurdle on the risk actually taken after every cap, not on the RiskPercent budget (a capped qty would
+			// Hurdle on the risk actually taken after every cap, not on a percent-of-equity budget (a capped qty would
 			// otherwise need ProfitFactor x the whole budget). Model change: awaiting Analyst review.
 			double riskDollars = LelxRules.RiskDollars(dollarRiskPerContract, qty);
 			double minProfit = LelxRules.MinProfit(ProfitFactor, dollarRiskPerContract, qty);
 			double minTarget = close + minProfit / (pointValue * qty);
-			trace(ETraceLevel.Debug, $"target hurdle profitFactor({ProfitFactor}) dollarRiskPerContract({dollarRiskPerContract}) qty({qty}) risk$({riskDollars}) budget$({riskEquity}) minProfit({minProfit}) minTarget({minTarget})");
+			trace(ETraceLevel.Debug, $"target hurdle profitFactor({ProfitFactor}) dollarRiskPerContract({dollarRiskPerContract}) qty({qty}) risk$({riskDollars}) minProfit({minProfit}) minTarget({minTarget})");
 			ExitCandidate target;
 			int examined;
 			if (!trySelectTarget(close, pointValue, qty, minProfit, out target, out examined))
 			{
-				trace(ETraceLevel.Info, $"skip target time({Bars.Time[0]:MM/dd/yyyy HH:mm}) reason(no target clears hurdle) qty({qty}) risk$({riskDollars}) budget$({riskEquity}) profitFactor({ProfitFactor}) minProfit({minProfit}) minTarget({minTarget}) candidates({examined})");
+				trace(ETraceLevel.Info, $"skip target time({Bars.Time[0]:MM/dd/yyyy HH:mm}) reason(no target clears hurdle) qty({qty}) risk$({riskDollars}) profitFactor({ProfitFactor}) minProfit({minProfit}) minTarget({minTarget}) candidates({examined})");
 				return;
 			}
 
@@ -713,7 +717,7 @@ namespace PowerLanguage.Strategy
 			m_lastProtectTraceBar = m_armBar;
 
 			double profit = profitDollars(target.orderPrice, close, pointValue, qty);
-			trace(ETraceLevel.Info, $"entry time({Bars.Time[0]:MM/dd/yyyy HH:mm}) swingBar({swingBar}) swingLow({swingLow}) stop({stopPrice}) qty({qty}) pointValue({pointValue}) dollarRiskPerContract({dollarRiskPerContract}) risk$({riskDollars}) budget$({riskEquity}) minProfit({minProfit}) target({target.kind}) price({target.orderPrice}) profitDollars({profit})");
+			trace(ETraceLevel.Info, $"entry time({Bars.Time[0]:MM/dd/yyyy HH:mm}) swingBar({swingBar}) swingLow({swingLow}) stop({stopPrice}) qty({qty}) pointValue({pointValue}) dollarRiskPerContract({dollarRiskPerContract}) risk$({riskDollars}) minProfit({minProfit}) target({target.kind}) price({target.orderPrice}) profitDollars({profit})");
 		}
 
 		// Nearest structural level that pays the factor. The factor is a floor, not a
