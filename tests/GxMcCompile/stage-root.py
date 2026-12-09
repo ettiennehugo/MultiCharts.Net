@@ -47,6 +47,7 @@ TOUCHED = [
     # #171 batch 3 + log-fix studies (legacy SignalObject hosts included so their types are checked)
     "_AdaptiveSuperSmootherCross.Strategy.CS",
     "_AdaptiveSuperSmootherLE.Strategy.CS",
+    "_AdaptiveSuperSmootherSE.Strategy.CS",   # RB-48 SE extension (Ettienne 2026-12-08)
     "_SuperSmoother.Strategy.CS",
     "_BuyAndHold.Strategy.CS",
     "_EhlersFilter.Strategy.CS",
