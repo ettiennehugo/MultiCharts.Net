@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -104,7 +105,7 @@ static class Program
 		{
 			string s = Src(f);
 			Check(s.Contains("risk = preMarketEntryRisk(StopLossBuffer)") && !s.Contains("risk = entryPrice - StopLossBuffer"), "RB-05 " + f + " pre-market risk = buffer");
-			Check(s.Contains("riskBasedPositionSize(risk,"), "RB-05 " + f + " keeps riskBasedPositionSize");
+			Check(s.Contains("size = proposeSize(+1, entryPrice, entryPrice - risk);") && !s.Contains("riskBasedPositionSize("), "RB-05 / pr191-sizing-followup §4.4: " + f + " sizes the buffer risk through the #159 proposeSize (stop = entry - risk)");
 		}
 
 		// RB-06: DeltaDiv LELX2 stop through the close -> market exit
@@ -331,8 +332,11 @@ static class Program
 		foreach (string n in new[] { "_AdaptiveSuperSmootherLE", "_AdaptiveSuperSmootherSE", "_AdaptiveSuperSmootherCross", "_SuperSmoother", "_SuperSmootherCross" })
 		{
 			string s = Src(n + ".Strategy.CS");
-			foreach (string m in new[] { "Create", "StartCalc", "CalcBar" })
+			foreach (string m in new[] { "Create", "CalcBar" })
 				Check(FirstStatement(Body(s, "protected override void " + m + "()")) == "base." + m + "()", "RB-18 " + n + "." + m + " calls base." + m + "() first");
+			// #159 / pr191-sizing-followup T2: sizerNeeds must precede base.StartCalc (startSizer runs there), so base.StartCalc is the second statement
+			string[] sc = (Body(s, "protected override void StartCalc()") ?? "").TrimStart('{').Split(';');
+			Check(sc.Length > 2 && sc[0].Trim().StartsWith("sizerNeeds(SizerInputs.Of(") && sc[1].Trim() == "base.StartCalc()", "RB-18 " + n + ".StartCalc calls base.StartCalc() right after sizerNeeds");
 		}
 
 
@@ -358,7 +362,7 @@ static class Program
 			Check(proc != null && proc.Contains("targetExitQty(") && proc.Contains("order.Send(targetPrice, qtyToExit)") && !proc.Contains("Close[0] >=") && !proc.Contains("Close[0] <="),
 				"RB-19 " + name + " sends the target every bar while in the position");
 			Check(src.Contains("m_originalSize = Math.Abs(CurrentPosition.OpenLots)"), "RB-20 " + name + " stores original size when the position opens");
-			Check(src.Contains("dollarRiskPerUnit(risk,") && src.Contains("riskBasedPositionSize(dollarRisk"), "RB-21 " + name + " multiplies risk by BigPointValue before sizing");
+			Check(src.Contains("proposeSize(m_longPosition ? +1 : -1, IntradayClose, m_projectedStopLossPrice)") && !src.Contains("riskBasedPositionSize("), "RB-21 / pr191-sizing-followup §4.3: " + name + " sizes through the #159 proposeSize (its risk cap applies BigPointValue)");
 			string be = Body(src, "private void sendBreakEvenStop()");
 			Check(be != null && be.Contains("BreakEvenProfit * Bars.Info.BigPointValue") && be.Contains("GenerateBreakEven("),
 				"RB-22 " + name + " GenerateBreakEven amount is currency (price * BPV)");
@@ -433,7 +437,7 @@ static class Program
 		Check(Ep.pickSize(100, 20, 80, true) == 20, "RB-26 risk enabled: min(100, 20, 80) = 20");
 		Check(Ep.pickSize(100, 20, 80, false) == 80, "RB-26 risk disabled: min(100, 80) = 80");
 		foreach (string f in new[] { "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS" })
-			Check(Src(f).Contains("pickSize(") && Src(f).Contains("RiskBasedEntryPercent > 0"), "RB-26 " + f + " uses pickSize and skips risk when percent is 0");
+			Check(!Src(f).Contains("pickSize(") && !Src(f).Contains("RiskBasedEntryPercent") && Src(f).Contains("proposeSize(+1, "), "RB-26 / pr191-sizing-followup T3: " + f + " sizes through the #159 proposeSize, not pickSize (RiskBasedEntryPercent removed, §3.5)");
 
 		// RB-27/28: HV-LELX move from the prior close, volume on the same EP day
 		Check(Near(Ep.moveFromPriorClose(110, 100), 0.10), "RB-27 Close[ep]/Close[prior] - 1 = 10%");
@@ -790,33 +794,32 @@ static class Program
 		Check(Near(AssLE.minStopDistance(100, 90, 2.0, 1.0), 10.0), "RB-48 |close-MA| wins when it is already above the ATR floor");
 		Check(Near(AssLE.minStopDistance(100, 99.9, 2.0, 1.5), 3.0) && Near(AssLE.minStopDistance(100, 99.9, 2.0, 0), 0.1), "RB-48 multiplier scales the floor; 0 leaves the raw distance");
 		Check(AssLE.minStopDistance(100, 99.9, 0, 1.0) == 0 && AssLE.minStopDistance(100, 99.9, double.NaN, 1.0) == 0 && AssLE.minStopDistance(100, 99.9, 2.0, -1) == 0, "RB-48 a missing ATR or a negative multiplier returns 0 (do not size off a near-zero raw distance)");
-		Check(AssLE.riskSizeForMinStop(100000, 0.01, 10, 50) == 2, "RB-48 ES-like: $100k equity, 0.01 risk, 10-pt stop, BPV 50 -> 2 contracts");
-		Check(AssLE.riskSizeForMinStop(100000, 0.01, 25, 50) == 0 && AssLE.SIZE_ZERO_SKIP_REASON == "size 0 (risk too small for min stop)", "RB-48 ES-like: 25-pt stop is $1,250/contract > $1,000 risk budget -> size 0 and the skip reason");
-		Check(AssLE.riskSizeForMinStop(100000, 0.01, 20, 50) == 1 && AssLE.riskSizeForMinStop(0, 0.01, 10, 50) == 0 && AssLE.riskSizeForMinStop(100000, 0, 10, 50) == 0, "RB-48 20-pt stop is exactly $1,000 -> 1 contract; zero equity or fraction -> 0");
-		Check(Near(SS.minStopDistance(50, 50, 1.25, 1.0), 1.25) && Near(AssCross.minStopDistance(50, 50, 1.25, 1.0), 1.25) && SS.riskSizeForMinStop(100000, 0.01, 10, 50) == 2 && AssCross.riskSizeForMinStop(100000, 0.01, 25, 50) == 0 && SS.SIZE_ZERO_SKIP_REASON == AssLE.SIZE_ZERO_SKIP_REASON, "RB-48 the same helpers live on _SuperSmoother and _AdaptiveSuperSmootherCross");
+		// pr191-sizing-followup T8: the RB-48 min stop is now the #159 sizer's sizing distance; the stop sits on the losing side so proposeSize is not Invalid
+		Check(Near(AssLE.sizingStop(100, 10, +1), 90) && Near(AssLE.sizingStop(100, 10, -1), 110), "T8 sizingStop: long stop = close - dist, short stop = close + dist");
+		Check(AssLE.sizingStop(100, AssLE.minStopDistance(100, 99.9, 2.0, 1.0), +1) < 100 && AssSE.sizingStop(100, AssSE.minStopDistance(100, 100.1, 2.0, 1.0), -1) > 100, "T8 the RB-48 min stop is below the close for a long and above it for a short");
+		Check(Near(SS.minStopDistance(50, 50, 1.25, 1.0), 1.25) && Near(AssCross.minStopDistance(50, 50, 1.25, 1.0), 1.25) && Near(SS.sizingStop(50, 1.25, +1), 48.75) && Near(AssCross.sizingStop(50, 1.25, -1), 51.25) && Near(SsCross.sizingStop(20000, 20, +1), 19980), "T8 the same helpers live on _SuperSmoother, _AdaptiveSuperSmootherCross and _SuperSmootherCross");
 		// RB-48 on _AdaptiveSuperSmootherSE (Ettienne 2026-12-08: "Yes, apply the RB-48 ATR minimum stop to _AdaptiveSuperSmootherSE and skip zero-size entries")
 		Check(Near(AssSE.minStopDistance(100, 100.1, 2.0, 1.0), 2.0) && Near(AssSE.minStopDistance(100, 110, 2.0, 1.0), 10.0), "RB-48 SE short side: dist = max(|close-MA|, mult×ATR)");
 		Check(AssSE.minStopDistance(100, 100.1, 0, 1.0) == 0 && AssSE.minStopDistance(100, 100.1, double.NaN, 1.0) == 0 && AssSE.minStopDistance(100, 100.1, 2.0, -1) == 0, "RB-48 SE a missing ATR or a negative multiplier returns 0");
-		Check(AssSE.riskSizeForMinStop(100000, 0.01, 10, 50) == 2 && AssSE.riskSizeForMinStop(100000, 0.01, 25, 50) == 0 && AssSE.riskSizeForMinStop(100000, 0.01, 20, 50) == 1 && AssSE.SIZE_ZERO_SKIP_REASON == AssLE.SIZE_ZERO_SKIP_REASON, "RB-48 SE the same risk-only sizing helper and skip reason as _AdaptiveSuperSmootherLE");
 		foreach (string f in new[] { "_AdaptiveSuperSmootherLE.Strategy.CS", "_SuperSmoother.Strategy.CS", "_AdaptiveSuperSmootherCross.Strategy.CS", "_AdaptiveSuperSmootherSE.Strategy.CS" })
 		{
 			string src = Src(f);
 			Check(src.Contains("DEFAULT_MIN_STOP_ATR_MULT = 1.0") && src.Contains("MIN_STOP_ATR_LENGTH = 14") && src.Contains("[Input] public double MinStopAtrMult") && src.Contains("MinStopAtrMult = DEFAULT_MIN_STOP_ATR_MULT"), "RB-48 " + f + " MinStopAtrMult defaults to 1.0 × ATR(14)");
-			Check(src.Contains("riskSizeWithMinStop(") && src.Contains("logSkip(\"min stop ATR not ready\"") && src.Contains("logSkip(\"size 0 (risk too small for min stop)\""), "RB-48 " + f + " floors and logSkip when risk size is 0");
+			Check(src.Contains("sizeFromMinStop(") && src.Contains("logSkip(\"min stop ATR not ready\"") && !src.Contains("size 0 (risk too small for min stop)"), "RB-48 " + f + " floors and logSkip when the min stop is not ready; the size-0 skip is the sizer's own line");
 			Check(!src.Contains("stopLossBasedPositionSize(Bars, m_"), "RB-48 " + f + " no longer sizes risk off the MA alone");
-			string body = Body(src, "private int riskSizeWithMinStop(double ma, bool isLong)") ?? "";
-			Check(body.Contains("stopLossBasedPositionSize(Bars, close, stop, MaxRiskEquityPerPosPercent, false, log: false)") && !body.Contains("equityBasedPositionSize(") && !body.Contains("capRiskSize("), "RB-48 " + f + " sizes from stopLossBasedPositionSize only (log: false; no equity cap)");
+			string body = Body(src, "private int sizeFromMinStop(double ma, int side)") ?? "";
+			Check(body.Contains("return proposeSize(side, close, sizingStop(close, dist, side));") && !body.Contains("stopLossBasedPositionSize(") && !body.Contains("equityBasedPositionSize(") && !body.Contains("capRiskSize("), "RB-48 / T3 " + f + " sizes through the #159 proposeSize on the min-stop distance only");
 			var reasons = Regex.Matches(body, "logSkip\\(\"([^\"]+)\"").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().OrderBy(x => x).ToList();
-			Check(reasons.Count == 2 && reasons[0] == "min stop ATR not ready" && reasons[1] == "size 0 (risk too small for min stop)", "RB-48 " + f + " records one host skip reason (got: " + string.Join(", ", reasons) + ")");
-			Check(!body.Contains("logSkip(\"size 0 (riskBasedPositionSize)\"") && !body.Contains("logSkip(\"size 0 (equityBasedPositionSize)\"") && !body.Contains("min stop / equity cap"), "RB-48 " + f + " does not count the helper size-0 reasons or the old equity-cap reason");
+			Check(reasons.Count == 1 && reasons[0] == "min stop ATR not ready", "RB-48 " + f + " records one host skip reason (got: " + string.Join(", ", reasons) + ")");
+			Check(body.Contains("if (!(dist > 0) || double.IsInfinity(dist))"), "RB-48 " + f + " NaN-safe distance guard before the sizer");
 		}
 		{
 			string se = Src("_AdaptiveSuperSmootherSE.Strategy.CS");
 			string le = Src("_AdaptiveSuperSmootherLE.Strategy.CS");
 			Check(se.Contains("private PowerLanguage.Function._ATR m_minStopAtr;") && se.Contains("m_minStopAtr = new PowerLanguage.Function._ATR(this);") && se.Contains("m_minStopAtr.Instrument = Bars;") && se.Contains("m_minStopAtr.Length = MIN_STOP_ATR_LENGTH;"), "RB-48 SE creates and starts the ATR(14) floor like _AdaptiveSuperSmootherLE");
-			Check(se.Contains("int size = RiskBasedPositionSizing ? riskSizeWithMinStop(m_adaptiveSuperSmoother[0], false) : equityBasedPositionSize(Bars, MaxRiskEquityPerPosPercent, false);"), "RB-48 SE risk sizing goes through riskSizeWithMinStop on the short side (isLong false)");
-			string seBody = Body(se, "private int riskSizeWithMinStop(double ma, bool isLong)") ?? "";
-			Check(seBody.Contains("double stop = isLong ? close - dist : close + dist;") && seBody.Contains("double dist = atrWarm(Bars.CurrentBar, MIN_STOP_ATR_LENGTH) ? minStopDistance(close, ma, atr, MinStopAtrMult) : 0;"), "RB-48 SE short stop sits dist above the close, dist = max(|close-MA|, mult×ATR)");
+			Check(se.Contains("int size = sizeFromMinStop(m_adaptiveSuperSmoother[0], -1);"), "RB-48 SE sizing goes through sizeFromMinStop on the short side (side -1)");
+			string seBody = Body(se, "private int sizeFromMinStop(double ma, int side)") ?? "";
+			Check(seBody.Contains("double dist = atrWarm(Bars.CurrentBar, MIN_STOP_ATR_LENGTH) ? minStopDistance(close, ma, atr, MinStopAtrMult) : 0;"), "RB-48 SE dist = max(|close-MA|, mult×ATR) once ATR(14) is warm");
 			Check(se.Contains("if (size > 0) m_se.Send(size);") && Regex.Matches(se, @"m_se\.Send\(").Count == 1, "RB-48 SE sends the short entry only when size > 0 (no zero-size order)");
 			Check(Regex.IsMatch(le, @"if \(size > 0\) m_le\.Send\(size\);"), "RB-48 LE sends the long entry only when size > 0 (same guard as SE)");
 		}
@@ -1028,22 +1031,20 @@ static class Program
 			string tl4 = Src("_TrendLine.Strategy.CS");
 			Check(tl4.Contains("m_studyControl.warnMbbOnce(\"recentLow\")") && tl4.Contains("m_studyControl.warnMbbOnce(\"recentHigh\")"), "recentLow spam: _TrendLine copies use the same once-per-run gate");
 		}
-		// Portfolio skip logs: log the unscaled equity base and the risk fraction separately (do not change sizing)
-		Check(AssLE.skipEquityFields(100000, 0.01) == "equityBase(100000.00) riskFraction(0.01)", "equity skip log names equityBase and riskFraction separately");
-		Check(AssLE.portfolioScaledEquity(100000, 10) == 10000 && AssLE.portfolioScaledEquity(100000, 10) != 100000, "equityAvailable() with no arg in Portfolio at 10% would show $10,000, not the $100,000 base");
-		Check(SS.skipEquityFields(50000, 0.01) == AssCross.skipEquityFields(50000, 0.01), "the same skip-log fields live on _SuperSmoother and _AdaptiveSuperSmootherCross");
+		// Portfolio skip logs: the super smoothers' bespoke equity skip fields went with their bespoke sizing (pr191-sizing-followup §4.2);
+		// the #159 sizer's SIZE / SKIP lines name the binding cap and pm.book.
 		foreach (string fEq in new[] { "_AdaptiveSuperSmootherLE.Strategy.CS", "_SuperSmoother.Strategy.CS", "_AdaptiveSuperSmootherCross.Strategy.CS" })
-		{
-			string bodyEq = Body(Src(fEq), "private int riskSizeWithMinStop(double ma, bool isLong)") ?? "";
-			Check(bodyEq.Contains("equityBase()") && bodyEq.Contains("skipEquityFields(") && !bodyEq.Contains("equityAvailable()"), "equity skip log " + fEq + " uses equityBase, not equityAvailable()");
-		}
+			Check(!Src(fEq).Contains("skipEquityFields(") && !Src(fEq).Contains("portfolioScaledEquity(") && !Src(fEq).Contains("equityAvailable()"), "equity skip log " + fEq + ": no bespoke equity skip fields, no equityAvailable()");
 		Check(Src("_CustomSignal.Strategy.CS").Contains("protected double equityBase()"), "equityBase is on _CustomSignal and is not used for sizing");
 
-		// #159 shared sizer: no root study calls it (T-SR2 migrates the sandbox hosts by batch; SandboxCompile pins the batch list)
+		// #159 shared sizer: only the pr191-sizing-followup root hosts call it (T-SR2 migrates the sandbox hosts by batch; SandboxCompile pins the batch list)
 		{
 			var callers = Directory.GetFiles(s_root, "*.CS").Select(Path.GetFileName)
-				.Where(f => f != "_CustomSignal.Strategy.CS" && (Src(f).Contains("proposeSize(") || Src(f).Contains("sizerNeeds("))).ToList();
-			Check(callers.Count == 0, "#159 no root study calls proposeSize / sizerNeeds: " + string.Join(", ", callers));
+				.Where(f => f != "_CustomSignal.Strategy.CS" && (Src(f).Contains("proposeSize(") || Src(f).Contains("sizerNeeds("))).OrderBy(f => f, StringComparer.Ordinal).ToList();
+			var moved = new[] { "_AdaptiveSuperSmootherCross", "_AdaptiveSuperSmootherLE", "_AdaptiveSuperSmootherSE", "_BreakoutBase", "_DeltaDivRevFuturesLELX", "_DeltaDivRevFuturesLELX2",
+				"_EpisodicPivotHighVolumeLE", "_EpisodicPivotHighVolumeLELX", "_EpisodicPivotLE", "_EpisodicPivotLELX", "_ParabolicShortSESX", "_SuperSmoother", "_SuperSmootherCross" }
+				.Select(x => x + ".Strategy.CS").OrderBy(f => f, StringComparer.Ordinal).ToList();
+			Check(callers.SequenceEqual(moved), "#159 only the pr191-sizing-followup root hosts call proposeSize / sizerNeeds: " + string.Join(", ", callers));
 			string szCs = Src("_CustomSignal.Strategy.CS");
 			string start = Body(szCs, "private void startSizer()") ?? "";
 			Check(start.StartsWith("{") && start.Contains("if (!m_sizerOn) return;") && start.IndexOf("if (!m_sizerOn) return;") < start.IndexOf("_PortSize.Validate("), "#159 startSizer is a no-op unless sizerNeeds was called");
@@ -1186,12 +1187,11 @@ static class Program
 			Check(Cs.atrWarm(14, 14) && !Cs.atrWarm(13, 14) && !Cs.atrWarm(1, 14) && !Cs.atrWarm(20, 0), "SS-OVF atrWarm: ATR(14) valid from bar 14");
 
 			// 4. _SuperSmootherCross: the fast-slow delta stop sized HUGE positions, and a zero size was sent as an order
-			Check(AssLE.riskSizeForMinStop(100000, 0.01, 0.0001, 2.0) == 5000000, "SS-OVF legacy: MNQ stop = fast-slow delta 0.0001 sizes 5,000,000 contracts");
-			Check(Near(SsCross.minStopDistance(20000.0, 20000.0001, 20.0, 1.0), 20.0) && AssLE.riskSizeForMinStop(100000, 0.01, SsCross.minStopDistance(20000.0, 20000.0001, 20.0, 1.0), 2.0) == 25, "SS-OVF min stop sizes 25 MNQ contracts on ATR 20");
+			Check(Math.Floor(100000 * 0.01 / (0.0001 * 2.0)) == 5000000, "SS-OVF legacy: MNQ stop = fast-slow delta 0.0001 sized 5,000,000 contracts");
+			Check(Near(SsCross.minStopDistance(20000.0, 20000.0001, 20.0, 1.0), 20.0) && Near(SsCross.sizingStop(20000.0, SsCross.minStopDistance(20000.0, 20000.0001, 20.0, 1.0), +1), 19980.0), "SS-OVF min stop: the sizer's risk distance on MNQ is ATR 20, not the 0.0001 delta");
 			Check(SsCross.minStopDistance(20000.0, 20000.0, double.NaN, 1.0) == 0 && SsCross.minStopDistance(20000.0, 20000.0, 0.0, 1.0) == 0 && SsCross.minStopDistance(20000.0, 20000.0, 20.0, -1.0) == 0, "SS-OVF min stop: ATR not ready / bad multiplier -> 0 (skip)");
-			Check(SsCross.skipEquityFields(100000, 0.01) == "equityBase(100000.00) riskFraction(0.01)", "SS-OVF _SuperSmootherCross skip fields");
 			string sc2 = Src("_SuperSmootherCross.Strategy.CS");
-			Check(!sc2.Contains("ssDelta") && sc2.Contains("riskSizeWithMinStop(m_fastSuperSmoother[0], true)") && sc2.Contains("riskSizeWithMinStop(m_fastSuperSmoother[0], false)") && sc2.Contains("[Input] public double MinStopAtrMult") && sc2.Contains("MinStopAtrMult = DEFAULT_MIN_STOP_ATR_MULT;") && sc2.Contains("m_minStopAtr.Length = MIN_STOP_ATR_LENGTH;"),
+			Check(!sc2.Contains("ssDelta") && sc2.Contains("sizeFromMinStop(m_fastSuperSmoother[0], +1)") && sc2.Contains("sizeFromMinStop(m_fastSuperSmoother[0], -1)") && sc2.Contains("[Input] public double MinStopAtrMult") && sc2.Contains("MinStopAtrMult = DEFAULT_MIN_STOP_ATR_MULT;") && sc2.Contains("m_minStopAtr.Length = MIN_STOP_ATR_LENGTH;"),
 				"SS-OVF _SuperSmootherCross: RB-48 min stop replaces the fast-slow delta stop");
 			// every entry in the super smoother strategies is skipped, not sent, when the size is 0
 			foreach (string f in new[] { "_SuperSmootherCross", "_SuperSmoother", "_AdaptiveSuperSmootherLE", "_AdaptiveSuperSmootherSE", "_AdaptiveSuperSmootherCross" })
@@ -1204,9 +1204,69 @@ static class Program
 			}
 			foreach (string f in new[] { "_SuperSmootherCross", "_SuperSmoother", "_AdaptiveSuperSmootherLE", "_AdaptiveSuperSmootherSE", "_AdaptiveSuperSmootherCross" })
 			{
-				string s = Body(Src(f + ".Strategy.CS"), "private int riskSizeWithMinStop(double ma, bool isLong)") ?? "";
+				string s = Body(Src(f + ".Strategy.CS"), "private int sizeFromMinStop(double ma, int side)") ?? "";
 				Check(s.Contains("atrWarm(Bars.CurrentBar, MIN_STOP_ATR_LENGTH) ? minStopDistance(") && s.Contains("logSkip(\"min stop ATR not ready\""), "SS-OVF " + f + " waits for ATR(14) to be warm and logs the skip");
 			}
+		}
+
+		// ---- pr191-sizing-followup rev 2.1 (Ettienne 2026-12-08 Q1-Q3): the remaining 17 signals default to the #159 ThreeCap sizer (T1-T11) ----
+		{
+			var ss = new[] { "_AdaptiveSuperSmootherLE", "_AdaptiveSuperSmootherSE", "_AdaptiveSuperSmootherCross", "_SuperSmootherCross", "_SuperSmoother" };
+			var ep = new[] { "_EpisodicPivotLE", "_EpisodicPivotHighVolumeLE", "_EpisodicPivotLELX", "_EpisodicPivotHighVolumeLELX" };
+			var oldSs = new[] { "RiskBasedPositionSizing", "MaxRiskEquityPerPosPercent" };
+			var oldBo = new[] { "MaxEquityPercent", "MaxRiskBasedPercent", "MaxVolumePercent", "UseRoundLots" };
+			var oldEp = new[] { "MaximumEquityPerPosPercent", "RiskBasedEntryPercent", "MaximumVolumeBasedPercent", "UseRoundLots" };
+			// host file -> (AdvDataStream default, old sizing-only inputs it must no longer declare)
+			var hosts = new List<Tuple<string, int, string[]>>();
+			foreach (string f in ss) hosts.Add(Tuple.Create(f + ".Strategy.CS", 2, oldSs));
+			hosts.Add(Tuple.Create("_BreakoutBase.Strategy.CS", 2, oldBo));
+			foreach (string f in ep) hosts.Add(Tuple.Create(f + ".Strategy.CS", 2, oldEp));
+			hosts.Add(Tuple.Create("_ParabolicShortSESX.Strategy.CS", 3, oldEp));
+			hosts.Add(Tuple.Create("_DeltaDivRevFuturesLELX.Strategy.CS", 3, new[] { "RiskPercent", "MaximumEquityPerPosPercent" }));
+			hosts.Add(Tuple.Create("_DeltaDivRevFuturesLELX2.Strategy.CS", 3, new[] { "MaximumEquityPerPosPercent", "RiskBasedEntryPercent" }));
+			hosts.Add(Tuple.Create("sandbox/_A2_09_NoiseBandLong.Strategy.CS", 3, new string[0]));
+			hosts.Add(Tuple.Create("sandbox/_A2_54_UpGapPullback.Strategy.CS", 2, new string[0]));
+			var oldHelpers = new[] { "equityBasedPositionSize(", "riskBasedPositionSize(", "stopLossBasedPositionSize(", "volumeBasedPositionSize(", "capByNotional(", "pickSize(" };
+			foreach (var h in hosts)
+			{
+				string f = h.Item1, s = Src(f), raw = File.ReadAllText(Path.Combine(s_root, f));
+				Check(s.Contains("[Input] public ESizingMode SizingMode") && s.Contains("[Input] public double AllocationPct") && s.Contains("[Input] public double RiskPct") && s.Contains("[Input] public double MaxAdvPct") && s.Contains("[Input] public int FixedContracts") && s.Contains("[Input] public int AdvDataStream"), "T1 " + f + " declares the six #159 inputs");
+				Check(s.Contains("SizingMode = ESizingMode.ThreeCap;") && s.Contains("AllocationPct = _PortSize.AllocationPctClassDefault;") && s.Contains("RiskPct = _PortSize.RiskPctDefault;") && s.Contains("MaxAdvPct = _PortSize.MaxAdvPctDefault;") && s.Contains("FixedContracts = _PortSize.FixedContractsDefault;"), "T1 " + f + " defaults to ThreeCap with the _PortSize defaults");
+				string sc = Body(s, "void StartCalc()") ?? "";
+				int needs = sc.IndexOf("sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));", StringComparison.Ordinal), bsc = sc.IndexOf("base.StartCalc()", StringComparison.Ordinal);
+				Check(needs >= 0 && bsc > needs, "T2 " + f + " calls sizerNeeds before base.StartCalc()");
+				Check(s.Contains("proposeSize(") && oldHelpers.All(x => !s.Contains(x)), "T3 " + f + " sizes through proposeSize, not the old helpers");
+				Check(s.Contains("DEFAULT_ADV_DATA_STREAM = " + h.Item2 + ";") && s.Contains("AdvDataStream = DEFAULT_ADV_DATA_STREAM;") && !s.Contains("AdvDataStream = _PortSize.AdvDataStreamDefault"), "T9 " + f + " AdvDataStream defaults to Data" + h.Item2);
+				Check(raw.Contains("FixedContracts 2; AdvDataStream " + h.Item2) && raw.Contains("// Required chart data: a separate DAILY series (1-day bars) of the traded instrument at Data" + h.Item2 + "."), "T10 " + f + " header 17 names AdvDataStream " + h.Item2 + " and the Required chart data line");
+				foreach (string old in h.Item3)
+					Check(!Regex.IsMatch(s, @"\b" + old + @"\b"), "T11 " + f + " no longer declares or uses " + old);
+			}
+			foreach (string f in new[] { "_BreakoutLELX.Strategy.CS", "_BreakoutSESX.Strategy.CS", "_BreakoutAutoLELX.Strategy.CS" })
+			{
+				string s = Src(f);
+				Check(!s.Contains("AdvDataStream =") && !s.Contains("sizerNeeds(") && oldHelpers.All(x => !s.Contains(x)) && oldBo.All(x => !Regex.IsMatch(s, @"\b" + x + @"\b")), "T9/T11 " + f + " inherits the _BreakoutBase sizer inputs (AdvDataStream 2) and has no old sizing");
+				Check(Regex.IsMatch(Body(s, "void StartCalc()") ?? "", @"base\.StartCalc\(\)"), "T2 " + f + " reaches _BreakoutBase.StartCalc (sizerNeeds)");
+			}
+			Check(Src("_PortMM.Function.CS").Contains("public const int AdvDataStreamDefault = 0;"), "T9 _PortSize.AdvDataStreamDefault stays 0 (unset)");
+			foreach (string f in ss)
+			{
+				string s = Src(f + ".Strategy.CS");
+				Check(!s.Contains("RiskBasedPositionSizing") && s.Contains("minStopDistance(close, ma, atr, MinStopAtrMult)") && s.Contains("proposeSize(side, close, sizingStop(close, dist, side))"), "T4 " + f + " no RiskBasedPositionSizing; the RB-48 min stop is the sizing distance");
+			}
+			Func<string, string, string, bool> before = (s, a, z) => { int i = s.IndexOf(a, StringComparison.Ordinal), j = s.IndexOf("proposeSize(", StringComparison.Ordinal); return i >= 0 && j > i && s.Substring(i, j - i).Contains(z); };
+			Check(before(Body(Src("_BreakoutBase.Strategy.CS"), "protected int positionSize()") ?? "", "if (AbsoluteSize > 0)", "return AbsoluteSize;"), "T5 _BreakoutBase AbsoluteSize > 0 returns AbsoluteSize before proposeSize");
+			Check(before(Body(Src("_ParabolicShortSESX.Strategy.CS"), "protected int entryPositionSize()") ?? "", "if (AbsoluteSize > 0)", "return AbsoluteSize;"), "T5 _ParabolicShortSESX AbsoluteSize > 0 returns AbsoluteSize before proposeSize");
+			foreach (string f in new[] { "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS" })
+				Check(before(Src(f), "int size = AbsoluteSize;", "if (size <= 0)"), "T5 " + f + " AbsoluteSize > 0 is used before proposeSize");
+			Check(before(Src("_DeltaDivRevFuturesLELX2.Strategy.CS"), "if (AbsoluteSize > 0)", "size = AbsoluteSize"), "T5 _DeltaDivRevFuturesLELX2 AbsoluteSize > 0 is used before proposeSize");
+			// T6 (source half; the PR diff shows the rest unchanged versus 98b4944): out-of-scope signals do not take the sizer
+			foreach (string f in new[] { "_TrendLine", "_PriceActionPivots", "_PriceActionPullback", "_StructuralTargetPatterns", "_KAMA", "_EhlersFilter", "_EconomicCalendar", "_SineWave", "_BuyAndHold", "_PriceAction", "_ChartTrading_Advanced" })
+				if (File.Exists(Path.Combine(s_root, f + ".Strategy.CS")))
+					Check(!Src(f + ".Strategy.CS").Contains("proposeSize(") && !Src(f + ".Strategy.CS").Contains("sizerNeeds("), "T6 " + f + " is out of scope and unchanged (no #159 sizer)");
+			// pr191-sizing-followup §4.7: the sandbox fixed-1 hosts send the sizer's q on UserSpecified orders (Default ignores Send(n))
+			string a209 = Src("sandbox/_A2_09_NoiseBandLong.Strategy.CS"), a254 = Src("sandbox/_A2_54_UpGapPullback.Strategy.CS");
+			Check(a209.Contains("Contracts.UserSpecified, \"A209LE\"") && a209.Contains("(entryOpen() ? m_le : null)?.Send(m_q);") && a209.Contains("m_q = proposeSize(1, Bars.Close[0], Bars.Close[0] - atr20);") && a209.Contains("logSkip(\"size 0 (no ATR20)\"") && Regex.IsMatch(a209, @"\n\s*NeedsDaily = true;"), "A2_09 sizes on 1 x the daily ATR20 and sends q (UserSpecified)");
+			Check(a254.Contains("Contracts.UserSpecified, \"A254LE\"") && a254.Contains("Contracts.UserSpecified, \"A254SE\"") && a254.Contains("m_restQty = proposeSize(m_side, m_restPx, m_stop);") && !a254.Contains("m_restQty = 1"), "A2_54 sizes the resting entry on its protective stop (was 1) and sends q (UserSpecified)");
 		}
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");

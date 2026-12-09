@@ -538,7 +538,11 @@ static class Program
 		{ "_A2_15_LegSkew", "_PS_01_BalanceBreakPullback" }, { "_TS_04_CLGCPit", "_PS_01_BalanceBreakPullback" },
 		{ "_A2_25_PocStabilityGate", "_DV_02_FailedLevelFlip" } };   // batch 4: A2-25 is DV-02's POC gate module   // batch 3: header-only (their base is batch 1)
 
-	static string[] SizerBatches() { var l = new List<string>(SizerBatch1); l.AddRange(SizerBatch2); l.AddRange(SizerBatch3); l.AddRange(SizerBatch4); l.AddRange(SizerBatch5); return l.ToArray(); }
+	// pr191-sizing-followup rev 2.1 §4.7 (Ettienne 2026-12-08 Q2): the two sandbox fixed-1 hosts move to the #159 sizer. Unlike batches 1-5
+	// they default AdvDataStream to their daily series (§3.3: A2-09 Data3, A2-54 Data2), not the shared unset 0.
+	static readonly Dictionary<string, int> SizerFollowup = new Dictionary<string, int>(StringComparer.Ordinal) { { "_A2_09_NoiseBandLong", 3 }, { "_A2_54_UpGapPullback", 2 } };
+
+	static string[] SizerBatches() { var l = new List<string>(SizerBatch1); l.AddRange(SizerBatch2); l.AddRange(SizerBatch3); l.AddRange(SizerBatch4); l.AddRange(SizerBatch5); l.AddRange(SizerFollowup.Keys); return l.ToArray(); }
 
 	// T-SR2 batch 1 (COD-18): every batch-1 strategy sizes through the shared sizer and carries no sandbox-era sizing.
 	// sizerNeeds(SizerInputs.Of(...)) is the first StartCalc statement (before base.StartCalc), the six Inputs exist with the
@@ -586,8 +590,11 @@ static class Program
 				&& Regex.IsMatch(code, @"\[Input\]\s*public\s+double\s+MaxAdvPct\b") && Regex.IsMatch(code, @"\[Input\]\s*public\s+int\s+FixedContracts\b") && Regex.IsMatch(code, @"\[Input\]\s*public\s+int\s+AdvDataStream\b"),
 				name + " (T-SR2) declares the six sizer Inputs (§7.8.1 item 9)");
 			Check(code.Contains("SizingMode = ESizingMode.ThreeCap;") && code.Contains("AllocationPct = _PortSize.AllocationPctClassDefault;") && code.Contains("MaxAdvPct = _PortSize.MaxAdvPctDefault;")
-				&& code.Contains("FixedContracts = _PortSize.FixedContractsDefault;") && code.Contains("AdvDataStream = _PortSize.AdvDataStreamDefault;") && (risk != "RiskPct" || code.Contains("RiskPct = _PortSize.RiskPctDefault;")),
-				name + " (T-SR2) sizer Input defaults are the #177 _PortSize defaults (ThreeCap, class allocation, AdvDataStream unset so it fails loudly)");
+				&& code.Contains("FixedContracts = _PortSize.FixedContractsDefault;") && (risk != "RiskPct" || code.Contains("RiskPct = _PortSize.RiskPctDefault;"))
+				&& (SizerFollowup.ContainsKey(name)
+					? code.Contains("AdvDataStream = DEFAULT_ADV_DATA_STREAM;") && code.Contains("public const int DEFAULT_ADV_DATA_STREAM = " + SizerFollowup[name] + ";") && !code.Contains("AdvDataStream = _PortSize.AdvDataStreamDefault;")
+					: code.Contains("AdvDataStream = _PortSize.AdvDataStreamDefault;")),
+				name + " (T-SR2) sizer Input defaults are the #177 _PortSize defaults (ThreeCap, class allocation; AdvDataStream unset so it fails loudly, or the pr191-sizing-followup §3.3 daily Data index)");
 			bool helper = code.Contains("private bool sized(double entry, double stop) { m_q = proposeSize(");
 			Check(Regex.IsMatch(code, @"\bproposeSize\(") && (!helper || Regex.Matches(code, @"\bsized\(").Count >= 2), name + " (T-SR2) sizes its entries through proposeSize" + (helper ? " (its sized() helper is called on the entry path)" : ""));
 			Check(!Regex.IsMatch(code, @"\bScaleQty\b|\bESandbox\w*|_SandboxRules\.|\bequityAvailable\(|\briskOverBudget\(|\briskBudgetOk\(|Cfg\.contracts\b|riskBudgetFraction|\[Obsolete"),
@@ -667,6 +674,11 @@ static class Program
 			if (t == null) continue;
 			MethodInfo start = MethodUp(t, "StartCalc", 0);
 			object o = NewStubStrategy(t);
+			if (SizerFollowup.ContainsKey(name))
+			{   // pr191-sizing-followup §3.3: the default is the daily Data index; unset it to probe the loud failure
+				Check((int)t.GetProperty("AdvDataStream").GetValue(o) == SizerFollowup[name], name + " AdvDataStream defaults to Data" + SizerFollowup[name] + " (pr191-sizing-followup §3.3)");
+				t.GetProperty("AdvDataStream").SetValue(o, 0);
+			}
 			string thrown = null;
 			try { start.Invoke(o, null); } catch (TargetInvocationException e) { thrown = e.InnerException is ArgumentException ? e.InnerException.Message : e.InnerException.GetType().Name + ": " + e.InnerException.Message; }
 			Check(thrown != null && thrown.StartsWith("SIZE Error: ", StringComparison.Ordinal) && thrown.Contains("@ESH24: AdvDataStream is not set (0)"),
