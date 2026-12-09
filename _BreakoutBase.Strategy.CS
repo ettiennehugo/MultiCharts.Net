@@ -386,6 +386,13 @@ namespace PowerLanguage.Strategy
 				return AbsoluteSize;
 			}
 
+			// Analyst ruling on #199 note 7 (2026-12-08): a protective stop on the wrong side of the entry (gaps) is a normal market state,
+			// not an Error. Skip here, before the sizer (which would call it Invalid and log an Error), with a rate-limited Info line.
+			if (stopOnWrongSide(m_longPosition, IntradayClose, m_projectedStopLossPrice))
+			{
+				logSkip(STOP_WRONG_SIDE_SKIP_REASON, m_longPosition ? "+1: stop >= entry" : "-1: stop <= entry");
+				return 0;
+			}
 			int size = proposeSize(m_longPosition ? +1 : -1, IntradayClose, m_projectedStopLossPrice);
 			trace(ETraceLevel.Verbose, $"positionSize - Size({size}) IntradayClose({IntradayClose}) StopLoss({m_projectedStopLossPrice}) (#159 ThreeCap)");
 			return size;
@@ -560,6 +567,15 @@ namespace PowerLanguage.Strategy
 			}
 		}
 		// <rb-pure> RB-19/20/21
+		public const string STOP_WRONG_SIDE_SKIP_REASON = "stop on wrong side of entry";   // #199 note 7 (Analyst 2026-12-08)
+
+		/// <summary>#199 note 7: the protective stop is on the wrong side of the entry, or at it: long stop >= entry, short stop <= entry.
+		/// A NaN entry or stop is not flagged here (it goes to the sizer, which rejects it).</summary>
+		public static bool stopOnWrongSide(bool isLong, double entry, double stop)
+		{
+			return isLong ? stop >= entry : stop <= entry;
+		}
+
 		/// <summary>RB-21: dollar risk per unit is the price distance times BigPointValue (1 for stocks).</summary>
 		public static double dollarRiskPerUnit(double priceDistance, double bigPointValue)
 		{

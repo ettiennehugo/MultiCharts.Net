@@ -1269,6 +1269,33 @@ static class Program
 			Check(a254.Contains("Contracts.UserSpecified, \"A254LE\"") && a254.Contains("Contracts.UserSpecified, \"A254SE\"") && a254.Contains("m_restQty = proposeSize(m_side, m_restPx, m_stop);") && !a254.Contains("m_restQty = 1"), "A2_54 sizes the resting entry on its protective stop (was 1) and sends q (UserSpecified)");
 		}
 
+		// ---- #199 Analyst rulings (spec rev 2.2, 2026-12-08): T12 breakout wrong-side stop, note 12 skip levels, note 4 Debug host traces ----
+		{
+			Check(Bb.stopOnWrongSide(true, 100, 100) && Bb.stopOnWrongSide(true, 100, 101) && !Bb.stopOnWrongSide(true, 100, 99), "T12 long: stop at or above the entry is on the wrong side; below it is fine");
+			Check(Bb.stopOnWrongSide(false, 100, 100) && Bb.stopOnWrongSide(false, 100, 99) && !Bb.stopOnWrongSide(false, 100, 101), "T12 short: stop at or below the entry is on the wrong side; above it is fine");
+			Check(!Bb.stopOnWrongSide(true, double.NaN, 100) && !Bb.stopOnWrongSide(false, 100, double.NaN), "T12 a NaN entry or stop is left to the sizer");
+			Check(Bb.STOP_WRONG_SIDE_SKIP_REASON == "stop on wrong side of entry", "T12 skip reason text");
+			string bbSize = Body(Src("_BreakoutBase.Strategy.CS"), "protected int positionSize()") ?? "";
+			int guard = bbSize.IndexOf("if (stopOnWrongSide(m_longPosition, IntradayClose, m_projectedStopLossPrice))", StringComparison.Ordinal);
+			int skip = bbSize.IndexOf("logSkip(STOP_WRONG_SIDE_SKIP_REASON, m_longPosition ? \"+1: stop >= entry\" : \"-1: stop <= entry\");", StringComparison.Ordinal);
+			int prop = bbSize.IndexOf("proposeSize(", StringComparison.Ordinal), abs = bbSize.IndexOf("if (AbsoluteSize > 0)", StringComparison.Ordinal);
+			Check(guard > abs && abs >= 0 && skip > guard && bbSize.IndexOf("return 0;", skip, StringComparison.Ordinal) > skip && prop > bbSize.IndexOf("return 0;", skip, StringComparison.Ordinal),
+				"T12 _BreakoutBase checks the wrong-side stop before proposeSize and returns 0 (sizer not called)");
+			Check(!bbSize.Contains("logSkip(ETraceLevel.Error, STOP_WRONG_SIDE") && !bbSize.Contains("logSkip(ETraceLevel.Warning, STOP_WRONG_SIDE") && !bbSize.Contains("Math.Abs(IntradayClose - m_projectedStopLossPrice)"),
+				"T12 the wrong-side skip is the Info logSkip, and sizing does not use the absolute distance");
+			foreach (string f in new[] { "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS", "_DeltaDivRevFuturesLELX2.Strategy.CS" })
+			{
+				string s = Src(f);
+				Check(s.Contains("logSkip(\"risk not positive\"") && !s.Contains("logSkip(ETraceLevel.Error, \"risk not positive\"") && !s.Contains("logSkip(ETraceLevel.Warning, \"risk not positive\""), "note 12 " + f + " logs 'risk not positive' at Info (logSkip default)");
+			}
+			string a209 = Src("sandbox/_A2_09_NoiseBandLong.Strategy.CS");
+			Check(a209.Contains("logSkip(\"size 0 (no ATR20)\"") && !a209.Contains("logSkip(ETraceLevel.Error, \"size 0 (no ATR20)\"") && !a209.Contains("logSkip(ETraceLevel.Warning, \"size 0 (no ATR20)\""), "note 12 A2_09 logs 'size 0 (no ATR20)' at Info (logSkip default)");
+			string csLvl = Src("_CustomSignal.Strategy.CS");
+			Check(csLvl.Contains("protected void logSkip(string reason, string detail) { logSkip(ETraceLevel.Info, reason, detail); }"), "note 12 the default logSkip level is Info");
+			foreach (string f in new[] { "_ParabolicShortSESX.Strategy.CS", "_DeltaDivRevFuturesLELX2.Strategy.CS" })
+				Check(!Regex.IsMatch(Src(f), @"trace\(ETraceLevel\.(Error|Warning),[^\n]*size 0"), "note 4 " + f + ": host zero-size traces are Debug (the sizer's SKIP Info line records the skip)");
+		}
+
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;
 	}
