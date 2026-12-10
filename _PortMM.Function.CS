@@ -642,6 +642,8 @@ namespace PowerLanguage.Function
 		public bool widened;
 		/// <summary>The stop distance in price used for the risk cap.</summary>
 		public double riskDistance;
+		/// <summary>D-10 §10 D12: dollar risk per contract, riskDistance x BigPointValue (NaN when no valid stop). Log text only.</summary>
+		public double riskPerContract;
 		public string invalid;
 		public bool Skipped { get { return q < 1; } }
 	}
@@ -740,7 +742,7 @@ namespace PowerLanguage.Function
 		public static SizeProposal Propose(ESizingMode mode, int fixedContracts, double equity, double allocPct, double riskPct, double maxAdvPct,
 			int side, double entry, double structuralStop, double widenedStop, double bpv, double unitCost, double adv)
 		{
-			var p = new SizeProposal { qA = -1, qR = -1, qV = -1, q = 0, bind = ESizeBind.Invalid, riskDistance = double.NaN };
+			var p = new SizeProposal { qA = -1, qR = -1, qV = -1, q = 0, bind = ESizeBind.Invalid, riskDistance = double.NaN, riskPerContract = double.NaN };
 			if (side != 1 && side != -1) { p.invalid = "side(" + side.ToString(CultureInfo.InvariantCulture) + ") not +1/-1"; return p; }
 			if (!(entry > 0) || double.IsInfinity(entry)) { p.invalid = "entry(" + Num(entry) + ") not > 0"; return p; }
 			if (!(bpv > 0) || double.IsInfinity(bpv)) { p.invalid = "BigPointValue(" + Num(bpv) + ") not > 0"; return p; }
@@ -750,6 +752,7 @@ namespace PowerLanguage.Function
 			double rw = _PortArm.RDollarW(entry, structuralStop, widenedStop, bpv);
 			p.widened = !double.IsNaN(rw) && Math.Abs(entry - widenedStop) > Math.Abs(entry - structuralStop);
 			p.riskDistance = p.widened ? Math.Abs(entry - widenedStop) : Math.Abs(entry - structuralStop);
+			p.riskPerContract = p.riskDistance * bpv;   // D-10 §10 D12: risk $ per contract on the skipped line
 			if (mode == ESizingMode.FixedContracts)
 			{   // Confirmed by Ettienne 2026-12-07 (P9): no risk check, no caps; the size is always FixedContracts
 				p.q = fixedContracts >= 1 ? fixedContracts : FixedContractsDefault; p.bind = ESizeBind.Fixed;
@@ -806,6 +809,8 @@ namespace PowerLanguage.Function
 			sb.Append(" E(").Append(Money(equity)).Append(" src=").Append(equitySource ?? "?").Append(')');
 			sb.Append(" unit(").Append(Money(unitCost)).Append(") stop(").Append(p.widened ? "widened" : "structural").Append(' ').Append(Num(p.riskDistance)).Append(')');
 			sb.Append(" adv(").Append(double.IsNaN(adv) ? "warmup " + Int(advDays) + "/" + Int(AdvDays) : Num(Math.Round(adv, 2))).Append(')');
+			// D-10 §10 D12 (standing skip-log rule): the skipped line names the dollar risk per contract (NA when no valid stop)
+			if (p.Skipped) sb.Append(" risk$/ct(").Append(double.IsNaN(p.riskPerContract) || double.IsInfinity(p.riskPerContract) ? "NA" : p.riskPerContract.ToString("0.00", CultureInfo.InvariantCulture)).Append(')');
 			return sb.ToString();
 		}
 
