@@ -28,6 +28,7 @@ static class Program
 		BookSpecTrail();
 		Clock();
 		Inputs();
+		MechanicsStopWidth();
 		Stratifiers();
 		Split();
 		Precedence();
@@ -171,6 +172,27 @@ static class Program
 		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 121, 1.5, 10, 1).Count == 2, "inputs: NewsExitMinutes 121 and RiskFractionPct 1.5 are invalid (it is the #159 sizer's RiskPct, at most 1)");
 		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, -5, 1.0, 10, 1).Count == 0, "inputs: a negative NewsExitMinutes means disabled");
 		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1, 10, 1).Count == 0, "inputs: RiskFractionPct 1 is the upper bound (§7.8.1 item 5: 0 < RiskPct <= 1)");
+	}
+
+	// Ettienne 2026-12-08 (decision 1): a smaller StopWidthW only in a mechanics run (MechanicsStopWidth = true)
+	static List<string> StopW(double wl, double ws, bool mech)
+	{
+		return _Ps02Rules.Validate(3, 60, 2, 2, wl, ws, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1, mech);
+	}
+
+	static void MechanicsStopWidth()
+	{
+		Check(StopW(0.25, 0.25, false).Count == 0 && StopW(0.50, 0.50, false).Count == 0 && StopW(0.25, 0.50, true).Count == 0, "mechanics stop: 0.25 and 0.50 stay valid with the flag off or on");
+		Check(StopW(0.05, 0.25, false).Count == 1 && StopW(0.25, 0.05, false).Count == 1, "mechanics stop: 0.05 is refused in a normal run (flag off, the default)");
+		Check(StopW(0.05, 0.25, false)[0].Contains("MechanicsStopWidth = true"), "mechanics stop: the normal-run refusal names MechanicsStopWidth: " + StopW(0.05, 0.25, false)[0]);
+		Check(StopW(0.30, 0.25, false).Count == 1, "mechanics stop: 0.30 is still not a Primary value in a normal run");
+		Check(StopW(0.05, 0.25, true).Count == 0 && StopW(0.25, 0.05, true).Count == 0 && StopW(0.05, 0.10, true).Count == 0, "mechanics stop: 0.05 / 0.10 accepted when MechanicsStopWidth = true");
+		Check(StopW(0.2499, 0.001, true).Count == 0, "mechanics stop: any value in (0, 0.25) accepted in a mechanics run");
+		Check(StopW(0.30, 0.25, true).Count == 1 && StopW(0.40, 0.25, true).Count == 1 && StopW(0.75, 0.25, true).Count == 1, "mechanics stop: values outside {0.25, 0.50} that are not below 0.25 stay refused even in a mechanics run");
+		Check(StopW(0, 0.25, true).Count == 1 && StopW(-0.05, 0.25, true).Count == 1, "mechanics stop: 0 and negative refused in a mechanics run");
+		Check(StopW(double.NaN, 0.25, true).Count == 1 && StopW(double.PositiveInfinity, 0.25, true).Count == 1 && StopW(double.NegativeInfinity, 0.25, true).Count == 1, "mechanics stop: NaN and infinities refused in a mechanics run");
+		Check(StopW(0.05, 0.75, true).Count == 1 && StopW(0.75, 0.05, true).Count == 1 && StopW(0.75, 0.80, true).Count == 2, "mechanics stop: each side is checked on its own (one bad side = 1 error, two = 2)");
+		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.05, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1).Count == 1, "mechanics stop: the old Validate call (no flag) keeps the normal-run rule");
 	}
 
 	static void Stratifiers()

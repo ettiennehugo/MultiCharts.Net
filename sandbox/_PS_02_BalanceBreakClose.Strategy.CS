@@ -36,7 +36,7 @@
 //
 // ## 7. Instruments
 // Market tag: futures-only
-// Typical: @ES, then @NQ (separate runs). Cost rows in code: ES, MES, NQ, MNQ (futures), SPY, AMD (stocks; Confirmed by Ettienne 2026-12-08). CL / 6E have no row yet (T-C1); a missing row stops the study with an Error.
+// Typical: @ES, then @NQ (separate runs). Cost rows in code: ES, MES, NQ, MNQ, CL, 6E (futures), SPY, AMD (stocks; Confirmed by Ettienne 2026-12-08; CL / 6E added 2026-12-08). A root with no row stops the study with an Error.
 // Validated: Not yet verified
 //
 // ## 8. Data
@@ -142,7 +142,7 @@
 // Purpose: stop distance back inside the composite, in W
 // Default: 0.25 / 0.25
 // Units: x W
-// Range: 0.25 or 0.50 (BookSpec uses 0.30)
+// Range: 0.25 or 0.50 (BookSpec uses 0.30); a mechanics run (MechanicsStopWidth = true) may use a smaller value in (0, 0.25), e.g. 0.05 (Ettienne 2026-12-08)
 // Effect: wider stop, larger R
 // Interactions: cost floor (sets the stop, so the size)
 // Fixed or research-tuned: research-tuned
@@ -308,6 +308,14 @@
 // Effect: an entry order is not sent when its fill bar (the next bar) would end at or after the cutoff minus N minutes.
 // Interactions: FlatHHMM, the early-close cutoff
 // Fixed or research-tuned: fixed
+//
+// Input: MechanicsStopWidth
+// Purpose: mechanics runs only (Ettienne 2026-12-08, decision 1): lets StopWidthWLong / StopWidthWShort take a smaller value in (0, 0.25), e.g. 0.05, to force the cost-floor widening in a native check.
+// Default: false (a normal run: StopWidthW* must be 0.25 or 0.50)
+// Range: true or false
+// Effect: true: a StopWidthW* value in (0, 0.25) is accepted, and StartCalc logs one Info line "MECHANICS RUN"; false: unchanged validation.
+// Interactions: StopWidthWLong / StopWidthWShort, cost floor. BookSpec ignores StopWidthW* (0.30 W).
+// Fixed or research-tuned: fixed (mechanics tests only)
 //
 // Input: SizingMode, AllocationPct, MaxAdvPct, FixedContracts, AdvDataStream (RiskPct is RiskFractionPct above)
 // Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
@@ -533,19 +541,31 @@ namespace PowerLanguage.Function
 			return n % 2 == 1 ? s[n / 2] : 0.5 * (s[n / 2 - 1] + s[n / 2]);
 		}
 
+		/// <summary>StopWidthW: 0.25 or 0.50 in a normal run. Ettienne 2026-12-08 (decision 1, "Follow your recommendations"): a mechanics run
+		/// (MechanicsStopWidth = true) may also use a smaller value in (0, 0.25), e.g. 0.05, to force the cost-floor widening; values above 0.50 and
+		/// anything that is not a finite number stay invalid.</summary>
+		public static bool IsStandardStopWidth(double w) { return Near(w, 0.25) || Near(w, 0.50); }
+		public static bool MechanicsStopWidthAllowed(double w) { return !double.IsNaN(w) && !double.IsInfinity(w) && w > 0 && w < 0.25; }
+		static void CheckStopWidth(List<string> e, string name, double w, bool mechanics)
+		{
+			if (IsStandardStopWidth(w)) return;
+			if (mechanics && MechanicsStopWidthAllowed(w)) return;
+			e.Add(name + "(" + Num(w) + ") not 0.25 or 0.50" + (mechanics ? ", and not a mechanics value in (0, 0.25)" : " (outside {0.25, 0.50}; a smaller value in (0, 0.25) needs MechanicsStopWidth = true)"));
+		}
+
 		/// <summary>Spec 01 section 8 / 8.2 ranges. Returns the invalid inputs (empty when all are valid).</summary>
 		public static List<string> Validate(int compositeSessions, double balanceOverlapPct, int acceptLong, int acceptShort,
 			double stopWLong, double stopWShort, double maxEntropy, int deltaLong, int deltaShort, double targetWLong, double targetWShort,
 			int failLong, int failShort, double volLong, double volShort, int startHhmm, int endHhmm, int flatHhmm,
-			int newsExitMinutes, double riskFractionPct, double maxTradePct, double outlierPct)
+			int newsExitMinutes, double riskFractionPct, double maxTradePct, double outlierPct, bool mechanicsStopWidth = false)
 		{
 			var e = new List<string>();
 			if (compositeSessions < 3 || compositeSessions > 5) e.Add("CompositeSessions(" + compositeSessions + ") not in 3-5");
 			if (!(balanceOverlapPct >= 50 && balanceOverlapPct <= 80)) e.Add("BalanceOverlapPct(" + Num(balanceOverlapPct) + ") not in 50-80");
 			if (acceptLong < 1 || acceptLong > 2) e.Add("AcceptClosesLong(" + acceptLong + ") not 1 or 2");
 			if (acceptShort < 1 || acceptShort > 2) e.Add("AcceptClosesShort(" + acceptShort + ") not 1 or 2");
-			if (!(Near(stopWLong, 0.25) || Near(stopWLong, 0.50))) e.Add("StopWidthWLong(" + Num(stopWLong) + ") not 0.25 or 0.50");
-			if (!(Near(stopWShort, 0.25) || Near(stopWShort, 0.50))) e.Add("StopWidthWShort(" + Num(stopWShort) + ") not 0.25 or 0.50");
+			CheckStopWidth(e, "StopWidthWLong", stopWLong, mechanicsStopWidth);
+			CheckStopWidth(e, "StopWidthWShort", stopWShort, mechanicsStopWidth);
 			if (!(maxEntropy >= 0.80 && maxEntropy <= 1.00)) e.Add("MaxEntropy(" + Num(maxEntropy) + ") not in 0.80-1.00");
 			if (deltaLong < 1 || deltaLong > 8) e.Add("DeltaMinTicksLong(" + deltaLong + ") not in 1-8");
 			if (deltaShort < 1 || deltaShort > 8) e.Add("DeltaMinTicksShort(" + deltaShort + ") not in 1-8");
@@ -633,6 +653,8 @@ namespace PowerLanguage.Strategy
 		[Input] public double OutlierRemovalPct { get; set; }
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
+		// Ettienne 2026-12-08 (decision 1): mechanics runs only. true lets StopWidthWLong / StopWidthWShort take a smaller value in (0, 0.25), e.g. 0.05, to force the cost-floor widening. Default false: the spec 01 section 8 set {0.25, 0.50} stays.
+		[Input] public bool MechanicsStopWidth { get; set; }
 
 		public _PS_02_BalanceBreakClose(object _ctx) : base(_ctx)
 		{
@@ -641,6 +663,7 @@ namespace PowerLanguage.Strategy
 			CompositeSessions = 3; BalanceOverlapPct = 60;
 			AcceptClosesLong = 2; AcceptClosesShort = 2;
 			StopWidthWLong = 0.25; StopWidthWShort = 0.25;
+			MechanicsStopWidth = false;
 			EntropyFilter = _Ps02Rules.DefaultEntropyFilter; MaxEntropy = 0.93;
 			DeltaMinTicksLong = 2; DeltaMinTicksShort = 2;
 			TargetWLong = 1.0; TargetWShort = 1.0;
@@ -714,7 +737,10 @@ namespace PowerLanguage.Strategy
 			resetRun();
 			List<string> bad = _Ps02Rules.Validate(CompositeSessions, BalanceOverlapPct, AcceptClosesLong, AcceptClosesShort, StopWidthWLong, StopWidthWShort,
 				MaxEntropy, DeltaMinTicksLong, DeltaMinTicksShort, TargetWLong, TargetWShort, FailClosesLong, FailClosesShort, VolBeyondPctLong, VolBeyondPctShort,
-				EntryStartHHMM, EntryEndHHMM, FlatHHMM, NewsExitMinutes, RiskFractionPct, MaxSingleTradeNetProfitPct, OutlierRemovalPct);
+				EntryStartHHMM, EntryEndHHMM, FlatHHMM, NewsExitMinutes, RiskFractionPct, MaxSingleTradeNetProfitPct, OutlierRemovalPct, MechanicsStopWidth);
+			if (MechanicsStopWidth)   // traceAlways: written whatever TraceLevel is (default None), so a mechanics run is always on record
+				traceAlways(ETraceLevel.Info, Bars.Info.Name, ID + " Info: MECHANICS RUN: MechanicsStopWidth = true, StopWidthWLong(" + _Ps02Rules.Num(StopWidthWLong) + ") StopWidthWShort(" + _Ps02Rules.Num(StopWidthWShort)
+					+ ")" + (Variant == EVariant.BookSpec ? "; BookSpec ignores StopWidthW* (0.30 W)" : "") + ": not a normal run, do not use its results for acceptance");
 			if (m_sig == 2)
 			{
 				IInstrument d2 = null;
