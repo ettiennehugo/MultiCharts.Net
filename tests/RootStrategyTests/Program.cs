@@ -1696,12 +1696,13 @@ static class Program
 				"D10 3.4 zone broken: a trade beyond the absorption extreme (LE below the low, SE above the high)");
 			Check(AbsR.restWindowOpen(1, 3, false, false) && AbsR.restWindowOpen(2, 3, false, false) && !AbsR.restWindowOpen(3, 3, false, false) && !AbsR.restWindowOpen(1, 3, true, false) && !AbsR.restWindowOpen(1, 3, false, true),
 				"D10 2.8 item 3 window open: sent bars < validity, setup valid, before the cutoff");
-			Check(AbsR.absInputProblem(2, 2.0, 1, 90, 4, 3, 1, 2.0, 2, 20) == null && AbsR.absInputProblem(1, 1, 0, 50, 0, 1, 0, 0.5, 0, 5) == null && AbsR.absInputProblem(1, 1, 0, 99.9, 0, 1, 0, 0.5, 0, 5) == null,
+			Check(AbsR.absInputProblem(2, 2.0, 1, 0.9, 4, 3, 1, 2.0, 2, 20) == null && AbsR.absInputProblem(1, 1, 0, 0.5, 0, 1, 0, 0.5, 0, 5) == null && AbsR.absInputProblem(1, 1, 0, 0.999, 0, 1, 0, 0.5, 0, 5) == null,
 				"D10 3.6 decided defaults and range edges are in range");
-			Check(AbsR.absInputProblem(0, 2, 1, 90, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 0.9, 1, 90, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, -1, 90, 4, 3, 1, 2, 2, 20) != null
-				&& AbsR.absInputProblem(2, 2, 1, 49, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 100, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 90, -1, 3, 1, 2, 2, 20) != null
-				&& AbsR.absInputProblem(2, 2, 1, 90, 4, 0, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 90, 4, 3, -1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 90, 4, 3, 1, 0, 2, 20) != null
-				&& AbsR.absInputProblem(2, 2, 1, 90, 4, 3, 1, 2, -1, 20) != null && AbsR.absInputProblem(2, 2, 1, 90, 4, 3, 1, 2, 2, 4) != null, "D10 3.6 each out-of-range input is reported");
+			Check(AbsR.absInputProblem(0, 2, 1, 0.9, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 0.9, 1, 0.9, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, -1, 0.9, 4, 3, 1, 2, 2, 20) != null
+				&& AbsR.absInputProblem(2, 2, 1, 0.49, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 1.0, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 0.9, -1, 3, 1, 2, 2, 20) != null
+				&& AbsR.absInputProblem(2, 2, 1, 0.9, 4, 0, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 0.9, 4, 3, -1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 0.9, 4, 3, 1, 0, 2, 20) != null
+				&& AbsR.absInputProblem(2, 2, 1, 0.9, 4, 3, 1, 2, -1, 20) != null && AbsR.absInputProblem(2, 2, 1, 0.9, 4, 3, 1, 2, 2, 4) != null, "D10 3.6 each out-of-range input is reported");
+			Check(AbsR.absInputProblem(2, 2, 1, 90, 4, 3, 1, 2, 2, 20) != null && AbsR.absInputProblem(2, 2, 1, 99.9, 4, 3, 1, 2, 2, 20) != null, "D10 3.6 VolPctl is a 0 to 1 fraction: the old 90 / 99.9 percent values are refused");
 
 			// §4.2: stack zone selection (LE needs a buy run: the lowest; SE the highest sell run)
 			var runs = new System.Collections.Generic.List<double[]> { new[] { 5001.0, 5001.5, 3, 1 }, new[] { 4999.0, 4999.75, 4, 1 }, new[] { 5003.0, 5003.5, 3, -1 }, new[] { 5004.0, 5004.75, 3, -1 } };
@@ -1768,12 +1769,12 @@ static class Program
 				Check(away && SicR.stackStep(false, 0, false, false, 5000, 5000.5, 4998, 4999.5, 5000, 5001, 2.0, 1.0, 3, ref away, ref ins, out nws, out nab) == 1, "D10 4.3 SE Arm A mirror (away below zLo, bearish test at the zone)");
 				Check(SicR.stackStep(false, 0, false, false, 5000, 5001.25, 4998, 4999.5, 5000, 5001, 2.0, 1.0, 3, ref away, ref ins, out nws, out nab) == -1, "D10 4.3 SE break above zHi");
 			}
-			Check(SicR.sicInputProblem(3.0, 3, 70, 1.0, 2, 36, 3, 2, 2.0, 2, 20) == null && SicR.sicInputProblem(3.0, 3, 0, 0.1, 3, 1, 1, 0, 0.5, 0, 5) == null && SicR.sicInputProblem(3.0, 3, 99, 0.1, 3, 1, 1, 0, 0.5, 0, 5) == null,
+			Check(SicR.sicInputProblem(3.0, 3, 0.7, 1.0, 2, 36, 3, 2, 2.0, 2, 20) == null && SicR.sicInputProblem(3.0, 3, 0.0, 0.1, 3, 1, 1, 0, 0.5, 0, 5) == null && SicR.sicInputProblem(3.0, 3, 0.99, 0.1, 3, 1, 1, 0, 0.5, 0, 5) == null,
 				"D10 4.6 decided defaults and range edges are in range");
-			Check(SicR.sicInputProblem(2.9, 3, 70, 1, 2, 36, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 2, 70, 1, 2, 36, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 99.5, 1, 2, 36, 3, 2, 2, 2, 20) != null
-				&& SicR.sicInputProblem(3, 3, 70, 0, 2, 36, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 70, 1, 1, 36, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 70, 1, 4, 36, 3, 2, 2, 2, 20) != null
-				&& SicR.sicInputProblem(3, 3, 70, 1, 2, 0, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 70, 1, 2, 36, 0, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 70, 1, 2, 36, 3, -1, 2, 2, 20) != null
-				&& SicR.sicInputProblem(3, 3, 70, 1, 2, 36, 3, 2, 0, 2, 20) != null && SicR.sicInputProblem(3, 3, 70, 1, 2, 36, 3, 2, 2, -1, 20) != null && SicR.sicInputProblem(3, 3, 70, 1, 2, 36, 3, 2, 2, 2, 4) != null,
+			Check(SicR.sicInputProblem(2.9, 3, 0.7, 1, 2, 36, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 2, 0.7, 1, 2, 36, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 0.995, 1, 2, 36, 3, 2, 2, 2, 20) != null
+				&& SicR.sicInputProblem(3, 3, 0.7, 0, 2, 36, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 0.7, 1, 1, 36, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 0.7, 1, 4, 36, 3, 2, 2, 2, 20) != null
+				&& SicR.sicInputProblem(3, 3, 0.7, 1, 2, 0, 3, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 0.7, 1, 2, 36, 0, 2, 2, 2, 20) != null && SicR.sicInputProblem(3, 3, 0.7, 1, 2, 36, 3, -1, 2, 2, 20) != null
+				&& SicR.sicInputProblem(3, 3, 0.7, 1, 2, 36, 3, 2, 0, 2, 20) != null && SicR.sicInputProblem(3, 3, 0.7, 1, 2, 36, 3, 2, 2, -1, 20) != null && SicR.sicInputProblem(3, 3, 0.7, 1, 2, 36, 3, 2, 2, 2, 4) != null,
 				"D10 4.6 each out-of-range input is reported");
 
 			// host source rules, both pairs
@@ -1800,8 +1801,8 @@ static class Program
 				Check(start.Contains("m_lastBar = -1;") && start.Contains("m_resting.On = false; m_resting.Filled = false; m_resting.FillAnchor = 0; m_resting.SeenEntries = 0; m_resting.PrevPosition = 0;")
 					&& start.Contains(ab ? "m_absVol = new _OrderFlow.SessionPercentile(CalibSessions);" : "m_levelVol = new _OrderFlow.SessionPercentile(CalibSessions);") && (ab || start.Contains("m_zLive = false;")), "D10 2.2 step 7 " + f + " calibrator, zone and the five RestingEntry fields reset");
 				Check(s.Contains("MaxEntriesPerSession = 2;") && s.Contains("TargetR = 2.0;") && s.Contains("AdvDataStream = 2;") && s.Contains("MinFlowQuality = _OrderFlow.FlowQuality.High;") && s.Contains("CalibSessions = 20;") && s.Contains("NoEntryMinutesBeforeFlat = 25;")
-					&& (ab ? s.Contains("EdgeTicks = 2; AbsorbVolMult = 2.0; HoldTicks = 1;") && s.Contains("VolPctl = 90; ZoneTicks = 4; EntryValidBars = 3;") && s.Contains("StopBufferTicks = 1;")
-						: s.Contains("Ratio = 3.0; MinStack = 3; LevelVolPctl = 70;") && s.Contains("EntryArm = _StackedImblContLELX.EStackArm.Both;") && s.Contains("AwayAtr = 1.0; TestBarIndex = 2;") && s.Contains("ZoneMaxBars = 36; EntryValidBars = 3; StopBufferTicks = 2;")),
+					&& (ab ? s.Contains("EdgeTicks = 2; AbsorbVolMult = 2.0; HoldTicks = 1;") && s.Contains("VolPctl = 0.9; ZoneTicks = 4; EntryValidBars = 3;") && s.Contains("StopBufferTicks = 1;")
+						: s.Contains("Ratio = 3.0; MinStack = 3; LevelVolPctl = 0.7;") && s.Contains("EntryArm = _StackedImblContLELX.EStackArm.Both;") && s.Contains("AwayAtr = 1.0; TestBarIndex = 2;") && s.Contains("ZoneMaxBars = 36; EntryValidBars = 3; StopBufferTicks = 2;")),
 					"D10 3.6 / 4.6 / 2.11 " + f + " decided defaults (D3, D5, D7, D8, D9, D11)");
 				string calc = Body(s, "override void CalcBar()") ?? "";
 				Check(FirstStatement(calc) == "base.CalcBar()" && calc.IndexOf("if (Bars.Status != EBarState.Close) return;") < calc.IndexOf("m_lastBar = Bars.CurrentBar;") && calc.IndexOf("m_lastBar = Bars.CurrentBar;") < calc.IndexOf("exitBar();")

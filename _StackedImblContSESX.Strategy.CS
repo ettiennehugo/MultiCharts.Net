@@ -29,7 +29,7 @@ namespace PowerLanguage.Strategy
 	// Link: specs/trading-idea-catalogue.md OF-01 (L1509); specs/strategies/06-of-01-stacked-imbalance-retest.md
 	//
 	// ## 4. Trade walkthrough
-	// Trigger: a closed bar with a run of >= 3 sell imbalances at 300 % (levels above the 70th percentile of recent ladder volume) creates a zone (highest sell run)
+	// Trigger: a closed bar with a run of >= 3 sell imbalances at 300 % (levels above the 0.7 percentile fraction (70th percentile) of recent ladder volume) creates a zone (highest sell run)
 	// Management: Arm A: after a move of 1 ATR away, a later bar that dips into the zone, closes down and holds the zone high places a sell stop at its close; Arm B: on the 2nd consecutive bar touching the zone a sell limit rests at the zone middle; an order lives 3 bars or until the zone ends
 	// Exit: GX stop two ticks beyond the zone high (widened to the cost floor), a 2 R target, or the RTH flat-by
 	// Lifecycle: Create -> StartCalc (sizer, order flow) -> each closed bar (exitBar, CFG once, calibrator feed, zone state) -> arm -> fill -> GX -> flat-by -> next session (zones end at the Globex day change)
@@ -382,7 +382,7 @@ namespace PowerLanguage.Strategy
 			MinFlowQuality = _OrderFlow.FlowQuality.High;   // D-10 §10 D3
 			CvdReset = _OrderFlow.ResetMode.Session;
 			CalibSessions = 20;   // D-10 §10 D7
-			Ratio = 3.0; MinStack = 3; LevelVolPctl = 70;   // D-10 §4.6
+			Ratio = 3.0; MinStack = 3; LevelVolPctl = 0.7;   // D-10 §4.6
 			EntryArm = _StackedImblContLELX.EStackArm.Both;
 			AwayAtr = 1.0; TestBarIndex = 2;
 			ZoneMaxBars = 36; EntryValidBars = 3; StopBufferTicks = 2;   // D-10 §10 D8

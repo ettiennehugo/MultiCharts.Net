@@ -363,7 +363,7 @@ namespace PowerLanguage.Strategy
 			if (edgeTicks < 1) return "EdgeTicks(" + edgeTicks.ToString(ci) + ") must be >= 1";
 			if (!(absorbVolMult >= 1) || double.IsInfinity(absorbVolMult)) return "AbsorbVolMult(" + absorbVolMult.ToString("0.########", ci) + ") must be >= 1";
 			if (holdTicks < 0) return "HoldTicks(" + holdTicks.ToString(ci) + ") must be >= 0";
-			if (!(volPctl >= 50 && volPctl <= 99.9 + 1e-9)) return "VolPctl(" + volPctl.ToString("0.########", ci) + ") must be 50-99.9";
+			if (!(volPctl >= 0.5 && volPctl <= 0.999 + 1e-9)) return "VolPctl(" + volPctl.ToString("0.########", ci) + ") must be 0.5-0.999 (a fraction, 1 = 100 %)";
 			if (zoneTicks < 0) return "ZoneTicks(" + zoneTicks.ToString(ci) + ") must be >= 0";
 			if (entryValidBars < 1) return "EntryValidBars(" + entryValidBars.ToString(ci) + ") must be >= 1";
 			if (stopBufferTicks < 0) return "StopBufferTicks(" + stopBufferTicks.ToString(ci) + ") must be >= 0";
@@ -439,7 +439,7 @@ namespace PowerLanguage.Strategy
 			CvdReset = _OrderFlow.ResetMode.Session;
 			CalibSessions = 20;   // D-10 §10 D7
 			EdgeTicks = 2; AbsorbVolMult = 2.0; HoldTicks = 1;   // engine defaults (D-10 §3.6)
-			VolPctl = 90; ZoneTicks = 4; EntryValidBars = 3;   // D-10 §10 D7
+			VolPctl = 0.9; ZoneTicks = 4; EntryValidBars = 3;   // D-10 §10 D7
 			StopBufferTicks = 1;
 		}
 
