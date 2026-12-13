@@ -51,7 +51,7 @@
 //
 // ## 10. Position sizing and risk
 // Size: inherited from _PS_01_BalanceBreakPullback: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), with that file's six sizer Inputs (SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream; T-SR2 batch 1).
-// Risk limit: inherited: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 1) percent of equity; q < 1 skips with a rate-limited "size 0 (<cap>)" line.
+// Risk limit: inherited: qR keeps q x the stop distance x BigPointValue at or below RiskPct (default 0.01 = 1%) of equity; q < 1 skips with a rate-limited "size 0 (<cap>)" line.
 // Size is never shrunk to fit a stop: yes.
 //
 // ## 11. Orders, execution, and costs

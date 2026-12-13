@@ -309,7 +309,7 @@ static class Program
 		foreach (string k in src.Keys)
 			if (Regex.IsMatch(src[k], @"\.Send\(2\)") && src[k].Contains("exitPlan("))
 				Check(!Regex.IsMatch(src[k], @"exitPlan\([^;]*,\s*1,\s*mkt"), k + " plans as many GX lots as it sends");
-		Check(Regex.IsMatch(code("A2_45"), @"GxConfig\.T1ScalePct = 60") && code("A2_45").Contains("m_far, up ?"), "A2_45 runs the second lot to the far shelf edge");
+		Check(Regex.IsMatch(code("A2_45"), @"GxConfig\.T1ScalePct = 0\.6") && code("A2_45").Contains("m_far, up ?"), "A2_45 runs the second lot to the far shelf edge");
 		Check(code("A2_69").Contains("m_q = atr20 > 0 ? proposeSize(side, planned, planned - side * atr20) : 0;") && Regex.IsMatch(code("A2_69"), @"\n\s*NeedsDaily = true;")
 			&& code("A2_69").Contains("if (side > 0) m_le.Send(m_q); else m_se.Send(m_q);") && !code("A2_69").Contains("Cfg.contracts"),
 			"A2_69 (T-SR2, Ettienne 2026-12-07) sizes against 1 x the daily ATR20 (always-on daily engine) and sends q");
@@ -1290,7 +1290,7 @@ static class Program
 			Check(c.Contains("m_q = proposeSize(side, e, e - side * a);") && c.Contains("logSkip(\"size 0 (no ATR20)\"") && Regex.IsMatch(c, @"if \(!sizedAtr\(-?1\)\) return;\s*(m_entryHv = hv; )?\{ if \(hostGate\((true|false)\)\) m_(le|se)\.Send\(m_q\); \}"),
 				le + " (T-SR2): a stopless entry sizes against 1 x the daily ATR20 (the A2-69 rule) and sends the sizer's q");
 		}
-		Check(src("_PF_04_").Contains("double budget = equityBase() * _PortSize.RiskPctDefault / 100.0;"), "PF_04 (T-SR2): the journalled budget is the sizer's default RiskPct of the equity base");
+		Check(src("_PF_04_").Contains("double budget = equityBase() * _PortSize.RiskPctDefault;"), "PF_04 (T-SR2): the journalled budget is the sizer's default RiskPct of the equity base");
 		string ps23 = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_23_", StringComparison.Ordinal)));
 		Check(ps23.Contains("private bool sized(double entry, double stop) { m_q = proposeSize(entry > stop ? 1 : -1, entry, stop); return m_q >= 1; }") && ps23.Contains("if (!sized(entry, stop)) { m_done = true; return; }") && !ps23.Contains("riskBudgetOk("), "PS_23 (IC 25,000 case): a sizer q of 0 still ends the day (T-SR2: the #159 sizer replaces riskBudgetOk; proposeSize logs the skip)");
 		// Side input: every host that declares Side and sends an entry must call sideAllows (Analyst #169: A2-13 sent A213SE with Side=Long).
@@ -1317,13 +1317,13 @@ static class Program
 		Check(!Regex.IsMatch(ps02, @"\[Input\]\s*public\s+ESandbox(Gate|Exit|Side)\b") && Regex.IsMatch(ps02, @"\[Input\]\s*public\s+ESide\s+Side\b") && Regex.IsMatch(ps02, @"\[Input\]\s*public\s+EVariant\s+Variant\b")
 			&& Regex.IsMatch(ps02, @"\[Input\]\s*public\s+ESingleLotMode\s+SingleLotMode\b") && ps02.Contains("public enum ESide { Both, LongOnly, ShortOnly }"), "PS_02 uses the spec's typed nested inputs (no ESandbox* inputs)");
 		Check(ps02.Contains("if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { skip(\"side-off\""), "PS_02 honours Side with a SKIP side-off line");
-		Check(ps02.Contains("GxInvalidate = true") && ps02.Contains("GxTrailLow = level") && ps02.Contains("GxConfig.TrailMode = ETrailMode.BarExtreme") && ps02.Contains("GxConfig.TargetMode = ETargetMode.ScaleOutThenRunner") && ps02.Contains("GxConfig.T1ScalePct = 50"),
+		Check(ps02.Contains("GxInvalidate = true") && ps02.Contains("GxTrailLow = level") && ps02.Contains("GxConfig.TrailMode = ETrailMode.BarExtreme") && ps02.Contains("GxConfig.TargetMode = ETargetMode.ScaleOutThenRunner") && ps02.Contains("GxConfig.T1ScalePct = 0.5"),
 			"PS_02 exits: GX ScaleOutThenRunner 50%, failed break through GxInvalidate, EX-05 trail through GxTrailLow / GxTrailHigh");
 		Check(ps02.Contains("p.cost.known && p.costFloorTicks > 0") && ps02.Contains("Error: unknown-field:cost") && !Regex.IsMatch(ps02, @"costFloorTicks\s*=\s*14"), "PS_02 reads the profile cost floor and fails loudly without one (no 14-tick fallback)");
 		Check(!Regex.IsMatch(ps02, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts|q\s*=\s*Math\.Min"), "PS_02 has no arbitrary position-size cap (owner rule)");
 		Check(!Regex.IsMatch(ps02, @"\[Input\]\s*public\s+int\s+Contracts\b") && !ps02.Contains("MaxRiskPct") && !ps02.Contains("OverBudget") && !ps02.Contains("stopLossBasedPositionSize(") && !ps02.Contains("sizeForRisk(")
 			&& ps02.Contains("int q = proposeSize(side, c, structural, widened);") && ps02.Contains("private const string SizeZeroReason = \"size 0 (sizer)\";"), "PS_02 sizes through the #159 shared sizer (S7: RiskFractionPct is its RiskPct; percent of equity, percent risk and percent of volume only): no fixed Contracts, no max-risk skip, qR on the widened stop, size 0 skips with its reason");
-		Check(ps02.Contains("sizing(sizer \" + SizingMode + \" risk \" + _Ps02Rules.Num(RiskFractionPct) + \"% of equity, allocation and ADV caps") && !ps02.Contains("sizeForRisk \" +") && ps02.Contains("overlapText(n)") && ps02.Contains("tier1Blind("), "PS_02 CFG says the same sizing on the chart and in Portfolio Trader; no-balance reports the pair overlaps; the coverage warning names the tier-1 kinds it is blind to");
+		Check(ps02.Contains("sizing(sizer \" + SizingMode + \" risk \" + _Ps02Rules.Num(RiskFractionPct * 100) + \"% of equity, allocation and ADV caps") && !ps02.Contains("sizeForRisk \" +") && ps02.Contains("overlapText(n)") && ps02.Contains("tier1Blind("), "PS_02 CFG says the same sizing on the chart and in Portfolio Trader; no-balance reports the pair overlaps; the coverage warning names the tier-1 kinds it is blind to");
 		Check(ps02.Contains("EntropyFilter = _Ps02Rules.DefaultEntropyFilter") && ps02.Contains("public const bool DefaultEntropyFilter = false") && ps02.Contains(@"entropy("" + (EntropyFilter ? ""on"" : ""off"")"), "PS_02 EntropyFilter default is off (Ettienne 2026-12-06); the input is kept and the CFG line prints entropy(off|on)");
 		Check(ps02.Contains("EventConfig.allowPartialCoverage = true") && ps02.Contains("coverageWarn(day);") && !ps02.Contains("earlyCloseBlocks") && !ps02.Contains("EarlyCloseEntryMinutes"), "PS_02 trades through calendar coverage gaps with a once-per-day Warning, and has no private early-close entry window (NoEntryMinutesBeforeFlat only)");
 		Check(ps02.Contains("PriceActionConfig.dataStream = m_sig;") && ps02.IndexOf("PriceActionConfig.dataStream = m_sig;", StringComparison.Ordinal) < ps02.IndexOf("base.StartCalc();", StringComparison.Ordinal), "PS_02 points PRICEACTION at the 5m signal stream before base.StartCalc");

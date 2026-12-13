@@ -46,7 +46,7 @@ static class Program
 		Check(nan.Next(double.NaN, 2, DateTime.MinValue) == null, "P7 book log: NaN stays NaN -> no line");
 		Check(log.Lines == 3 && nan.Lines == 1, "P7 book log: line counts");
 		// same money text as the sizer line, so E(..) tokens compare directly
-		SizeProposal p = _PortSize.Propose(ESizingMode.ThreeCap, 2, 999250.5, 50, 1, 20, 1, 5000, 4990, double.NaN, 50, 12000, 100000);
+		SizeProposal p = _PortSize.Propose(ESizingMode.ThreeCap, 2, 999250.5, 0.5, 0.01, 0.2, 1, 5000, 4990, double.NaN, 50, 12000, 100000);
 		string sizer = _PortSize.Line("ES", 1, p, ESizingMode.ThreeCap, 999250.5, "pm.book", 12000, 100000, 20);
 		Check(b.Contains("E(999250.50 src=pm.book)") && sizer.Contains("E(999250.50 src=pm.book)"), "P7 book log: E(.. src=pm.book) text identical to the sizer's SIZE Info line: " + sizer);
 		string mm = System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "../../../../../_PortfolioRiskManager.Strategy.CS"));
@@ -228,14 +228,14 @@ static class Program
 			_PortArm.Init(set);
 			Check(_PortKeys.UnitCost == "pm.unitCost" && double.IsNaN((double)pd[_PortKeys.UnitCost]), "rev 2.9 §5.3b item 2: key pm.unitCost, NaN until armed");
 			Check(_PortKeys.AllocPct == "pm.allocPct" && double.IsNaN((double)pd[_PortKeys.AllocPct]), "#160 Q2: key pm.allocPct, NaN until armed");
-			_PortArm.Write(set, 500, double.NaN, 2, UA, 50);
-			Check(Near((double)pd[_PortKeys.AllocPct], 50), "#160 Q2: portfolioArm writes pm.allocPct (percent)");
+			_PortArm.Write(set, 500, double.NaN, 2, UA, 0.5);
+			Check(Near((double)pd[_PortKeys.AllocPct], 0.5), "#160 Q2: portfolioArm writes pm.allocPct (fraction 0 to 1)");
 			_PortArm.Write(set, 500, double.NaN, 2, UA, 0); bool z = double.IsNaN((double)pd[_PortKeys.AllocPct]);
-			_PortArm.Write(set, 500, double.NaN, 2, UA, 101); bool o = double.IsNaN((double)pd[_PortKeys.AllocPct]);
+			_PortArm.Write(set, 500, double.NaN, 2, UA, 1.01); bool o = double.IsNaN((double)pd[_PortKeys.AllocPct]);
 			_PortArm.Write(set, 500, double.NaN, 2, UA);
-			Check(z && o && double.IsNaN((double)pd[_PortKeys.AllocPct]), "#160 Q2: allocPct outside (0, 100] or not given -> NaN (no stale value)");
-			Check(_PortArm.DefaultAllocPct(true, false) == 50 && _PortArm.DefaultAllocPct(false, true) == 30 && double.IsNaN(_PortArm.DefaultAllocPct(false, false)), "#160 Q2: default AllocationPct futures 50, stocks / ETFs 30, other classes none (overview §7.8.1)");
-			Check(_PortMath.CeilingSize(50, 100000, UA) == 1 && _PortMath.CeilingSize(30, 100000, 150) == 200 && _PortMath.CeilingSize(double.NaN, 100000, UA) == int.MaxValue && _PortMath.CeilingSize(50, 100000, 50000) == 1, "#160 Q2: ceiling = floor(allocPct/100 x book / unitCost)");
+			Check(z && o && double.IsNaN((double)pd[_PortKeys.AllocPct]), "#160 Q2: allocPct outside (0, 1] or not given -> NaN (no stale value)");
+			Check(_PortArm.DefaultAllocPct(true, false) == 0.5 && _PortArm.DefaultAllocPct(false, true) == 0.3 && double.IsNaN(_PortArm.DefaultAllocPct(false, false)), "#160 Q2: default AllocationPct futures 0.5, stocks / ETFs 0.3, other classes none (overview §7.8.1)");
+			Check(_PortMath.CeilingSize(0.5, 100000, UA) == 1 && _PortMath.CeilingSize(0.3, 100000, 150) == 200 && _PortMath.CeilingSize(double.NaN, 100000, UA) == int.MaxValue && _PortMath.CeilingSize(0.5, 100000, 50000) == 1, "#160 Q2: ceiling = floor(allocPct x book / unitCost)");
 			_PortArm.Write(set, 500, double.NaN, 2, UA);
 			Check(Near((double)pd[_PortKeys.UnitCost], UA) && (int)pd[_PortKeys.QtyCode] == 2, "rev 2.9: portfolioArm writes pm.unitCost with pm.qtyCode");
 			_PortArm.Write(set, 500, double.NaN, 2);
@@ -328,19 +328,19 @@ static class Program
 		// T-P36: first come, first served across bars; exit releases
 		{
 			var j = new List<string>(); var m = MOP(j);
-			var d1 = m.Decide(D0, B0, true, L(U(0, UA, alloc: 50), U(1, UB, EPortState.Flat, alloc: 50), U(2, UA, EPortState.Flat, alloc: 50)));
-			var d2 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, alloc: 50), U(1, UB, alloc: 50), U(2, UA, EPortState.Flat, alloc: 50)));
+			var d1 = m.Decide(D0, B0, true, L(U(0, UA, alloc: 0.5), U(1, UB, EPortState.Flat, alloc: 0.5), U(2, UA, EPortState.Flat, alloc: 0.5)));
+			var d2 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, alloc: 0.5), U(1, UB, alloc: 0.5), U(2, UA, EPortState.Flat, alloc: 0.5)));
 			Check(d1[0].allowEntries && d1[0].entryContracts == 1 && d2[1].allowEntries && d2[1].entryContracts == 1 && Near(m.Committed, UA), "T-P36: A bar 1 n 1, B bar 2 n 1");
-			var d3 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, alloc: 50), U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(2, UA, alloc: 50)));
+			var d3 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, alloc: 0.5), U(1, UB, EPortState.Long, pos: 1, alloc: 0.5), U(2, UA, alloc: 0.5)));
 			Check(Near(m.Committed, 74628) && !d3[2].allowEntries && d3[2].reason == "book allocation"
 				&& j.Contains("PORT Info: S2#2 skipped: book allocation remaining $25372.00 < unit $28601.00 (committed $74628.00 of book $100000.00)"), $"T-P36: committed 74 628, C bar 3 denied book allocation ({d3[2].reason} | {j.Last()})");
-			var d4 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pos: 0, alloc: 50), U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(2, UA, EPortState.Flat, alloc: 50)));
+			var d4 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pos: 0, alloc: 0.5), U(1, UB, EPortState.Long, pos: 1, alloc: 0.5), U(2, UA, EPortState.Flat, alloc: 0.5)));
 			Check(Near(m.Committed, UB), "T-P36: A exits bar 4 -> its 28 601 released");
-			var d5 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, alloc: 50), U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(2, UA, alloc: 50)));
+			var d5 = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, alloc: 0.5), U(1, UB, EPortState.Long, pos: 1, alloc: 0.5), U(2, UA, alloc: 0.5)));
 			Check(d5[2].allowEntries && d5[2].entryContracts == 1, $"T-P36: C re-arms bar 5 -> n 1 ({d5[2].reason})");
 			int skips = j.Count(x => x.Contains("skipped: book allocation"));
-			m.Decide(D0, B0, true, L(U(0, UA, alloc: 50), U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(2, UA, EPortState.Long, pos: 1, alloc: 50), U(3, UB, alloc: 50)));
-			m.Decide(D0, B0, true, L(U(0, UA, alloc: 50), U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(2, UA, EPortState.Long, pos: 1, alloc: 50), U(3, UB, alloc: 50)));
+			m.Decide(D0, B0, true, L(U(0, UA, alloc: 0.5), U(1, UB, EPortState.Long, pos: 1, alloc: 0.5), U(2, UA, EPortState.Long, pos: 1, alloc: 0.5), U(3, UB, alloc: 0.5)));
+			m.Decide(D0, B0, true, L(U(0, UA, alloc: 0.5), U(1, UB, EPortState.Long, pos: 1, alloc: 0.5), U(2, UA, EPortState.Long, pos: 1, alloc: 0.5), U(3, UB, alloc: 0.5)));
 			Check(j.Count(x => x.Contains("skipped: book allocation")) == skips + 2, "rev 2.9: the book allocation skip is journalled once per strategy while it lasts");
 		}
 
@@ -436,37 +436,37 @@ static class Program
 		// book of the SAME Decide call (Σ pm.pnl the strategies wrote earlier in this MM step), never the previous step's book.
 		{
 			var j = new List<string>(); var m = MOP(j);
-			var d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat), U(1, UA, qty: 10, r: 100, alloc: 50)));
+			var d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat), U(1, UA, qty: 10, r: 100, alloc: 0.5)));
 			Check(d[1].entryContracts == 1, "T-P43: book 100 000 -> ceiling 50% / 28 601 = 1");
-			d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pnl: 100000), U(1, UA, qty: 10, r: 100, alloc: 50)));
+			d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pnl: 100000), U(1, UA, qty: 10, r: 100, alloc: 0.5)));
 			Check(d[1].allowEntries && d[1].entryContracts == 3 && j.Any(x => x.Contains("ceiling(50% = 3) remaining(6)") && x.EndsWith("of book $200000.00")),
 				$"T-P43: same-step book 200 000 -> ceiling 3, remaining 6, nBook 20, n 3 (not last step's 1) ({d[1].entryContracts} | {j.LastOrDefault()})");
-			d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pnl: -60000), U(1, UA, qty: 10, r: 100, alloc: 50)));
+			d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pnl: -60000), U(1, UA, qty: 10, r: 100, alloc: 0.5)));
 			Check(!d[1].allowEntries && d[1].reason == "allocation ceiling" && j.Contains("PORT Info: S1#1 skipped: allocation ceiling 50% of book $40000.00 = $20000.00 < unit $28601.00"),
 				$"T-P43: same-step book 40 000 -> ceiling 20 000 < unit, denied on this step ({d[1].reason})");
-			d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pnl: -60000), U(1, UA, qty: 10, r: 100, side: 1, alloc: 50)));
+			d = m.Decide(D0, B0, true, L(U(0, UA, EPortState.Flat, pnl: -60000), U(1, UA, qty: 10, r: 100, side: 1, alloc: 0.5)));
 			Check(!d[1].allowEntries && Near(m.Book, 40000), $"T-P43: MM Book is the same-step book ({m.Book})");
 		}
 
 		// T-P44 (#160 Q2): per-strategy AllocationPct ceiling together with the book remainder: cap = min(own ceiling, remaining)
 		{
-			var j = new List<string>(); var d = MOP(j).Decide(D0, B0, true, L(U(0, UA, qty: 5, r: 100, alloc: 50)));
+			var j = new List<string>(); var d = MOP(j).Decide(D0, B0, true, L(U(0, UA, qty: 5, r: 100, alloc: 0.5)));
 			Check(d[0].allowEntries && d[0].entryContracts == 1 && j.Any(x => x.StartsWith("PORT Info: allow S0#0 proposed(5) book(10) alloc(1) n(1) bind(Allocation) ceiling(50% = 1) remaining(3)")),
 				$"T-P44: ceiling 50% x 100 000 / 28 601 = 1 binds below remaining 3 -> n 1 bind(Allocation) ({string.Join(" | ", j)})");
-			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(0, UA, qty: 5, r: 100, alloc: 20)));
+			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(0, UA, qty: 5, r: 100, alloc: 0.2)));
 			Check(!d[0].allowEntries && d[0].reason == "allocation ceiling" && j.Contains("PORT Info: S0#0 skipped: allocation ceiling 20% of book $100000.00 = $20000.00 < unit $28601.00"), $"T-P44: 20% ceiling < one unit -> denied allocation ceiling ({d[0].reason})");
-			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(0, 20000, qty: 5, r: 100, alloc: 50)));
+			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(1, UB, EPortState.Long, pos: 1, alloc: 0.5), U(0, 20000, qty: 5, r: 100, alloc: 0.5)));
 			Check(d[1].allowEntries && d[1].entryContracts == 2 && j.Any(x => x.Contains("alloc(2) n(2) bind(BookAllocation) ceiling(50% = 2) remaining(2)")), $"T-P44: ceiling 2 = remaining 2 -> bind(BookAllocation) ({string.Join(" | ", j)})");
-			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(1, UB, EPortState.Long, pos: 1, alloc: 50), U(0, UA, qty: 5, r: 100, alloc: 90)));
+			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(1, UB, EPortState.Long, pos: 1, alloc: 0.5), U(0, UA, qty: 5, r: 100, alloc: 0.9)));
 			Check(d[1].allowEntries && d[1].entryContracts == 1 && j.Any(x => x.Contains("alloc(1) n(1) bind(BookAllocation) ceiling(90% = 3) remaining(1)")), "T-P44: a 90% ceiling still gets only the remainder (first come, first served)");
-			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(0, 150, qty: 400, r: 2, alloc: 30)));
+			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(0, 150, qty: 400, r: 2, alloc: 0.3)));
 			Check(d[0].allowEntries && d[0].entryContracts == 200 && j.Any(x => x.Contains("proposed(400) book(500) alloc(200) n(200) bind(Allocation) ceiling(30% = 200) remaining(666)")), "T-P44: stock 30% of 100 000 at $150 = 200 sh ceiling");
 			j.Clear(); d = MOP(j).Decide(D0, B0, true, L(U(0, UA, qty: 5, r: 100)));
 			Check(d[0].allowEntries && d[0].entryContracts == 3 && j.Count(x => x.Contains("no pm.allocPct")) == 1 && j.Any(x => x.Contains("ceiling(none) remaining(3)")), "T-P44: no pm.allocPct -> book remainder only, noted once");
-			var rp = MP(EPortProfile.Starter).Decide(D0, B0, true, L(U(0, UA, qty: 1, alloc: 1)));
+			var rp = MP(EPortProfile.Starter).Decide(D0, B0, true, L(U(0, UA, qty: 1, alloc: 0.01)));
 			Check(rp[0].allowEntries && rp[0].entryContracts == 2, "T-P44: RiskParity ignores pm.allocPct");
-			var m2 = MOP(); m2.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, alloc: 50)));
-			var r2 = U(0, UA, EPortState.Long, 1, pos: 1, side: -1, alloc: 50); r2.riskOpen = 500;
+			var m2 = MOP(); m2.Decide(D0, B0, true, L(U(0, UA, EPortState.Long, pos: 1, alloc: 0.5)));
+			var r2 = U(0, UA, EPortState.Long, 1, pos: 1, side: -1, alloc: 0.5); r2.riskOpen = 500;
 			var x2 = m2.Decide(D0, B0, true, L(r2));
 			Check(x2[0].allowEntries && x2[0].entryContracts == 1, "T-P44: a reversal gets its own ceiling on the current book after releasing its closing leg");
 		}
@@ -508,7 +508,7 @@ static class Program
 	static readonly Ins AAPL = new Ins { name = "AAPL", stk = true, bpv = 1, marginLong = -1, marginShort = -1 };
 	static readonly Ins SPY = new Ins { name = "SPY", stk = true, bpv = 1, marginLong = -1, marginShort = -1 };   // ETF: MC category Stock
 
-	static SizeProposal P3(Ins i, double e, int side, double entry, double stop, double adv, double widened = double.NaN, double alloc = 0, double risk = 1, double maxAdv = 20)
+	static SizeProposal P3(Ins i, double e, int side, double entry, double stop, double adv, double widened = double.NaN, double alloc = 0, double risk = 0.01, double maxAdv = 0.2)
 	{
 		double a = _PortSize.ResolveAllocationPct(alloc, i.fut, i.stk);
 		return _PortSize.Propose(ESizingMode.ThreeCap, 2, e, a, risk, maxAdv, side, entry, stop, widened, i.bpv, _PortSize.UnitCost(i.fut, i.stk, i.Margin(side), entry, i.bpv), adv);
@@ -518,11 +518,11 @@ static class Program
 	static void Sizer()
 	{
 		// confirmed constants (Ettienne 2026-12-07) and decided defaults (overview §7.8.1)
-		Check(_PortSize.AdvDays == 20 && _PortSize.FixedContractsDefault == 2 && _PortSize.AllocationPctClassDefault == 0 && _PortSize.RiskPctDefault == 1 && _PortSize.MaxAdvPctDefault == 20, "sizer: defaults 20 days / 2 contracts / alloc 0 / risk 1 / adv 20");
-		Check(_PortSize.ResolveAllocationPct(0, true, false) == 50 && _PortSize.ResolveAllocationPct(0, false, true) == 30 && double.IsNaN(_PortSize.ResolveAllocationPct(0, false, false))
-			&& _PortSize.ResolveAllocationPct(25, true, false) == 25 && _PortSize.ResolveAllocationPct(100, false, true) == 100 && double.IsNaN(_PortSize.ResolveAllocationPct(101, true, false)), "sizer: AllocationPct 0 = class default (50 future, 30 stock/ETF)");
-		Check(_PortArm.AllocPctSpotFx == 30 && _PortArm.AllocPctCrypto == 30 && _PortSize.ResolveAllocationPct(0, false, false, true, false) == 30 && _PortSize.ResolveAllocationPct(0, false, false, false, true) == 30
-			&& double.IsNaN(_PortSize.ResolveAllocationPct(0, false, false, false, false)), "sizer: AllocationPct 0 = 30 for spot FX and crypto (P16), still NaN for other classes");
+		Check(_PortSize.AdvDays == 20 && _PortSize.FixedContractsDefault == 2 && _PortSize.AllocationPctClassDefault == 0 && _PortSize.RiskPctDefault == 0.01 && _PortSize.MaxAdvPctDefault == 0.2, "sizer: defaults 20 days / 2 contracts / alloc 0 / risk 0.01 / adv 0.2");
+		Check(_PortSize.ResolveAllocationPct(0, true, false) == 0.5 && _PortSize.ResolveAllocationPct(0, false, true) == 0.3 && double.IsNaN(_PortSize.ResolveAllocationPct(0, false, false))
+			&& _PortSize.ResolveAllocationPct(0.25, true, false) == 0.25 && _PortSize.ResolveAllocationPct(1, false, true) == 1 && double.IsNaN(_PortSize.ResolveAllocationPct(1.01, true, false)), "sizer: AllocationPct 0 = class default (0.5 future, 0.3 stock/ETF)");
+		Check(_PortArm.AllocPctSpotFx == 0.3 && _PortArm.AllocPctCrypto == 0.3 && _PortSize.ResolveAllocationPct(0, false, false, true, false) == 0.3 && _PortSize.ResolveAllocationPct(0, false, false, false, true) == 0.3
+			&& double.IsNaN(_PortSize.ResolveAllocationPct(0, false, false, false, false)), "sizer: AllocationPct 0 = 0.3 for spot FX and crypto (P16), still NaN for other classes");
 		// floor (item 3)
 		Check(_PortSize.Floor(1.999999) == 1 && _PortSize.Floor(2 - 1e-12) == 2 && _PortSize.Floor(0.9999) == 0 && _PortSize.Floor(double.NaN) == 0 && _PortSize.Floor(-3) == 0
 			&& _PortSize.Floor(double.PositiveInfinity) == int.MaxValue && _PortSize.Floor(1e20) == int.MaxValue, "sizer: Floor never rounds up past a cap");
@@ -612,12 +612,12 @@ static class Program
 		Check(Is(p, 157, 100, 200000, 100, ESizeBind.Risk), "AAPL short $10 stop: Risk 100");
 		p = P3(SPY, 1e6, 1, 500, 495, 6e7);
 		Check(Is(p, 600, 2000, 12000000, 600, ESizeBind.Allocation), "SPY $1m: 600 Allocation");
-		p = P3(SPY, 1e6, 1, 500, 495, 6e7, double.NaN, 80);
+		p = P3(SPY, 1e6, 1, 500, 495, 6e7, double.NaN, 0.8);
 		Check(Is(p, 1600, 2000, 12000000, 1600, ESizeBind.Allocation), "SPY AllocationPct 80 overrides the class default");
 		p = P3(SPY, 1000, 1, 500, 495, 6e7);
 		Check(Is(p, 0, 2, 12000000, 0, ESizeBind.Allocation) && p.Skipped, "SPY $1k: one share > 30% -> zero size");
 		// exact-integer floors: 50% of $104304 / 26076 = 2 exactly
-		p = P3(ES, 104304, 1, 5000, 4990, 1.5e6, double.NaN, 0, 1);
+		p = P3(ES, 104304, 1, 5000, 4990, 1.5e6, double.NaN, 0, 0.01);
 		Check(p.qA == 2, "ES exact multiple floors to 2, not 1");
 
 		// P13 (Ettienne 2026-12-07): a short stock is sized like a long (price x shares), no Reg-T 150%
@@ -627,13 +627,13 @@ static class Program
 
 		// P10 (Ettienne 2026-12-07): spot FX and crypto size on a margin row when one exists; no row = unknown unit cost (StartCalc refuses first)
 		var fxI = new Ins { name = "EURUSD", fut = true, bpv = 100000, marginLong = 300000, marginShort = 300000 };   // illustrative row, not a shipped figure
-		p = P3(fxI, 100000, 1, 1.1, 1.095, 1e6, double.NaN, 40);
+		p = P3(fxI, 100000, 1, 1.1, 1.095, 1e6, double.NaN, 0.4);
 		Check(p.qA == 13 && p.q == p.qR && p.bind != ESizeBind.Invalid, "spot FX with a margin row (3000.00) and an explicit AllocationPct 40: qA 13");
-		p = P3(new Ins { name = "BTCUSD", fut = true, bpv = 1, marginLong = -1, marginShort = -1 }, 100000, 1, 60000, 59000, 1e6, double.NaN, 40);
+		p = P3(new Ins { name = "BTCUSD", fut = true, bpv = 1, marginLong = -1, marginShort = -1 }, 100000, 1, 60000, 59000, 1e6, double.NaN, 0.4);
 		Check(p.bind == ESizeBind.Invalid && p.invalid.Contains("unitCost"), "crypto with no margin row: unit cost unknown -> Invalid");
-		Check(_PortSize.ResolveAllocationPct(0, false, false, true, false) == 30, "P16: spot FX AllocationPct 0 resolves to 30");
-		p = _PortSize.Propose(ESizingMode.ThreeCap, 2, 100000, 30, 1, 20, 1, 1.1, 1.095, double.NaN, 100000, 3000, 1e6);
-		var pFx0 = _PortSize.Propose(ESizingMode.ThreeCap, 2, 100000, _PortSize.ResolveAllocationPct(0, false, false, true, false), 1, 20, 1, 1.1, 1.095, double.NaN, 100000, 3000, 1e6);
+		Check(_PortSize.ResolveAllocationPct(0, false, false, true, false) == 0.3, "P16: spot FX AllocationPct 0 resolves to 0.3");
+		p = _PortSize.Propose(ESizingMode.ThreeCap, 2, 100000, 0.3, 0.01, 0.2, 1, 1.1, 1.095, double.NaN, 100000, 3000, 1e6);
+		var pFx0 = _PortSize.Propose(ESizingMode.ThreeCap, 2, 100000, _PortSize.ResolveAllocationPct(0, false, false, true, false), 0.01, 0.2, 1, 1.1, 1.095, double.NaN, 100000, 3000, 1e6);
 		Check(pFx0.qA == p.qA && pFx0.qA == 10 && pFx0.bind != ESizeBind.Invalid, "P16: AllocationPct 0 on spot FX sizes at 30%, same as an explicit 30");
 
 
@@ -655,33 +655,41 @@ static class Program
 		Check(p.bind == ESizeBind.Invalid && p.invalid.Contains("equity"), "equity 0 -> Invalid");
 		p = P3(new Ins { name = "ZZ", fut = true, bpv = 50, marginLong = -1, marginShort = -1 }, 100000, 1, 5000, 4990, 1.5e6);
 		Check(p.bind == ESizeBind.Invalid && p.invalid.Contains("unitCost"), "future with no margin row -> Invalid unitCost (StartCalc fails first)");
-		p = _PortSize.Propose(ESizingMode.ThreeCap, 2, 100000, double.NaN, 1, 20, 1, 50, 49, double.NaN, 1, 50, 1e6);
+		p = _PortSize.Propose(ESizingMode.ThreeCap, 2, 100000, double.NaN, 0.01, 0.2, 1, 50, 49, double.NaN, 1, 50, 1e6);
 		Check(p.bind == ESizeBind.Invalid && p.invalid.Contains("AllocationPct"), "unresolved AllocationPct -> Invalid");
 
 		// FixedContracts: q = FixedContracts, no caps and NO risk check (Ettienne 2026-12-07 P9)
-		p = _PortSize.Propose(ESizingMode.FixedContracts, 2, 100000, double.NaN, 1, 20, 1, 5000, 4990, double.NaN, 50, double.NaN, double.NaN);
+		p = _PortSize.Propose(ESizingMode.FixedContracts, 2, 100000, double.NaN, 0.01, 0.2, 1, 5000, 4990, double.NaN, 50, double.NaN, double.NaN);
 		Check(Is(p, -1, -1, -1, 2, ESizeBind.Fixed), "Fixed ES 2 contracts, no margin or ADV needed");
-		p = _PortSize.Propose(ESizingMode.FixedContracts, 2, 100000, double.NaN, 1, 20, 1, 5000, 4900, double.NaN, 50, double.NaN, double.NaN);
+		p = _PortSize.Propose(ESizingMode.FixedContracts, 2, 100000, double.NaN, 0.01, 0.2, 1, 5000, 4900, double.NaN, 50, double.NaN, double.NaN);
 		Check(Is(p, -1, -1, -1, 2, ESizeBind.Fixed) && !p.Skipped, "Fixed ES 2 x $5000 risk (5% of E): NO risk check, still 2");
-		p = _PortSize.Propose(ESizingMode.FixedContracts, 5, 1000, double.NaN, 1, 20, 1, 5000, 4000, double.NaN, 50, double.NaN, double.NaN);
+		p = _PortSize.Propose(ESizingMode.FixedContracts, 5, 1000, double.NaN, 0.01, 0.2, 1, 5000, 4000, double.NaN, 50, double.NaN, double.NaN);
 		Check(p.q == 5 && p.bind == ESizeBind.Fixed, "Fixed ES 5 contracts on $1000 equity: no cap, no risk check, no allocation check");
-		p = _PortSize.Propose(ESizingMode.FixedContracts, 0, 100000, double.NaN, 1, 20, -1, 20000, 20010, double.NaN, 2, double.NaN, double.NaN);
+		p = _PortSize.Propose(ESizingMode.FixedContracts, 0, 100000, double.NaN, 0.01, 0.2, -1, 20000, 20010, double.NaN, 2, double.NaN, double.NaN);
 		Check(p.q == 2 && p.bind == ESizeBind.Fixed, "Fixed MNQ: 0 contracts -> default 2");
-		p = _PortSize.Propose(ESizingMode.FixedContracts, 3, 50000, double.NaN, 1, 20, 1, 1.1, 1.0995, 1.098, 125000, double.NaN, double.NaN);
+		p = _PortSize.Propose(ESizingMode.FixedContracts, 3, 50000, double.NaN, 0.01, 0.2, 1, 1.1, 1.0995, 1.098, 125000, double.NaN, double.NaN);
 		Check(p.q == 3 && p.bind == ESizeBind.Fixed && p.widened, "Fixed 6E: widened stop wide enough to breach 1% (3 x $250 > $500) is not checked");
-		p = _PortSize.Propose(ESizingMode.FixedContracts, 2, 100000, double.NaN, 1, 20, 1, 5000, 5010, double.NaN, 50, double.NaN, double.NaN);
+		p = _PortSize.Propose(ESizingMode.FixedContracts, 2, 100000, double.NaN, 0.01, 0.2, 1, 5000, 5010, double.NaN, 50, double.NaN, double.NaN);
 		Check(p.bind == ESizeBind.Invalid && p.Skipped, "Fixed: a wrong-side stop is still an input error (overview item 5), not a risk check");
 		Check(Enum.GetValues(typeof(ESizeBind)).Length == 6 && !Enum.GetNames(typeof(ESizeBind)).Contains("FixedRisk"), "FixedRisk bind removed");
 
 		// validation (§7.8.1 item 5: Warning + default)
-		double al = 0, rk = 1, mx = 20; int fx = 2;
+		double al = 0, rk = 0.01, mx = 0.2; int fx = 2;
 		Check(_PortSize.Validate(ref al, ref rk, ref mx, ref fx) == null, "Validate: defaults valid");
 		al = -5; rk = 2; mx = 0; fx = 0;
 		string w = _PortSize.Validate(ref al, ref rk, ref mx, ref fx);
-		Check(w != null && w.Contains("AllocationPct(-5)") && w.Contains("RiskPct(2)") && w.Contains("MaxAdvPct(0)") && w.Contains("FixedContracts(0)") && al == 0 && rk == 1 && mx == 20 && fx == 2, "Validate: names each bad input and restores the default");
-		al = double.NaN; rk = double.NaN; mx = 150; fx = 5;
+		Check(w != null && w.Contains("AllocationPct(-5)") && w.Contains("RiskPct(2)") && w.Contains("MaxAdvPct(0)") && w.Contains("FixedContracts(0)") && al == 0 && rk == 0.01 && mx == 0.2 && fx == 2, "Validate: names each bad input and restores the default");
+		al = double.NaN; rk = double.NaN; mx = 1.5; fx = 5;
 		w = _PortSize.Validate(ref al, ref rk, ref mx, ref fx);
-		Check(w != null && al == 0 && rk == 1 && mx == 20 && fx == 5, "Validate: NaN / > 100 replaced, valid FixedContracts kept");
+		Check(w != null && al == 0 && rk == 0.01 && mx == 0.2 && fx == 5, "Validate: NaN / > 1 replaced, valid FixedContracts kept");
+		// 0-to-1 rule (Ettienne 2026-12-09): the old percent values are now invalid, the fractions are valid; RiskPct keeps its 1% ceiling (0.01)
+		al = 50; rk = 1; mx = 20; fx = 2;
+		w = _PortSize.Validate(ref al, ref rk, ref mx, ref fx);
+		Check(w != null && w.Contains("AllocationPct(50)") && w.Contains("RiskPct(1)") && w.Contains("MaxAdvPct(20)") && al == 0 && rk == 0.01 && mx == 0.2, "Validate: the former percent values (50 / 1 / 20) are rejected under the 0-to-1 rule");
+		al = 0.5; rk = 0.005; mx = 1; fx = 2;
+		Check(_PortSize.Validate(ref al, ref rk, ref mx, ref fx) == null && al == 0.5 && rk == 0.005 && mx == 1, "Validate: 0.5 / 0.005 / 1 valid (RiskPct 0.5% allowed)");
+		al = 1; rk = 0.01; mx = 0.2;
+		Check(_PortSize.Validate(ref al, ref rk, ref mx, ref fx) == null, "Validate: AllocationPct 1 (= 100%) and RiskPct 0.01 (= 1%, the ceiling) valid");
 
 		// SIZE lines and skip reasons
 		p = P3(ES, 100000, 1, 5000, 4990, 1.5e6);
@@ -980,11 +988,11 @@ static class Program
 		// Total open-risk cap (spec §5.4 item 0, TotalRiskCapPct [Input]) and the Info-level skip journal (spec §5.6).
 		{
 			string w;
-			Check(Near(_PortRiskCap.Fraction(10, out w), 0.10) && w == null, "cap: 10% -> 0.10, no warning");
-			Check(Near(_PortRiskCap.Fraction(100, out w), 1.0) && w == null, "cap: 100% allowed");
+			Check(Near(_PortRiskCap.Fraction(0.1, out w), 0.10) && w == null && Near(_PortRiskCap.DefaultPct, 0.1), "cap: 0.1 (10%) -> 0.10, no warning; default 0.1");
+			Check(Near(_PortRiskCap.Fraction(1, out w), 1.0) && w == null, "cap: 1 (100%) allowed");
 			Check(Near(_PortRiskCap.Fraction(0, out w), 0.10) && w != null && Near(_PortRiskCap.Fraction(-5, out w), 0.10) && w != null && Near(_PortRiskCap.Fraction(double.NaN, out w), 0.10) && w != null,
 				"cap: <= 0 / NaN rejected -> default 10% with a warning");
-			Check(Near(_PortRiskCap.Fraction(150, out w), 1.0) && w != null && w.Contains("clamped"), "cap: > 100 clamped to 100% with a warning");
+			Check(Near(_PortRiskCap.Fraction(1.5, out w), 1.0) && w != null && w.Contains("clamped") && _PortRiskCap.Fraction(10, out w) == 1.0 && w != null, "cap: > 1 (including the former percent 10) clamped to 100% with a warning");
 			Check(Near(new PortMmConfig().totalRiskCap, 0.10) && new PortMmConfig { totalRiskCap = 0 }.Validate() != null && new PortMmConfig { totalRiskCap = 1.5 }.Validate() != null, "cap: default 0.10, Validate range (0, 1]");
 			Check(Near(_PortRiskCap.Rw(500, double.NaN), 500) && Near(_PortRiskCap.Rw(500, 400), 500) && Near(_PortRiskCap.Rw(500, 700), 700), "cap: Rw = R$w when finite and >= R$, else R$");
 			Check(!_PortRiskCap.Breaks(15000, 5000, 20000) && _PortRiskCap.Breaks(15000, 5000.01, 20000) && _PortRiskCap.Breaks(0, double.NaN, 20000), "cap: exactly at the cap allowed, over or unknown breaks");
