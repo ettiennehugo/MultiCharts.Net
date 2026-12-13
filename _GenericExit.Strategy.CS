@@ -13,6 +13,7 @@ namespace PowerLanguage.Function
 	public enum EInitialStop { EntryProvided, AtrMultiple, FixedTicks, SignalBarExtreme, SwingExtreme, Percent }
 	public enum ETargetMode { ScaleOutThenRunner, SingleTarget, None }
 	public enum ESingleLotMode { ExitAtT1, RunnerOnly }
+	/// <summary>PercentOfEntry: the trigger value is a fraction of the entry price, 0 to 1 with 1 = 100% (0.01 = 1%; Ettienne 2026-12-09).</summary>
 	public enum ETriggerUnit { RMultiple, PercentOfEntry, Ticks, Points, CurrencyPerContract }
 	public enum EBreakEven { AfterT1, AtTrigger, Off }
 	public enum ETrailMode { Chandelier, Atr, BarExtreme, Ema, RollLevel, None }
@@ -42,13 +43,13 @@ namespace PowerLanguage.Function
 		public int StopAtrLength = 14;
 		public int StopTicks;
 		public int StopSwingBars = 5;
-		public double StopPct;
+		public double StopPct;   // fraction of the entry price, 0 to 1 (0.02 = 2%)
 		public bool FillBarDisasterStop = true;
 
 		public ETargetMode TargetMode = ETargetMode.ScaleOutThenRunner;
 		public ETriggerUnit T1Unit = ETriggerUnit.RMultiple;
 		public double T1Value = 1.0;
-		public int T1ScalePct = 50;
+		public double T1ScalePct = 0.5;   // fraction of the initial position closed at T1, 0 to 1 (0.5 = 50%)
 		public ETriggerUnit FinalTargetUnit = ETriggerUnit.RMultiple;
 		public double FinalTargetValue;
 		public ESingleLotMode SingleLotMode = ESingleLotMode.ExitAtT1;
@@ -95,12 +96,12 @@ namespace PowerLanguage.Function
 
 		/// <summary>SR-4: the R-multiple preset values (the sandbox ScaleExit table, unchanged). False for Off and the level-based
 		/// presets (HvnTarget, NakedPoc, BalanceWidth): the host supplies that level as the target itself.</summary>
-		public static bool PresetParams(EGxPreset preset, out double t1R, out int scalePct, out bool breakEven)
+		public static bool PresetParams(EGxPreset preset, out double t1R, out double scalePct, out bool breakEven)
 		{
 			t1R = 0; scalePct = 0; breakEven = false;
-			if (preset == EGxPreset.Partial1R) { t1R = 1; scalePct = 50; breakEven = true; return true; }
-			if (preset == EGxPreset.Partial15R) { t1R = 1.5; scalePct = 50; breakEven = true; return true; }
-			if (preset == EGxPreset.FreeRoll) { t1R = 2.5; scalePct = 50; breakEven = true; return true; }
+			if (preset == EGxPreset.Partial1R) { t1R = 1; scalePct = 0.5; breakEven = true; return true; }
+			if (preset == EGxPreset.Partial15R) { t1R = 1.5; scalePct = 0.5; breakEven = true; return true; }
+			if (preset == EGxPreset.FreeRoll) { t1R = 2.5; scalePct = 0.5; breakEven = true; return true; }
 			if (preset == EGxPreset.BreakEven3R) { t1R = 3; scalePct = 0; breakEven = true; return true; }
 			if (preset == EGxPreset.FixedR) { t1R = 1; scalePct = 0; breakEven = false; return true; }
 			return false;
@@ -111,7 +112,7 @@ namespace PowerLanguage.Function
 		/// Returns false and changes nothing for Off and the level-based presets. Fields the preset does not set keep their values.</summary>
 		public bool ApplyPreset(EGxPreset preset)
 		{
-			double t1; int pct; bool be;
+			double t1, pct; bool be;
 			if (!PresetParams(preset, out t1, out pct, out be)) return false;
 			TargetMode = pct > 0 ? ETargetMode.ScaleOutThenRunner : ETargetMode.SingleTarget;
 			T1Unit = ETriggerUnit.RMultiple;
@@ -673,7 +674,7 @@ namespace PowerLanguage.Function
 			if (mode == EInitialStop.FixedTicks) return longSide ? entry - c.StopTicks * tick : entry + c.StopTicks * tick;
 			if (mode == EInitialStop.SignalBarExtreme) return longSide ? mkt.SignalLow - tick : mkt.SignalHigh + tick;
 			if (mode == EInitialStop.SwingExtreme) return longSide ? mkt.SwingLow - tick : mkt.SwingHigh + tick;
-			if (mode == EInitialStop.Percent) return longSide ? entry * (1.0 - c.StopPct / 100.0) : entry * (1.0 + c.StopPct / 100.0);
+			if (mode == EInitialStop.Percent) return longSide ? entry * (1.0 - c.StopPct) : entry * (1.0 + c.StopPct);
 			return longSide ? entry - c.StopAtrMult * mkt.AtrStop : entry + c.StopAtrMult * mkt.AtrStop;
 		}
 
@@ -751,7 +752,7 @@ namespace PowerLanguage.Function
 			if (!(value > 0)) { error = "value<=0"; return double.NaN; }
 			double d;
 			if (unit == ETriggerUnit.RMultiple) d = value * initialRPrice;
-			else if (unit == ETriggerUnit.PercentOfEntry) d = Math.Abs(entry) * value / 100.0;
+			else if (unit == ETriggerUnit.PercentOfEntry) d = Math.Abs(entry) * value;   // value is a fraction of the entry price (0.01 = 1%)
 			else if (unit == ETriggerUnit.Ticks) d = value * tick;
 			else if (unit == ETriggerUnit.Points) d = value;
 			else d = bpv > 0 ? value / bpv : double.NaN;
@@ -765,14 +766,14 @@ namespace PowerLanguage.Function
 			return RoundAway(entry, raw, tick);
 		}
 
-		public static int T1Qty(int q, int scalePct, ESingleLotMode single, ETargetMode mode)
+		public static int T1Qty(int q, double scalePct, ESingleLotMode single, ETargetMode mode)
 		{
 			if (q <= 0 || mode == ETargetMode.None) return 0;
 			if (mode == ETargetMode.SingleTarget) return q;
 			if (scalePct <= 0) return 0;
 			if (q == 1) return single == ESingleLotMode.ExitAtT1 ? 1 : 0;
-			if (scalePct >= 100) return q;
-			int raw = (int)Math.Floor(q * (scalePct / 100.0));
+			if (scalePct >= 1) return q;
+			int raw = (int)Math.Floor(q * scalePct);
 			if (raw < 1) raw = 1;
 			if (raw > q - 1) raw = q - 1;
 			return raw;
@@ -1658,7 +1659,7 @@ namespace PowerLanguage.Function
 		{
 			var sb = new StringBuilder();
 			sb.Append(e.InitialStop).Append('|').Append(c.StopAtrMult.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.StopAtrLength).Append('|').Append(c.StopTicks).Append('|').Append(c.StopSwingBars).Append('|').Append(c.StopPct.ToString("R", CultureInfo.InvariantCulture)).Append('|');
-			sb.Append(e.TargetMode).Append('|').Append(e.T1Unit).Append('|').Append(c.T1Value.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.T1ScalePct).Append('|');
+			sb.Append(e.TargetMode).Append('|').Append(e.T1Unit).Append('|').Append(c.T1Value.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.T1ScalePct.ToString("R", CultureInfo.InvariantCulture)).Append('|');
 			sb.Append(e.FinalTargetUnit).Append('|').Append(c.FinalTargetValue.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(e.SingleLotMode).Append('|');
 			sb.Append(e.BreakEven).Append('|').Append(e.BreakEvenUnit).Append('|').Append(c.BreakEvenValue.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.BreakEvenOffsetTicks).Append('|');
 			sb.Append(e.TrailMode).Append('|').Append(e.TrailStart).Append('|').Append(e.TrailStartUnit).Append('|').Append(c.TrailStartValue.ToString("R", CultureInfo.InvariantCulture)).Append('|');
@@ -1732,7 +1733,7 @@ namespace PowerLanguage.Strategy
 		[Input] public int StopTicks { get; set; }
 		// Purpose: swing lookback. Default: 5. Units: bars. Range: > 0 when SwingExtreme is on. Effect: further extreme, wider stop. Interactions: InitialStop. Fixed or research-tuned: research-tuned
 		[Input] public int StopSwingBars { get; set; }
-		// Purpose: percent stop. Default: 0 (invalid until set). Units: percent of price. Range: > 0 when Percent is on. Effect: larger percent, wider stop. Interactions: InitialStop. Fixed or research-tuned: research-tuned
+		// Purpose: percent stop. Default: 0 (invalid until set). Units: fraction of price, 0 to 1 (0.02 = 2%; 1 = 100%). Range: > 0 when Percent is on. Effect: larger percent, wider stop. Interactions: InitialStop. Fixed or research-tuned: research-tuned
 		[Input] public double StopPct { get; set; }
 		// Purpose: built-in disaster stop while flat. Default: true. Units: bool. Range: true or false. Effect: false leaves the fill bar unprotected. Interactions: none. Fixed or research-tuned: fixed
 		[Input] public bool FillBarDisasterStop { get; set; }
@@ -1742,8 +1743,8 @@ namespace PowerLanguage.Strategy
 		[Input] public ETriggerUnit T1Unit { get; set; }
 		// Purpose: first-target distance. Default: 1.0. Units: T1Unit. Range: > 0 when T1 is on. Effect: further target, less often filled. Interactions: T1Unit. Fixed or research-tuned: research-tuned
 		[Input] public double T1Value { get; set; }
-		// Purpose: percent of the initial position closed at T1. Default: 50. Units: percent. Range: 0..100. Effect: 0 skips T1, 100 closes the whole position. Interactions: SingleLotMode. Fixed or research-tuned: research-tuned
-		[Input] public int T1ScalePct { get; set; }
+		// Purpose: fraction of the initial position closed at T1. Default: 0.5. Units: fraction, 0 to 1 (1 = 100%). Range: 0..1. Effect: 0 skips T1, 1 closes the whole position. Interactions: SingleLotMode. Fixed or research-tuned: research-tuned
+		[Input] public double T1ScalePct { get; set; }
 		// Purpose: unit of the final target. Default: RMultiple. Units: ETriggerUnit. Range: the five members. Effect: how FinalTargetValue is measured. Interactions: FinalTargetUnitIdx. Fixed or research-tuned: research-tuned
 		[Input] public ETriggerUnit FinalTargetUnit { get; set; }
 		// Purpose: final-target distance. Default: 0 (off). Units: FinalTargetUnit. Range: 0 off, > 0 on. Effect: a positive value adds a runner limit. Interactions: FinalTargetUnit. Fixed or research-tuned: research-tuned
@@ -1833,7 +1834,7 @@ namespace PowerLanguage.Strategy
 		public _GenericExit(object _ctx) : base(_ctx)
 		{
 			InitialStop = EInitialStop.AtrMultiple; StopAtrMult = 1.5; StopAtrLength = 14; StopTicks = 0; StopSwingBars = 5; StopPct = 0; FillBarDisasterStop = true;
-			TargetMode = ETargetMode.ScaleOutThenRunner; T1Unit = ETriggerUnit.RMultiple; T1Value = 1.0; T1ScalePct = 50;
+			TargetMode = ETargetMode.ScaleOutThenRunner; T1Unit = ETriggerUnit.RMultiple; T1Value = 1.0; T1ScalePct = 0.5;
 			FinalTargetUnit = ETriggerUnit.RMultiple; FinalTargetValue = 0; SingleLotMode = ESingleLotMode.ExitAtT1;
 			BreakEven = EBreakEven.AfterT1; BreakEvenUnit = ETriggerUnit.RMultiple; BreakEvenValue = 1.0; BreakEvenOffsetTicks = 1;
 			TrailMode = ETrailMode.Chandelier; TrailStart = ETrailStart.AfterT1; TrailStartUnit = ETriggerUnit.RMultiple; TrailStartValue = 1.0;

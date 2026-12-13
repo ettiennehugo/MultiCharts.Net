@@ -47,9 +47,9 @@ namespace PowerLanguage.Strategy
 		// ## 17. Parameters (pr191-sizing-followup rev 2.1: the #159 shared sizer inputs)
 		// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
 		// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
-		// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 3
-		// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
-		// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+		// Default: ThreeCap; AllocationPct 0 = class default (0.5 future, 0.3 stock / ETF / spot FX / crypto); RiskPct 0.01; MaxAdvPct 0.2; FixedContracts 2; AdvDataStream 3
+		// Units: fraction of equity, 0 to 1 with 1 = 100% (AllocationPct, RiskPct), fraction of ADV20, 0 to 1 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+		// Range: 0 < AllocationPct <= 1, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 1 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
 		// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
 		// Required chart data: a separate DAILY series (1-day bars) of the traded instrument at Data3. ThreeCap needs it for ADV20; without it, or if it is not 1-day, the study stops at StartCalc with SIZE Error.
 		// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); AbsoluteSize > 0 (where it exists) overrides the sizer.

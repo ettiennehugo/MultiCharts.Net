@@ -24,7 +24,7 @@
   Naked POC    gold band on the profile window (color not specified in the brief)
   Bullish      green arrow from the POC/HVN origin to the target price
   Bearish      red arrow from the POC/HVN origin to the target price
-  Border and fill share a color. Fill alpha is FillOpacityPercent (default 65).
+  Border and fill share a color. Fill alpha is FillOpacityPercent, a fraction 0 to 1 (default 0.25 = 25% opaque).
 
   Only zones that intersect the viewport are converted to screen points.
   Profiles are sorted by start time; the draw pass binary-searches that list
@@ -48,7 +48,7 @@ namespace PowerLanguage.Indicator
 	public class _VolumeProfileBaseLog : IndicatorObject, IChartCustomDrawer
 	{
 		//constants
-		const int DefaultOpacityPercent = 25;
+		const double DefaultOpacityPercent = 0.25;
 		const int DefaultBorderWidth = 1;
 		const int DefaultNakedBandTicks = 2;
 		const float ArrowSize = 5f;
@@ -185,7 +185,7 @@ namespace PowerLanguage.Indicator
 		/// <summary>Targets traced from the completed profile HVN peaks.</summary>
 		[Input] public bool ShowTargetsFromHvn { get; set; }
 		/// <summary>Rectangle fill opacity, percent. 65 = 65% opaque.</summary>
-		[Input] public int FillOpacityPercent { get; set; }
+		[Input] public double FillOpacityPercent { get; set; }
 		[Input] public int ZoneBorderWidth { get; set; }
 		/// <summary>Half-height of a naked-POC band, in ticks. Also the pad when a zone's low equals its high.</summary>
 		[Input] public int NakedPocBandTicks { get; set; }
@@ -248,8 +248,8 @@ namespace PowerLanguage.Indicator
 		{
 			if (RenderDataStream < 0)
 				throw new ArgumentException("RenderDataStream must be 0 (all streams) or a chart data stream index >= 1.");
-			if (FillOpacityPercent < 0 || FillOpacityPercent > 100)
-				throw new ArgumentException("FillOpacityPercent must be 0..100 (65 = 65% opaque).");
+			if (!(FillOpacityPercent >= 0 && FillOpacityPercent <= 1))
+				throw new ArgumentException("FillOpacityPercent must be 0..1 (0.65 = 65% opaque).");
 			if (ZoneBorderWidth < 1)
 				throw new ArgumentException("ZoneBorderWidth must be >= 1.");
 			if (NakedPocBandTicks < 0)
@@ -426,11 +426,11 @@ namespace PowerLanguage.Indicator
 			return 0.25;
 		}
 
-		static int OpacityAlpha(int percent)
+		static int OpacityAlpha(double fraction)
 		{
-			if (percent < 0) percent = 0;
-			if (percent > 100) percent = 100;
-			return (int)Math.Round(percent * 255.0 / 100.0);
+			if (fraction < 0) fraction = 0;
+			if (fraction > 1) fraction = 1;
+			return (int)Math.Round(fraction * 255.0);
 		}
 
 		static Pen MakePen(Color color, float width)

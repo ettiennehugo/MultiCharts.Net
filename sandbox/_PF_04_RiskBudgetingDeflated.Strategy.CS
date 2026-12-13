@@ -156,7 +156,7 @@ namespace PowerLanguage.Strategy
 		{
 			base.CalcBar(); if (Bars.Status != EBarState.Close) return; exitBar();
 			DateTime day = GlobexDate(Bars.Time[0]); if (day == m_day) return; m_day = day;
-			double budget = equityBase() * _PortSize.RiskPctDefault / 100.0; if (journalOn()) trace(ETraceLevel.Journal, "PF-04 one percent budget " + budget.ToString("0.00") + ". No order.");   // T-SR2: the sizer's default RiskPct of the equity base (was equityAvailable(0.01))
+			double budget = equityBase() * _PortSize.RiskPctDefault; if (journalOn()) trace(ETraceLevel.Journal, "PF-04 one percent budget " + budget.ToString("0.00") + ". No order.");   // T-SR2: the sizer's default RiskPct of the equity base (was equityAvailable(0.01))
 		}
 
 		private double widen(bool buy, double entry, double stop)

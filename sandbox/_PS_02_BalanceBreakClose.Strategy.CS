@@ -54,7 +54,7 @@
 //
 // ## 10. Position sizing and risk
 // Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1; S7: RiskFractionPct is its RiskPct; the owner's rule allows only percent of equity, percent risk and percent of volume), or FixedContracts in the mechanics mode. qR uses the widened stop. Chart: chart equity; Portfolio Trader: the book equity pm.book. Quantity 0 skips with the sizer's rate-limited "size 0 (<cap>)" line and a journal SKIP "size 0 (sizer)".
-// Risk limit: qR keeps q x the widened stop distance x BigPointValue at or below RiskFractionPct (default 1, at most 1) percent of equity.
+// Risk limit: qR keeps q x the widened stop distance x BigPointValue at or below RiskFractionPct (default 0.01, at most 1; a fraction, 0.01 = 1%) of equity.
 // Size is never shrunk to fit a stop: yes. No other size cap or limit of any kind (owner rule: only percent of equity, percent risk and percent of volume).
 //
 // ## 11. Orders, execution, and costs
@@ -122,9 +122,9 @@
 //
 // Input: BalanceOverlapPct
 // Purpose: value-area overlap needed for a balance
-// Default: 60
-// Units: percent
-// Range: 50-80
+// Default: 0.6
+// Units: fraction of the narrower value area, 0 to 1 (1 = 100%)
+// Range: 0.5-0.8
 // Effect: higher is stricter
 // Interactions: CompositeSessions
 // Fixed or research-tuned: fixed
@@ -212,9 +212,9 @@
 //
 // Input: VolBeyondPctLong / VolBeyondPctShort
 // Purpose: RTH volume beyond the edge since the open, as a share of RTH volume so far
-// Default: 25 / 25 (PROPOSED)
-// Units: percent
-// Range: 10-50
+// Default: 0.25 / 0.25 (PROPOSED)
+// Units: fraction of RTH volume so far, 0 to 1 (1 = 100%)
+// Range: 0.1-0.5
 // Effect: higher is stricter
 // Interactions: AcceptFlowCheck
 // Fixed or research-tuned: fixed
@@ -256,10 +256,10 @@
 // Fixed or research-tuned: fixed
 //
 // Input: RiskFractionPct
-// Purpose: risk per trade: the sizer's RiskPct; qR = floor(equity x RiskFractionPct / 100 / (|entry - widened stop| x BigPointValue))
-// Default: 1.0 (1 percent, a 0.01 fraction; owner 2026-12-03)
-// Units: percent of equity
-// Range: above 0 and at most 1 (§7.8.1 item 5; the sizer logs a Warning and uses 1 otherwise)
+// Purpose: risk per trade: the sizer's RiskPct; qR = floor(equity x RiskFractionPct / (|entry - widened stop| x BigPointValue))
+// Default: 0.01 (1 percent; owner 2026-12-03; a fraction, 0 to 1 scale, 1 = 100%)
+// Units: fraction of equity
+// Range: above 0 and at most 0.01 (§7.8.1 item 5; the sizer logs a Warning and uses 0.01 otherwise)
 // Effect: the risk cap of the size on the chart and in Portfolio Trader (Portfolio supplies only the equity base); T1 = floor(q / 2), the runner the rest
 // Interactions: the stop distance (a wider stop gives fewer contracts); the MM may still resize or deny in Portfolio Trader
 // Fixed or research-tuned: fixed
@@ -284,18 +284,18 @@
 //
 // Input: MaxSingleTradeNetProfitPct
 // Purpose: concentration cap, logged for the evaluator
-// Default: 10
-// Units: percent of net profit
-// Range: (0, 100]
+// Default: 0.1
+// Units: fraction of net profit, 0 to 1 (1 = 100%)
+// Range: (0, 1]
 // Effect: none on trading
 // Interactions: AcceptancePolicy
 // Fixed or research-tuned: fixed
 //
 // Input: OutlierRemovalPct
 // Purpose: top-winner trim for the stress, logged for the evaluator
-// Default: 1
-// Units: percent of winners
-// Range: (0, 10]
+// Default: 0.01
+// Units: fraction of winners, 0 to 1 (1 = 100%)
+// Range: (0, 0.1]
 // Effect: none on trading
 // Interactions: AcceptancePolicy
 // Fixed or research-tuned: fixed
@@ -311,9 +311,9 @@
 //
 // Input: SizingMode, AllocationPct, MaxAdvPct, FixedContracts, AdvDataStream (RiskPct is RiskFractionPct above)
 // Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
-// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
-// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
-// Range: 0 < AllocationPct <= 100, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Default: ThreeCap; AllocationPct 0 = class default (0.5 future, 0.3 stock / ETF / spot FX / crypto); MaxAdvPct 0.2; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: fraction of equity, 0 to 1 with 1 = 100% (AllocationPct, RiskPct), fraction of ADV20, 0 to 1 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 1, 0 < MaxAdvPct <= 1 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
 // Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
 // Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
 // Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
@@ -423,12 +423,15 @@ namespace PowerLanguage.Function
 			return stop < entry ? entry - use : entry + use;
 		}
 
-		/// <summary>Sizing (owner 2026-12-03): floor(equity x RiskFractionPct / 100 / (|entry - stop| x BPV)); 0 when it cannot be sized. No cap.</summary>
+		/// <summary>The sizer's per-trade risk upper bound as a fraction (1 = 100%; default 0.01): the same value as _PortSize.RiskPctMax (this rules class is compiled standalone in tests/Ps02Tests, so it keeps its own copy).</summary>
+		public const double RiskFractionPctMax = 1.0;
+
+		/// <summary>Sizing (owner 2026-12-03): floor(equity x RiskFractionPct / (|entry - stop| x BPV)); 0 when it cannot be sized. No cap.</summary>
 		public static int RiskQty(double equity, double riskFractionPct, double entry, double stop, double bpv)
 		{
 			double dollarRisk = Math.Abs(entry - stop) * bpv;
 			if (!(equity > 0) || !(riskFractionPct > 0) || !(dollarRisk > 0)) return 0;
-			double q = Math.Floor(equity * riskFractionPct / 100.0 / dollarRisk);
+			double q = Math.Floor(equity * riskFractionPct / dollarRisk);
 			return double.IsNaN(q) || double.IsInfinity(q) || q > int.MaxValue || q < 0 ? 0 : (int)q;
 		}
 
@@ -541,7 +544,7 @@ namespace PowerLanguage.Function
 		{
 			var e = new List<string>();
 			if (compositeSessions < 3 || compositeSessions > 5) e.Add("CompositeSessions(" + compositeSessions + ") not in 3-5");
-			if (!(balanceOverlapPct >= 50 && balanceOverlapPct <= 80)) e.Add("BalanceOverlapPct(" + Num(balanceOverlapPct) + ") not in 50-80");
+			if (!(balanceOverlapPct >= 0.5 && balanceOverlapPct <= 0.8)) e.Add("BalanceOverlapPct(" + Num(balanceOverlapPct) + ") not in 0.5-0.8");
 			if (acceptLong < 1 || acceptLong > 2) e.Add("AcceptClosesLong(" + acceptLong + ") not 1 or 2");
 			if (acceptShort < 1 || acceptShort > 2) e.Add("AcceptClosesShort(" + acceptShort + ") not 1 or 2");
 			if (!(Near(stopWLong, 0.25) || Near(stopWLong, 0.50))) e.Add("StopWidthWLong(" + Num(stopWLong) + ") not 0.25 or 0.50");
@@ -553,14 +556,14 @@ namespace PowerLanguage.Function
 			if (!Near(targetWShort, 1.0)) e.Add("TargetWShort(" + Num(targetWShort) + ") is fixed at 1.0");
 			if (failLong < 1 || failLong > 3) e.Add("FailClosesLong(" + failLong + ") not in 1-3");
 			if (failShort < 1 || failShort > 3) e.Add("FailClosesShort(" + failShort + ") not in 1-3");
-			if (!(volLong >= 10 && volLong <= 50)) e.Add("VolBeyondPctLong(" + Num(volLong) + ") not in 10-50");
-			if (!(volShort >= 10 && volShort <= 50)) e.Add("VolBeyondPctShort(" + Num(volShort) + ") not in 10-50");
+			if (!(volLong >= 0.1 && volLong <= 0.5)) e.Add("VolBeyondPctLong(" + Num(volLong) + ") not in 0.1-0.5");
+			if (!(volShort >= 0.1 && volShort <= 0.5)) e.Add("VolBeyondPctShort(" + Num(volShort) + ") not in 0.1-0.5");
 			if (!ValidHhmm(startHhmm) || !ValidHhmm(endHhmm) || !ValidHhmm(flatHhmm) || !(Minutes(startHhmm) < Minutes(endHhmm) && Minutes(endHhmm) < Minutes(flatHhmm)))
 				e.Add("EntryStartHHMM(" + startHhmm + ") / EntryEndHHMM(" + endHhmm + ") / FlatHHMM(" + flatHhmm + ") not valid with start < end < flat");
 			if (newsExitMinutes > 120) e.Add("NewsExitMinutes(" + newsExitMinutes + ") above 120");
-			if (!(riskFractionPct > 0 && riskFractionPct <= 1)) e.Add("RiskFractionPct(" + Num(riskFractionPct) + ") not in (0, 1]");   // #159 §7.8.1 item 5: it is the sizer's RiskPct
-			if (!(maxTradePct > 0 && maxTradePct <= 100)) e.Add("MaxSingleTradeNetProfitPct(" + Num(maxTradePct) + ") not in (0, 100]");
-			if (!(outlierPct > 0 && outlierPct <= 10)) e.Add("OutlierRemovalPct(" + Num(outlierPct) + ") not in (0, 10]");
+			if (!(riskFractionPct > 0 && riskFractionPct <= RiskFractionPctMax)) e.Add("RiskFractionPct(" + Num(riskFractionPct) + ") not in (0, " + Num(RiskFractionPctMax) + "]");   // #159 §7.8.1 item 5: it is the sizer's RiskPct
+			if (!(maxTradePct > 0 && maxTradePct <= 1)) e.Add("MaxSingleTradeNetProfitPct(" + Num(maxTradePct) + ") not in (0, 1]");
+			if (!(outlierPct > 0 && outlierPct <= 0.1)) e.Add("OutlierRemovalPct(" + Num(outlierPct) + ") not in (0, 0.1]");
 			return e;
 		}
 
@@ -638,21 +641,21 @@ namespace PowerLanguage.Strategy
 		{
 			NoEntryMinutesBeforeFlat = 25;
 			Variant = EVariant.Primary; Side = ESide.Both;
-			CompositeSessions = 3; BalanceOverlapPct = 60;
+			CompositeSessions = 3; BalanceOverlapPct = 0.6;
 			AcceptClosesLong = 2; AcceptClosesShort = 2;
 			StopWidthWLong = 0.25; StopWidthWShort = 0.25;
 			EntropyFilter = _Ps02Rules.DefaultEntropyFilter; MaxEntropy = 0.93;
 			DeltaMinTicksLong = 2; DeltaMinTicksShort = 2;
 			TargetWLong = 1.0; TargetWShort = 1.0;
 			FailedBreakExit = true; FailClosesLong = 2; FailClosesShort = 2;
-			AcceptFlowCheck = false; VolBeyondPctLong = 25; VolBeyondPctShort = 25;
+			AcceptFlowCheck = false; VolBeyondPctLong = 0.25; VolBeyondPctShort = 0.25;
 			RunnerTarget = ERunnerTarget.TrailOnly; SingleLotMode = ESingleLotMode.ExitAtT1;
 			EntryStartHHMM = 945; EntryEndHHMM = 1430; FlatHHMM = 1555;
 			NewsExitMinutes = 0;
-			RiskFractionPct = 1.0;
+			RiskFractionPct = 0.01;
 			SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault;
 			ControlArm = EControlArm.None; AcceptancePolicy = EAcceptancePolicy.CatalogueDefault;
-			MaxSingleTradeNetProfitPct = 10; OutlierRemovalPct = 1;
+			MaxSingleTradeNetProfitPct = 0.1; OutlierRemovalPct = 0.01;
 		}
 
 		private IOrderMarket m_le, m_se;
@@ -814,7 +817,7 @@ namespace PowerLanguage.Strategy
 			string d = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 			if (IsRollWindow(day) || rollOn(1)) { daySkip("roll-window", "Globex day " + d + " is a roll-window day"); return; }
 			if (comp.crossesRoll) { daySkip("roll-warmup", "the " + n + "-session composite spans a roll splice"); return; }
-			if (!IsBalanced(1, n, BalanceOverlapPct / 100.0)) { daySkip("no-balance", "IsBalanced(1, " + n + ", " + _Ps02Rules.Num(BalanceOverlapPct / 100.0) + ") false; VA overlap of the narrower, oldest pair first: " + overlapText(n)); return; }
+			if (!IsBalanced(1, n, BalanceOverlapPct)) { daySkip("no-balance", "IsBalanced(1, " + n + ", " + _Ps02Rules.Num(BalanceOverlapPct) + ") false; VA overlap of the narrower, oldest pair first: " + overlapText(n)); return; }
 			if (!(m_w > 0)) { daySkip("no-balance", "W(" + _Ps02Rules.Num(m_w) + ") not positive"); return; }
 			if (EntropyFilter && !(m_hnorm <= MaxEntropy)) { daySkip("entropy", "Hnorm(" + _Ps02Rules.Num(m_hnorm) + ") > MaxEntropy(" + _Ps02Rules.Num(MaxEntropy) + ")"); return; }
 			m_setupOk = true;
@@ -1008,7 +1011,7 @@ namespace PowerLanguage.Strategy
 			GxConfig.T1Mode = ET1Mode.Trigger;
 			GxConfig.T1Unit = ETriggerUnit.Points;
 			GxConfig.T1Value = Math.Abs(t1 - entry);
-			GxConfig.T1ScalePct = 50;
+			GxConfig.T1ScalePct = 0.5;
 			GxConfig.FinalTargetUnit = ETriggerUnit.Points;
 			GxConfig.FinalTargetValue = double.IsNaN(dest) ? 0 : Math.Abs(dest - entry);
 			GxConfig.SingleLotMode = SingleLotMode;
@@ -1054,7 +1057,7 @@ namespace PowerLanguage.Strategy
 			devPoc = dev.poc;
 			double all = 0, beyond = 0;
 			foreach (LevelVol l in dev.levels) { all += l.total; if (side > 0 ? l.price > m_vah : l.price < m_val) beyond += l.total; }
-			sharePct = all > 0 ? 100.0 * beyond / all : double.NaN;
+			sharePct = all > 0 ? beyond / all : double.NaN;   // fraction, 0 to 1
 		}
 
 		private Dictionary<string, string> setupContext(int side, double delta, int accept, double close)
@@ -1227,7 +1230,7 @@ namespace PowerLanguage.Strategy
 			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") variant(" + Variant + ") side(" + Side + ") policy(" + AcceptancePolicy + ") maxTradePct(" + _Ps02Rules.Num(MaxSingleTradeNetProfitPct)
 				+ ") outlierPct(" + _Ps02Rules.Num(OutlierRemovalPct) + ") costFloor(on) floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") evtCoverage(" + (EventConfig.allowPartialCoverage ? "partial" : "strict")
 				+ ") newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") holdoutCut(2025-01-01) holdoutMonths(n/a) detail(" + (m_sig == 1 ? "5m" : "1m")
-				+ ") signal(Data" + m_sig + " 5m) sizing(sizer " + SizingMode + " risk " + _Ps02Rules.Num(RiskFractionPct) + "% of equity, allocation and ADV caps: see SIZE Info config) trail(" + (Variant == EVariant.BookSpec ? "bookspec-30m" : "ex05-pivot") + ") runner(" + RunnerTarget + ") singleLot(" + SingleLotMode + ") failedBreak(" + (FailedBreakExit ? FailClosesLong + "/" + FailClosesShort : "off")
+				+ ") signal(Data" + m_sig + " 5m) sizing(sizer " + SizingMode + " risk " + _Ps02Rules.Num(RiskFractionPct * 100) + "% of equity, allocation and ADV caps: see SIZE Info config) trail(" + (Variant == EVariant.BookSpec ? "bookspec-30m" : "ex05-pivot") + ") runner(" + RunnerTarget + ") singleLot(" + SingleLotMode + ") failedBreak(" + (FailedBreakExit ? FailClosesLong + "/" + FailClosesShort : "off")
 				+ ") entropy(" + (EntropyFilter ? "on" : "off") + ") flow(" + (AcceptFlowCheck ? "on" : "off") + ") control(" + ControlArm + ")");
 		}
 

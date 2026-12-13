@@ -63,8 +63,10 @@ namespace PowerLanguage.Indicator
 		[Input] public double HvnRelThreshold { get; set; }   // vol >= this × POC vol
 		[Input] public double LvnRelThreshold { get; set; }   // vol <= this × POC vol + local min
 		[Input] public int NodeTickTolerance { get; set; }    // ticks around HVN/LVN to count a tag
-		[Input] public double BucketStepPct { get; set; }     // histogram step for price-% moves
-		[Input] public double BucketMaxPct { get; set; }
+		[Input] public double BucketStepPct { get; set; }     // histogram step for price moves, a fraction of price (0.005 = 0.5%)
+		[Input] public double BucketMaxPct { get; set; }      // largest histogram bucket edge, a fraction of price (0.08 = 8%)
+		private double StepPercent { get { return BucketStepPct * 100.0; } }   // the statistics below work in percent units (move / price x 100)
+		private double MaxPercent { get { return BucketMaxPct * 100.0; } }
 		[Input] public EVpSide SideFilter { get; set; }
 		[Input] public bool PlotReference { get; set; }
 		[Input] public bool LogToOutput { get; set; }
@@ -146,8 +148,8 @@ namespace PowerLanguage.Indicator
 			HvnRelThreshold = 0.60;
 			LvnRelThreshold = 0.25;
 			NodeTickTolerance = 2;
-			BucketStepPct = 0.50;
-			BucketMaxPct = 8.00;
+			BucketStepPct = 0.005;
+			BucketMaxPct = 0.08;
 			SideFilter = EVpSide.Both;
 			PlotReference = true;
 			LogToOutput = true;
@@ -1119,22 +1121,22 @@ namespace PowerLanguage.Indicator
 
 			int under = buckets.ContainsKey(-1) ? buckets[-1] : 0;
 			Output.WriteLine(string.Format("{0,-16} {1,-10} {2,9:F2}%",
-					"< " + Fmt(BucketStepPct) + "%", under, under / (double)total * 100.0));
+					"< " + Fmt(StepPercent) + "%", under, under / (double)total * 100.0));
 
-			int steps = (int)Math.Round(BucketMaxPct / BucketStepPct);
+			int steps = (int)Math.Round(MaxPercent / StepPercent);
 			// i starts at 1 so the first closed bucket is [Step, 2Step),
 			// not a second copy of [0, Step) which already printed as "< Step%".
 			for (int i = 1; i < steps; i++)
 			{
-				double lo = i * BucketStepPct;
-				int key = (int)Math.Round(lo / BucketStepPct);
+				double lo = i * StepPercent;
+				int key = (int)Math.Round(lo / StepPercent);
 				int c = buckets.ContainsKey(key) ? buckets[key] : 0;
-				string lab = string.Format("{0}-{1}%", Fmt(lo), Fmt(lo + BucketStepPct));
+				string lab = string.Format("{0}-{1}%", Fmt(lo), Fmt(lo + StepPercent));
 				Output.WriteLine(string.Format("{0,-16} {1,-10} {2,9:F2}%", lab, c, c / (double)total * 100.0));
 			}
 			int over = buckets.ContainsKey(999) ? buckets[999] : 0;
 			Output.WriteLine(string.Format("{0,-16} {1,-10} {2,9:F2}%",
-					"> " + Fmt(BucketMaxPct) + "%", over, over / (double)total * 100.0));
+					"> " + Fmt(MaxPercent) + "%", over, over / (double)total * 100.0));
 			Output.WriteLine("");
 		}
 
@@ -1145,8 +1147,8 @@ namespace PowerLanguage.Indicator
 			Output.WriteLine("{0}", title);
 			Output.WriteLine(string.Format("{0,-16} {1,10}", "At least X%", "Probability"));
 
-			double max = BucketMaxPct;
-			for (double x = max; x >= BucketStepPct - 1e-9; x -= BucketStepPct)
+			double max = MaxPercent;
+			for (double x = max; x >= StepPercent - 1e-9; x -= StepPercent)
 			{
 				int c = values.Count(v => v + 1e-12 >= x);
 				Output.WriteLine(string.Format("{0,-16} {1,9:F2}%",
@@ -1180,11 +1182,11 @@ namespace PowerLanguage.Indicator
 
 		private int BucketKey(double pct)
 		{
-			if (pct < BucketStepPct) return -1;
-			if (pct > BucketMaxPct) return 999;
-			double lo = Math.Floor(pct / BucketStepPct) * BucketStepPct;
+			if (pct < StepPercent) return -1;
+			if (pct > MaxPercent) return 999;
+			double lo = Math.Floor(pct / StepPercent) * StepPercent;
 			// snap to the left edge index
-			return (int)Math.Round(lo / BucketStepPct);
+			return (int)Math.Round(lo / StepPercent);
 		}
 
 		private static string Fmt(double x)

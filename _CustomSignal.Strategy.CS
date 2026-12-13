@@ -3412,8 +3412,8 @@ namespace PowerLanguage.Strategy
 		/// unitCost (rev 2.9, M-PORT §5.3b, optional) = capital one contract or share commits for the book allocation under sizing
 		/// MinOfProposed: the maintenance margin per contract for a future (#159, Ettienne 2026-12-07 item 7), the entry price per share for a stock. Published as pm.unitCost
 		/// (NaN when not given, not finite or &lt;= 0; the MM then denies "no unitCost" under MinOfProposed only).
-		/// allocPct (rev 2.9, §5.3b item 1, optional) = the strategy's AllocationPct in percent (0, 100], published as pm.allocPct. When not
-		/// given, the overview §7.8.1 default for Data1's class is published: 50 for a future, 30 for a stock or ETF, NaN otherwise.
+		/// allocPct (rev 2.9, §5.3b item 1, optional) = the strategy's AllocationPct as a fraction (0, 1] (0.5 = 50%), published as pm.allocPct. When not
+		/// given, the overview §7.8.1 default for Data1's class is published: 0.5 for a future, 0.3 for a stock or ETF, NaN otherwise.
 		/// </summary>
 		protected void portfolioArm(int side, double entry, double stop, int qtyCode, double widenedStop = double.NaN, double unitCost = double.NaN, double allocPct = double.NaN)
 		{
@@ -5840,11 +5840,11 @@ namespace PowerLanguage.Strategy
 		public struct SizerInputs
 		{
 			public ESizingMode mode;
-			/// <summary>Percent of equity per position; 0 = the asset-class default (Confirmed by Ettienne 2026-12-07 item 5).</summary>
+			/// <summary>Fraction of equity per position, 0 to 1 (1 = 100%); 0 = the asset-class default (Confirmed by Ettienne 2026-12-07 item 5).</summary>
 			public double allocationPct;
-			/// <summary>Percent of equity at risk per trade, (0, 1].</summary>
+			/// <summary>Fraction of equity at risk per trade, (0, 1] (default 0.01 = 1%; 1 = 100%; the upper bound is _PortSize.RiskPctMax).</summary>
 			public double riskPct;
-			/// <summary>Percent of ADV20, (0, 100].</summary>
+			/// <summary>Fraction of ADV20, (0, 1] (0.2 = 20%).</summary>
 			public double maxAdvPct;
 			/// <summary>FixedContracts mode size (Confirmed by Ettienne 2026-12-07 item 4: default 2).</summary>
 			public int fixedContracts;
@@ -5891,7 +5891,7 @@ namespace PowerLanguage.Strategy
 		/// <summary>#159: validation (Warning + default, §7.8.1 item 5) and the loud failures (every one names the strategy and instrument):
 		/// ThreeCap on a future, spot FX or crypto with no margin row for a direction (M-INSTR §9.3: Error, then unknown-field:margin), a
 		/// stock / ETF needs none; AdvDataStream unset, missing, not daily or Data1 (Ettienne 2026-12-07 item 1, P5); a class ThreeCap
-		/// cannot size (index and others). AllocationPct 0 uses the class default (50 future, 30 stock / ETF / spot FX / crypto; P16).
+		/// cannot size (index and others). AllocationPct 0 uses the class default (0.5 future, 0.3 stock / ETF / spot FX / crypto; P16).
 		/// FixedContracts reads neither the margin rows nor ADV.</summary>
 		private void startSizer()
 		{
@@ -5946,9 +5946,9 @@ namespace PowerLanguage.Strategy
 				m_advLastBar = int.MinValue;
 			}
 			m_sizerLinePending = "SIZE Info: config " + sizerId() + " mode(" + (s.mode == ESizingMode.FixedContracts ? "Fixed" : "ThreeCap") + ")"
-				+ " AllocationPct(" + s.allocationPct.ToString("0.##", CultureInfo.InvariantCulture) + (s.allocationPct == _PortSize.AllocationPctClassDefault ? " class default" : "")
-				+ " -> " + (double.IsNaN(m_sizerAllocPct) ? "NaN" : m_sizerAllocPct.ToString("0.##", CultureInfo.InvariantCulture)) + ")"
-				+ " RiskPct(" + s.riskPct.ToString("0.###", CultureInfo.InvariantCulture) + ") MaxAdvPct(" + s.maxAdvPct.ToString("0.##", CultureInfo.InvariantCulture) + ")"
+				+ " AllocationPct(" + s.allocationPct.ToString("0.####", CultureInfo.InvariantCulture) + (s.allocationPct == _PortSize.AllocationPctClassDefault ? " class default" : "")
+				+ " -> " + (double.IsNaN(m_sizerAllocPct) ? "NaN" : m_sizerAllocPct.ToString("0.####", CultureInfo.InvariantCulture)) + ")"
+				+ " RiskPct(" + s.riskPct.ToString("0.#####", CultureInfo.InvariantCulture) + ") MaxAdvPct(" + s.maxAdvPct.ToString("0.####", CultureInfo.InvariantCulture) + ")"
 				+ " FixedContracts(" + s.fixedContracts.ToString(CultureInfo.InvariantCulture) + ")"
 				+ (m_adv != null ? " adv(Data" + s.advDataStream.ToString(CultureInfo.InvariantCulture) + " daily, " + _PortSize.AdvDays.ToString(CultureInfo.InvariantCulture) + " days)" : "")
 				+ (m_sizerMarginLongCents > 0 ? " margin(long " + (m_sizerMarginLongCents / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + " short " + (m_sizerMarginShortCents / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + " maintenance src=" + (src ?? "?") + ")" : "")

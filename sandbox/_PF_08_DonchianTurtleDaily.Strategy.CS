@@ -100,9 +100,9 @@
 //
 // Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
 // Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
-// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 0 = unset.
-// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
-// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Default: ThreeCap; AllocationPct 0 = class default (0.5 future, 0.3 stock / ETF / spot FX / crypto); RiskPct 0.01; MaxAdvPct 0.2; FixedContracts 2; AdvDataStream 0 = unset.
+// Units: fraction of equity, 0 to 1 with 1 = 100% (AllocationPct, RiskPct), fraction of ADV20, 0 to 1 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 1, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 1 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
 // Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
 // Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); a 1-lot q with a scale exit follows SingleLotMode.
 // Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
@@ -253,7 +253,7 @@ namespace PowerLanguage.Strategy
 				if (shortQty >= 1) { if (hostGate(false)) m_se.Send(sell, shortQty); }
 			}
 		}
-		/// <summary>#159 / T-SR2: the Turtle "1 percent of equity over the channel distance" formula is the sizer's qR (RiskPct 1) on the
+		/// <summary>#159 / T-SR2: the Turtle "1 percent of equity over the channel distance" formula is the sizer's qR (RiskPct 0.01) on the
 		/// 20-day exit stop. The widened stop is the structural one, so the catalogue's "no 14-tick widen" holds; qA / qV also apply.</summary>
 		private int size(int side, double entry, double stop) { return proposeSize(side, entry, stop, stop); }
 		private double extreme(List<double> src, int n, bool high)

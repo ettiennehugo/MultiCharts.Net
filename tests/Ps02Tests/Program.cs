@@ -80,15 +80,15 @@ static class Program
 	static void Sizing()
 	{
 		// ES-like: BPV 50, $100k, 1% = $1000 at risk. Widened stop 3.5 pts = $175 -> floor(5.71) = 5; 12 pts = $600 -> 1; 25 pts = $1250 -> 0.
-		Check(_Ps02Rules.RiskQty(100000, 1.0, 5011, 5007.5, Bpv) == 5, "sizing: 3.5-pt stop, $100k, 1% -> floor(1000 / 175) = 5");
-		Check(_Ps02Rules.RiskQty(100000, 1.0, 5011, 4999, Bpv) == 1, "sizing: 12-pt stop -> floor(1000 / 600) = 1");
-		Check(_Ps02Rules.RiskQty(100000, 1.0, 5011, 4986, Bpv) == 0, "sizing: 25-pt stop -> 0 (skip 'size 0 (risk too small for stop)')");
-		Check(_Ps02Rules.RiskQty(100000, 1.0, 4999, 5002.5, Bpv) == 5, "S sizing: the same distance short");
-		Check(_Ps02Rules.RiskQty(100000, 1.0, 5011, 5010.75, Bpv) == 80, "sizing: a tight 1-tick stop is not capped (floor(1000 / 12.5) = 80)");
-		Check(_Ps02Rules.RiskQty(10000000, 1.0, 5011, 5007.5, Bpv) == 571, "sizing: a large account is not capped (floor(100000 / 175) = 571)");
-		Check(_Ps02Rules.RiskQty(100000, 2.0, 5011, 5007.5, Bpv) == 11, "sizing: 2% -> floor(2000 / 175) = 11");
-		Check(_Ps02Rules.RiskQty(0, 1.0, 5011, 5007.5, Bpv) == 0 && _Ps02Rules.RiskQty(100000, 0, 5011, 5007.5, Bpv) == 0 && _Ps02Rules.RiskQty(100000, 1.0, 5011, 5011, Bpv) == 0, "sizing: no equity, no risk percent or a zero stop gives 0");
-		Check(_Ps02Rules.RiskQty(100000, 1.0, 5011, 5007.5, Bpv) * 3.5 * Bpv <= 1000 && (_Ps02Rules.RiskQty(100000, 1.0, 5011, 5007.5, Bpv) + 1) * 3.5 * Bpv > 1000, "sizing: the risk never exceeds the percent and is the largest whole quantity that fits");
+		Check(_Ps02Rules.RiskQty(100000, 0.01, 5011, 5007.5, Bpv) == 5, "sizing: 3.5-pt stop, $100k, 1% -> floor(1000 / 175) = 5");
+		Check(_Ps02Rules.RiskQty(100000, 0.01, 5011, 4999, Bpv) == 1, "sizing: 12-pt stop -> floor(1000 / 600) = 1");
+		Check(_Ps02Rules.RiskQty(100000, 0.01, 5011, 4986, Bpv) == 0, "sizing: 25-pt stop -> 0 (skip 'size 0 (risk too small for stop)')");
+		Check(_Ps02Rules.RiskQty(100000, 0.01, 4999, 5002.5, Bpv) == 5, "S sizing: the same distance short");
+		Check(_Ps02Rules.RiskQty(100000, 0.01, 5011, 5010.75, Bpv) == 80, "sizing: a tight 1-tick stop is not capped (floor(1000 / 12.5) = 80)");
+		Check(_Ps02Rules.RiskQty(10000000, 0.01, 5011, 5007.5, Bpv) == 571, "sizing: a large account is not capped (floor(100000 / 175) = 571)");
+		Check(_Ps02Rules.RiskQty(100000, 0.02, 5011, 5007.5, Bpv) == 11, "sizing: 2% -> floor(2000 / 175) = 11");
+		Check(_Ps02Rules.RiskQty(0, 0.01, 5011, 5007.5, Bpv) == 0 && _Ps02Rules.RiskQty(100000, 0, 5011, 5007.5, Bpv) == 0 && _Ps02Rules.RiskQty(100000, 0.01, 5011, 5011, Bpv) == 0, "sizing: no equity, no risk percent or a zero stop gives 0");
+		Check(_Ps02Rules.RiskQty(100000, 0.01, 5011, 5007.5, Bpv) * 3.5 * Bpv <= 1000 && (_Ps02Rules.RiskQty(100000, 0.01, 5011, 5007.5, Bpv) + 1) * 3.5 * Bpv > 1000, "sizing: the risk never exceeds the percent and is the largest whole quantity that fits");
 	}
 
 	// NoEntryMinutesBeforeFlat = 25 against the date-aware flat-by cutoff, as the host evaluates it (gxPastFlatCutoff = EntryBlocked at CutoffFor - N).
@@ -155,22 +155,22 @@ static class Program
 
 	static List<string> Defaults()
 	{
-		return _Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1);
+		return _Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 0.01, 0.1, 0.01);
 	}
 
 	static void Inputs()
 	{
 		Check(Defaults().Count == 0, "inputs: the spec defaults are valid");
 		Check(!_Ps02Rules.DefaultEntropyFilter, "inputs: EntropyFilter default is off (Ettienne 2026-12-06); on remains a catalogue sweep option");
-		Check(_Ps02Rules.Validate(6, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: CompositeSessions 6 is invalid");
-		Check(_Ps02Rules.Validate(3, 60, 3, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: AcceptClosesLong 3 is invalid");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.30, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: StopWidthWLong 0.30 is not a Primary value");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.50, 0.93, 2, 2, 1.0, 1.5, 2, 2, 25, 25, 945, 1430, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: TargetWShort is fixed at 1.0");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 1430, 945, 1555, 0, 1.0, 10, 1).Count == 1, "inputs: start after end is invalid");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 0, 10, 1).Count == 1, "inputs: RiskFractionPct 0 is invalid (the size would be 0)");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 121, 1.5, 10, 1).Count == 2, "inputs: NewsExitMinutes 121 and RiskFractionPct 1.5 are invalid (it is the #159 sizer's RiskPct, at most 1)");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, -5, 1.0, 10, 1).Count == 0, "inputs: a negative NewsExitMinutes means disabled");
-		Check(_Ps02Rules.Validate(3, 60, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 25, 25, 945, 1430, 1555, 0, 1, 10, 1).Count == 0, "inputs: RiskFractionPct 1 is the upper bound (§7.8.1 item 5: 0 < RiskPct <= 1)");
+		Check(_Ps02Rules.Validate(6, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 0.01, 0.1, 0.01).Count == 1, "inputs: CompositeSessions 6 is invalid");
+		Check(_Ps02Rules.Validate(3, 0.6, 3, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 0.01, 0.1, 0.01).Count == 1, "inputs: AcceptClosesLong 3 is invalid");
+		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.30, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 0.01, 0.1, 0.01).Count == 1, "inputs: StopWidthWLong 0.30 is not a Primary value");
+		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.50, 0.93, 2, 2, 1.0, 1.5, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 0.01, 0.1, 0.01).Count == 1, "inputs: TargetWShort is fixed at 1.0");
+		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 1430, 945, 1555, 0, 0.01, 0.1, 0.01).Count == 1, "inputs: start after end is invalid");
+		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 0, 0.1, 0.01).Count == 1, "inputs: RiskFractionPct 0 is invalid (the size would be 0)");
+		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 121, 1.5, 0.1, 0.01).Count == 2, "inputs: NewsExitMinutes 121 and RiskFractionPct 1.5 are invalid (it is the #159 sizer's RiskPct, at most 1)");
+		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, -5, 0.01, 0.1, 0.01).Count == 0, "inputs: a negative NewsExitMinutes means disabled");
+		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 1.0, 0.1, 0.01).Count == 0, "inputs: RiskFractionPct 1 (= 100%) is the upper bound (0 < RiskPct <= 1, a fraction; widened 2026-12-13)");
 	}
 
 	static void Stratifiers()
@@ -178,7 +178,7 @@ static class Program
 		var peaks = new List<double> { 5013, 4996 };
 		Check(_Ps02Rules.NodeBeyond(+1, 5010, 10, peaks) && !_Ps02Rules.NodeBeyond(+1, 5010, 4, peaks), "L stratifier: node within 0.5 W above vah");
 		Check(_Ps02Rules.NodeBeyond(-1, 5000, 10, peaks) && !_Ps02Rules.NodeBeyond(-1, 5000, 6, peaks), "S stratifier: node within 0.5 W below val");
-		Check(_Ps02Rules.FlowOk(+1, 5006, 5005, 30, 25) && !_Ps02Rules.FlowOk(+1, 5004, 5005, 30, 25) && !_Ps02Rules.FlowOk(+1, 5006, 5005, 20, 25), "L flow: dev POC >= comp POC and share beyond >= VolBeyondPct");
+		Check(_Ps02Rules.FlowOk(+1, 5006, 5005, 0.3, 0.25) && !_Ps02Rules.FlowOk(+1, 5004, 5005, 0.3, 0.25) && !_Ps02Rules.FlowOk(+1, 5006, 5005, 0.2, 0.25), "L flow: dev POC >= comp POC and share beyond >= VolBeyondPct");
 		Check(_Ps02Rules.FlowOk(-1, 5004, 5005, 30, 25) && !_Ps02Rules.FlowOk(-1, 5006, 5005, 30, 25) && !_Ps02Rules.FlowOk(-1, 5004, 5005, double.NaN, 25), "S flow: dev POC <= comp POC; NaN share fails");
 		Check(Near(_Ps02Rules.Median(new List<double> { 3, 1, 2 }), 2) && Near(_Ps02Rules.Median(new List<double> { 4, 1, 2, 3 }), 2.5) && double.IsNaN(_Ps02Rules.Median(new List<double>())), "Q1 median");
 	}
@@ -195,7 +195,7 @@ static class Program
 		c.T1Mode = ET1Mode.Trigger;
 		c.T1Unit = ETriggerUnit.Points;
 		c.T1Value = t1Points;
-		c.T1ScalePct = 50;
+		c.T1ScalePct = 0.5;
 		c.FinalTargetUnit = ETriggerUnit.Points;
 		c.FinalTargetValue = 0;
 		c.SingleLotMode = single;
@@ -330,7 +330,7 @@ static class Program
 		foreach (int side in new[] { +1, -1 })
 		{
 			double stop = side > 0 ? 5007.5 : 5014.5;
-			int q = _Ps02Rules.RiskQty(100000, 1.0, 5011, stop, Bpv);   // 3.5 pts -> 5
+			int q = _Ps02Rules.RiskQty(100000, 0.01, 5011, stop, Bpv);   // 3.5 pts -> 5
 			Check(q == 5, S(side) + " scale-out: the risk-sized quantity is 5");
 			var e = Gx(9, ESingleLotMode.ExitAtT1, q);
 			var p = Open(e, side, q);

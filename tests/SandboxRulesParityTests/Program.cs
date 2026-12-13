@@ -42,7 +42,7 @@ static class Program
 		bool ReadsDaily(int g);
 		string NotReady(int g, double poc, double sma, double prev, double atr, bool dvpOn);
 		bool Side(int side, bool buy);
-		bool Scale(int mode, out double t1, out int pct, out bool be);
+		bool Scale(int mode, out double t1, out double pct, out bool be);
 		void Preset(ExitConfig c, int mode);   // the 88 sandbox hosts' honorExit block (old) vs ExitConfig.ApplyPreset (new)
 		double Mid(bool lng, double entry, double target, double tick);
 		int RestA(int pos, ref int prev, ref bool filled, ref int anchorAt, int anchor, ref bool on, bool window);
@@ -51,7 +51,7 @@ static class Program
 	}
 
 	// The honorExit block every sandbox ScaleExit host runs (identical in all 88 files at bcc80b0).
-	static void HostBlock(ExitConfig c, bool ok, double t1, int pct, bool be)
+	static void HostBlock(ExitConfig c, bool ok, double t1, double pct, bool be)
 	{
 		if (!ok) return;
 		c.TargetMode = pct > 0 ? ETargetMode.ScaleOutThenRunner : ETargetMode.SingleTarget;
@@ -71,7 +71,7 @@ static class Program
 		public bool ReadsDaily(int g) { return _EntryGates.GateReadsDaily((EEntryGate)g); }
 		public string NotReady(int g, double p, double s, double pr, double a, bool dvp) { return _EntryGates.GateNotReady((EEntryGate)g, p, s, pr, a, dvp); }
 		public bool Side(int side, bool buy) { return _EntryGates.SideAllows((ETradeSide)side, buy); }
-		public bool Scale(int m, out double t1, out int pct, out bool be) { return ExitConfig.PresetParams((EGxPreset)m, out t1, out pct, out be); }
+		public bool Scale(int m, out double t1, out double pct, out bool be) { return ExitConfig.PresetParams((EGxPreset)m, out t1, out pct, out be); }
 		public void Preset(ExitConfig c, int m) { c.ApplyPreset((EGxPreset)m); }
 		public double Mid(bool l, double e, double t, double k) { return _ExitEngine.MidT1Points(l, e, t, k); }
 		public int RestA(int pos, ref int prev, ref bool filled, ref int at, int anchor, ref bool on, bool window)
@@ -91,7 +91,8 @@ static class Program
 
 	static string Cfg(ExitConfig c)
 	{
-		return c.TargetMode + "|" + c.T1Unit + "|" + D(c.T1Value) + "|" + c.T1ScalePct + "|" + c.FinalTargetUnit + "|" + D(c.FinalTargetValue) + "|" + c.BreakEven + "|" + c.SingleLotMode
+		// the golden CSV (pre-T-SR1) stores T1ScalePct as a percent integer, so the fraction is written as round(100 * fraction)
+		return c.TargetMode + "|" + c.T1Unit + "|" + D(c.T1Value) + "|" + (int)Math.Round(c.T1ScalePct * 100) + "|" + c.FinalTargetUnit + "|" + D(c.FinalTargetValue) + "|" + c.BreakEven + "|" + c.SingleLotMode
 			+ "|" + c.BreakEvenUnit + "|" + D(c.BreakEvenValue) + "|" + c.TrailMode + "|" + c.TrailStart + "|" + c.InitialStop + "|" + c.SessionExit + "|" + c.FlatByHHMM;
 	}
 
@@ -99,7 +100,7 @@ static class Program
 	{
 		var c = new ExitConfig { Embedded = true, InitialStop = EInitialStop.EntryProvided };   // the embedded host default (_CustomSignal m_gxCfg)
 		if (k == 1) { c.BreakEven = EBreakEven.Off; c.TargetMode = ETargetMode.None; c.SingleLotMode = ESingleLotMode.RunnerOnly; c.T1Unit = ETriggerUnit.Points; c.T1Value = 7; c.FinalTargetValue = 9; }
-		if (k == 2) { c.BreakEven = EBreakEven.AtTrigger; c.T1ScalePct = 33; c.FinalTargetUnit = ETriggerUnit.Ticks; c.TrailMode = ETrailMode.None; }
+		if (k == 2) { c.BreakEven = EBreakEven.AtTrigger; c.T1ScalePct = 0.33; c.FinalTargetUnit = ETriggerUnit.Ticks; c.TrailMode = ETrailMode.None; }
 		return c;
 	}
 
@@ -157,8 +158,8 @@ static class Program
 		// SR-4 presets: the values, then the config after the host block (old) / ApplyPreset (new) on three starting configs
 		foreach (EGxPreset m in (EGxPreset[])Enum.GetValues(typeof(EGxPreset)))
 		{
-			double t1; int pct; bool be; bool ok = r.Scale((int)m, out t1, out pct, out be);
-			rows.Add("ScaleExit," + (int)m + "," + m + ",-,1," + B(ok) + "|" + D(t1) + "|" + pct + "|" + B(be) + ",-");
+			double t1, pct; bool be; bool ok = r.Scale((int)m, out t1, out pct, out be);
+			rows.Add("ScaleExit," + (int)m + "," + m + ",-,1," + B(ok) + "|" + D(t1) + "|" + (int)Math.Round(pct * 100) + "|" + B(be) + ",-");
 			for (int k = 0; k < 3; k++)
 			{
 				ExitConfig c = Baseline(k); r.Preset(c, (int)m);

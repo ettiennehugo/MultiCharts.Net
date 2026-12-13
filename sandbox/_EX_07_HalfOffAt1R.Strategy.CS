@@ -14,7 +14,7 @@
 // ## 2. Provenance
 // Source: specs/trading-idea-catalogue.md, the EX-07 heading and its Analyst 2 specification.
 // Taken from the source: the entry, the filters, the stop, the target and the time exit named there.
-// Research assumption: ASSUMPTION: The heading scales half at 1 R and moves the stop to breakeven. GX expresses that as ScaleOutThenRunner, T1Value 1, T1ScalePct 50, BreakEven AfterT1. One contract cannot scale. This file does not send an order.
+// Research assumption: ASSUMPTION: The heading scales half at 1 R and moves the stop to breakeven. GX expresses that as ScaleOutThenRunner, T1Value 1, T1ScalePct 0.5, BreakEven AfterT1. One contract cannot scale. This file does not send an order.
 //
 // ## 3. Hypothesis
 // Mechanism: the catalogue entry. This file does not add a claim beyond that entry.
@@ -87,7 +87,7 @@
 // Survivorship: Not applicable
 // Rolls: RollDetection Table (CME roll-date table) when the base is the futures profile base.
 // Data quality: Not yet verified on a chart.
-// Other: ASSUMPTION: The heading scales half at 1 R and moves the stop to breakeven. GX expresses that as ScaleOutThenRunner, T1Value 1, T1ScalePct 50, BreakEven AfterT1. One contract cannot scale. This file does not send an order.
+// Other: ASSUMPTION: The heading scales half at 1 R and moves the stop to breakeven. GX expresses that as ScaleOutThenRunner, T1Value 1, T1ScalePct 0.5, BreakEven AfterT1. One contract cannot scale. This file does not send an order.
 //
 // ## 17. Parameters
 // This file declares no strategy [Input] besides the inherited TraceLevel.
@@ -134,7 +134,7 @@
 // ## 22. Notes
 // Slot copy: rename the public class, its constructor, and any ArgumentException text that names the class, to _TestNN. Order names stay.
 // Market tag: both
-// ASSUMPTION: The heading scales half at 1 R and moves the stop to breakeven. GX expresses that as ScaleOutThenRunner, T1Value 1, T1ScalePct 50, BreakEven AfterT1. One contract cannot scale. This file does not send an order.
+// ASSUMPTION: The heading scales half at 1 R and moves the stop to breakeven. GX expresses that as ScaleOutThenRunner, T1Value 1, T1ScalePct 0.5, BreakEven AfterT1. One contract cannot scale. This file does not send an order.
 // IOG is disabled.
 
 

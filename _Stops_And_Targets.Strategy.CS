@@ -30,6 +30,7 @@ namespace PowerLanguage.Strategy
         [Input]
         public double PctTrailingFloorAmt { get; set; }
 
+        /// <summary>Percent trailing distance as a fraction, 0 to 1 with 1 = 100% (0.02 = 2%; Ettienne 2026-12-09). 0 turns the percent trail off.</summary>
         [Input]
         public double PctTrailingPct { get; set; }
 
@@ -54,7 +55,7 @@ namespace PowerLanguage.Strategy
             }
             if (PublicFunctions.DoubleGreater(PctTrailingFloorAmt, 0) 
                 &&PublicFunctions.DoubleGreater(PctTrailingPct, 0)){
-                GeneratePercentTrailing(PctTrailingFloorAmt, PctTrailingPct);
+                GeneratePercentTrailing(PctTrailingFloorAmt, PctTrailingPct * 100);   // the MultiCharts API takes a percent (2 = 2%); the Input is a fraction
             }
             if (IsSetExitOnClose){
                 GenerateExitOnClose();

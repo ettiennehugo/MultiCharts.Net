@@ -313,10 +313,10 @@ def assertions(journal, trace, cfg, early_close=None, tick=0.25):
         # sizing: the largest whole quantity whose risk to the widened stop fits riskPct of equity (no other cap)
         eq, pct, rd = fnum(a.get("equity")), fnum(a.get("riskPct")), fnum(a.get("R$"))
         if q >= 1 and eq == eq and pct == pct and rd == rd:
-            unit, budget = rd / q, eq * pct / 100.0
+            unit, budget = rd / q, eq * pct   # riskPct is a fraction since the 2026-12-09 0-to-1 rule (0.01 = 1%)
             # T-SR2 / #159: the shared sizer q = min(qA, qR, qV) may size below the risk quantity (allocation / ADV cap); above it is always wrong
             R.check("sizing", s, q * unit <= budget * (1 + 1e-6),
-                    "ARM %s qty %d risk $%.2f vs %.2f%% of equity $%.2f (unit $%.2f): above floor(budget / unit)" % (a["et"], q, rd, pct, eq, unit))
+                    "ARM %s qty %d risk $%.2f vs %.2f%% of equity $%.2f (unit $%.2f): above floor(budget / unit)" % (a["et"], q, rd, pct * 100, eq, unit))
             if (q + 1) * unit <= budget * (1 - 1e-6):
                 R.below_risk_rows.append("ARM %s qty %d below the risk quantity floor(budget / unit) (unit $%.2f, budget $%.2f): a sizer cap, see the SIZE Info line" % (a["et"], q, unit, budget))
         R.check("scale-outs", s, int(fnum(a.get("t1Qty"), -1)) == (q // 2 if q > 1 else (1 if cfg.get("singleLot", "ExitAtT1") == "ExitAtT1" else 0)), "ARM %s qty %d t1Qty %s" % (a["et"], q, a.get("t1Qty")))

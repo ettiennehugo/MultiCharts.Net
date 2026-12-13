@@ -75,7 +75,7 @@ static class Program
 		var c = new ExitConfig();
 		Check(c.InitialStop == EInitialStop.AtrMultiple && c.StopAtrMult == 1.5 && c.StopAtrLength == 14, "default AtrMultiple 1.5 x 14");
 		Check(c.StopTicks == 0 && c.StopSwingBars == 5 && c.StopPct == 0 && c.FillBarDisasterStop, "default stop extras");
-		Check(c.TargetMode == ETargetMode.ScaleOutThenRunner && c.T1Unit == ETriggerUnit.RMultiple && c.T1Value == 1 && c.T1ScalePct == 50, "default T1");
+		Check(c.TargetMode == ETargetMode.ScaleOutThenRunner && c.T1Unit == ETriggerUnit.RMultiple && c.T1Value == 1 && c.T1ScalePct == 0.5, "default T1");
 		Check(c.FinalTargetUnit == ETriggerUnit.RMultiple && c.FinalTargetValue == 0 && c.SingleLotMode == ESingleLotMode.ExitAtT1, "default final off, ExitAtT1");
 		Check(c.BreakEven == EBreakEven.AfterT1 && c.BreakEvenUnit == ETriggerUnit.RMultiple && c.BreakEvenValue == 1 && c.BreakEvenOffsetTicks == 1, "default BE");
 		Check(c.TrailMode == ETrailMode.Chandelier && c.TrailStart == ETrailStart.AfterT1 && c.TrailAtrMult == 3 && c.TrailAtrLength == 22, "default trail");
@@ -94,7 +94,7 @@ static class Program
 			string side = lng ? "long" : "short";
 			var es = Mkt();
 			es.SignalLow = 4990; es.SignalHigh = 5010; es.SwingLow = 4980; es.SwingHigh = 5020; es.EntryStop = lng ? 4990 : 5010;
-			var e = Eng(c => { c.Embedded = true; c.StopTicks = 20; c.StopPct = 1; }, es);
+			var e = Eng(c => { c.Embedded = true; c.StopTicks = 20; c.StopPct = 0.01; }, es);
 			double entry = 5000;
 			e.Effective.InitialStop = EInitialStop.AtrMultiple;
 			double atr = e.InitialStop(lng, entry, es);
@@ -139,7 +139,7 @@ static class Program
 		{
 			var m = Mkt();
 			m.SignalLow = 4990; m.SignalHigh = 5010; m.SwingLow = 4988; m.SwingHigh = 5012;
-			var e = Eng(c => { c.StopTicks = 20; c.StopPct = 0.05; }, m);
+			var e = Eng(c => { c.StopTicks = 20; c.StopPct = 0.0005; }, m);
 			e.Effective.InitialStop = EInitialStop.AtrMultiple;
 			Check(Near(e.DisasterDistance(5000, m), 3.5) && Near(e.DisasterDollars(5000, m), 175), (lng ? "long " : "short ") + "ATR disaster uses the floor, $175/contract");
 			e.Effective.InitialStop = EInitialStop.FixedTicks;
@@ -149,7 +149,7 @@ static class Program
 			e.Config.StopTicks = 20;
 			e.Effective.InitialStop = EInitialStop.Percent;
 			Check(Near(e.DisasterDistance(5000, m), 3.5), "Percent 0.05 of 5000 is under the floor");
-			e.Config.StopPct = 1;
+			e.Config.StopPct = 0.01;
 			Check(Near(e.DisasterDistance(5000, m), 50), "Percent 1 disaster is 50 points");
 			e.Effective.InitialStop = EInitialStop.SignalBarExtreme;
 			double sig = Math.Max(Math.Abs(5000 - (4990 - 0.25)), Math.Abs((5010 + 0.25) - 5000));
@@ -181,7 +181,7 @@ static class Program
 			double entry = 5000, r = 4, tick = 0.25, bpv = 50;
 			string err;
 			double dR = ExitSession.TriggerDistance(ETriggerUnit.RMultiple, 1, entry, r, tick, bpv, out err);
-			double dP = ExitSession.TriggerDistance(ETriggerUnit.PercentOfEntry, 0.5, entry, r, tick, bpv, out err);
+			double dP = ExitSession.TriggerDistance(ETriggerUnit.PercentOfEntry, 0.005, entry, r, tick, bpv, out err);
 			double dT = ExitSession.TriggerDistance(ETriggerUnit.Ticks, 6, entry, r, tick, bpv, out err);
 			double dPt = ExitSession.TriggerDistance(ETriggerUnit.Points, 1.1, entry, r, tick, bpv, out err);
 			double dC = ExitSession.TriggerDistance(ETriggerUnit.CurrencyPerContract, 250, entry, r, tick, bpv, out err);
@@ -224,20 +224,20 @@ static class Program
 	static void T1QtyAndSkip()
 	{
 		int[] qs = { 1, 2, 3, 5 };
-		int[] pcts = { 0, 33, 50, 100 };
+		double[] pcts = { 0, 0.33, 0.5, 1 };
 		foreach (int q in qs)
 		{
-			foreach (int pct in pcts)
+			foreach (double pct in pcts)
 			{
 				int exitAt = ExitSession.T1Qty(q, pct, ESingleLotMode.ExitAtT1, ETargetMode.ScaleOutThenRunner);
 				int runner = ExitSession.T1Qty(q, pct, ESingleLotMode.RunnerOnly, ETargetMode.ScaleOutThenRunner);
 				int expect;
 				if (pct == 0) expect = 0;
 				else if (q == 1) expect = 1;
-				else if (pct >= 100) expect = q;
+				else if (pct >= 1) expect = q;
 				else
 				{
-					expect = (int)Math.Floor(q * (pct / 100.0));
+					expect = (int)Math.Floor(q * pct);
 					if (expect < 1) expect = 1;
 					if (expect > q - 1) expect = q - 1;
 				}
@@ -246,8 +246,8 @@ static class Program
 				if (q == 1 && pct > 0) Check(runner == 0 && exitAt == 1, "q=1 SingleLotMode");
 			}
 		}
-		Check(ExitSession.T1Qty(4, 50, ESingleLotMode.ExitAtT1, ETargetMode.None) == 0, "TargetMode None has no T1");
-		Check(ExitSession.T1Qty(4, 10, ESingleLotMode.ExitAtT1, ETargetMode.SingleTarget) == 4, "SingleTarget takes the whole position");
+		Check(ExitSession.T1Qty(4, 0.5, ESingleLotMode.ExitAtT1, ETargetMode.None) == 0, "TargetMode None has no T1");
+		Check(ExitSession.T1Qty(4, 0.1, ESingleLotMode.ExitAtT1, ETargetMode.SingleTarget) == 4, "SingleTarget takes the whole position");
 
 		var when = new DateTime(2024, 6, 3, 10, 0, 0);
 		foreach (bool lng in new[] { true, false })
@@ -1035,7 +1035,7 @@ static class Program
 		for (int i = 0; i < ExitEffective.InitialStops.Length; i++)
 		{
 			int n = i;
-			var e = Eng(c => { c.Embedded = true; c.InitialStopIdx = n; c.StopTicks = 20; c.StopPct = 1; });
+			var e = Eng(c => { c.Embedded = true; c.InitialStopIdx = n; c.StopTicks = 20; c.StopPct = 0.01; });
 			Check(e.Effective.InitialStop == ExitEffective.InitialStops[n], "InitialStopIdx " + n);
 		}
 		for (int i = 0; i < ExitEffective.Units.Length; i++)
@@ -1342,7 +1342,7 @@ static class Program
 
 	static void PtFillScalesT1()
 	{
-		var e = Eng(c => { c.Embedded = true; c.Id = "TH"; c.T1ScalePct = 50; c.SingleLotMode = ESingleLotMode.ExitAtT1; });
+		var e = Eng(c => { c.Embedded = true; c.Id = "TH"; c.T1ScalePct = 0.5; c.SingleLotMode = ESingleLotMode.ExitAtT1; });
 		var p = new ExitPosition();
 		int planQty = 1;
 		int filled = 100;
@@ -1364,7 +1364,7 @@ static class Program
 
 	static void RunnerStopAfterPartial()
 	{
-		var e = Eng(c => { c.Id = "TH"; c.T1ScalePct = 50; c.SingleLotMode = ESingleLotMode.ExitAtT1; c.BreakEven = EBreakEven.AfterT1; c.BreakEvenOffsetTicks = 1; c.TrailMode = ETrailMode.None; });
+		var e = Eng(c => { c.Id = "TH"; c.T1ScalePct = 0.5; c.SingleLotMode = ESingleLotMode.ExitAtT1; c.BreakEven = EBreakEven.AfterT1; c.BreakEvenOffsetTicks = 1; c.TrailMode = ETrailMode.None; });
 		var p = new ExitPosition();
 		e.Open(p, false, 5000, 5007, 5000, 5007, 2, 0.25, 50, 50000, "THSE", new DateTime(2024, 11, 19, 1, 22, 0), 0);
 		Check(p.T1Qty == 1 && p.OpenQty == 2, "a 2-lot T1 closes 1");
@@ -1386,7 +1386,7 @@ static class Program
 		adv.TimeEt = new DateTime(2024, 11, 19, 1, 41, 0);
 		var d2 = e.Manage(p, adv);
 		Check(d2.Reason == "STOP" && !p.Open, "an adverse bar exits the runner at its stop");
-		var held = Eng(c => { c.BreakEven = EBreakEven.Off; c.TrailMode = ETrailMode.None; c.T1ScalePct = 50; });
+		var held = Eng(c => { c.BreakEven = EBreakEven.Off; c.TrailMode = ETrailMode.None; c.T1ScalePct = 0.5; });
 		var q = new ExitPosition();
 		held.Open(q, true, 5000, 4990, 5000, 4990, 2, 0.25, 50, 50000, "THLE", new DateTime(2024, 11, 17, 18, 21, 0), 0);
 		var t1 = Bar(true, q.T1Level + 0.25, 4995, q.T1Level);
@@ -1402,7 +1402,7 @@ static class Program
 	// between trades. Start resolved the first trade's SingleTarget; without Reconfigure the next ScaleOutThenRunner plan has no T1.
 	static void ReconfigurePerTrade()
 	{
-		var e = Eng(c => { c.Id = "A228"; c.Embedded = true; c.InitialStop = EInitialStop.EntryProvided; c.TargetMode = ETargetMode.SingleTarget; c.T1Unit = ETriggerUnit.Points; c.T1Value = 0; c.T1ScalePct = 50; c.FinalTargetUnit = ETriggerUnit.Points; c.FinalTargetValue = 20; c.BreakEven = EBreakEven.Off; c.TrailMode = ETrailMode.None; c.SingleLotMode = ESingleLotMode.ExitAtT1; });
+		var e = Eng(c => { c.Id = "A228"; c.Embedded = true; c.InitialStop = EInitialStop.EntryProvided; c.TargetMode = ETargetMode.SingleTarget; c.T1Unit = ETriggerUnit.Points; c.T1Value = 0; c.T1ScalePct = 0.5; c.FinalTargetUnit = ETriggerUnit.Points; c.FinalTargetValue = 20; c.BreakEven = EBreakEven.Off; c.TrailMode = ETrailMode.None; c.SingleLotMode = ESingleLotMode.ExitAtT1; });
 		Check(!e.T1On && e.BeDisabled, "the first trade (no valid void) resolves SingleTarget, BreakEven off");
 		// Next trade: a valid void 5 points ahead, mu_major 20 points ahead, BreakEven AfterT1 (A2-28's armGx).
 		e.Config.TargetMode = ETargetMode.ScaleOutThenRunner; e.Config.T1Value = 5; e.Config.BreakEven = EBreakEven.AfterT1;
@@ -1434,7 +1434,7 @@ static class Program
 
 	static void EmbeddedFillDefersT1()
 	{
-		var e = Eng(c => { c.Id = "TH"; c.Embedded = true; c.T1ScalePct = 50; c.SingleLotMode = ESingleLotMode.ExitAtT1; c.BreakEven = EBreakEven.AfterT1; c.BreakEvenOffsetTicks = 1; c.TrailMode = ETrailMode.None; });
+		var e = Eng(c => { c.Id = "TH"; c.Embedded = true; c.T1ScalePct = 0.5; c.SingleLotMode = ESingleLotMode.ExitAtT1; c.BreakEven = EBreakEven.AfterT1; c.BreakEvenOffsetTicks = 1; c.TrailMode = ETrailMode.None; });
 		var p = new ExitPosition();
 		e.Open(p, true, 5000, 4990, 5000, 4990, 1, 0.25, 20, 50000, "THLE", new DateTime(2024, 11, 17, 18, 52, 0), 0);
 		Check(p.T1Qty == 1 && p.OpenQty == 1, "a recorded 1-lot would exit all at T1");

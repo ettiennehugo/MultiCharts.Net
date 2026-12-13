@@ -46,8 +46,8 @@ namespace PowerLanguage.Function
 		/// The MM freezes it at the fill. Read only under EPortSizing.MinOfProposed.</summary>
 		public const string UnitCost = "pm.unitCost";
 		/// <summary>Rev 2.9 (M-PORT §5.3b item 1, overview §7.8.1 item 11; Ettienne 2026-11-30 on #160 Q2): the strategy's AllocationPct, a
-		/// percent in (0, 100] (50 = 50%), written at the arm with pm.qtyCode. Under MinOfProposed the MM caps the entry at
-		/// floor(allocPct/100 × current book / pm.unitCost) as well as by the book's remaining capital. NaN = not published (book remainder only).</summary>
+		/// fraction in (0, 1] (0.5 = 50%; 0-to-1 rule, Ettienne 2026-12-09), written at the arm with pm.qtyCode. Under MinOfProposed the MM caps the entry at
+		/// floor(allocPct × current book / pm.unitCost) as well as by the book's remaining capital. NaN = not published (book remainder only).</summary>
 		public const string AllocPct = "pm.allocPct";
 		// book-level values written by the MM into CommonPortfolioData
 		/// <summary>#159 (Ettienne 2026-12-07, item 8): the shared portfolio book equity (initial capital plus every publisher's pm.pnl), written
@@ -457,7 +457,7 @@ namespace PowerLanguage.Function
 			v.rDollarW = Num(get, _PortKeys.RDollarW);
 			o = get(_PortKeys.QtyCode); v.qtyCode = o is int ? (int)o : 0;
 			v.unitCost = Num(get, _PortKeys.UnitCost);   // rev 2.9 §5.3b: margin (future) or price (stock) per unit; NaN = not published
-			v.allocPct = Num(get, _PortKeys.AllocPct);   // rev 2.9 §5.3b item 1: AllocationPct (percent); NaN = not published
+			v.allocPct = Num(get, _PortKeys.AllocPct);   // rev 2.9 §5.3b item 1: AllocationPct (fraction 0 to 1); NaN = not published
 			v.riskOpen = Num(get, _PortKeys.RiskOpen); if (double.IsNaN(v.riskOpen)) v.riskOpen = 0;
 			v.vol = Num(get, _PortKeys.Vol);
 			v.pnl = Num(get, _PortKeys.Pnl); if (double.IsNaN(v.pnl)) v.pnl = 0;
@@ -496,7 +496,7 @@ namespace PowerLanguage.Function
 		public int qtyCode;
 		/// <summary>pm.unitCost (rev 2.9 §5.3b): $ committed per contract or share; NaN = not published.</summary>
 		public double unitCost = double.NaN;
-		/// <summary>pm.allocPct (rev 2.9 §5.3b item 1): AllocationPct in percent (0, 100]; NaN = not published.</summary>
+		/// <summary>pm.allocPct (rev 2.9 §5.3b item 1): AllocationPct as a fraction in (0, 1]; NaN = not published.</summary>
 		public double allocPct = double.NaN;
 		/// <summary>pm.stamp (bar time of the last publish); MinValue = unknown. Journal only (tie line).</summary>
 		public DateTime stamp = DateTime.MinValue;
@@ -597,18 +597,18 @@ namespace PowerLanguage.Function
 			set(_PortKeys.AllocPct, AllocPctOrNaN(allocPct));
 		}
 
-		/// <summary>Overview §7.8.1 AllocationPct defaults (Decided by Ettienne 2026-11-29 20:51 CT): futures 50%, stocks and ETFs 30%.</summary>
-		public const double AllocPctFuture = 50, AllocPctStock = 30;
-		/// <summary>Confirmed by Ettienne 2026-12-07 (P16): spot FX and crypto use the same AllocationPct default as stocks and ETFs (30%).</summary>
-		public const double AllocPctSpotFx = 30, AllocPctCrypto = 30;
+		/// <summary>Overview §7.8.1 AllocationPct defaults (Decided by Ettienne 2026-11-29 20:51 CT): futures 50%, stocks and ETFs 30%; stored as fractions (0.5, 0.3).</summary>
+		public const double AllocPctFuture = 0.5, AllocPctStock = 0.3;
+		/// <summary>Confirmed by Ettienne 2026-12-07 (P16): spot FX and crypto use the same AllocationPct default as stocks and ETFs (30%, stored as 0.3).</summary>
+		public const double AllocPctSpotFx = 0.3, AllocPctCrypto = 0.3;
 
-		/// <summary>pm.allocPct as published: the percent when in (0, 100], else NaN (the MM then caps by the book remainder only).</summary>
+		/// <summary>pm.allocPct as published: the fraction when in (0, 1], else NaN (the MM then caps by the book remainder only).</summary>
 		public static double AllocPctOrNaN(double allocPct)
 		{
-			return allocPct > 0 && allocPct <= 100 ? allocPct : double.NaN;
+			return allocPct > 0 && allocPct <= 1 ? allocPct : double.NaN;
 		}
 
-		/// <summary>The default AllocationPct portfolioArm publishes when the host passes none: 50 for a future, 30 for a stock or ETF, NaN for
+		/// <summary>The default AllocationPct portfolioArm publishes when the host passes none: 0.5 for a future, 0.3 for a stock or ETF, NaN for
 		/// any other class (no own ceiling; the book remainder still applies).</summary>
 		public static double DefaultAllocPct(bool isFuture, bool isStock)
 		{
@@ -647,11 +647,12 @@ namespace PowerLanguage.Function
 	}
 
 	/// <summary>
+	/// All three percentage inputs are fractions 0 to 1 (1 = 100%; Ettienne 2026-12-09): AllocationPct 0.5 = 50%, RiskPct 0.01 = 1%, MaxAdvPct 0.2 = 20%.
 	/// #159 shared sizer, pure C# (tests/PortMMTests). Programme overview rev 1.12 §7.8.1; M-INSTR §9.3; Ettienne 2026-12-07 confirmations.
 	/// q = min(qA, qR, qV), every cap floored, never forced to 1:
-	///   qA = floor(AllocationPct/100 × E / unitCost)   unitCost = maintenance margin per contract (future) or entry price × BPV (stock / ETF)
-	///   qR = floor(RiskPct/100 × E / (stopDistance × BPV))   stopDistance = the widened stop when it is valid, else the structural stop
-	///   qV = floor(MaxAdvPct/100 × ADV20)   ADV20 from a separate daily data series; warm-up (fewer than 20 completed days) gives q = 0
+	///   qA = floor(AllocationPct × E / unitCost)   unitCost = maintenance margin per contract (future) or entry price × BPV (stock / ETF)
+	///   qR = floor(RiskPct × E / (stopDistance × BPV))   stopDistance = the widened stop when it is valid, else the structural stop
+	///   qV = floor(MaxAdvPct × ADV20)   ADV20 from a separate daily data series; warm-up (fewer than 20 completed days) gives q = 0
 	/// </summary>
 	public static class _PortSize
 	{
@@ -659,10 +660,12 @@ namespace PowerLanguage.Function
 		public const int AdvDays = 20;
 		/// <summary>Confirmed by Ettienne 2026-12-07 (item 4).</summary>
 		public const int FixedContractsDefault = 2;
-		/// <summary>Confirmed by Ettienne 2026-12-07 (item 5, P16): AllocationPct 0 = the asset-class default (_PortArm.AllocPctFuture 50, AllocPctStock / AllocPctSpotFx / AllocPctCrypto 30).</summary>
+		/// <summary>Confirmed by Ettienne 2026-12-07 (item 5, P16): AllocationPct 0 = the asset-class default (_PortArm.AllocPctFuture 0.5, AllocPctStock / AllocPctSpotFx / AllocPctCrypto 0.3).</summary>
 		public const double AllocationPctClassDefault = 0;
-		/// <summary>Decided 2026-11-29 (overview §7.8.1): RiskPct 1, MaxAdvPct 20.</summary>
-		public const double RiskPctDefault = 1, MaxAdvPctDefault = 20;
+		/// <summary>Decided 2026-11-29 (overview §7.8.1): RiskPct 0.01 (1%), MaxAdvPct 0.2 (20%); fractions since 2026-12-09.</summary>
+		public const double RiskPctDefault = 0.01, MaxAdvPctDefault = 0.2;
+		/// <summary>Upper bound of RiskPct: 1 = 100% of equity (0-to-1 rule; Ettienne widened the range from (0, 0.01] to (0, 1] on 2026-12-13, default stays 0.01).</summary>
+		public const double RiskPctMax = 1.0;
 		/// <summary>Floor tolerance, the same as _PortMath.BookSize (a value one ulp under an integer still counts as that integer).</summary>
 		public const double FloorEpsilon = 1e-9;
 		/// <summary>Confirmed by Ettienne 2026-12-07 (P5): the AdvDataStream input has no default. 0 = not set, and ThreeCap refuses to run
@@ -688,8 +691,8 @@ namespace PowerLanguage.Function
 			return (int)Math.Floor(x + FloorEpsilon);
 		}
 
-		/// <summary>Confirmed by Ettienne 2026-12-07 (item 5, P16): input 0 = the class default (50 future, 30 stock / ETF / spot FX / crypto);
-		/// a value in (0, 100] is used as is. NaN for a class with no default (index and the rest) or an out-of-range input (the caller validates first).</summary>
+		/// <summary>Confirmed by Ettienne 2026-12-07 (item 5, P16): input 0 = the class default (0.5 future, 0.3 stock / ETF / spot FX / crypto);
+		/// a value in (0, 1] is used as is. NaN for a class with no default (index and the rest) or an out-of-range input (the caller validates first).</summary>
 		public static double ResolveAllocationPct(double input, bool isFuture, bool isStock)
 		{
 			return ResolveAllocationPct(input, isFuture, isStock, false, false);
@@ -706,17 +709,17 @@ namespace PowerLanguage.Function
 				if (isCrypto) return _PortArm.AllocPctCrypto;
 				return double.NaN;
 			}
-			return input > 0 && input <= 100 ? input : double.NaN;
+			return input > 0 && input <= 1 ? input : double.NaN;
 		}
 
-		/// <summary>Overview §7.8.1 item 5 validation: 0 &lt; RiskPct ≤ 1, AllocationPct 0 (class default) or in (0, 100], 0 &lt; MaxAdvPct ≤ 100,
+		/// <summary>Overview §7.8.1 item 5 validation: 0 &lt; RiskPct ≤ 1 (a fraction, default 0.01), AllocationPct 0 (class default) or in (0, 1], 0 &lt; MaxAdvPct ≤ 1,
 		/// FixedContracts ≥ 1. An invalid value is replaced by its default and named in the returned warning (null = all valid).</summary>
 		public static string Validate(ref double allocationPct, ref double riskPct, ref double maxAdvPct, ref int fixedContracts)
 		{
 			var w = new List<string>();
-			if (!(allocationPct == AllocationPctClassDefault || (allocationPct > 0 && allocationPct <= 100))) { w.Add("AllocationPct(" + Num(allocationPct) + ") not 0 or in (0, 100] -> 0 (class default)"); allocationPct = AllocationPctClassDefault; }
-			if (!(riskPct > 0 && riskPct <= 1)) { w.Add("RiskPct(" + Num(riskPct) + ") not in (0, 1] -> " + Num(RiskPctDefault)); riskPct = RiskPctDefault; }
-			if (!(maxAdvPct > 0 && maxAdvPct <= 100)) { w.Add("MaxAdvPct(" + Num(maxAdvPct) + ") not in (0, 100] -> " + Num(MaxAdvPctDefault)); maxAdvPct = MaxAdvPctDefault; }
+			if (!(allocationPct == AllocationPctClassDefault || (allocationPct > 0 && allocationPct <= 1))) { w.Add("AllocationPct(" + Num(allocationPct) + ") not 0 or in (0, 1] -> 0 (class default)"); allocationPct = AllocationPctClassDefault; }
+			if (!(riskPct > 0 && riskPct <= RiskPctMax)) { w.Add("RiskPct(" + Num(riskPct) + ") not in (0, " + Num(RiskPctMax) + "] -> " + Num(RiskPctDefault)); riskPct = RiskPctDefault; }
+			if (!(maxAdvPct > 0 && maxAdvPct <= 1)) { w.Add("MaxAdvPct(" + Num(maxAdvPct) + ") not in (0, 1] -> " + Num(MaxAdvPctDefault)); maxAdvPct = MaxAdvPctDefault; }
 			if (fixedContracts < 1) { w.Add("FixedContracts(" + fixedContracts.ToString(CultureInfo.InvariantCulture) + ") < 1 -> " + FixedContractsDefault.ToString(CultureInfo.InvariantCulture)); fixedContracts = FixedContractsDefault; }
 			return w.Count == 0 ? null : string.Join("; ", w);
 		}
@@ -756,13 +759,13 @@ namespace PowerLanguage.Function
 				return p;
 			}
 			if (!(unitCost > 0) || double.IsInfinity(unitCost)) { p.invalid = "unitCost(" + Num(unitCost) + ") unknown"; return p; }
-			if (!(allocPct > 0 && allocPct <= 100)) { p.invalid = "AllocationPct(" + Num(allocPct) + ") unresolved"; return p; }
-			if (!(riskPct > 0 && riskPct <= 1)) { p.invalid = "RiskPct(" + Num(riskPct) + ") not in (0, 1]"; return p; }
-			if (!(maxAdvPct > 0 && maxAdvPct <= 100)) { p.invalid = "MaxAdvPct(" + Num(maxAdvPct) + ") not in (0, 100]"; return p; }
-			p.qA = Floor(allocPct / 100.0 * equity / unitCost);
-			p.qR = Floor(riskPct / 100.0 * equity / (p.riskDistance * bpv));
+			if (!(allocPct > 0 && allocPct <= 1)) { p.invalid = "AllocationPct(" + Num(allocPct) + ") unresolved"; return p; }
+			if (!(riskPct > 0 && riskPct <= RiskPctMax)) { p.invalid = "RiskPct(" + Num(riskPct) + ") not in (0, " + Num(RiskPctMax) + "]"; return p; }
+			if (!(maxAdvPct > 0 && maxAdvPct <= 1)) { p.invalid = "MaxAdvPct(" + Num(maxAdvPct) + ") not in (0, 1]"; return p; }
+			p.qA = Floor(allocPct * equity / unitCost);
+			p.qR = Floor(riskPct * equity / (p.riskDistance * bpv));
 			bool warm = double.IsNaN(adv);
-			p.qV = warm ? 0 : Floor(maxAdvPct / 100.0 * adv);
+			p.qV = warm ? 0 : Floor(maxAdvPct * adv);
 			p.q = Math.Min(p.qA, Math.Min(p.qR, p.qV));
 			p.bind = warm ? ESizeBind.AdvWarmup : BindOf(p.qA, p.qR, p.qV);
 			return p;
@@ -886,16 +889,17 @@ namespace PowerLanguage.Function
 	/// <summary>M-PORT total open-risk cap (spec §5.4 item 0): the TotalRiskCapPct [Input] and the widened-risk check.</summary>
 	public static class _PortRiskCap
 	{
-		public const double DefaultPct = 10;
+		/// <summary>Default TotalRiskCapPct as a fraction: 0.1 = 10% (0-to-1 rule, Ettienne 2026-12-09).</summary>
+		public const double DefaultPct = 0.1;
 
-		/// <summary>Input percent (0, 100] -> fraction. NaN/inf/<= 0 -> default 10% with a warning; > 100 -> clamped to 100% with a warning.</summary>
+		/// <summary>Input fraction (0, 1] -> the cap fraction. NaN/inf/<= 0 -> default 10% with a warning; > 1 -> clamped to 100% with a warning.</summary>
 		public static double Fraction(double pct, out string warning)
 		{
 			warning = null;
 			if (double.IsNaN(pct) || double.IsInfinity(pct) || pct <= 0)
-			{ warning = $"TotalRiskCapPct({pct}) must be in (0, 100]: using the default {DefaultPct}%"; return DefaultPct / 100; }
-			if (pct > 100) { warning = $"TotalRiskCapPct({pct}) > 100: clamped to 100%"; return 1.0; }
-			return pct / 100;
+			{ warning = $"TotalRiskCapPct({pct}) must be in (0, 1]: using the default {DefaultPct}"; return DefaultPct; }
+			if (pct > 1) { warning = $"TotalRiskCapPct({pct}) > 1: clamped to 1 (100%)"; return 1.0; }
+			return pct;
 		}
 
 		/// <summary>Widened $ per contract: pm.R$w when finite and >= pm.R$, else pm.R$.</summary>
@@ -994,13 +998,13 @@ namespace PowerLanguage.Function
 			return (int)Math.Floor(mult * c.riskPerTrade * book / rDollar + 1e-9);
 		}
 
-		/// <summary>Per-strategy allocation ceiling in units: floor(allocPct/100 × book / unitCost); int.MaxValue when allocPct is not published.</summary>
+		/// <summary>Per-strategy allocation ceiling in units: floor(allocPct × book / unitCost); int.MaxValue when allocPct is not published.</summary>
 		public static int CeilingSize(double allocPct, double book, double unitCost)
 		{
 			double a = _PortArm.AllocPctOrNaN(allocPct);
 			if (double.IsNaN(a)) return int.MaxValue;
 			if (!(unitCost > 0) || double.IsInfinity(unitCost) || !(book > 0)) return 0;
-			double q = Math.Floor(a / 100.0 * book / unitCost + 1e-9);
+			double q = Math.Floor(a * book / unitCost + 1e-9);
 			return q >= int.MaxValue ? int.MaxValue : (int)q;
 		}
 
@@ -1198,7 +1202,7 @@ namespace PowerLanguage.Function
 		/// <summary>The per-strategy ceiling deny line (§5.3b item 1): AllocationPct x current book is below one unit.</summary>
 		public static string CeilingSkipLine(string id, int index, double allocPct, double book, double unitCost)
 		{
-			return $"PORT Info: {id}#{index} skipped: allocation ceiling {allocPct:0.##}% of book ${book:0.00} = ${allocPct / 100.0 * book:0.00} < unit ${unitCost:0.00}";
+			return $"PORT Info: {id}#{index} skipped: allocation ceiling {allocPct * 100:0.##}% of book ${book:0.00} = ${allocPct * book:0.00} < unit ${unitCost:0.00}";
 		}
 
 		/// <summary>Deny with a full journal line (deduped like skip: once per strategy and reason).</summary>
@@ -1433,7 +1437,7 @@ namespace PowerLanguage.Function
 					q = Math.Min(s.qtyCode, Math.Min(nBook, nAlloc));
 					if (q < config.minContracts) { skip(d[i], s, "size < minContracts", $"proposed({s.qtyCode}) book({nBook}) alloc({nAlloc}) n({q}) mult {m:0.###} R$ {s.rDollar}"); continue; }
 					string bind = q == s.qtyCode ? "Proposal" : q == nBook ? "Book" : q == nCeil && nCeil < nRem ? "Allocation" : "BookAllocation";
-					string ceilTxt = double.IsNaN(pct) ? "none" : $"{pct:0.##}% = {nCeil}";
+					string ceilTxt = double.IsNaN(pct) ? "none" : $"{pct * 100:0.##}% = {nCeil}";
 					allowNote = $"proposed({s.qtyCode}) book({nBook}) alloc({nAlloc}) n({q}) bind({bind}) ceiling({ceilTxt}) remaining({nRem}) unit ${unit:0.00} committed ${committed - ownCommit:0.00} of book ${book:0.00}";
 					nq = q;
 				}

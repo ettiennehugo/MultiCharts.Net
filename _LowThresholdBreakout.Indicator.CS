@@ -21,8 +21,8 @@ namespace PowerLanguage.Indicator
     [Input] public EScanBullishBearish ScanBullishBearish { get; set; }  //market direction to scan
     [Input] public int TradeIntensityShortPeriod { get; set; }  //short period for the trade intensity filter
     [Input] public int TradeIntensityLongPeriod { get; set; }  //short period for the trade intensity filter
-    [Input] public double TradeIntensityPercent { get; set; } //percentage for trade intensity
-    [Input] public double PreviousDayIncreasePercent { get; set; }  //percentage increase for pervious trading day to limit how much price can move before the low threshold detection
+    [Input] public double TradeIntensityPercent { get; set; } //fraction for trade intensity, 0 to 1 (0.05 = 5%)
+    [Input] public double PreviousDayIncreasePercent { get; set; }  //fraction (0 to 1, 0.02 = 2%) increase for previous trading day to limit how much price can move before the low threshold detection
     [Input] public double MinimumPrice { get; set; }          //minimum price for stock
     [Input] public double MinimumAverageVolume { get; set; }  //minimum average volume for stock to trade at
     [Input] public int AverageVolumeLength { get; set; }      //length in number of bars used to compute average volume

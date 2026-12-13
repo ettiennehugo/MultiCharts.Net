@@ -31,9 +31,9 @@ namespace PowerLanguage
 		{
       //constants
       public const EScanBullishBearish SCAN_BULLISH_BEARISH = EScanBullishBearish.BullishAndBearish;
-      public const double PERCENTAGE_CHANGE = 4.0;
+      public const double PERCENTAGE_CHANGE = 0.04;   //fraction, 0.04 = 4%
       public const double DOLLAR_CHANGE = 0.0;
-      public const double PERCENTAGE_CLOSE_FACTOR = 5.0;
+      public const double PERCENTAGE_CLOSE_FACTOR = 0.05;   //fraction of the bar range, 0.05 = 5%
       public const int CONSECUTIVE_DAY_FILTER = 3;
       public const double MINIMUM_PRICE = 10.0;
       public const double MINIMUM_AVERAGE_VOLUME = 100000;
@@ -43,9 +43,9 @@ namespace PowerLanguage
 
       //input
       [Input] public EScanBullishBearish ScanBullishBearish { get; set; }  //market direction to scan
-      [Input] public double PercentageChange { get; set; }      //percentage increase/decrease in a stock price on the current/historic day - use for nano/micro/small/mid cap stocks
+      [Input] public double PercentageChange { get; set; }      //fraction (0 to 1, 0.04 = 4%) increase/decrease in a stock price on the current/historic day - use for nano/micro/small/mid cap stocks
       [Input] public double DollarChange { get; set; }          //dollar increase/decrease in a stock price on the current/historic day - use for large/mega cap stocks
-      [Input] public double PercentageCloseFactor { get; set; } //factor used to determine how far the price should close from the low/high to meet momentum criteria
+      [Input] public double PercentageCloseFactor { get; set; } //fraction of the bar range (0 to 1) used to determine how far the price should close from the low/high to meet momentum criteria
       [Input] public int ConsecutiveDayFilter { get; set; }      //filter out stocks that are up/down by consecutive bars, must be less than this number
       [Input] public double MinimumPrice { get; set; }          //minimum price for stock
       [Input] public double MinimumAverageVolume { get; set; }  //minimum average volume for stock to trade at
@@ -110,8 +110,8 @@ namespace PowerLanguage
         m_currentBarDirection = ECurrentBarDirection.None;
 
         //compute general values based off inputs
-        m_percentageCloseFactor = PercentageCloseFactor / 100;
-        m_percentageChange = PercentageChange / 100;
+        m_percentageCloseFactor = PercentageCloseFactor;
+        m_percentageChange = PercentageChange;
 
         //determine the first bar to check
         m_firstBarToCheck = ConsecutiveDayFilter >= AverageVolumeLength ? ConsecutiveDayFilter : AverageVolumeLength;

@@ -13,7 +13,7 @@ namespace PowerLanguage.Strategy
 	/// = session stop; weekly closed-trade R <= weeklyHalveR (-3) halves size, <= weeklyObserveR (-6) = observe only) and per-strategy
 	/// kill switches (ForceClosePosition, then Paused once flat). It never blocks exits. Logic lives in _PortMM (_PortMM.Function.CS, unit-tested off-MC).
 	/// One [Input] (Ettienne, 2026-10-31): TotalRiskCapPct = outer ceiling on the combined widened open risk of all strategies,
-	/// % of book, (0, 100], default 10. Rev 2.9 (M-PORT §5.3b item 6, Ettienne 2026-11-30): TieBreakSeed = seed of the same-step tie
+	/// fraction of book, (0, 1], default 0.1 (10%; 0-to-1 rule, Ettienne 2026-12-09). Rev 2.9 (M-PORT §5.3b item 6, Ettienne 2026-11-30): TieBreakSeed = seed of the same-step tie
 	/// order under sizing MinOfProposed (default 1; same seed = same order on a rerun). Everything else: subclass and override Config.
 	/// </summary>
 	public class _PortfolioRiskManager : PortfolioSignalObject
@@ -23,7 +23,7 @@ namespace PowerLanguage.Strategy
 		private readonly HashSet<string> m_logged = new HashSet<string>();
 		private readonly BookPublishLog m_bookLog = new BookPublishLog();   // P7: the per-step pm.book Info line (on change + first publish)
 
-		/// <summary>Total open-risk cap, % of book (0, 100], default 10: a new entry whose widened risk would push the combined total
+		/// <summary>Total open-risk cap, fraction of book (0, 1], default 0.1 (10%): a new entry whose widened risk would push the combined total
 		/// over it is skipped (never size-cut). Applies on top of heatCap; the tighter binds. Invalid values: warning, then default/clamp.</summary>
 		[Input] public double TotalRiskCapPct { get; set; }
 

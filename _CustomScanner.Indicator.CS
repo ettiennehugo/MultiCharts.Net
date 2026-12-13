@@ -13,7 +13,7 @@ namespace PowerLanguage.Indicator{
 		public _CustomScanner(object _ctx):base(_ctx){}
 
 		//inputs
-		[Input] public double PercentageChange { get; set; }			//percentage increase/decrease in a stock
+		[Input] public double PercentageChange { get; set; }			//fraction (0 to 1, 1 = 100%) increase/decrease in a stock
 		[Input] public int BarCount { get; set; }									//number of bars to check for the specific increase/decrease
 		[Input] public double MinimumPrice { get; set; }					//minimum price for stock
 		[Input] public double MinimumAverageVolume { get; set; }	//minimum average volume for stock to trade at
@@ -27,7 +27,7 @@ namespace PowerLanguage.Indicator{
 		protected override void Create() {
 			Debug = false;
 			Historical = false;		//assume real time use
-			PercentageChange = 100;
+			PercentageChange = 1.0;   //fraction, 1 = 100%
 			BarCount = 252;
 			MinimumPrice = 10.0;
 			MinimumAverageVolume = 100000;
@@ -45,7 +45,7 @@ namespace PowerLanguage.Indicator{
 			{
 				case CalculationReason.Default:
 					//determine the percentage change criteria and liquidity criteria
-					bool percentChangeCriteria = PercentageChange > 0 ? Bars.CurrentBar >= BarCount && Bars.Close[0] != 0.0 && (Bars.Close[BarCount - 1] / Bars.Close[0]) > (PercentageChange / 100.0) : Bars.CurrentBar >= BarCount && Bars.Close[0] != 0.0 && (Bars.Close[BarCount - 1] / Bars.Close[0]) < (PercentageChange / 100.0);
+					bool percentChangeCriteria = PercentageChange > 0 ? Bars.CurrentBar >= BarCount && Bars.Close[0] != 0.0 && (Bars.Close[BarCount - 1] / Bars.Close[0]) > (PercentageChange) : Bars.CurrentBar >= BarCount && Bars.Close[0] != 0.0 && (Bars.Close[BarCount - 1] / Bars.Close[0]) < (PercentageChange);
 					bool liquidityCriteria = Bars.CurrentBar >= AverageVolumeLength && Bars.Close[0] >= MinimumPrice && MinimumAverageVolume >= Bars.TrueVolume().AverageCustom(AverageVolumeLength);
 
 					if (Debug) {
