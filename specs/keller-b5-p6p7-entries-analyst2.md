@@ -1,5 +1,8 @@
 # Keller B5 Parts 6–7: testable entries (addendum to M-DVP rev 2.1)
 
+> **Percent inputs are fractions (0–1), per PR #200.**
+
+
 **For:** Ettienne Hugo · **By:** Grok Bot (Analyst 2) · **Date:** Thu 22 Oct 2026, 23:20 EDT · **Status:** draft for review. This is documentation only: no code was changed and nothing was pushed.
 **Inputs:** `kindle-notes/keller-b5-dvp-analyst2.md` (Run 2: Part 6, 7.1; Run 3: 7.4 tail, 7.5; Run 4: Appendix F, Part 8, Appendices A–E), `specs/keller-b5-catalogue-additions.md` (rev 2.1, KD-01..05, Holm family), `specs/sandbox-entries-feasibility.md`, `specs/missing-functionality-specs.md`, and the catalogue (A2-08/11 acceptance convention, A2-26..33, A2-40/59).
 
@@ -164,7 +167,7 @@ Notation:
 ## 3. Slot and config plan
 - `_Test1` and `_Test2` here mean the **KD batch**, scheduled after Batch 2. The Batch-1/2 `_Test1/_Test2` assignments stay as they are. Running G0 + KD studies in `_Test1` reuses the Gate-0 host.
 - **Protected config, set by the slot (no `[Input]`):**
-  - `DvpConfig { enabled = true; streams = {1}; winLen = 240; degMode = DevCoverageFrozen /* rev 2.1; BIC report-only */; degMax = 3; manRows = 64; manSpan = 3; vaPct = 70; nodeProm = 0.12; useFib = true; fibRanges = 3; confTol = 0.30; confMode = FamilyCount; minFamilies = 3; reportWeights = {1.00/0.77}; rowFloorTicks = 1; rollAdjust = BackAdjusted; journalFits = true; journalRails = true }`
+  - `DvpConfig { enabled = true; streams = {1}; winLen = 240; degMode = DevCoverageFrozen /* rev 2.1; BIC report-only */; degMax = 3; manRows = 64; manSpan = 3; vaPct = 0.70; nodeProm = 0.12; useFib = true; fibRanges = 3; confTol = 0.30; confMode = FamilyCount; minFamilies = 3; reportWeights = {1.00/0.77}; rowFloorTicks = 1; rollAdjust = BackAdjusted; journalFits = true; journalRails = true }`
   - `PriceActionConfig.enabled = true` (pivots 20/40/80)
   - `LevelStudyConfig.enabled = true` (KD-11)
   - `RollDetection` on

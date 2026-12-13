@@ -176,7 +176,7 @@ public enum EInitialStop { EntryProvided, AtrMultiple, FixedTicks, SignalBarExtr
 | `FixedTicks` | entry − `StopTicks` × tick | entry + `StopTicks` × tick | `StopTicks` (int, default 0; must be > 0 with this mode) |
 | `SignalBarExtreme` (selectable, owner-approved 18:18–18:21 ET) | low of the bar before the fill − 1 tick | high of the bar before the fill + 1 tick | — (`_ExitHalfRiskHalfRoll`'s R) |
 | `SwingExtreme` | lowest low of the last `StopSwingBars` closed bars − 1 tick | highest high of the last `StopSwingBars` closed bars + 1 tick | `StopSwingBars` (int, 5) |
-| `Percent` | entry × (1 − `StopPct`/100) | entry × (1 + `StopPct`/100) | `StopPct` (double, default 0; must be > 0 with this mode); `_StopsAndTargets`-compatible |
+| `Percent` | entry × (1 − `StopPct`) | entry × (1 + `StopPct`) | `StopPct` (double, default 0; must be > 0 with this mode); `_StopsAndTargets`-compatible |
 
 - **Floor:** the stop's distance from entry is always at least the M-INSTR cost floor (ES 14, NQ 19 ticks), via `CostModel.WidenedStop`. A long stop is never above entry − floor; a short stop is never below entry + floor.
 - **Invalid stop settings** (**Analyst decision (2026-11-12), owner may override.**): `FixedTicks` with `StopTicks` ≤ 0, `Percent` with `StopPct` ≤ 0, `SwingExtreme` with `StopSwingBars` ≤ 0, or `EntryProvided` in the wrapper (which has no entry stop to read) is logged once at `StartCalc` as `<ID> Error: GX INITIAL-STOP invalid(<mode> <input>=<value>) using AtrMultiple`, and the stop falls back to `AtrMultiple` with `StopAtrMult` / `StopAtrLength`. A trade is never left without a stop.
@@ -202,7 +202,7 @@ public enum ETriggerUnit { RMultiple, PercentOfEntry, Ticks, Points, CurrencyPer
 
 **Units:**
 - `RMultiple` (default): d = value × R per contract (as above), in price.
-- `PercentOfEntry`: d = ref × value / 100. Example: 0.5 ⇒ 0.5% of entry.
+- `PercentOfEntry`: d = ref × value (the value is a fraction). Example: 0.005 ⇒ 0.5% of entry.
 - `Ticks`: d = value × tick.
 - `Points`: d = value price points. ES: 1 point = 4 ticks = $50 per contract.
 - `CurrencyPerContract`: d = value ÷ BigPointValue. The open profit per contract reaches value $. Example: ES $250 ⇒ 5 points.
@@ -214,15 +214,15 @@ public enum ETriggerUnit { RMultiple, PercentOfEntry, Ticks, Points, CurrencyPer
 | `TargetMode` | `ETargetMode` | `ScaleOutThenRunner` | as below |
 | `T1Unit` | `ETriggerUnit` | `RMultiple` | unit of `T1Value` |
 | `T1Value` | double | 1.0 | first-target distance in `T1Unit` (baseline +1R) |
-| `T1ScalePct` | int, 0–100 | 50 | percent of the **initial** position closed at T1 |
+| `T1ScalePct` | double, 0–1 | 0.5 | fraction of the **initial** position closed at T1 (0.5 = 50%) |
 | `FinalTargetUnit` | `ETriggerUnit` | `RMultiple` | unit of `FinalTargetValue` (**Owner-approved 2026-11-11 18:18–18:21 ET**, *"Yes, the final target and trail start both get ETriggerUnit"*) |
 | `FinalTargetValue` | double | 0 (off) | optional final (runner) target distance from entry in `FinalTargetUnit`; long level = entry + d, short level = entry − d (replaces rev 0.6's `FinalTargetR`; with the defaults it is the same rule) |
 | `SingleLotMode` | `ESingleLotMode` | `ExitAtT1` | q = 1 rule |
 
 **T1 quantity**, with q = the initial position's contracts:
 - `T1ScalePct` = 0 ⇒ no T1 order; the position is managed as a runner.
-- `T1ScalePct` = 100 ⇒ the whole initial position.
-- Otherwise `qT1 = max(1, floor(q × T1ScalePct / 100))`, capped at q − 1 so a runner remains. The 50% default keeps PR #117 §7.2: ⌊q/2⌋, and the runner gets the odd contract (2 contracts ⇒ 1 + 1).
+- `T1ScalePct` = 1 ⇒ the whole initial position.
+- Otherwise `qT1 = max(1, floor(q × T1ScalePct))`, capped at q − 1 so a runner remains. The 0.5 (50%) default keeps PR #117 §7.2: ⌊q/2⌋, and the runner gets the odd contract (2 contracts ⇒ 1 + 1).
 - q = 1 ⇒ `SingleLotMode` decides (default `ExitAtT1`, owner-accepted 2026-11-10 for batch 1).
 - Orders: limit `<ID>LT1`, `OrderExit.Total` (F3).
 
@@ -575,7 +575,7 @@ Owner (09:16 ET): *"2. Yes, they are good"*. This is the default of every Input 
 | Size | 2 contracts (PR #117 §7.2), so the scale-out is exercised |
 | Fill-bar protection | Both modes anchor the fill-bar stop at the fill (§4.12). Embedded: `GenerateStopLoss` of the planned distance while flat (owner 16:03 ET); the explicit stop after the fill is the fill ± that distance. Wrapper: `FillBarDisasterStop` true |
 | Initial stop | Embedded: `EntryProvided`. Wrapper: `AtrMultiple` 1.5 × ATR(14) on Data1 (owner-approved default 18:18–18:21 ET; `SignalBarExtreme` selectable), floored at the cost floor (ES 14 / NQ 19 ticks) |
-| T1 | `T1Unit` `RMultiple`, `T1Value` 1.0, `T1ScalePct` 50 ⇒ ⌊q/2⌋ at +1.0R from the planned entry (planned R, §4.2), `OrderExit.Total`; q = 1 ⇒ `ExitAtT1` |
+| T1 | `T1Unit` `RMultiple`, `T1Value` 1.0, `T1ScalePct` 0.5 ⇒ ⌊q/2⌋ at +1.0R from the planned entry (planned R, §4.2), `OrderExit.Total`; q = 1 ⇒ `ExitAtT1` |
 | Break-even | `AfterT1`, `BreakEvenOffsetTicks` 1 (entry + 1 tick); `BreakEvenUnit` `RMultiple` / `BreakEvenValue` 1.0 used only by `AtTrigger` |
 | Runner trail | `Chandelier` 3.0 × ATR(22) on Data1, from T1 (`AfterT1`; `TrailStartUnit` `RMultiple` / `TrailStartValue` 1.0 used only by `AtTrigger`): **below the highest high for longs / above the lowest low for shorts, one-way** (long only moves up, short only moves down; owner-approved 09:34 ET) |
 | Final target | none (`FinalTargetUnit` `RMultiple`, `FinalTargetValue` 0) |
@@ -723,7 +723,7 @@ The enums of §4 (`EInitialStop`, `ETargetMode`, `ESingleLotMode`, `ETriggerUnit
 | 8 | `TargetMode` | `ETargetMode` | `ScaleOutThenRunner` | 4.2 | Owner 09:16 ET (baseline) |
 | 9 | `T1Unit` | `ETriggerUnit` | `RMultiple` | 4.2 | Owner 09:16 ET (answer 2) |
 | 10 | `T1Value` | double | 1.0 | 4.2 | Owner 09:16 ET (baseline) |
-| 11 | `T1ScalePct` | int, 0–100 | 50 | 4.2 | Owner 09:16 ET (baseline) |
+| 11 | `T1ScalePct` | double, 0–1 | 0.5 | 4.2 | Owner 09:16 ET (baseline) |
 | 12 | `FinalTargetUnit` | `ETriggerUnit` | `RMultiple` | 4.2 | Owner 18:18–18:21 ET (units) |
 | 13 | `FinalTargetValue` | double | 0 (off) | 4.2 | Owner 09:16 ET (baseline) |
 | 14 | `SingleLotMode` | `ESingleLotMode` | `ExitAtT1` | 4.2 | Owner 2026-11-10 (batch 1) |
@@ -770,7 +770,7 @@ Each item is long **and** short unless it is side-free.
 2. **Fill-bar disaster distance (§4.12):** the $ per contract amount for each mode from a bar close; level-based modes take the larger of the long and short distances; never below the cost floor; the explicit wrapper initial stop of a distance-based mode equals fill ∓ the previous flat bar's distance; the handover sequence flat → in position → flat (disaster called only while flat).
 3. **`ETriggerUnit` levels** for T1, break-even, the final target and the trail start: each unit; rounding away from the entry; value ≤ 0 with the feature on ⇒ Error, feature off.
 4. **Defaults reproduce rev 0.6:** `FinalTargetValue` 0 ⇒ no final target; `TrailStart = AtTrigger` with `RMultiple` 1.0 ⇒ starts at +1R (long) / −1R (short).
-5. **T1 quantity** (§4.2): q = 1, 2, 3, 5 with 0, 33, 50 and 100 %; `SingleLotMode`; planned T1 and final target from the planned entry and planned R (not from the fill); T1-SKIPPED when the actual fill is at or beyond the planned T1 ⇒ no T1, trail all, Info line, `t1Skipped` = 1, and not when it is short of it; the planned T1 is unchanged by a fill away from the plan; `SingleTarget` with the planned final target passed; the wrapper's plan source: valid `pm.gxPlanEntry`/`pm.gxPlanStop` ⇒ `plan`, missing, non-finite, wrong side or written after the fill ⇒ `fill` with the Info line once per run.
+5. **T1 quantity** (§4.2): q = 1, 2, 3, 5 with `T1ScalePct` 0, 0.33, 0.5 and 1; `SingleLotMode`; planned T1 and final target from the planned entry and planned R (not from the fill); T1-SKIPPED when the actual fill is at or beyond the planned T1 ⇒ no T1, trail all, Info line, `t1Skipped` = 1, and not when it is short of it; the planned T1 is unchanged by a fill away from the plan; `SingleTarget` with the planned final target passed; the wrapper's plan source: valid `pm.gxPlanEntry`/`pm.gxPlanStop` ⇒ `plan`, missing, non-finite, wrong side or written after the fill ⇒ `fill` with the Info line once per run.
 6. **Break-even and trail:** `AfterT1` and its fallback to `AtTrigger` when no T1 exists (both BE and trail start, Info once); one-way rules; the cap one tick inside the last close; `TRAIL-THROUGH`.
 7. **Precedence (§4.10):** a bar where several exits fire gives exactly one reason, in order 1–9.
 8. **Clock:** time stop in bars and minutes; `FlatBy` deadline is the first 15:55 strictly after the original entry (10:00 → same day, 16:00 and 18:20 → next day, an entry at 15:55 waits a day, a missed 15:55 bar flattens on the next bar, an add keeps the original entry); early-close day (Good Friday 2023 ES 08:10 CT, MLK 2024 11:55 CT, day after Thanksgiving 2024 ES 12:10 CT and SPY 12:55 ET, a regular day unchanged, an after-cutoff entry held to the next open date, an explicit clock against an early close); `FlatBy` on daily bars ⇒ `HoldOvernight` with the Warning and no `FLATBY`; `MaxHoldDays` in sessions (N = 1 and 3 on ES across a weekend, Good Friday, MLK and an evening entry, SPY, daily N bars); news window `0 < m < N + B`; roll flatten before the splice.
@@ -788,7 +788,7 @@ Backtest only, data ≤ 31 Dec 2024 (`@ES`, `@NQ`, 1 minute, a dated From/To ran
 | **A-E2** | Fill-bar protection, both modes (§4.12) | (1) `_GX_00_TestHost` with `EmbedEngine` true; (2) `_GX_00_TestHost` with `EmbedEngine` false plus `_GenericExit` with `FillBarDisasterStop` true; (3) the same with it false. A stop tight enough (e.g. `FixedTicks` at the cost floor) that some fills trade through it on the fill bar | (1) every trade whose fill bar crosses the stop exits on that bar under MC's "Stop Loss" (`GenerateStopLoss`, §4.12); (2) every such trade exits on that bar under MC's "Stop Loss", the `FILLBAR-STOP` Info line and `fillBarStops` count match, and from the bar after the fill the explicit `GXLS` / `GXSS` stop rests on every bar with no unprotected bar and no double exit; (3) 0 fill-bar exits and the `FILLBAR-UNPROTECTED` Warning once. The (1) name is wording aligned on 2026-11-15 to the owner's 12 Nov fill-anchored decision, not a pass-rule change. **Pass, 2026-11-15,** head `36f7c52`: runs 1/2/3 = 5/3/0 `FILLBAR-STOP` (§7.1a) |
 | **A-E4** | Portfolio Trader with the real studies (§5.1) | PT workspace with `@ES` + `@NQ` 1 minute; each strategy `_GX_00_TestHost` (`EmbedEngine` false) first, `_GenericExit` second; the real `_PortfolioRiskManager` | `sameRef` True; calc order = list order; MM `riskAtOpen` = the wrapper's fill R; the `R fill` Info line present; deny-all leaves the exits unchanged (0 diffs); swapped order ⇒ the Error line and an inert wrapper; no `Bars` exception at `StartCalc`; the fill-bar disaster stop fires in PT; the wrapper reads `pm.gxPlanEntry` / `pm.gxPlanStop` (`t1PlanSource` = `plan`). Also one run with `EmbedEngine` true and no wrapper: `pm.riskOpen` follows every stop move. **Pass, 2026-11-15,** head `36f7c52`: runs 1–4, `riskAtOpen` ES 150/150 and NQ 202/202 (§7.1a) |
 | **A-E7** | Enum Inputs and companions (§4.13) | `_GenericExit` on `@ES` 1 minute | The 8 enum Inputs show their named members in the Format Inputs dropdown (enums declared in the engine part of `_GenericExit.Strategy.CS`); the optimiser lists the 8 `<Name>Idx` Inputs; an Exhaustive sweep of `FinalTargetUnitIdx` 0…4 and one of `InitialStopIdx` 0…5 give START lines whose effective values change per iteration as the §4.13 table says; `FinalTargetUnitIdx` = 9 gives the `IDX-RANGE` Error and the enum value. No optimiser result is applied to the chart. **Pass, 2026-11-15,** head `36f7c52`: Idx maps correct; wrapper `InitialStopIdx` 0 falls back to `AtrMultiple` (§4.1); Idx 9 gives `IDX-RANGE` (§7.1a) |
-| **A-S** | Smoke: E1, E3, E5, E8 | `_GX_00_TestHost` (`EmbedEngine` false) + `_GenericExit`, defaults | E1: the wrapper manages the host's position on 1m, 5m, 15m, 60m and daily, and the `CONTROL-BARS` line maps each to 30/12/8/6/5. E3: one bar where a stop and a target are both reachable gives exactly one `exitReason`. E5: with 3 contracts and `T1ScalePct` 34, T1 closes 1 and the runner exits close the rest, each partial a separate order object, no overshoot. E8: IOG disabled by attribute. Planned T1 on a chart: record `t1PlanSource` (`plan` if the chart shares the plan keys, else `fill` with the Info line). **Pass, 2026-11-15,** head `36f7c52`, for the rows run: E1 separate charts 5m M5/12, 15m M15/8, 60m H1/6, daily D1/5 with the HoldOvernight warning; E5 62 `PARTIAL` `closed=1 remaining=2`, max qty 3; E8 IOG disabled by attribute (§7.1a) |
+| **A-S** | Smoke: E1, E3, E5, E8 | `_GX_00_TestHost` (`EmbedEngine` false) + `_GenericExit`, defaults | E1: the wrapper manages the host's position on 1m, 5m, 15m, 60m and daily, and the `CONTROL-BARS` line maps each to 30/12/8/6/5. E3: one bar where a stop and a target are both reachable gives exactly one `exitReason`. E5: with 3 contracts and `T1ScalePct` 0.34, T1 closes 1 and the runner exits close the rest, each partial a separate order object, no overshoot. E8: IOG disabled by attribute. Planned T1 on a chart: record `t1PlanSource` (`plan` if the chart shares the plan keys, else `fill` with the Info line). **Pass, 2026-11-15,** head `36f7c52`, for the rows run: E1 separate charts 5m M5/12, 15m M15/8, 60m H1/6, daily D1/5 with the HoldOvernight warning; E5 62 `PARTIAL` `closed=1 remaining=2`, max qty 3; E8 IOG disabled by attribute (§7.1a) |
 
 A failed check is fixed in the GX-1 to GX-3 code, not by changing the check; the check's set-up or pass rule changes only with Ettienne's approval.
 
@@ -905,6 +905,7 @@ Regression: G0, D9a and the existing suites unchanged, because GX is inert unles
 - No owner question is open. The 07:31 and 07:33 ET answers closed the three rev 1.0 questions (Idx on real studies, the csproj line, the planned T1). The 15:28 ET answer set the flat-by deadline (§4.6). The 16:03 ET answer anchors the embedded fill-bar stop at the fill (§4.12). The 2026-11-15 11:28 ET answer makes that deadline the instrument's exchange clock.
 
 ## 10. Revision history
+- **Percent inputs are fractions (0–1), per PR #200** (2026-12-13). `StopPct`, `T1ScalePct` (double, default 0.5, range 0–1) and the `PercentOfEntry` trigger values are fractions; the /100 in their formulas is dropped. `StopLossPct`, `BreakEvenPct`, `TrailingStopActivationPct`, `TrailingStopPct` and `TargetPct` of `_StopsAndTargets` are fractions too. The §5.3 report fields (`plannedRiskPct`, `actualRiskPct`, `realizedPnlPct`) are outputs, still written in percent units. Native results recorded in §7 keep the input values as entered at the time.
 - **1.2 draft amendment (2026-11-29 CT, docs only).** Decision decided by Ettienne 2026-11-29 20:31 CT (t769u). New §5.4: GX hosts carry the shared three-cap size (programme overview rev 1.12 §7.8); `gxArmEntry`'s 1% `TradeBudgetFraction` sizing is superseded (that constant stays as the 1% skip and the over-budget Warning); the wrapper is unchanged.
 - **1.2 draft amendment (2026-11-30, docs only).** Coder review of #159: `gxArmEntry` is a test-host placeholder, not a sizing rule; the signature is `gxArmEntry(longSide, entry, structuralStop, plannedStop, int qty)` calling `portfolioArm(side, entry, structuralStop, qty, plannedStop)`, and the TestHost Sends that same qty. The §5.2 over-budget Warning is the fixed 1% constant (`_GenericExit` uses `TradeBudgetFraction`, not a literal 0.01). The named 1% skips are `PortMmConfig.maxTradeRisk` in PT and the `sizeForRisk` / `proposeSize` widened-risk check on a chart.
 - **1.1 amendment (2026-11-16).** A 24-hour template with no RTH split uses the documented pit close (CL 14:30 ET → 13:25 CT, GC 13:30 ET → 12:25 CT, ZN and 6E 14:00 CT → 13:55 CT), not the Globex halt. ES stays 14:55 Central and NYSE stays 15:55 Eastern.

@@ -1,5 +1,7 @@
 # Keller Book 5 — *Detrended Volume Profile & Order Flow* — catalogue additions (rev 3.1, reviewed by Analyst 1 and Analyst 2, SIGNED OFF by Ettienne 23 Oct 2026 (N = 2 primary))
 
+> **Percent inputs are fractions (0–1), per PR #200.**
+
 **For:** Ettienne Hugo · **Prepared by:** Grok Bot · **Date:** Thu 22 Oct 2026 (America/New_York, EDT) · **Status:** **rev 3.1, reviewed by Analyst 1 and Analyst 2, SIGNED OFF by Ettienne 23 Oct 2026 (N = 2 primary)** (rev 3 Appendix F rulings §5; rev 3.1 rulings and KD-06..KD-11 §6); documentation only, nothing implemented or tested.
 **Sources:** `kindle-notes/detrended-vp-orderflow.md` (primary), `kindle-notes/keller-b5-dvp-analyst2.md` (Analyst 2, covers 0.1–5.4), earlier Keller notes (`keller-b1…b4*`); rev 3.1 inputs `specs/keller-b5-p6p7-entries-analyst2.md` (Analyst 2), `specs/keller-b5-p6p7-review-analyst1.md` (Analyst 1), `specs/keller-b5-review-analyst2.md` (C1..C9); catalogue `trading-idea-catalogue.md` (template §1, conventions §2, Gate 0 §2.6, base-feature map §2.4/2.4a); repo `MultiCharts.Net` @ the merged base.
 
@@ -76,7 +78,7 @@ src=HL2; winLen=240 (30..1000); degMode=DevCoverageFrozen; degMax=3 (dCap=min(de
                                        // d = 1 sensitivity arm; BIC report-only; minBars=12
 weightVol=false                        // WLS off (book default); if on, weights normalised to mean 1
 minR2=0.35                             // description flag only; NOT a trade filter (Ch 2.5, 3.1)
-manRows=64 (row floor one tick: rowWidth=max(σ-row, tick); effective manRows journaled); manSpan=3.0σ; vaPct=70; nodeProm=0.12; maxNodes=3/side; sigmaList={1,2,3}
+manRows=64 (row floor one tick: rowWidth=max(σ-row, tick); effective manRows journaled); manSpan=3.0σ; vaPct=0.70; nodeProm=0.12; maxNodes=3/side; sigmaList={1,2,3}
 projBars=60; coneMode=Prediction; coneMult=2.0
 useFib=true; fibLevels={0,.22,.5,.62,.71,.786,.886,1,1.414,1.618,2.618,3.618,4.236,-.146,-.272,-.414,-.764,-1,-2,-2.5,-2.62,-3,-3.5,-4}
 fibRanges=3 (≤4); fibPivot=20; fibLookMult=8; fibAnchor=MostRecentPivot; fibMerge=0.40 ATR; fibNear=14 ATR

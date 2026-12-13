@@ -2,6 +2,9 @@
 
 # Position-sizing audit — origin/main @ 3d5a2e4
 
+> **Note 2026-12-13: Percent inputs are fractions (0–1), per PR #200.** This audit describes `origin/main` @ `3d5a2e4` as it was on 2026-11-29, so its values are left as written. Mapping to today's fractions: `TotalRiskCapPct` default 10 = 0.1. The later shared-sizer inputs (not yet in the code audited here) are `AllocationPct` 50 / 30 = 0.5 / 0.3, `RiskPct` 1 = 0.01, `MaxAdvPct` 20 = 0.2. `Cfg.riskBudgetFraction` 0.01 and `equityAvailable(0.01)` were already fractions.
+
+
 **Date:** 29 Nov 2026 (America/New_York).  
 **Repo:** ettiennehugo/MultiCharts.Net, read-only worktree `/workspace/sizing-main` at `origin/main` `3d5a2e4` (merge of PR #148). No commits or pushes.  
 **Scope:** specs named in the brief; shared sizing APIs in `_CustomSignal` / `_PortMM`; classification of every strategy under `sandbox/` (223) and root Studies (106 `*Strategy*.CS`); Ettienne’s notes on `Cfg.riskBudgetFraction` and the two-layer (signal then portfolio) target.  

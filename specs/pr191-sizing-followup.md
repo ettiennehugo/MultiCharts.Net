@@ -1,5 +1,7 @@
 # Three-cap sizing implementation spec: every trading signal defaults to the #159 shared sizer (follow-up to PR #191)
 
+> **Percent inputs are fractions (0–1), per PR #200.** §1 describes the #159 sizer as it was at `98b4944`, before PR #200, and keeps those values as history: `AllocationPct` 50 / 30, `RiskPct` 1, `MaxAdvPct` 20 and the /100 formulas there = 0.5 / 0.3, 0.01, 0.2 and no /100 now. §3 onwards gives the current defaults as fractions.
+
 **Rev 2.2 (final, owner decisions and spec-owner decisions on #199 review notes 4, 7, 12 recorded), Tuesday 2026-12-08 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. This spec is not committed. Docs only: it changes no code and does not touch `PLStudies.csproj`. Ettienne merges.
 
 **Request.** Owner correction (t886u, 2026-12-08 8:41 PM), firm: *"NO NO NO NO NO, it already uses a 1% risk as part of the three cap checks, so the 1% risk is just one of the caps added to the risk control. From the sound of it the strategies are correct and reworked in that case. The first cap is the allocation of capital from the account, the second cap is the 1% risk sizing and the third cap (mostly for stocks) is the volume cap."* Owner at 8:42 PM: *"_TrendLine has its own scripting for the risk control so leave it out of this."*
@@ -86,7 +88,7 @@ D-10 root example (`origin/cursor/d10-3` `_AbsorptionRevFuturesLELX`): the same 
 ## 2. Audit at `98b4944` (rev 2.0 verdicts; rev 2.1: legacy = out of scope)
 
 ### 2.1 Compliance definition (rev 2.0, unchanged in rev 2.1)
-A trading signal is **compliant** when, with default inputs, its entry size is the #159 `ThreeCap` proposal `q = min(qA, qR, qV)` with the sizer defaults (`SizingMode = ThreeCap`, `AllocationPct` class default, `RiskPct = 1`, `MaxAdvPct = 20`), or it uses an equivalent computation. The rev 1.2 "compliant\*" label is **dropped**: extra caps are part of the design.
+A trading signal is **compliant** when, with default inputs, its entry size is the #159 `ThreeCap` proposal `q = min(qA, qR, qV)` with the sizer defaults (`SizingMode = ThreeCap`, `AllocationPct` class default, `RiskPct = 0.01`, `MaxAdvPct = 0.2`), or it uses an equivalent computation. The rev 1.2 "compliant\*" label is **dropped**: extra caps are part of the design.
 
 | Verdict | Meaning |
 |---|---|
@@ -162,7 +164,7 @@ A trading signal is **compliant** when, with default inputs, its entry size is t
 
 | Group | Files | Current default sizing | Verdict |
 |---|---:|---|---|
-| #159 sizer hosts | 128 | `SizingMode = ThreeCap`; `RiskPct = _PortSize.RiskPctDefault` (1 %), `_PS_02` `RiskFractionPct = 1.0` | **Compliant**, unchanged |
+| #159 sizer hosts | 128 | `SizingMode = ThreeCap`; `RiskPct = _PortSize.RiskPctDefault` (0.01 = 1 %), `_PS_02` `RiskFractionPct = 0.01` | **Compliant**, unchanged |
 | Inherit a sizer parent | 7 | listed in §2.2 | **Compliant**, unchanged |
 | Fixed 1, trades | 2 | `_A2_09_NoiseBandLong` (`Contracts.Default`), `_A2_54_UpGapPullback` (`m_restQty = 1`); 1 % budget skip | **Move** |
 | Fixed 1, test | 1 | `_GX_00_TestHost` | **Excluded** |
@@ -178,9 +180,9 @@ Wire the #159 sizer exactly as the sandbox hosts do (§1.1), with the default `T
 
 ```
 SizingMode    = ThreeCap
-AllocationPct = 0   -> class default (50 % futures on margin, 30 % stocks / ETFs on price × BPV)
-RiskPct       = 1   -> 1 % of E, stop distance × BPV
-MaxAdvPct     = 20  -> 20 % of ADV20 from a separate daily series
+AllocationPct = 0    -> class default (0.5 = 50 % futures on margin, 0.3 = 30 % stocks / ETFs on price × BPV)
+RiskPct       = 0.01 -> 1 % of E, stop distance × BPV
+MaxAdvPct     = 0.2  -> 20 % of ADV20 from a separate daily series
 FixedContracts= 2   -> mechanics mode only (opt-in via SizingMode = FixedContracts)
 ```
 
@@ -352,9 +354,9 @@ Each moved host gets the sandbox host's §17 block (copy of `sandbox/_A2_04_Over
 ```
 // Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
 // Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
-// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream <2 or 3, this strategy's default in §3.3>
-// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
-// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+// Default: ThreeCap; AllocationPct 0 = class default (0.5 future, 0.3 stock / ETF / spot FX / crypto); RiskPct 0.01; MaxAdvPct 0.2; FixedContracts 2; AdvDataStream <2 or 3, this strategy's default in §3.3>
+// Units: fraction of equity, 0 to 1 with 1 = 100% (AllocationPct, RiskPct), fraction of ADV20, 0 to 1 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+// Range: 0 < AllocationPct <= 1, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 1 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
 // Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
 // Required chart data: a separate DAILY series (1-day bars) of the traded instrument at Data<N = AdvDataStream default>. ThreeCap needs it for ADV20; without it, or if it is not 1-day, the study stops at StartCalc with SIZE Error.
 // Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); AbsoluteSize > 0 (where it exists) overrides the sizer.
@@ -437,7 +439,7 @@ Sandbox files are not compiled; A2-09 and A2-54 are checked by source tests unle
 
 **Pass criteria.**
 - Insert succeeds; no `SIZE Error` (a missing daily ADV series or margin row would cause one).
-- One `SIZE Info: config … mode(ThreeCap) … RiskPct(1) … adv(DataN daily, 20 days) …` line per run, with N = the signal's `AdvDataStream` default (§3.3).
+- One `SIZE Info: config … mode(ThreeCap) … RiskPct(0.01) … adv(DataN daily, 20 days) …` line per run, with N = the signal's `AdvDataStream` default (§3.3).
 - Trade count > 0; every entry size is a whole number of contracts ≥ 1.
 - Every sized `SIZE Info` line shows `qA`, `qR`, `qV`, `q` and `bind(...)`; `q = min(qA, qR, qV)`.
 - Risk at the stop ≤ 1 % of E: `q × stopDistance × BPV ≤ 0.01 × E` (E = `InitialCapital + NetProfit`). Report as a percentage.

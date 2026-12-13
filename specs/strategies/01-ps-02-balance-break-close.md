@@ -1,5 +1,7 @@
 # PS-02 · Balance break at acceptance close — implementation spec
 
+> **Percent inputs are fractions (0–1), per PR #200.** §8 input defaults and ranges are fractions, as in the `_PS_02` code on main. `RiskFractionPct` default 0.01 follows the code (the earlier 0.5 was the superseded 0.5% sizing, Prog §7.8.3).
+
 **Rev 1.6 (draft), 11 Nov 2026 (EST)** — owner short-side answers applied (Ettienne 2026-11-11 09:52 ET: *"1. Yes, flag it and don't trade it.  2. Yes, and big-winner rule applies to it.  3. Accept them for now and we can clarify them using testing - note that in the signals that testing needs to confirm the short side trades. 4. Get their own values.  5. Yes, trail the whole position, log an info message.  6. Make it an input setting using an enum  7. Yes keep it the same - we might have to change it later on for the short side so make a note of that."*): Long/Short input pairs (§8.2); T1-SKIPPED rule (Prog §7.2a); losing-side rule (Prog §6 item 12).
 
 **Rev 1.5 (draft), 11 Nov 2026 (EST)** — short side written out rule by rule in new §5a (Ettienne 2026-11-11 09:36 ET: *"Please review the strategies thoroughly and make sure that where shorts are involved, we have clarity around handling the short scenario's."*); conventions in Prog §7.9. No long rule changed.
@@ -58,7 +60,7 @@ Evaluated on closed 5m bars only.
 2. **δ** = max(2 ticks, 0.10 × ATR5) (Cat. §2.1). *Note: Example 27 uses a flat 2 ticks; the spec follows the catalogue.*
 3. **Window:** bar close time in [09:45, 14:30] ET, an RTH bar, not a roll-window day, `EventBlackout` false at the signal bar.
 4. **Acceptance:** `AcceptCloses` consecutive closed 5m bars with close > comp.vah + δ (counter resets on any close ≤ comp.vah + δ). The count of 2 and δ stay **PROPOSED**: Keller gives qualitative criteria only (checked: not specified in Keller B1 Ch 3.3 (Loc ~951–959)). Requiring closes, not a touch, avoids Keller's hair-trigger fake.
-   - **Optional acceptance flow check** (`AcceptFlowCheck`, default **off**, PROPOSED thresholds; Keller 3.3 criteria): at the acceptance bar, (i) the developing RTH POC is ≥ comp.poc (migrated toward the break), and (ii) RTH volume traded above comp.vah since the open is ≥ `VolBeyondPct` (25%) of RTH volume so far (final-synthesis Spec 1's 25% volume-above-edge rule). It is off by default because Keller gives no numbers and the rule adds a filter to a registered host; it runs as a pre-registered ablation.
+   - **Optional acceptance flow check** (`AcceptFlowCheck`, default **off**, PROPOSED thresholds; Keller 3.3 criteria): at the acceptance bar, (i) the developing RTH POC is ≥ comp.poc (migrated toward the break), and (ii) RTH volume traded above comp.vah since the open is ≥ `VolBeyondPct` (0.25 = 25%) of RTH volume so far (final-synthesis Spec 1's 25% volume-above-edge rule). It is off by default because Keller gives no numbers and the rule adds a filter to a registered host; it runs as a pre-registered ablation.
    - **Logged stratifiers (Keller 3.3):** `lvnBeyond` (an LVN of the composite within 0.5 W beyond the edge) and `hvnBeyond` (a composite HVN within 0.5 W beyond, a downgrade).
 5. **Direction filter (value-migration alignment, default):** long requires V ≥ +1; short requires V ≤ −1. Sources: Cat. PS-02 "V-score aligned"; Keller B4 §8.4 Rule 4 and daily steps 7–8 ("take only the break aligned with value migration"). It is built from the existing `ValueMigrationScore` over completed sessions, so it stays the default.
 6. **Entry:** `MarketNextBar` buy at the open of the next bar. **One attempt per day per instrument** (any outcome, including a skip, ends the day; Example 27 `m_done`).
@@ -108,8 +110,8 @@ Short values come from the `…Short` inputs (§8.2). Source status: the catalog
 | Short-specific notes | Intraday only, so no overnight gap risk. Downside breaks in ES/NQ are often faster (higher volatility) than upside breaks; δ and the stop are ATR/W-scaled, so no extra rule. The opposite-edge reversal future variant would, for a failed short, go long towards VAH. |
 
 ## 6. Sizing, risk and M-PORT integration
-- **Chart (research):** fixed `Contracts` = 2 (owner, 2026-11-10). Skip, never resize, if `Contracts × |entry − widenedStop| × BigPointValue > MaxRiskPct% × equityAvailable()` (Cat. §2.1; manual §5.13).
-- **Portfolio Trader:** `q = sizeForRisk(Bars, entry, structuralStop, RiskFractionPct/100, limits, widenedStop)`; arm on the signal bar (entry is a market order, so arming lasts one bar). `PortfolioFamily = "PS"`; cluster `EQIDX` for ES/NQ. Starter MM profile; `riskPerTrade` 0.005, `maxTradeRisk` 0.01 (MM defaults). `portfolioStop(stop)` after any trail move.
+- **Chart (research):** fixed `Contracts` = 2 (owner, 2026-11-10). Skip, never resize, if `Contracts × |entry − widenedStop| × BigPointValue > MaxRiskPct × equityAvailable()` (Cat. §2.1; manual §5.13).
+- **Portfolio Trader:** `q = sizeForRisk(Bars, entry, structuralStop, RiskFractionPct, limits, widenedStop)`; arm on the signal bar (entry is a market order, so arming lasts one bar). `PortfolioFamily = "PS"`; cluster `EQIDX` for ES/NQ. Starter MM profile; `riskPerTrade` 0.005, `maxTradeRisk` 0.01 (MM defaults). `portfolioStop(stop)` after any trail move.
 - **R** = |entry − widened initial stop| per contract, frozen at entry (never recomputed after the trail).
 - **Future % account-risk sizing:** Prog §7.8. In PT the MM's existing RiskParity sizing already applies (`EntryContracts` > 0; −1 = coded size; 0 blocks). No chart-level `SizingMode` input in batch 1.
 
@@ -123,7 +125,7 @@ All `[Input]` properties. "Tuned" means research-tuned within the registered cat
 | `Variant` | enum `EVariant { Primary, BookSpec }` | Primary | — | enum | Fixed per run | Selects the PS-02 primary or the A2-41 book geometry |
 | `Side` | enum `ESide { Both, LongOnly, ShortOnly }` | Both | — | enum | Fixed | Restricts direction; reports K-DR by side |
 | `CompositeSessions` | int | 3 | sessions | 3–5 (else Error + no trades) | Fixed (A2-41 sweeps {3,5} in BookSpec only) | n in `Composite`/`IsBalanced`/V-score |
-| `BalanceOverlapPct` | double | 60 | % | 50–80 (else Error) | Fixed | VA overlap needed for balance |
+| `BalanceOverlapPct` | double | 0.6 | fraction (0.6 = 60%) | 0.5–0.8 (else Error) | Fixed | VA overlap needed for balance |
 | `AcceptCloses` | int | 2 | 5m closes | {1, 2} (else Error) | Tuned | Closes beyond edge + δ before entry |
 | `StopWidthW` | double | 0.25 | × W | {0.25, 0.50} (BookSpec forces 0.30) | Tuned | Distance back inside the composite |
 | `EntropyFilter` | bool | true | — | on/off | Tuned | Skip composites with Hnorm > `MaxEntropy` |
@@ -133,18 +135,18 @@ All `[Input]` properties. "Tuned" means research-tuned within the registered cat
 | `FailedBreakExit` | bool | true | — | on/off | Fixed (Keller B1 3.3) | Exit when the break is accepted back inside value |
 | `FailCloses` | int | 2 | 5m closes | 1–3 | Fixed (**PROPOSED**) | Closes back inside VAH − δ for the failed-break exit |
 | `AcceptFlowCheck` | bool | false | — | on/off | Fixed (ablation; **PROPOSED** thresholds) | Keller 3.3 developing-POC and volume-beyond-edge check |
-| `VolBeyondPct` | double | 25 | % of RTH volume | 10–50 | Fixed (**PROPOSED**; final-synthesis Spec 1) | Volume-beyond-edge threshold |
+| `VolBeyondPct` | double | 0.25 | fraction of RTH volume (0.25 = 25%) | 0.1–0.5 | Fixed (**PROPOSED**; final-synthesis Spec 1) | Volume-beyond-edge threshold |
 | `RunnerTarget` | enum `ERunnerTarget { TrailOnly, NearestDestination }` | TrailOnly | — | enum | Fixed (ablation) | Keller B4 runner destination |
 | `SingleLotMode` | enum `ESingleLotMode { ExitAtT1, RunnerOnly }` | ExitAtT1 | — | enum | Fixed (owner 2026-11-10) | Behaviour when q = 1 |
 | `EntryStartHHMM` / `EntryEndHHMM` / `FlatHHMM` | int | 945 / 1430 / 1555 | ET clock | valid HHMM, start < end < flat (else Error) | Fixed (Cat.) | Entry window and flatten |
 | `Contracts` | int | 2 | contracts | 1–20 | Fixed (owner 2026-11-10) | Chart size (PT: overridden by MM) |
 | `NewsExitMinutes` | int | 0 | minutes before a tier-1 release | 0–120; ≤ 0 = disabled | Fixed (**PROPOSED** default) | Flatten and block entries N minutes before scheduled high-impact news (Prog §7.6). Effect: fewer news-exposed trades; Interactions: entry blackout −2/+10, precedence item 4 |
-| `RiskFractionPct` | double | 0.5 | % equity | (0, 1] | Fixed | `sizeForRisk` risk per trade in PT |
-| `MaxRiskPct` | double | 1.0 | % equity | (0, 1] | Fixed (owner rule) | Skip budget for the widened stop |
+| `RiskFractionPct` | double | 0.01 | fraction of equity (0.01 = 1%) | (0, 1] | Fixed | the sizer's `RiskPct` (shared three-cap sizer, Prog §7.8.1); default 0.01 as in code |
+| `MaxRiskPct` | double | 0.01 | fraction of equity (0.01 = 1%) | (0, 1] | Fixed (owner rule) | Skip budget for the widened stop. Not an `[Input]` in the `_PS_02` code on main |
 | `ControlArm` | enum `EControlArm { None, RandomEntry, ShiftLevels, DelayEntryBars }` | None | — | maps to base `ControlMode` | Fixed per run | K-RT / K-FL controls (F-EVT) |
 | `AcceptancePolicy` | enum `EAcceptancePolicy { CatalogueDefault, BigWinnerTrend }` | CatalogueDefault | — | enum | Fixed before any result | Logged; drives the offline evaluator |
-| `MaxSingleTradeNetProfitPct` | double | 10 | % of net | (0, 100] | Fixed (owner) | Concentration cap, logged for the evaluator |
-| `OutlierRemovalPct` | double | 1 | % of winners | (0, 10] | Fixed (owner) | Top-winner trim for the stress |
+| `MaxSingleTradeNetProfitPct` | double | 0.1 | fraction of net (0.1 = 10%) | (0, 1] | Fixed (owner) | Concentration cap, logged for the evaluator |
+| `OutlierRemovalPct` | double | 0.01 | fraction of winners (0.01 = 1%) | (0, 0.1] | Fixed (owner) | Top-winner trim for the stress |
 
 Tuned numeric parameters = `AcceptCloses`, `StopWidthW`, plus the on/off `EntropyFilter` = the catalogue's 8-config sweep.
 
@@ -181,7 +183,7 @@ Each input below is replaced by a Long/Short pair. Wherever §4, §5, §5a, §8 
 | `StopWidthW` | `StopWidthWLong` / `StopWidthWShort` | double | 0.25 / 0.25 | as the single input it replaces |
 | `TargetW` | `TargetWLong` / `TargetWShort` | double | 1.0 / 1.0 | as the single input it replaces |
 | `FailCloses` | `FailClosesLong` / `FailClosesShort` | int | 2 / 2 | as the single input it replaces |
-| `VolBeyondPct` | `VolBeyondPctLong` / `VolBeyondPctShort` | double | 25 / 25 | as the single input it replaces |
+| `VolBeyondPct` | `VolBeyondPctLong` / `VolBeyondPctShort` | double | 0.25 / 0.25 | as the single input it replaces |
 
 ## 9. Logging and journal lines
 Prog §8, with ID prefix `PS-02`. Setup fields: `W`, `vah`, `val`, `V`, `Hnorm`, `delta`, `acceptCount`. Exit lines carry R, MFE and MAE (Prog §8; Keller B4 §8.4 step 9). Stratifier fields `lvnBeyond`, `hvnBeyond`, `devPocVsCompPoc`, `volBeyondPct` on every accepted break. Skip reasons: `accept-flow` (when the check is on), `no-composite`, `no-balance`, `entropy`, `v-against`, `outside-window`, `event-blackout`, `roll-window`, `roll-warmup`, `risk-budget`, `noise` (BookSpec), `too-wide` (BookSpec), `mm-denied` (PT; read from the MM status if available, else inferred as no fill). `logSignal("PS02", side, close, stop, ctx, taken)` on every accepted break, including skipped ones.
