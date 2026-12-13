@@ -1530,7 +1530,7 @@ static class Program
 			int atD = -1; bool inOrder = true; string miss = "";
 			foreach (string o in order) { int i2 = decD.IndexOf(o, atD + 1, StringComparison.Ordinal); if (i2 < 0) { inOrder = false; miss = o; break; } atD = i2; }
 			Check(inOrder, "D10 6.2 / 6.3 DDR SE decision order: stall, period, CVD, warm-up, divergence, momentum, chase, close, RTH, Data2, floor, entries, roll, cutoff, stop, widen, recalc, size, send, GX " + miss);
-			Check(decD.Contains("Footprint(k), fpP = Footprint(prevAgo)") && decD.Contains("CumDelta(k), cP = CumDelta(prevAgo), c0 = CumDelta(0)") && decD.Contains("minDeltaFall(DeltaFallMult, m_absDelta.Percentile(50))")
+			Check(decD.Contains("Footprint(k), fpP = Footprint(prevAgo)") && decD.Contains("CumDelta(k), cP = CumDelta(prevAgo), c0 = CumDelta(0)") && decD.Contains("minDeltaFall(DeltaFallMult, m_absDelta.Percentile(0.5))")
 				&& decD.Contains("if (q < 1) return;") && !Regex.IsMatch(sD, @"q\s*=\s*1;|Math\.Max\(1,|MaxContracts|capByNotional|MaximumEquityPerPosPercent|riskBasedPositionSize"), "D10 6.2 / 2.6 DDR SE host CVD reads, median threshold, #159 sizer only, no cap, no forced 1");
 			Check(sD.Contains("if (RecalcPending) { noteSkip(\"flow recalc pending\"); return; }") && !sD.Contains("applyCostFloor") && !sD.Contains(".crossesRoll") && sD.Contains("profileCrossesRoll(prior)"),
 				"D10 2.2 / 2.6 / 2.3b DDR SE: RecalcPending drops the setup, applyCostFloor untouched, profileCrossesRoll(prior)");
