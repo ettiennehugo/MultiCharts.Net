@@ -1,6 +1,6 @@
 # D-10 implementation spec: the seven order-flow / VP placeholder strategies
 
-> **Percent inputs are fractions (0–1), per PR #200.**
+> **Percent inputs are fractions (0–1), per PR #200.** The D-10 percentile inputs and ranks are fractions too (D-10 code #193 `f2a8d2a`, #194 `d047f4c`, #195 `9943dd4`): `VolPctl` 0.9 (0.5–0.999), `LevelVolPctl` 0.7 (0–0.99), `SessionPercentile.Percentile(p)` with p in 0..1. Ordinal prose such as "90th" or "P70" describes the same rank.
 
 
 **Rev 1.6 (draft), Tuesday 2026-12-08 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. Docs only: this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges. Rev 1.1 answered Coder's review of rev 1.0 (head `607ac1d`). Rev 1.2 answered Coder's re-review of rev 1.1 (head `f0c7078`). Rev 1.3 records Ettienne's acceptance of all 13 §10 recommendations (§10). Rev 1.4 aligns the remaining overview passages with D13. Rev 1.5 aligns the last two listed lines and the §7.8.3 rows. Rev 1.6 answers Coder's spec questions on the four code PRs #193 (D10-1), #194 (D10-2), #195 (D10-3) and #196 (D12) (§11); see the changelog.
@@ -192,7 +192,7 @@ Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondar
 - Add one small MC-free class to `_OrderFlow.Function.CS`, **inside the `// <order-flow>` … `// </order-flow>` markers** (L30–1310), so `OrderFlowTests` gen.sh picks it up (§7.1). It follows the T-OF E2 pattern (no new file).
   - `public sealed class SessionPercentile { public SessionPercentile(int sessions); public void Add(DateTime sessionKey, double v); public int CompletedSessions { get; } public int NeededSessions { get; } public bool Ready { get; } public double Percentile(double p); public void Clear(); }`
   - **The window is in sessions, not values.** The class keeps one list of values per session key (the Globex date of the RTH session, `tradingDayKey`). `Add(key, v)` appends to the list of the current key. When `key` changes, the current list is closed and becomes the newest **completed** session, and the oldest completed session is dropped once more than `sessions` are held. A bar-count ring would be wrong here: StackedImbl adds about 2 × (ladder rows) values per bar, so a value-count window would span a few sessions or fewer, not 20.
-  - `Percentile(p)` is nearest-rank over the values of the **completed** sessions only. The sorted copy is built once per session roll and cached, not per bar. It returns NaN until `Ready`, which is `CompletedSessions >= ceil(sessions / 2)` (10 of 20).
+  - `Percentile(p)` is nearest-rank over the values of the **completed** sessions only. `p` is a fraction in 0..1 (1 = 100 %; 0.5 = the median), as in the code (`_OrderFlow.Function.CS`, `SessionPercentile.Percentile`). The sorted copy is built once per session roll and cached, not per bar. It returns NaN until `Ready`, which is `CompletedSessions >= ceil(sessions / 2)` (10 of 20).
   - Because the current session is never in the sorted set, **bar t's own values (for StackedImbl, bar 0's own ladder rows) and every earlier bar of the same session are excluded from the threshold used on bar t.** A bar never calibrates against itself or its own session. This is stricter than "add after evaluate" and the class enforces it by construction.
 - **What is fed.** Only closed RTH bars of Data1, after that bar's signal has been evaluated; never a bar with `rollOn(1)`; only bars whose value is available (a ladder for StackedImbl, `Quality <= MinFlowQuality` for the delta calibrator). Each calibrator is listed in its strategy section. **StackedImbl `levelVol` (rev 1.6):** every ladder row of a closed RTH bar that has a ladder is fed, whatever the bar's quality. BarUpDown never has a ladder (§2.4), so only TickRule or better data feeds it. The signal itself still needs `Quality ≤ MinFlowQuality` (§4.2 item 1).
 - Before warm-up completes, every setup skips with `warm-up` and the detail `calibrator(<name>) sessions(<completed>/<need>)`, where `need` is `NeededSessions`.
@@ -421,7 +421,7 @@ The absorption result is `Developing` until the next bar has closed (L553–555)
 | `EdgeTicks` | int | 2 | ticks | ≥ 1 | Absorption edge band. Engine default (L538). |
 | `AbsorbVolMult` | double | 2.0 | × mean level volume | ≥ 1 | Engine default. |
 | `HoldTicks` | int | 1 | ticks | ≥ 0 | Close must hold this far off the extreme. Engine default. |
-| `VolPctl` | double | 90 | percentile | 50–99.9 | Stub "high volume … volume percentile". P90 ≈ catalogue OF-04 "volume z ≥ 2". Decided, §10 D7. |
+| `VolPctl` | double | 0.9 | percentile as a fraction, 0 to 1 (0.9 = 90th) | 0.5–0.999 | Stub "high volume … volume percentile". P90 ≈ catalogue OF-04 "volume z ≥ 2". Decided, §10 D7. |
 | `ZoneTicks` | int | 4 | ticks | ≥ 0 | Distance from the extreme to a level. One ES point. Decided, §10 D7. |
 | `EntryValidBars` | int | 3 | bars | ≥ 1 | Scalp. The limit dies quickly. Decided, §10 D7. |
 | `StopBufferTicks` | int | 1 | ticks | ≥ 0 | Beyond the absorption extreme (stub). Same as the LELX DeltaDiv default (L239). |
@@ -550,7 +550,7 @@ An order that expires unfilled leaves the zone Active. Each arm may place **at m
 |---|---|---|---|---|---|
 | `Ratio` | double | 3.0 | × diagonal | ≥ 3 (engine floor, L577) | Dale and the catalogue use 300 %. |
 | `MinStack` | int | 3 | levels | ≥ 3 (engine floor, L606) | Stub: "at least a specific number of levels". |
-| `LevelVolPctl` | double | 70 | percentile | 0–99 | Catalogue P70 (L1514). |
+| `LevelVolPctl` | double | 0.7 | percentile as a fraction, 0 to 1 (0.7 = 70th) | 0–0.99 | Catalogue P70 (L1514). |
 | `EntryArm` | `EStackArm` (new nested enum `{ Both = 0, ReturnTest = 1, InsideTest = 2 }`) | `Both` | n/a | n/a | Stub 2.1 / 2.2. |
 | `AwayAtr` | double | 1.0 | × ATR(14) Data1, ATR of the excursion bar | > 0 | Catalogue OF-01 "moves ≥ 1 ATR5 away". |
 | `TestBarIndex` | int | 2 | n-th consecutive inside bar | 2 or 3 | Stub "second/third bar". Consecutive count, §4.3. |
@@ -686,7 +686,7 @@ Let `k = PivotStrength`.
 5. **CVD.** Read `c_s = CumDelta(k)`, `c_p = CumDelta(prevAgo)` and `c_0 = CumDelta(0)`. Each must be `IsAvailable`, `!Truncated` (L64–66), not `Developing`, and `Quality ≤ MinFlowQuality`. Otherwise skip with `flow quality`; the detail names the failing value as `cvd(swing)`, `cvd(prev)` or `cvd(now)` and adds ` truncated` or ` developing` when set (rev 1.6, §2.9).
    - **Bearish divergence:** `c_s ≤ c_p − MinDeltaFall`. Higher price, lower CVD.
    - **Momentum:** `c_0 < c_s`. CVD is still falling after the swing, mirroring L566–571.
-   - `MinDeltaFall` is **self-calibrated**: `DeltaFallMult × Percentile(50)` of the `absDelta` calibrator (a `SessionPercentile`, §2.5), which holds `|BarDelta(0).Value|` of closed RTH bars with `Quality ≤ MinFlowQuality` over the last `CalibSessions` **completed** sessions. Warm-up detail: `calibrator(absDelta) sessions(<k>/<need>)`. This replaces LELX's fixed `MinDeltaRise = 0` contracts, which doesn't scale across ES / MES / NQ / MNQ.
+   - `MinDeltaFall` is **self-calibrated**: `DeltaFallMult × Percentile(0.5)` of the `absDelta` calibrator (a `SessionPercentile`, §2.5), which holds `|BarDelta(0).Value|` of closed RTH bars with `Quality ≤ MinFlowQuality` over the last `CalibSessions` **completed** sessions. Warm-up detail: `calibrator(absDelta) sessions(<k>/<need>)`. This replaces LELX's fixed `MinDeltaRise = 0` contracts, which doesn't scale across ES / MES / NQ / MNQ.
 6. **No chase.** `Close[0] ≤ High[k]` and `High[k] − Close[0] ≤ MaxEntryDistanceTicks × tick` (mirror of L573–584).
 7. **Bearish close** when `RequireBearishClose` is on: `Close[0] < Open[0]` (mirror of L585–589).
 8. Flat; RTH; cutoff; `MaxEntriesPerSession`; not a roll day; no `RecalcPending` (§2.2). **Evaluation order (rev 1.6):** items 3–7 (the signal) are evaluated first and these gates after them. An ETH swing therefore writes its signal skip (for example `flow quality`), and `not RTH` appears only when the setup passed every signal rule. The order decides which key is written, never whether a trade is taken. The swing state (item 1–3) advances in the state phase on every closed bar and is rebuilt from StartCalc at a recalculation, so a replayed bar cannot register a swing twice.
