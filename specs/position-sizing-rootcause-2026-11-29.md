@@ -1,6 +1,9 @@
 > **Committed in PR (position-sizing spec, 2026-11-29 CT).** Read-only root-cause note on `origin/main` @ `77c0446`: why the sizing and arming work looks only partly implemented. The "parent report" it mentions is Analyst's chat report to Ettienne of 2026-11-29; the file list below is the 43 sandbox entry files that do not arm through `exitPlan()` (send = entry `Send` call sites, arm = direct `portfolioArm` / `sizeForRisk` calls). Kept as written.
 
 # Why sizing looks "partially implemented" — root-cause note (2026-11-29, read-only)
+
+> **Note 2026-12-13: Percent inputs are fractions (0–1), per PR #200.** This note describes the code and specs as they were on 2026-11-29, so its values are left as written. Mapping to today's fractions: strategy specs 01–06 `RiskFractionPct` 0.5 (0.5%) = 0.005 then; the `_PS_02` code default on main is now 0.01 (1%). `TotalRiskCapPct` default 10% = 0.1.
+
 origin/main 77c0446. See parent report for table. Key evidence:
 - a: m-port-spec §5.2/5.3 (rev1 PR#14 10-22; P1/P2 decided by Ettienne 10-29, m-port-risk-profiles-decisions.md) — RiskParity recomputes, CodeSize honours qtyCode, caps deny never trim. Built as specced.
 - b: m-port-spec has no allocation/ADV keys; §0/§2 relies on PT Money Mgmt + sizeForRisk limits; base-class-spec D1 (5716b39, 10-31). TotalRiskCapPct rev 2.1 (PR#67) documents heat 1.5% binds first.

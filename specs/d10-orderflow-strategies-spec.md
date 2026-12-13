@@ -1,5 +1,8 @@
 # D-10 implementation spec: the seven order-flow / VP placeholder strategies
 
+> **Percent inputs are fractions (0–1), per PR #200.**
+
+
 **Rev 1.6 (draft), Tuesday 2026-12-08 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. Docs only: this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges. Rev 1.1 answered Coder's review of rev 1.0 (head `607ac1d`). Rev 1.2 answered Coder's re-review of rev 1.1 (head `f0c7078`). Rev 1.3 records Ettienne's acceptance of all 13 §10 recommendations (§10). Rev 1.4 aligns the remaining overview passages with D13. Rev 1.5 aligns the last two listed lines and the §7.8.3 rows. Rev 1.6 answers Coder's spec questions on the four code PRs #193 (D10-1), #194 (D10-2), #195 (D10-3) and #196 (D12) (§11); see the changelog.
 
 **Request.** Coder relayed on 2026-12-08 that Ettienne asked for this directly (t635u). Analyst writes the D-10 spec, Coder reviews it and implements it, and the same split applies to every spec from now on. D-10 itself was decided on 2026-11-30 (card t786s3672): *"Mark them as placeholders now and give implementation its own spec"* (`specs/root-strategy-bugfix-spec.md` L151, RB-46 L90, §2 item 5 L133). This is that spec.
@@ -314,9 +317,9 @@ Strategy-specific keys are listed in §3–§6.
 | Input | Type | Default | Units | Constraints | Behaviour |
 |---|---|---|---|---|---|
 | `SizingMode` | `ESizingMode` | `ThreeCap` | n/a | n/a | #159 mode (overview §7.8.1 item 8). |
-| `AllocationPct` | double | `_PortSize.AllocationPctClassDefault` (0 = class default, 50 futures) | % equity | 0 < x ≤ 100 | qA. Invalid: Warning, default used. |
-| `RiskPct` | double | `_PortSize.RiskPctDefault` (1) | % equity | 0 < x ≤ 1 | qR. |
-| `MaxAdvPct` | double | `_PortSize.MaxAdvPctDefault` (20) | % ADV20 | 0 < x ≤ 100 | qV. |
+| `AllocationPct` | double | `_PortSize.AllocationPctClassDefault` (0 = class default, 0.5 futures) | fraction of equity (0.5 = 50%) | 0 (class default) or 0 < x ≤ 1 | qA. Invalid: Warning, default used. |
+| `RiskPct` | double | `_PortSize.RiskPctDefault` (0.01) | fraction of equity (0.01 = 1%) | 0 < x ≤ 1 | qR. |
+| `MaxAdvPct` | double | `_PortSize.MaxAdvPctDefault` (0.2) | fraction of ADV20 (0.2 = 20%) | 0 < x ≤ 1 | qV. |
 | `FixedContracts` | int | `_PortSize.FixedContractsDefault` | contracts | ≥ 1 | Mechanics mode only. |
 | `AdvDataStream` | int | **2** | Data index | daily, not Data1 | The shared default is 0 = unset (`_OF_01` L190), so this spec **sets 2** because Data2 is the required daily stream (§2.3). Decided, §10 D11. |
 | `NoEntryMinutesBeforeFlat` | int | 25 | minutes | ≥ 0 (negative = 0) | Owner 2026-11-22 value (`_OF_01` L94–101). |

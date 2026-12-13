@@ -3,6 +3,8 @@ title: "Live-check sheet: dxFeed / MultiCharts .NET / IBKR (ES futures)"
 subtitle: "For Ettienne Hugo · repo MultiCharts.Net main @ 6450a9f (PRs #18–#20 merged) · 2026-10-22 (ET)"
 ---
 
+> **Note 2026-12-13: Percent inputs are fractions (0–1), per PR #200.** The check records below keep the input values as entered at the time. Mapping to today's fractions: `TotalRiskCapPct = 10` = 0.1 (A1–A8 setup), the saved `TotalRiskCapPct(7)` = 0.07, `T1ScalePct` 34 = 0.34 (A-S E5). The proposed `ClusterCapPct = 0` is unchanged (0 = profile value).
+
 # How to use this sheet
 
 - **Setup:** MultiCharts .NET with dxFeed data (QuoteManager), IBKR as **broker only**, continuous **unadjusted** `@ES`, Portfolio Trader (PT).
