@@ -1334,7 +1334,7 @@ namespace PowerLanguage.Function
 		/// <summary>
 		/// D-10 spec §2.5: rolling percentile over the values of the last `sessions` COMPLETED sessions (the window is in sessions, not values).
 		/// Add(key, v) appends to the list of the current session key; a different key closes the current list as the newest completed
-		/// session and drops the oldest once more than `sessions` are held. Percentile(p) is nearest-rank over the completed sessions only
+		/// session and drops the oldest once more than `sessions` are held. Percentile(p), p a fraction 0 to 1, is nearest-rank over the completed sessions only
 		/// (the current session is never in the sorted set, so a bar never calibrates against itself or its own session). The sorted copy is
 		/// built once per session roll. NaN until Ready (CompletedSessions >= ceil(sessions / 2)). Non-finite values are ignored.
 		/// Reset only by Clear (the D-10 strategies call it in StartCalc).
@@ -1380,7 +1380,7 @@ namespace PowerLanguage.Function
 				m_cur.Add(v);
 			}
 
-			/// <summary>Nearest-rank percentile (p in 0..100) of the completed sessions' values; NaN until Ready.</summary>
+			/// <summary>Nearest-rank percentile (p a fraction 0..1, 1 = 100 %) of the completed sessions' values; NaN until Ready.</summary>
 			public double Percentile(double p)
 			{
 				if (!Ready || double.IsNaN(p)) return double.NaN;
@@ -1395,8 +1395,8 @@ namespace PowerLanguage.Function
 					m_sorted = a;
 				}
 				if (m_sorted.Length == 0) return double.NaN;
-				double q = Math.Max(0.0, Math.Min(100.0, p));
-				int rank = (int)Math.Ceiling(q / 100.0 * m_sorted.Length);
+				double q = Math.Max(0.0, Math.Min(1.0, p));
+				int rank = (int)Math.Ceiling(q * m_sorted.Length);
 				if (rank < 1) rank = 1;
 				if (rank > m_sorted.Length) rank = m_sorted.Length;
 				return m_sorted[rank - 1];

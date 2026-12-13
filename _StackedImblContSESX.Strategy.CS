@@ -60,7 +60,7 @@ namespace PowerLanguage.Strategy
 	// Skip when: any of the above fails (SKIP lines, section 21)
 	//
 	// ## 10. Position sizing and risk
-	// Size: the #159 sizer, q = proposeSize(side, entry, structural, widened) = min(qA allocation, qR risk on the widened stop, qV % of ADV20); FixedContracts in mechanics mode
+	// Size: the #159 sizer, q = proposeSize(side, entry, structural, widened) = min(qA allocation, qR risk on the widened stop, qV fraction of ADV20); FixedContracts in mechanics mode
 	// Risk limit: RiskPct of equity on the cost-floor-widened stop (D-10 §10 D13); no other cap, no forced 1
 	// Size is never shrunk to fit a stop: yes; q = 0 skips with the sizer's own 'size 0 (<bind>)' line
 	//
@@ -102,9 +102,9 @@ namespace PowerLanguage.Strategy
 	// TraceLevel stays the base [Input] on _CustomSignal. The VP base inputs (Vwap1Type..Vwap3Type and the rest) are inherited, not redeclared.
 	// Input: SizingMode / AllocationPct / RiskPct / MaxAdvPct / FixedContracts / AdvDataStream
 	// Purpose: the #159 three-cap sizer inputs (q = min(qA, qR, qV)), passed to sizerNeeds before base.StartCalc
-	// Default: ThreeCap / class default (0 = 50 % on futures) / 1 % / 20 % ADV20 / _PortSize.FixedContractsDefault / 2 (D-10 §10 D11: Data2 is the required daily stream)
-	// Units: mode / % equity / % equity / % of ADV20 / contracts / Data index
-	// Range: AllocationPct 0 < x <= 100; RiskPct 0 < x <= 1; MaxAdvPct 0 < x <= 100; FixedContracts >= 1; AdvDataStream a daily series, not Data1. Invalid values: the sizer's own Warning and default (#159)
+	// Default: ThreeCap / class default (0 = 0.5 on futures) / 0.01 / 0.2 of ADV20 / _PortSize.FixedContractsDefault / 2 (D-10 §10 D11: Data2 is the required daily stream)
+	// Units: mode / fraction of equity (0 to 1, 1 = 100 %) / fraction of equity (0 to 1) / fraction of ADV20 (0 to 1) / contracts / Data index
+	// Range: AllocationPct 0 < x <= 1; RiskPct 0 < x <= 1; MaxAdvPct 0 < x <= 1; FixedContracts >= 1; AdvDataStream a daily series, not Data1. Invalid values: the sizer's own Warning and default (#159)
 	// Effect: q is the smallest of the allocation, risk and ADV caps; qR sizes on the cost-floor-widened stop with no separate 1 % skip (D-10 §10 D13). FixedContracts is a mechanics-only mode
 	// Interactions: the size is never shrunk to fit a stop and there is no other cap; in Portfolio Trader M-PORT applies its own book rules
 	// Fixed or research-tuned: fixed (programme overview §7.8.1)
@@ -198,9 +198,9 @@ namespace PowerLanguage.Strategy
 	// Fixed or research-tuned: fixed
 	// Input: LevelVolPctl
 	// Purpose: minimum level volume, as a percentile of recent ladder rows
-	// Default: 70
-	// Units: percentile
-	// Range: 0-99
+	// Default: 0.7
+	// Units: fraction (0 to 1, 1 = 100 %; a percentile as a fraction)
+	// Range: 0-0.99
 	// Effect: a higher value ignores thin levels
 	// Interactions: levelVol calibrator, CalibSessions
 	// Fixed or research-tuned: fixed

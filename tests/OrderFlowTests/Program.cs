@@ -1732,37 +1732,39 @@ static class Program
 		{
 			DateTime d0 = new DateTime(2024, 3, 1);
 			var sp = new OF.SessionPercentile(4);
-			Check(sp.NeededSessions == 2 && !sp.Ready && double.IsNaN(sp.Percentile(50)), "D10 SP1 NaN before Ready; NeededSessions = ceil(4 / 2) = 2");
+			Check(sp.NeededSessions == 2 && !sp.Ready && double.IsNaN(sp.Percentile(0.5)), "D10 SP1 NaN before Ready; NeededSessions = ceil(4 / 2) = 2");
 			foreach (double v in new[] { 15.0, 20, 35, 40, 50 }) sp.Add(d0, v);
-			Check(sp.CompletedSessions == 0 && double.IsNaN(sp.Percentile(50)), "D10 SP2 the current session is not completed (0 completed, NaN)");
+			Check(sp.CompletedSessions == 0 && double.IsNaN(sp.Percentile(0.5)), "D10 SP2 the current session is not completed (0 completed, NaN)");
 			sp.Add(d0.AddDays(1), 1000);
-			Check(sp.CompletedSessions == 1 && !sp.Ready && double.IsNaN(sp.Percentile(50)), "D10 SP3 one completed session of 2 needed: still NaN");
+			Check(sp.CompletedSessions == 1 && !sp.Ready && double.IsNaN(sp.Percentile(0.5)), "D10 SP3 one completed session of 2 needed: still NaN");
 			sp.Add(d0.AddDays(2), 2000);
 			// completed = {15,20,35,40,50} + {1000}; nearest rank on 6 values
-			Check(sp.Ready && Near(sp.Percentile(5), 15) && Near(sp.Percentile(30), 20) && Near(sp.Percentile(40), 35) && Near(sp.Percentile(50), 35)
-				&& Near(sp.Percentile(100), 1000) && Near(sp.Percentile(0), 15), "D10 SP4 nearest rank on a known list (ceil(p/100 x n))");
+			Check(sp.Ready && Near(sp.Percentile(0.05), 15) && Near(sp.Percentile(0.3), 20) && Near(sp.Percentile(0.4), 35) && Near(sp.Percentile(0.5), 35)
+				&& Near(sp.Percentile(1.0), 1000) && Near(sp.Percentile(0.0), 15), "D10 SP4 nearest rank on a known list (ceil(p x n), p a fraction 0 to 1)");
 			sp.Add(d0.AddDays(2), -5000);
-			Check(Near(sp.Percentile(5), 15) && Near(sp.Percentile(100), 1000), "D10 SP5 a value added to the current session does not move Percentile until the next roll");
-			double c1 = sp.Percentile(70), c2 = sp.Percentile(70);
+			Check(Near(sp.Percentile(0.05), 15) && Near(sp.Percentile(1.0), 1000), "D10 SP5 a value added to the current session does not move Percentile until the next roll");
+			double c1 = sp.Percentile(0.7), c2 = sp.Percentile(0.7);
 			Check(Near(c1, c2) && Near(c1, 50), "D10 SP6 Percentile is stable between rolls (cached sorted copy)");
 			sp.Add(d0.AddDays(3), 1);
-			Check(sp.CompletedSessions == 3 && Near(sp.Percentile(0), -5000), "D10 SP7 the roll brings the closed session in");
+			Check(sp.CompletedSessions == 3 && Near(sp.Percentile(0.0), -5000), "D10 SP7 the roll brings the closed session in");
 			sp.Add(d0.AddDays(3), double.NaN); sp.Add(d0.AddDays(4), double.PositiveInfinity);
 			Check(sp.CompletedSessions == 3, "D10 SP8 non-finite values are ignored (they neither add nor roll)");
 			sp.Clear();
-			Check(sp.CompletedSessions == 0 && !sp.Ready && double.IsNaN(sp.Percentile(50)), "D10 SP9 Clear resets everything");
+			Check(sp.CompletedSessions == 0 && !sp.Ready && double.IsNaN(sp.Percentile(0.5)), "D10 SP9 Clear resets everything");
 			sp.Add(d0, 7); sp.Add(d0.AddDays(1), 8); sp.Add(d0.AddDays(2), 9);
-			Check(sp.CompletedSessions == 2 && Near(sp.Percentile(0), 7) && Near(sp.Percentile(100), 8), "D10 SP10 after Clear the window rebuilds from empty");
+			Check(sp.CompletedSessions == 2 && Near(sp.Percentile(0.0), 7) && Near(sp.Percentile(1.0), 8), "D10 SP10 after Clear the window rebuilds from empty");
 
 			// 100 values per session, sessions = 20: the oldest completed session is dropped after the 21st roll, not before
 			var w = new OF.SessionPercentile(20);
 			Check(w.NeededSessions == 10, "D10 SP11 NeededSessions(20) = 10");
 			for (int s = 0; s < 21; s++) for (int i = 0; i < 100; i++) w.Add(d0.AddDays(s), s * 1000 + i);
 			// 20 rolls so far (sessions 0..19 completed, 20 is current)
-			Check(w.CompletedSessions == 20 && Near(w.Percentile(0), 0) && Near(w.Percentile(100), 19099), "D10 SP12 after 20 rolls: 20 completed sessions, session 0 still held");
+			Check(w.CompletedSessions == 20 && Near(w.Percentile(0.0), 0) && Near(w.Percentile(1.0), 19099), "D10 SP12 after 20 rolls: 20 completed sessions, session 0 still held");
 			w.Add(d0.AddDays(21), 0.5);
-			Check(w.CompletedSessions == 20 && Near(w.Percentile(0), 1000) && Near(w.Percentile(100), 20099), "D10 SP13 the 21st roll drops session 0");
-			Check(Near(w.Percentile(50), 10099), "D10 SP14 median of sessions 1..20 (2000 values, rank 1000)");
+			Check(w.CompletedSessions == 20 && Near(w.Percentile(0.0), 1000) && Near(w.Percentile(1.0), 20099), "D10 SP13 the 21st roll drops session 0");
+			Check(Near(w.Percentile(0.5), 10099), "D10 SP14 median of sessions 1..20 (2000 values, rank 1000)");
+			// ranks are fractions 0 to 1 (1 = 100 %); out-of-range p clamps to the ends
+			Check(Near(w.Percentile(2.0), w.Percentile(1.0)) && Near(w.Percentile(-0.5), w.Percentile(0.0)) && Near(w.Percentile(50.0), 20099), "D10 SP18 p is a fraction: 0.5 is the median, values above 1 clamp to the maximum (the old 0 to 100 scale is gone)");
 			var r = new OF.SessionPercentile(5);
 			Check(r.NeededSessions == 3, "D10 SP15 NeededSessions(5) = ceil(2.5) = 3");
 			bool spThrew = false; try { new OF.SessionPercentile(0); } catch (ArgumentOutOfRangeException) { spThrew = true; }
