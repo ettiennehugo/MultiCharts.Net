@@ -435,6 +435,134 @@ static class Program
 		return null;
 	}
 
+	// (#199 native compile fix) A root or sandbox .CS file that uses a type declared in namespace PowerLanguage.Function must have
+	// `using PowerLanguage.Function;` (or be in that namespace / use Function.-qualified names). The native MultiCharts compile failed on
+	// _BreakoutBase, _EpisodicPivotLE and _EpisodicPivotHighVolumeLE (ESizingMode, _PortSize) while the GxMcCompile staging injected the
+	// using on its copies; stage-root.py no longer injects it, and this lint covers every .CS file, including those not staged.
+	static string BlankNonCode(string text)
+	{
+		var sb = new System.Text.StringBuilder(text.Length);
+		int n = text.Length, i = 0;
+		Action<int, int> blank = (a, b) => { for (int k = a; k < b; k++) sb.Append(text[k] == '\n' ? '\n' : ' '); };
+		while (i < n)
+		{
+			char c = text[i];
+			if (c == '/' && i + 1 < n && text[i + 1] == '/')
+			{
+				int j = text.IndexOf('\n', i); if (j < 0) j = n;
+				blank(i, j); i = j; continue;
+			}
+			if (c == '/' && i + 1 < n && text[i + 1] == '*')
+			{
+				int j = text.IndexOf("*/", i + 2, StringComparison.Ordinal); j = j < 0 ? n : j + 2;
+				blank(i, j); i = j; continue;
+			}
+			int p = i; bool verb = false, isStr = false;
+			while (p < n && (text[p] == '$' || text[p] == '@') && p - i < 2) { if (text[p] == '@') verb = true; p++; }
+			if (p < n && text[p] == '"' && (p == i || p - i <= 2)) isStr = true;
+			if (isStr)
+			{
+				int j = p + 1;
+				while (j < n)
+				{
+					if (verb) { if (text[j] == '"') { if (j + 1 < n && text[j + 1] == '"') { j += 2; continue; } j++; break; } }
+					else { if (text[j] == '\\') { j += 2; continue; } if (text[j] == '"') { j++; break; } if (text[j] == '\n') break; }
+					j++;
+				}
+				blank(i, j); i = j; continue;
+			}
+			if (c == '\'')
+			{
+				int j = i + 1;
+				if (j < n && text[j] == '\\') j += 2; else j += 1;
+				if (j < n && text[j] == '\'') { j++; blank(i, j); i = j; continue; }
+			}
+			sb.Append(c); i++;
+		}
+		return sb.ToString();
+	}
+
+	static readonly Regex TypeDeclRx = new Regex(@"(?:(?<acc>public|internal|private|protected)\s+)?(?:(?:static|sealed|abstract|partial|readonly)\s+)*(?<kind>class|enum|struct|interface)\s+(?<name>\w+)", RegexOptions.CultureInvariant);
+	static readonly Regex NsRx = new Regex(@"\bnamespace\s+(?<ns>[\w.]+)", RegexOptions.CultureInvariant);
+	static readonly Regex FunctionUsingRx = new Regex(@"^[ \t]*using\s+(?!static)(?:\w+\s*=\s*)?PowerLanguage\.Function\s*;", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+	static int BraceEnd(string t, int b)
+	{
+		int d = 0;
+		for (int k = b; k < t.Length; k++) { if (t[k] == '{') d++; else if (t[k] == '}') { d--; if (d == 0) return k; } }
+		return t.Length;
+	}
+
+	// (start, end, name) of every namespace body and every class / struct / interface body, in source order.
+	static List<Tuple<int, int, string>> Spans(string t, Regex rx, string group)
+	{
+		var spans = new List<Tuple<int, int, string>>();
+		foreach (Match m in rx.Matches(t))
+		{
+			int b = t.IndexOf('{', m.Index + m.Length);
+			if (b < 0) continue;
+			spans.Add(Tuple.Create(b, BraceEnd(t, b), m.Groups[group].Value));
+		}
+		return spans;
+	}
+
+	static string FullNamespace(List<Tuple<int, int, string>> nss, int pos)
+	{
+		return string.Join(".", nss.Where(s => s.Item1 < pos && pos < s.Item2).OrderBy(s => s.Item1).Select(s => s.Item3));
+	}
+
+	/// <summary>Public (or default-access top-level) types declared in namespace PowerLanguage.Function in the repo's *.Function.CS files.</summary>
+	static SortedSet<string> FunctionTypes(string root)
+	{
+		var where = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+		var files = Directory.GetFiles(root, "*.Function.CS").ToList();
+		if (Directory.Exists(Path.Combine(root, "sandbox"))) files.AddRange(Directory.GetFiles(Path.Combine(root, "sandbox"), "*.Function.CS"));
+		foreach (string f in files)
+		{
+			string t = BlankNonCode(File.ReadAllText(f));
+			var nss = Spans(t, NsRx, "ns");
+			var tys = Spans(t, new Regex(@"\b(?:class|struct|interface)\s+\w+", RegexOptions.CultureInvariant), "0");
+			foreach (Match dm in TypeDeclRx.Matches(t))
+			{
+				bool nested = tys.Any(s => s.Item1 < dm.Index && dm.Index < s.Item2);
+				string acc = dm.Groups["acc"].Success ? dm.Groups["acc"].Value : null;
+				bool visible = nested ? acc == "public" : (acc == "public" || acc == null);
+				if (!visible) continue;
+				string name = dm.Groups["name"].Value;
+				if (!where.ContainsKey(name)) where[name] = new HashSet<string>(StringComparer.Ordinal);
+				where[name].Add(FullNamespace(nss, dm.Index));
+			}
+		}
+		var set = new SortedSet<string>(StringComparer.Ordinal);
+		foreach (var kv in where) if (kv.Value.Count == 1 && kv.Value.Contains("PowerLanguage.Function")) set.Add(kv.Key);
+		return set;
+	}
+
+	/// <summary>The PowerLanguage.Function types a file uses without `using PowerLanguage.Function;`; empty when the file is fine.</summary>
+	static List<string> FunctionUsingMissing(string text, SortedSet<string> ft)
+	{
+		var hits = new SortedSet<string>(StringComparer.Ordinal);
+		string t = BlankNonCode(text);
+		if (FunctionUsingRx.IsMatch(t) || ft.Count == 0) return hits.ToList();
+		var nss = Spans(t, NsRx, "ns");
+		var own = new HashSet<string>(TypeDeclRx.Matches(t).Cast<Match>().Select(m => m.Groups["name"].Value), StringComparer.Ordinal);
+		var rx = new Regex(@"\b(" + string.Join("|", ft.OrderByDescending(x => x.Length).Select(Regex.Escape)) + @")\b", RegexOptions.CultureInvariant);
+		foreach (Match m in rx.Matches(t))
+		{
+			string ns = FullNamespace(nss, m.Index);
+			if (ns == "PowerLanguage.Function" || ns.StartsWith("PowerLanguage.Function.", StringComparison.Ordinal)) continue;
+			string before = t.Substring(Math.Max(0, m.Index - 40), m.Index - Math.Max(0, m.Index - 40));
+			string after = t.Substring(m.Index + m.Length, Math.Min(3, t.Length - m.Index - m.Length));
+			if (Regex.IsMatch(before, @"\.\s*$")) continue;                                   // member access or Function.-qualified
+			if (Regex.IsMatch(after, @"^\s*\(")) continue;                                    // method call
+			if (own.Contains(m.Groups[1].Value)) continue;                                    // the file declares the type itself
+			if (Regex.IsMatch(before, @"[\w>\]]\s*$") && Regex.IsMatch(after, @"^\s*[;={,)]") && !Regex.IsMatch(before, @"\b(new|as|is)\s*$"))
+				continue;                                                                     // member / variable name, not a type use
+			hits.Add(m.Groups[1].Value);
+		}
+		return hits.ToList();
+	}
+
 	static int Main()
 	{
 		string root = Root(), csproj = Path.Combine(root, "PLStudies.csproj");
@@ -592,6 +720,30 @@ static class Program
 			Check(PitTable.IsMatch("static int LagMinutes(string ex) { return 60; }") && PitTable.IsMatch("void PitWindows() {}") && PitTable.IsMatch("x = ApplyPit(a);") && PitTable.IsMatch("RegularCloseEt(n)")
 				&& PitTable.IsMatch("string[] ex = { \"NYMEX\", \"COMEX\" };") && !PitTable.IsMatch("string[] ex = { \"NYMEX\", \"CME\" };"),
 				"B.4 self-test: a LagMinutes / PitWindows / ApplyPit / RegularCloseEt member or a NYMEX + COMEX string array is a pit table");
+		}
+
+		// (9) #199 native compile fix: every root and sandbox .CS file that uses a PowerLanguage.Function type has `using PowerLanguage.Function;`
+		{
+			SortedSet<string> ft = FunctionTypes(root);
+			var fnFiles = Directory.GetFiles(root, "*.CS").ToList();
+			if (Directory.Exists(Path.Combine(root, "sandbox"))) fnFiles.AddRange(Directory.GetFiles(Path.Combine(root, "sandbox"), "*.CS"));
+			var fnHits = new List<string>();
+			foreach (string f in fnFiles.OrderBy(x => x, StringComparer.Ordinal))
+			{
+				List<string> fnMiss = FunctionUsingMissing(File.ReadAllText(f), ft);
+				if (fnMiss.Count > 0) fnHits.Add(Path.GetRelativePath(root, f) + " uses " + string.Join(", ", fnMiss));
+			}
+			foreach (string h in fnHits) Console.WriteLine("  Function using: " + h);
+			Check(ft.Contains("ESizingMode") && ft.Contains("_PortSize") && ft.Count >= 200, "#199 Function-using lint: type set from *.Function.CS has ESizingMode and _PortSize (" + ft.Count + " types)");
+			Check(fnHits.Count == 0, "#199 every root and sandbox .CS file that uses a PowerLanguage.Function type has using PowerLanguage.Function; (" + fnHits.Count + " of " + fnFiles.Count + " files)");
+			string bad = "using System;\nnamespace PowerLanguage.Strategy\n{\n\tpublic class X { [Input] public ESizingMode SizingMode { get; set; } void f() { RiskPct = _PortSize.RiskPctDefault; } }\n}\n";
+			string good = bad.Replace("using System;\n", "using System;\nusing PowerLanguage.Function;\n");
+			string qual = bad.Replace("ESizingMode SizingMode", "Function.ESizingMode SizingMode").Replace("_PortSize.RiskPctDefault", "Function._PortSize.RiskPctDefault");
+			string inFn = "namespace PowerLanguage.Function { public class Y { ESizingMode m; } }";
+			string comment = "namespace PowerLanguage.Strategy { /* ESizingMode */ public class Z { string s = \"_PortSize\"; } }   // _PortSize";
+			Check(FunctionUsingMissing(bad, ft).SequenceEqual(new[] { "ESizingMode", "_PortSize" }) && FunctionUsingMissing(good, ft).Count == 0
+				&& FunctionUsingMissing(qual, ft).Count == 0 && FunctionUsingMissing(inFn, ft).Count == 0 && FunctionUsingMissing(comment, ft).Count == 0,
+				"#199 Function-using lint self-test: missing using flagged; the using, Function.-qualified names, the Function namespace and comments / strings pass");
 		}
 
 		Console.WriteLine($"RepoLintTests: {s_pass} passed, {s_fail} failed");

@@ -88,11 +88,10 @@ def stage_text(text):
     # Same TradeManager alias as tests/GxMcCompile and tests/SandboxCompile.
     text = text.replace("using PowerLanguage.TradeManager;", "using TradeManager = McTradeManager;")
     # Standard C# does not import a parent namespace. MC studies live in PowerLanguage.Strategy /
-    # PowerLanguage.Function and refer to PowerLanguage types; inject the usings on the copy only.
-    inject = []
-    if "using PowerLanguage;" not in text.replace("using PowerLanguage.Strategy", "").replace("using PowerLanguage.Function", "").replace("using PowerLanguage.TradeManager", "").replace("using PowerLanguage.VolumeProfile", ""):
-        # cheaper exact-line check:
-        pass
+    # PowerLanguage.Function and refer to PowerLanguage types; inject `using PowerLanguage;` on the copy only.
+    # #199 native compile fix: `using PowerLanguage.Function;` is NOT injected any more, so this compile sees each file's
+    # real Function using (native MultiCharts failed on _BreakoutBase / _EpisodicPivotLE / _EpisodicPivotHighVolumeLE
+    # while the injected copy compiled). RepoLintTests checks every root and sandbox .CS file for it.
     has = set()
     for line in text.splitlines():
         s = line.strip()
@@ -101,8 +100,6 @@ def stage_text(text):
     extra = []
     if "using PowerLanguage;" not in has:
         extra.append("using PowerLanguage;")
-    if "using PowerLanguage.Function;" not in has:
-        extra.append("using PowerLanguage.Function;")
     if extra:
         text = "\n".join(extra) + "\n" + text
     return text

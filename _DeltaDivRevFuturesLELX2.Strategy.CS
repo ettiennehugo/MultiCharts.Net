@@ -13,7 +13,9 @@ namespace PowerLanguage.Strategy
 	///
 	/// Data1  Price. Execution stream. Volume profile is built here by the base.
 	/// Data2  Cumulative delta, same bar type and interval as Data1. Required, bar-aligned.
-	/// Data3+ Optional higher-timeframe price. Point ConfluenceDataStream2 / 3 at those
+	/// Data3  Daily, same instrument: ADV20 for the #159 sizer (AdvDataStream default 3, pr191-sizing-followup §3.3). Required with
+	///        ThreeCap. If Data3 carries a confluence series, add the daily series as Data4 and set AdvDataStream = 4.
+	/// Data4+ Optional higher-timeframe price. Point ConfluenceDataStream2 / 3 at those
 	///        streams (base properties, default -1 = off). This signal does not build a
 	///        confluence engine.
 	///
@@ -28,8 +30,7 @@ namespace PowerLanguage.Strategy
 		public const int DEFAULT_LOW_LOOKBACK_LENGTH = 5;           // most recent low lookback length 
 		public const double DEFAULT_RISK_REWARD_FACTOR = 1.0;       // risk reward factor to use per trade
 		public const int DEFAULT_ENTRIES_PER_SESSION = 0;           // per default allow unlimited entries per session
-		public const double DEFAULT_MAXIMUM_EQUITY_PER_POS_PERCENT = 1.0; // default equity to risk per position
-		public const double DEFAULT_RISK_BASED_ENTRY_PERCENT = 0.01;    // use 1% of equity for risk based entry
+		public const int DEFAULT_ADV_DATA_STREAM = 3;   //pr191-sizing-followup §3.3 (Ettienne 2026-12-08 Q2): Data2 is the cumulative delta, so the daily ADV20 series is Data3
 
 		//types
 
@@ -43,9 +44,25 @@ namespace PowerLanguage.Strategy
 		[Input] public bool AllowAsia { get; set; }             // Allow trading the Asia session
 		[Input] public int EntriesPerSession { get; set; }      // Number of entries per Globex session - 0 = unlimited (RB-39)
 		[Input] public int FlatMinutesBeforeClose { get; set; }  //RB-40: market-exit this many minutes before the 16:00 ET RTH value close when AllowOutsideRth is false; default 5
-		[Input] public int AbsoluteSize { get; set; } // [alternate A] Overrides the below position sizing parameters to take an absolute position size irrespective or risk/equity, this is the BIG HAMMER for position sizing use with caution, default 0 to disable, greater than 0 to enable.
-		[Input] public double MaximumEquityPerPosPercent { get; set; } // [alternate B] maximum equity per position as a fraction of equityAvailable - caps the contract count at equity * fraction / contract notional (price * BigPointValue)
-		[Input] public double RiskBasedEntryPercent { get; set; } // [alternate B] risk based entry percentage - this is used to base the position size as a percentage of the euity based on the risk taken, set to zero to disable risk based entries
+		// ## 17. Parameters (pr191-sizing-followup rev 2.1: the #159 shared sizer inputs)
+		// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+		// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+		// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 3
+		// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+		// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+		// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+		// Required chart data: a separate DAILY series (1-day bars) of the traded instrument at Data3. ThreeCap needs it for ADV20; without it, or if it is not 1-day, the study stops at StartCalc with SIZE Error.
+		// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); AbsoluteSize > 0 (where it exists) overrides the sizer.
+		// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
+		// Input: AbsoluteSize
+		// Purpose: fixed-contract opt-in; 0 = #159 ThreeCap default. Default 0. Greater than 0 sends AbsoluteSize contracts and bypasses the sizer.
+		[Input] public int AbsoluteSize { get; set; } // fixed-contract opt-in; 0 = #159 ThreeCap default (pr191-sizing-followup §3.5)
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
 
 		//attribute
 		private IOrderMarket m_le;
@@ -74,8 +91,7 @@ namespace PowerLanguage.Strategy
 			EntriesPerSession = DEFAULT_ENTRIES_PER_SESSION;
 			FlatMinutesBeforeClose = 5;
 			AbsoluteSize = 0;
-			MaximumEquityPerPosPercent = DEFAULT_MAXIMUM_EQUITY_PER_POS_PERCENT;
-			RiskBasedEntryPercent = DEFAULT_RISK_BASED_ENTRY_PERCENT;
+			SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = DEFAULT_ADV_DATA_STREAM;   //#159 ThreeCap defaults (pr191-sizing-followup §3.1); AdvDataStream per §3.3 (Ettienne 2026-12-08 Q2)
 			//RB-14: UserSpecified so the computed Send(qty) size is the order size (Default may use the Strategy Properties size)
 			m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, "LEDDR", EOrderAction.Buy));
 			m_lxStop = OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, "LXStp", EOrderAction.Sell, OrderExit.FromAll));
@@ -86,11 +102,10 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   //#159: before base.StartCalc (validation and the loud failures run there)
 			base.StartCalc();
 			if (PriceMomentumLength <= 0) throw new Exception("Price momentum length should be larger than 0.");
 			if (VolumeMomentumLength <= 0) throw new Exception("Volume momentum length should be larger than 0.");
-			if (RiskBasedEntryPercent < 0 || RiskBasedEntryPercent > 1) throw new Exception("RiskBasedEntryPercent must be larger than or equal to zero and less than one.");
-			if (MaximumEquityPerPosPercent <= 0 || MaximumEquityPerPosPercent > 1) throw new Exception("MaximumEquityPerPosPercent must be larger than zero and less then one.");
 			if (EntriesPerSession < 0) throw new Exception("EntriesPerSession must be larger than or equal to zero.");
 			if (FlatMinutesBeforeClose < 0) throw new Exception("FlatMinutesBeforeClose must be larger than or equal to zero.");
 			m_entriesThisSession = 0;
@@ -176,18 +191,15 @@ namespace PowerLanguage.Strategy
 				}
 				else
 				{
-					// DER-03: contract sizing, |entry - stop| * BigPointValue dollars at risk per contract (the old equity/price
-					// "shares" and points-as-dollars sizes were meaningless for futures), capped by MaximumEquityPerPosPercent of equityAvailable at the contract notional (PR #1 review).
-					int riskBasedSize = stopLossBasedPositionSize(m_price, refPrice, low, RiskBasedEntryPercent, false);
-					double contractNotional = refPrice * m_price.Info.BigPointValue;
-					size = capByNotional(riskBasedSize, contractNotional, MaximumEquityPerPosPercent);
-					trace(ETraceLevel.Debug, $"Sending LE: size({size}) riskBasedSize({riskBasedSize}) ref({refPrice:F4}) stop({low:F4}) risk({risk:F4}) bpv({m_price.Info.BigPointValue}) notional({contractNotional:F2}) maxEquityPct({MaximumEquityPerPosPercent})");
+					// pr191-sizing-followup §4.6: the #159 ThreeCap proposal q = min(qA, qR, qV) at the reference price with the protective stop
+					// low (the risk cap uses the cost-floor widened stop when it is wider). A q of 0 writes the sizer's rate-limited skip line.
+					size = proposeSize(+1, refPrice, low);
+					trace(ETraceLevel.Debug, $"Sending LE: size({size}) ref({refPrice:F4}) stop({low:F4}) risk({risk:F4}) bpv({m_price.Info.BigPointValue}) (#159 ThreeCap)");
 				}
 
 				if (size <= 0)
 				{
-					noteSkip("size 0");
-					trace(ETraceLevel.Debug, "skip: size 0");
+					trace(ETraceLevel.Debug, "skip: size 0 (#159 sizer skip line)");
 					return;
 				}
 				m_le.Send(size);

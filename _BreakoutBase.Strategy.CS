@@ -1,12 +1,14 @@
 ﻿using PowerLanguage.TradeManager;
 using System;
 using System.Drawing;
+using PowerLanguage.Function;
 
 namespace PowerLanguage.Strategy
 {
 	/// <summary>
 	/// Common base class for breakout classes. Mainly encapsulates the trade management and exit logic.
 	/// Requires an exchange-time RTH session on Data1 and Data2 (Bars.Info.TimeZone == RequestTimeZone.Exchange). A local-time or extended-hours chart disables entries (RB-24).
+	/// Data2: daily, same instrument: also the ADV20 series of the #159 sizer (AdvDataStream default 2, pr191-sizing-followup §3.3).
 	/// </summary>
 	public abstract class _BreakoutBase : _CustomSignal
 	{
@@ -24,10 +26,7 @@ namespace PowerLanguage.Strategy
 		public const double DEFAULT_EXPANSION_FACTOR = 1.0;
 		public const int DEFAULT_ENTRY_COUNT = 2;
 		public const int DEFAULT_ABSOLUTE_SIZE = 0;
-		public const double DEFAULT_MAX_EQUITY_PERCENT = 0.1;
-		public const double DEFAULT_MAX_VOLUME_PERCENT = 0.2;
-		public const double DEFAULT_MAX_RISK_BASED_PERCENT = 0.01;
-		public const int DEFAULT_VOLUME_LENGTH = 20;
+		public const int DEFAULT_ADV_DATA_STREAM = 2;   //pr191-sizing-followup §3.3 (Ettienne 2026-12-08 Q2): Data2 is already the daily timeframe (m_dailyTimeframe = BarsOfData(2)), so ADV20 reads it
 		public const EStopLossPlacement DEFAULT_STOP_LOSS_PLACEMENT = EStopLossPlacement.EntryDay;
 		public const double DEFAULT_STOP_LOSS_BUFFER = 0.0;
 		public const double DEFAULT_FIRST_PROFIT_EXIT = 0.08;
@@ -39,7 +38,6 @@ namespace PowerLanguage.Strategy
 		public const double DEFAULT_BREAK_EVEN_PROFIT = 0.0;
 		public const int DEFAULT_ENTRY_DAY_EXTREME_CHECK = 2;
 		public const int DEFAULT_FLATTEN_IF_NOT_PROFITABLE = 2;
-		public const bool DEFAULT_USE_ROUND_LOTS = false;
 
 		//properties
 		//Entry parameters
@@ -48,13 +46,27 @@ namespace PowerLanguage.Strategy
 		[Input] public int EntryCount { get; set; }							// entry count per day of trading, default is 2 meaning a second re-entry would be taken if a first entry on the day resulted in a hit of the stop-loss
 
 		//Position size (risk control) parameters
-		[Input] public int AbsoluteSize { get; set; }           // [alternate A] Overrides the below position sizing parameters to take an absolute position size irrespective or risk/equity, this is the BIG HAMMER for position sizing use with caution, default 0 to disable, greater than 0 to enable.
-		[Input] public double MaxEquityPercent { get; set; }    // [alternate B] Maximum account size that can be allocated to the positions, default 0.3 for 30% allocation.
-		[Input] public double MaxRiskBasedPercent { get; set; } // [alternate B] Maximum risk percentage based on stop-loss placement and entry price (current price), default 0.01 for 1%.
-		[Input] public double MaxVolumePercent { get; set; }    // [alternate B] Maximum average volume to trade, default 0.2 for 20%.
-		[Input] public EStopLossPlacement StopLossPlacement { get; set; } // [alternate B] Price location to take as the stop-loss price, default is entry day low.
-		[Input] public double StopLossBuffer { get; set; }      // [alternate B] Stop loss buffer to add/subtract to/from stop-loss price, default 0, e.g. 0.01 would place stop-loss 1 cent below stop loss for long position (1 cent above for short position).
-		[Input] public bool UseRoundLots { get; set; }          // [alternate B] Use round lots for position size.
+		// ## 17. Parameters (pr191-sizing-followup rev 2.1: the #159 shared sizer inputs)
+		// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+		// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+		// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 2
+		// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+		// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+		// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+		// Required chart data: a separate DAILY series (1-day bars) of the traded instrument at Data2. ThreeCap needs it for ADV20; without it, or if it is not 1-day, the study stops at StartCalc with SIZE Error.
+		// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); AbsoluteSize > 0 (where it exists) overrides the sizer.
+		// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
+		// Input: AbsoluteSize
+		// Purpose: fixed-contract opt-in; 0 = #159 ThreeCap default. Default 0. Greater than 0 sends AbsoluteSize contracts and bypasses the sizer.
+		[Input] public int AbsoluteSize { get; set; }           // fixed-contract opt-in; 0 = #159 ThreeCap default (pr191-sizing-followup §3.5)
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
+		[Input] public EStopLossPlacement StopLossPlacement { get; set; } // Price location to take as the stop-loss price, default is entry day low.
+		[Input] public double StopLossBuffer { get; set; }      // Stop loss buffer to add/subtract to/from stop-loss price, default 0, e.g. 0.01 would place stop-loss 1 cent below stop loss for long position (1 cent above for short position).
 
 		//Exit parameters
 		[Input] public double FirstProfitExit { get; set; }         // Percentage profit to exit first partial position, 0.08 for 8% profit, 0 to disable (let it run).
@@ -108,9 +120,7 @@ namespace PowerLanguage.Strategy
 			ExpansionFactor = DEFAULT_EXPANSION_FACTOR;
 			EntryCount = DEFAULT_ENTRY_COUNT;
 			AbsoluteSize = DEFAULT_ABSOLUTE_SIZE;
-			MaxEquityPercent = DEFAULT_MAX_EQUITY_PERCENT;
-			MaxVolumePercent = DEFAULT_MAX_VOLUME_PERCENT;
-			MaxRiskBasedPercent = DEFAULT_MAX_RISK_BASED_PERCENT;
+			SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = DEFAULT_ADV_DATA_STREAM;   //#159 ThreeCap defaults (pr191-sizing-followup §3.1); AdvDataStream per §3.3 (Ettienne 2026-12-08 Q2)
 			StopLossPlacement = DEFAULT_STOP_LOSS_PLACEMENT;
 			StopLossBuffer = DEFAULT_STOP_LOSS_BUFFER;
 
@@ -123,7 +133,6 @@ namespace PowerLanguage.Strategy
 			BreakEvenProfit = DEFAULT_BREAK_EVEN_PROFIT;
 			EntryDayExtremeCheck = DEFAULT_ENTRY_DAY_EXTREME_CHECK;
 			FlattenIfNotProfitable = DEFAULT_FLATTEN_IF_NOT_PROFITABLE;
-			UseRoundLots = DEFAULT_USE_ROUND_LOTS;
 
 			if (m_longPosition)
 			{
@@ -155,6 +164,7 @@ namespace PowerLanguage.Strategy
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   //#159: before base.StartCalc (validation and the loud failures run there)
 			base.StartCalc();
 
 			//validate inputs
@@ -162,9 +172,6 @@ namespace PowerLanguage.Strategy
 			if (ExpansionFactor <= 0) throw new ArgumentException("ExpansionFactor should be larger than zero.");
 			if (EntryCount < 1) throw new ArgumentException("EntryCount should be 1 or more to get a entry");
 			if (AbsoluteSize < 0) throw new ArgumentException("AbsoluteSize should be larger or equal to zero.");
-			if (MaxEquityPercent <= 0 || MaxEquityPercent > 1.0) throw new ArgumentException("MaxEquityPercent must be larger than 0.0 and less equal to 1.0.");
-			if (MaxVolumePercent <= 0 || MaxVolumePercent > 1.0) throw new ArgumentException("MaxVolumePercent must be larger than 0.0 and less equal to 1.0.");
-			if (MaxRiskBasedPercent <= 0 || MaxRiskBasedPercent > 1.0) throw new ArgumentException("MaxRiskBasedPercent must be larger than 0.0 and less equal to 1.0.");
 			if (StopLossBuffer < 0) throw new ArgumentException("StopLossBuffer must be larger or equal to zero.");
 
 			if (FirstProfitExit < 0 || FirstProfitExit > 1.0) throw new ArgumentException("First profit exit must be between 0.0 and 1.0 (0.0 to disable).");
@@ -369,6 +376,9 @@ namespace PowerLanguage.Strategy
 			}
 		}
 
+		/// <summary>pr191-sizing-followup §4.3: AbsoluteSize > 0 is the fixed-contract opt-in; otherwise the #159 ThreeCap proposal
+		/// q = min(qA, qR, qV) at IntradayClose with the protective stop m_projectedStopLossPrice as the structural stop (the risk cap
+		/// uses the cost-floor widened stop when it is wider). A q of 0 writes the sizer's rate-limited "size 0 (<cap>)" line.</summary>
 		protected int positionSize()
 		{
 			if (AbsoluteSize > 0)
@@ -377,20 +387,15 @@ namespace PowerLanguage.Strategy
 				return AbsoluteSize;
 			}
 
-			double risk = Math.Abs(IntradayClose - m_projectedStopLossPrice);
-			double dollarRisk = dollarRiskPerUnit(risk, m_tradingTimeframe.Info.BigPointValue);   //RB-21: riskBasedPositionSize takes dollar risk per unit
-			double equity = equityAvailable();
-			int equitySize = m_tradingTimeframe.CloseValue != 0 ? (int)Math.Truncate((equity * MaxEquityPercent) / m_tradingTimeframe.CloseValue) : 0;
-			int riskSize = riskBasedPositionSize(dollarRisk, MaxRiskBasedPercent, UseRoundLots);
-			int volumeSize = volumeBasedPositionSize(m_dailyTimeframe, DEFAULT_VOLUME_LENGTH, 0, MaxVolumePercent, UseRoundLots);
-
-			//determine final entry size - the final size must be smallest of the entry size non-zero values 
-			int size = (int)Math.Min(equitySize, Math.Min(riskSize, volumeSize));
-			if (size == 0)
-				trace(ETraceLevel.Warning, $"positionSize - Size({size}) IntradayClose({IntradayClose}) StopLoss({m_projectedStopLossPrice}) Equity({equity}) EquityBasedSize({equitySize}) RiskBasedSize({riskSize}) VolumeBasedSize({volumeSize})");
-			else
-				trace(ETraceLevel.Verbose, $"positionSize - Size({size}) IntradayClose({IntradayClose}) StopLoss({m_projectedStopLossPrice}) Equity({equity}) EquityBasedSize({equitySize}) RiskBasedSize({riskSize}) VolumeBasedSize({volumeSize})");
-
+			// Analyst ruling on #199 note 7 (2026-12-08): a protective stop on the wrong side of the entry (gaps) is a normal market state,
+			// not an Error. Skip here, before the sizer (which would call it Invalid and log an Error), with a rate-limited Info line.
+			if (stopOnWrongSide(m_longPosition, IntradayClose, m_projectedStopLossPrice))
+			{
+				logSkip(STOP_WRONG_SIDE_SKIP_REASON, m_longPosition ? "+1: stop >= entry" : "-1: stop <= entry");
+				return 0;
+			}
+			int size = proposeSize(m_longPosition ? +1 : -1, IntradayClose, m_projectedStopLossPrice);
+			trace(ETraceLevel.Verbose, $"positionSize - Size({size}) IntradayClose({IntradayClose}) StopLoss({m_projectedStopLossPrice}) (#159 ThreeCap)");
 			return size;
 		}
 
@@ -563,6 +568,15 @@ namespace PowerLanguage.Strategy
 			}
 		}
 		// <rb-pure> RB-19/20/21
+		public const string STOP_WRONG_SIDE_SKIP_REASON = "stop on wrong side of entry";   // #199 note 7 (Analyst 2026-12-08)
+
+		/// <summary>#199 note 7: the protective stop is on the wrong side of the entry, or at it: long stop >= entry, short stop <= entry.
+		/// A NaN entry or stop is not flagged here (it goes to the sizer, which rejects it).</summary>
+		public static bool stopOnWrongSide(bool isLong, double entry, double stop)
+		{
+			return isLong ? stop >= entry : stop <= entry;
+		}
+
 		/// <summary>RB-21: dollar risk per unit is the price distance times BigPointValue (1 for stocks).</summary>
 		public static double dollarRiskPerUnit(double priceDistance, double bigPointValue)
 		{

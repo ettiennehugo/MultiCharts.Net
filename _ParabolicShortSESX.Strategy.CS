@@ -13,7 +13,7 @@ namespace PowerLanguage.Strategy {
 	/// Timeframes used:
 	///		Primary: 1/5 minute chart for the entry
 	///		Secondary: 5-/15-/30-minutes/hourly - used for price action analysis
-	///		Daily timeframe
+	///		Daily timeframe (Data3): also the ADV20 series of the #159 sizer (AdvDataStream default 3, pr191-sizing-followup §3.3)
 	///	Entry:
 	///	 * If EntryStrategy is set to FirstBearishBar the entry is made on the primary timeframe bearish bar
 	///	 * If EntryStrategy is set to FirstLowerHigh the entry is made on the secondary timeframe when a lower high forms.
@@ -56,15 +56,11 @@ namespace PowerLanguage.Strategy {
 		public const int DEFAULT_FRACTAL_LAYERS = 3; //number of fractal layers to use for the price action analysis
 		public const double DEFAULT_FACTOR_CLOSE = 0.05; //factor close - user a more finely tuned factor close to determine lower highs, this uses 5% of the ATR as parabolic shorts can have huge bar moves
 		public const int DEFAULT_ABSOLUTE_SIZE = 0; //default absolute size to control the entry size exactly
-		public const double DEFAULT_MAXIMUM_EQUITY_PER_POS_PERCENT = 0.15; //per default don't enter positions larger than 15% of available equity
-		public const double DEFAULT_RISK_BASED_ENTRY_PERCENT = 0.0075; //use 0.75% of equity for risk based entry
-		public const bool DEFAULT_USE_ROUND_LOTS = false; // per default don't use round lot
 		public const double DEFAULT_CLOSE_PERCENTILE = 0.5; //required close percentile - this is used to determine the entry size based on the average trading volume 
 		public const double DEFAULT_VOLUME_PERCENTILE = 0.5; //required volume percentile - this is used to determine the entry size based on the average trading volume
 		public const int DEFAULT_REENTRY_COUNT = 1; //reentry count to use if the strategy get stopped out
 		public const EReentryStrategy DEFAULT_REENTRY_STRATEGY = EReentryStrategy.Always;	//always reenter per default
-		public const int DEFAULT_VOLUME_LENGTH = 20; //length of the volume period to use for the volume based entry size
-		public const double DEFAULT_MAXIMUM_VOLUME_BASED_PERCENT = 0.2; //maximum volume based percentage - this is used to determine the entry size based on the average trading volume
+		public const int DEFAULT_ADV_DATA_STREAM = 3;   //pr191-sizing-followup §3.3 (Ettienne 2026-12-08 Q2): Data3 is already the daily timeframe (m_dailyTimeFrame = BarsOfData(3)); Data2 is the secondary intraday series
 		public const double DEFAULT_RETRACEMENT_EXIT_PERCENT = 0.5; //exit percentage - this is used to determine the exit percentage based on the entry date
 		public const int DEFAULT_EXIT_DAYS_COUNT = 3; //number of days to exit the full position
 		public const string DEFAULT_EXIT_TIME = "15:35"; //exit time for the full position
@@ -75,13 +71,27 @@ namespace PowerLanguage.Strategy {
 		[Input] public int ParabolicGrowthLength { get; set; }	//period length on the daily timeframe to detect the parabolic move
 		[Input] public double ParabolicGrowthFactor { get; set; }	//growth factor on the daily timeframe to be considered a parabolic move, can be considered a percentage, e.g. 3.0 would mean the price needs to tripe before considered a parabolic move
 		[Input] public EEntryStrategy EntryStrategy { get; set; } //entry strategy to use for the short entry
-		[Input] public int AbsoluteSize { get; set; } // [alternate A] Overrides the below position sizing parameters to take an absolute position size irrespective or risk/equity, this is the BIG HAMMER for position sizing use with caution, default 0 to disable, greater than 0 to enable.
-		[Input] public double MaximumEquityPerPosPercent { get; set; } // [alternate B] maximum equity per position as a percentage of the available equity - this is used to determine the maximum position size for the entry
-		[Input] public double RiskBasedEntryPercent { get; set; } // [alternate B] risk based entry percentage - this is used to base the position size as a percentage of the euity based on the risk taken, set to zero to disable risk based entries
-		[Input] public double MaximumVolumeBasedPercent { get; set; } // [alternate B] maximum volume based percentage - this is used to determine the entry size based on the average trading volume
+		[Input] public int AbsoluteSize { get; set; } // fixed-contract opt-in; 0 = #159 ThreeCap default (pr191-sizing-followup §3.5)
 		[Input] public double ClosePercentile { get; set; } //required close percentile - this is used to determine the entry size based on the average trading volume
 		[Input] public double VolumePercentile { get; set; } //required volume percentile - this is used to determine the entry size based on the average trading volume
-		[Input] public bool UseRoundLots { get; set; } //use round lots for the entry size - this is used to determine the entry size based on the average trading volume
+		// ## 17. Parameters (pr191-sizing-followup rev 2.1: the #159 shared sizer inputs)
+		// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream
+		// Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
+		// Default: ThreeCap; AllocationPct 0 = class default (50 future, 30 stock / ETF / spot FX / crypto); RiskPct 1; MaxAdvPct 20; FixedContracts 2; AdvDataStream 3
+		// Units: percent of equity (AllocationPct, RiskPct), percent of ADV20 (MaxAdvPct), contracts or shares (FixedContracts), a Data index (AdvDataStream).
+		// Range: 0 < AllocationPct <= 100, 0 < RiskPct <= 1, 0 < MaxAdvPct <= 100 (an invalid value logs a Warning and uses the default); FixedContracts >= 1.
+		// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row.
+		// Required chart data: a separate DAILY series (1-day bars) of the traded instrument at Data3. ThreeCap needs it for ADV20; without it, or if it is not 1-day, the study stops at StartCalc with SIZE Error.
+		// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); AbsoluteSize > 0 (where it exists) overrides the sizer.
+		// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
+		// Input: AbsoluteSize
+		// Purpose: fixed-contract opt-in; 0 = #159 ThreeCap default. Default 0. Greater than 0 sends AbsoluteSize contracts or shares and bypasses the sizer.
+		[Input] public ESizingMode SizingMode { get; set; }
+		[Input] public double AllocationPct { get; set; }
+		[Input] public double RiskPct { get; set; }
+		[Input] public double MaxAdvPct { get; set; }
+		[Input] public int FixedContracts { get; set; }
+		[Input] public int AdvDataStream { get; set; }
 		[Input] public int ReentryCount { get; set; }	//reentry count if the strategy gets stopped out 
 		[Input] public EReentryStrategy ReentryStrategy { get; set; } //reentry strategy if a signal is given and reentry are left
 		[Input] public double RetracementExitPercent { get; set; } //exit percentage - this is used to determine the exit percentage based on the entry date
@@ -145,12 +155,9 @@ namespace PowerLanguage.Strategy {
 			ParabolicGrowthFactor = DEFAULT_PARABOLIC_GROWTH_FACTOR;
 			EntryStrategy = EEntryStrategy.FirstLowerHigh;
 			AbsoluteSize = DEFAULT_ABSOLUTE_SIZE;
-			MaximumEquityPerPosPercent = DEFAULT_MAXIMUM_EQUITY_PER_POS_PERCENT;
-			RiskBasedEntryPercent = DEFAULT_RISK_BASED_ENTRY_PERCENT;
-			MaximumVolumeBasedPercent = DEFAULT_MAXIMUM_VOLUME_BASED_PERCENT;
+			SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = DEFAULT_ADV_DATA_STREAM;   //#159 ThreeCap defaults (pr191-sizing-followup §3.1); AdvDataStream per §3.3 (Ettienne 2026-12-08 Q2)
 			ClosePercentile = DEFAULT_CLOSE_PERCENTILE;
 			VolumePercentile = DEFAULT_VOLUME_PERCENTILE;
-			UseRoundLots = DEFAULT_USE_ROUND_LOTS; ;
 			ReentryCount = DEFAULT_REENTRY_COUNT;
 			m_volumePercentile = new PowerLanguage.Function._VolumePercentile(this);
 			m_se = OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, "Se", EOrderAction.SellShort));
@@ -171,14 +178,12 @@ namespace PowerLanguage.Strategy {
 
 		protected override void StartCalc()
 		{
+			sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));   //#159: before base.StartCalc (validation and the loud failures run there)
 			base.StartCalc();
 			m_startTime = DateTime.ParseExact(StartTime, "HH:mm", null);
 			m_endTime = DateTime.ParseExact(EndTime, "HH:mm", null);
 			if (ParabolicGrowthLength <= 0) throw new Exception("ParabolicGrowthLength needs to be a positive number.");
 			if (ParabolicGrowthFactor <= 0) throw new Exception("ParabolicGrowthFactor needs to be a positive number.");
-			if (MaximumEquityPerPosPercent <= 0 || MaximumEquityPerPosPercent > 1) throw new Exception("MaximumEquityPerPosPercent must be larger than zero and less then one.");
-			if (RiskBasedEntryPercent < 0 || RiskBasedEntryPercent > 1) throw new Exception("RiskBasedEntryPercent must be larger than or equal to zero and less than one.");
-			if (MaximumVolumeBasedPercent <= 0 || MaximumVolumeBasedPercent > 1) throw new Exception("MaximumVolumeBasedPercent must be larger than zero and less than one.");
 			if (ClosePercentile < 0 || ClosePercentile > 1) throw new Exception("RequiredClosePercentile must be larger than or equal to zero and less than one.");
 			if (RetracementExitPercent <= 0 || RetracementExitPercent > 1) throw new Exception("RetracementExitPercent must be larger than zero and less/equal to one.");
 			if (ExitDaysCount <= 0) throw new Exception("ExitDaysCount must be larger than zero.");
@@ -310,10 +315,10 @@ namespace PowerLanguage.Strategy {
 			double risk = IntradayHigh - m_primaryTimeFrame.Close[0];
 
 			//determine the entry size based on the available equity, risk and volume
-			int size = entryPositionSize(risk);
+			int size = entryPositionSize();
 			if (size == 0)
 			{
-				trace(ETraceLevel.Error, $"entryFirstBearishBarShort - entry on bearish bar at {m_primaryTimeFrame.Close[0]} failed due to zero size. Risk {risk} IntradayHigh {IntradayHigh} EntryBarClose {m_primaryTimeFrame.Close[0]}");
+				trace(ETraceLevel.Debug, $"entryFirstBearishBarShort - entry on bearish bar at {m_primaryTimeFrame.Close[0]} skipped: size 0 (#159 sizer skip line). Risk {risk} IntradayHigh {IntradayHigh} EntryBarClose {m_primaryTimeFrame.Close[0]}");
 				return;
 			}
 
@@ -391,10 +396,10 @@ namespace PowerLanguage.Strategy {
 			double risk = IntradayHigh - m_primaryTimeFrame.Close[0];
 
 			//determine the entry size based on the available equity, risk and volume
-			int size = entryPositionSize(risk);
+			int size = entryPositionSize();
 			if (size == 0)
 			{
-				trace(ETraceLevel.Error, $"entryFirstLowerHigh - Short entry on lower high at {m_primaryTimeFrame.Close[0]} failed due to zero size. Risk {risk} IntradayHigh {IntradayHigh} EntryBarClose {m_primaryTimeFrame.Close[0]}");
+				trace(ETraceLevel.Debug, $"entryFirstLowerHigh - Short entry on lower high at {m_primaryTimeFrame.Close[0]} skipped: size 0 (#159 sizer skip line). Risk {risk} IntradayHigh {IntradayHigh} EntryBarClose {m_primaryTimeFrame.Close[0]}");
 				return;
 			}
 
@@ -402,33 +407,18 @@ namespace PowerLanguage.Strategy {
 			m_se.Send(m_primaryTimeFrame.Close[0], size);
 		}
 
-		protected int entryPositionSize(double risk) {
-			//default entry size to absolute size since it's the override
-			int equityBasedSize = 0;
-			int riskBasedSize = 0;
-			int volumeBasedSize = 0;
-
-			int size = AbsoluteSize;
-			if (size <= 0)
+		/// <summary>pr191-sizing-followup §4.5: AbsoluteSize > 0 is the fixed opt-in; otherwise the #159 ThreeCap proposal for the short at the
+		/// entry bar close with the protective stop IntradayHigh (the entry-day high the stop order uses). A q of 0 writes the sizer's
+		/// rate-limited "size 0 (<cap>)" line.</summary>
+		protected int entryPositionSize()
+		{
+			if (AbsoluteSize > 0)
 			{
-				//determine the entry size based on the available equity, risk and volume
-				equityBasedSize = equityBasedPositionSize(m_primaryTimeFrame.Close[0], MaximumEquityPerPosPercent, UseRoundLots);
-				riskBasedSize = riskBasedPositionSize(risk, RiskBasedEntryPercent, UseRoundLots);
-				volumeBasedSize = volumeBasedPositionSize(m_dailyTimeFrame, DEFAULT_VOLUME_LENGTH, 0, MaximumVolumeBasedPercent, UseRoundLots);
-
-				//determine final entry size - the final size must be smallest of the entry size non-zero values 
-				size = (int)Math.Min(equityBasedSize, Math.Min(riskBasedSize, volumeBasedSize));
+				trace(ETraceLevel.Debug, $"positionSize - AbsoluteSize({AbsoluteSize})");
+				return AbsoluteSize;
 			}
-
-			//log position size parameters and calculations
-			if (size == 0)
-			{
-				noteSkip("size 0 (entryPositionSize)");
-				trace(ETraceLevel.Warning, $"positionSize - entry size is zero so no entry would be taken - AbsoluteSize({AbsoluteSize}) EquityBasedSize({equityBasedSize}) RiskBasedSize({riskBasedSize}) VolumeBasedSize({volumeBasedSize})");
-			}
-			else
-				trace(ETraceLevel.Debug, $"positionSize - entry size {size} computed using these size calculations - AbsoluteSize({AbsoluteSize}) EquityBasedSize({equityBasedSize}) RiskBasedSize({riskBasedSize}) VolumeBasedSize({volumeBasedSize})");
-
+			int size = proposeSize(-1, m_primaryTimeFrame.Close[0], IntradayHigh);
+			trace(ETraceLevel.Debug, $"positionSize - entry size {size} (#159 ThreeCap) close({m_primaryTimeFrame.Close[0]}) stop({IntradayHigh})");
 			return size;
 		}
 
