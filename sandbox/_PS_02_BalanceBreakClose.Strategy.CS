@@ -54,7 +54,7 @@
 //
 // ## 10. Position sizing and risk
 // Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1; S7: RiskFractionPct is its RiskPct; the owner's rule allows only percent of equity, percent risk and percent of volume), or FixedContracts in the mechanics mode. qR uses the widened stop. Chart: chart equity; Portfolio Trader: the book equity pm.book. Quantity 0 skips with the sizer's rate-limited "size 0 (<cap>)" line and a journal SKIP "size 0 (sizer)".
-// Risk limit: qR keeps q x the widened stop distance x BigPointValue at or below RiskFractionPct (default 0.01, at most 0.01; a fraction, 0.01 = 1%) of equity.
+// Risk limit: qR keeps q x the widened stop distance x BigPointValue at or below RiskFractionPct (default 0.01, at most 1; a fraction, 0.01 = 1%) of equity.
 // Size is never shrunk to fit a stop: yes. No other size cap or limit of any kind (owner rule: only percent of equity, percent risk and percent of volume).
 //
 // ## 11. Orders, execution, and costs
@@ -423,8 +423,8 @@ namespace PowerLanguage.Function
 			return stop < entry ? entry - use : entry + use;
 		}
 
-		/// <summary>The sizer's per-trade risk ceiling as a fraction (0.01 = 1%): the same value as _PortSize.RiskPctMax (this rules class is compiled standalone in tests/Ps02Tests, so it keeps its own copy).</summary>
-		public const double RiskFractionPctMax = 0.01;
+		/// <summary>The sizer's per-trade risk upper bound as a fraction (1 = 100%; default 0.01): the same value as _PortSize.RiskPctMax (this rules class is compiled standalone in tests/Ps02Tests, so it keeps its own copy).</summary>
+		public const double RiskFractionPctMax = 1.0;
 
 		/// <summary>Sizing (owner 2026-12-03): floor(equity x RiskFractionPct / (|entry - stop| x BPV)); 0 when it cannot be sized. No cap.</summary>
 		public static int RiskQty(double equity, double riskFractionPct, double entry, double stop, double bpv)

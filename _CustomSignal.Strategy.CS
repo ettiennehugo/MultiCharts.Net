@@ -5842,7 +5842,7 @@ namespace PowerLanguage.Strategy
 			public ESizingMode mode;
 			/// <summary>Fraction of equity per position, 0 to 1 (1 = 100%); 0 = the asset-class default (Confirmed by Ettienne 2026-12-07 item 5).</summary>
 			public double allocationPct;
-			/// <summary>Fraction of equity at risk per trade, (0, 0.01] (0.01 = 1%; 1 = 100% scale, with the 1% per-trade ceiling _PortSize.RiskPctMax).</summary>
+			/// <summary>Fraction of equity at risk per trade, (0, 1] (default 0.01 = 1%; 1 = 100%; the upper bound is _PortSize.RiskPctMax).</summary>
 			public double riskPct;
 			/// <summary>Fraction of ADV20, (0, 1] (0.2 = 20%).</summary>
 			public double maxAdvPct;

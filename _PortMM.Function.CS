@@ -664,8 +664,8 @@ namespace PowerLanguage.Function
 		public const double AllocationPctClassDefault = 0;
 		/// <summary>Decided 2026-11-29 (overview §7.8.1): RiskPct 0.01 (1%), MaxAdvPct 0.2 (20%); fractions since 2026-12-09.</summary>
 		public const double RiskPctDefault = 0.01, MaxAdvPctDefault = 0.2;
-		/// <summary>Overview §7.8.1 item 5: the per-trade risk ceiling, 0.01 = 1% of equity (the former "RiskPct &lt;= 1" percent; unchanged by the fraction conversion).</summary>
-		public const double RiskPctMax = 0.01;
+		/// <summary>Upper bound of RiskPct: 1 = 100% of equity (0-to-1 rule; Ettienne widened the range from (0, 0.01] to (0, 1] on 2026-12-13, default stays 0.01).</summary>
+		public const double RiskPctMax = 1.0;
 		/// <summary>Floor tolerance, the same as _PortMath.BookSize (a value one ulp under an integer still counts as that integer).</summary>
 		public const double FloorEpsilon = 1e-9;
 		/// <summary>Confirmed by Ettienne 2026-12-07 (P5): the AdvDataStream input has no default. 0 = not set, and ThreeCap refuses to run
@@ -712,7 +712,7 @@ namespace PowerLanguage.Function
 			return input > 0 && input <= 1 ? input : double.NaN;
 		}
 
-		/// <summary>Overview §7.8.1 item 5 validation: 0 &lt; RiskPct ≤ 0.01 (the 1% per-trade ceiling, now a fraction), AllocationPct 0 (class default) or in (0, 1], 0 &lt; MaxAdvPct ≤ 1,
+		/// <summary>Overview §7.8.1 item 5 validation: 0 &lt; RiskPct ≤ 1 (a fraction, default 0.01), AllocationPct 0 (class default) or in (0, 1], 0 &lt; MaxAdvPct ≤ 1,
 		/// FixedContracts ≥ 1. An invalid value is replaced by its default and named in the returned warning (null = all valid).</summary>
 		public static string Validate(ref double allocationPct, ref double riskPct, ref double maxAdvPct, ref int fixedContracts)
 		{

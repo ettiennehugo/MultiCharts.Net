@@ -303,7 +303,7 @@ static partial class Program
 	{
 		var c = new DvpConfig();
 		Check(c.Validate() == null, "T23 defaults validate");
-		Check(Rel(c.VaFraction, 0.7, 1e-15), "T23 vaPct 70 is passed as the fraction");
+		Check(Rel(c.vaPct, 0.7, 1e-15), "T23 vaPct default 0.7 (a fraction, 0-to-1 rule)");
 		var bad = new List<KeyValuePair<string, Action<DvpConfig>>>
 		{
 			new KeyValuePair<string, Action<DvpConfig>>("winLen 29", x => x.winLen = 29), new KeyValuePair<string, Action<DvpConfig>>("winLen 1001", x => x.winLen = 1001),
@@ -311,7 +311,7 @@ static partial class Program
 			new KeyValuePair<string, Action<DvpConfig>>("minR2 1.1", x => x.minR2 = 1.1), new KeyValuePair<string, Action<DvpConfig>>("minR2 NaN", x => x.minR2 = double.NaN),
 			new KeyValuePair<string, Action<DvpConfig>>("manRows 7", x => x.manRows = 7), new KeyValuePair<string, Action<DvpConfig>>("manRows 257", x => x.manRows = 257),
 			new KeyValuePair<string, Action<DvpConfig>>("manSpan 0.5", x => x.manSpan = 0.5), new KeyValuePair<string, Action<DvpConfig>>("manSpan 7", x => x.manSpan = 7),
-			new KeyValuePair<string, Action<DvpConfig>>("vaPct 0.7 (fraction)", x => x.vaPct = 0.7), new KeyValuePair<string, Action<DvpConfig>>("vaPct 96", x => x.vaPct = 96),
+			new KeyValuePair<string, Action<DvpConfig>>("vaPct 70 (percent)", x => x.vaPct = 70), new KeyValuePair<string, Action<DvpConfig>>("vaPct 0.96", x => x.vaPct = 0.96),
 			new KeyValuePair<string, Action<DvpConfig>>("nodeProm 0", x => x.nodeProm = 0), new KeyValuePair<string, Action<DvpConfig>>("nodeProm 0.6", x => x.nodeProm = 0.6),
 			new KeyValuePair<string, Action<DvpConfig>>("maxNodes -1", x => x.maxNodes = -1), new KeyValuePair<string, Action<DvpConfig>>("maxNodes 11", x => x.maxNodes = 11),
 			new KeyValuePair<string, Action<DvpConfig>>("sigmaList empty", x => x.sigmaList = new double[0]), new KeyValuePair<string, Action<DvpConfig>>("sigmaList 0", x => x.sigmaList = new[] { 1.0, 0 }),
@@ -325,7 +325,7 @@ static partial class Program
 			new KeyValuePair<string, Action<DvpConfig>>("streams duplicate", x => x.streams = new[] { 1, 2, 1 }),
 		};
 		foreach (var kv in bad) { var x = new DvpConfig(); kv.Value(x); var e = x.Validate(); Check(e != null && e.Count >= 1, "T23 Validate rejects " + kv.Key); }
-		var okc = new DvpConfig { winLen = 30, degMax = 1, degMode = EDvpDegMode.Fixed1, vaPct = 50, manRows = 8, streams = new[] { 1, 2, 3 }, fibRanges = 4, projBars = 500 };
+		var okc = new DvpConfig { winLen = 30, degMax = 1, degMode = EDvpDegMode.Fixed1, vaPct = 0.5, manRows = 8, streams = new[] { 1, 2, 3 }, fibRanges = 4, projBars = 500 };
 		Check(okc.Validate() == null, "T23 range edges are accepted");
 		var e1 = new DvpConfig { degMax = 1 }.Validate();
 		Check(e1 != null && e1.Contains("DVP: SelfCalibrate needs degMax \u2265 2; use Fixed1") && new DvpConfig { degMax = 1, degMode = EDvpDegMode.Calibrate }.Validate() == null,
@@ -355,7 +355,7 @@ static partial class Program
 			&& k1.Contains("degMode=SelfCalibrate") && k1.Contains(";calibLen=250;calibMinScored=60;calibMarginAbs=0.01;calibMarginRel=0.02;calibStep=60"),
 			"T23 rev 6 DV-2.2: Canon hashes the calib fields, CALIB_K, CALIB_RECHECK; no frozen table");
 		var muts = new List<Action<DvpConfig>> { x => x.enabled = true, x => x.streams = new[] { 1, 2 }, x => x.src = EDvpSrc.Close, x => x.winLen = 120, x => x.degMode = EDvpDegMode.Fixed1,
-			x => x.degMax = 2, x => x.weightVol = true, x => x.minR2 = 0.3, x => x.manRows = 32, x => x.manSpan = 2.5, x => x.vaPct = 68, x => x.nodeProm = 0.11, x => x.maxNodes = 2,
+			x => x.degMax = 2, x => x.weightVol = true, x => x.minR2 = 0.3, x => x.manRows = 32, x => x.manSpan = 2.5, x => x.vaPct = 0.68, x => x.nodeProm = 0.11, x => x.maxNodes = 2,
 			x => x.sigmaList = new[] { 1.0, 2 }, x => x.projBars = 40, x => x.coneMode = EDvpConeMode.Confidence, x => x.coneMult = 1.5, x => x.useFib = false, x => x.fibRanges = 2,
 			x => x.fibPivot = 10, x => x.fibLookMult = 6, x => x.fibAnchor = EDvpFibAnchor.ExtremeInLookback, x => x.fibMerge = 0.3, x => x.fibNear = 10, x => x.confTol = 0.25,
 			x => x.splitFlow = true, x => x.refitEvery = 2, x => x.journalFits = false, x => x.journalRails = false,
@@ -478,7 +478,7 @@ static partial class Program
 		{
 			double[] y, hi, lo, v, up, dn; Window(240, 2, new[] { 0.0, 8, -3, 2 }, out y, out hi, out lo, out v, out up, out dn);
 			var f = FitWindow(y, 240, 3);
-			man.Build(f, hi, lo, v, null, null, 3, 0.25, new DvpConfig().VaFraction, 0.12, 3);
+			man.Build(f, hi, lo, v, null, null, 3, 0.25, new DvpConfig().vaPct, 0.12, 3);
 			int l, h, p; _ProfileMath.ValueAreaExpansion(man.Rows, 0.70, out l, out h, out p);
 			ok &= man.Valid && man.VaLo == l && man.VaHi == h && man.Poc == p && Rel(man.PocZ, -3 + (p + 0.5) * man.Wz, 1e-12)
 				&& Rel(man.VaLoZ, -3 + l * man.Wz, 1e-12) && Rel(man.VaHiZ, -3 + (h + 1) * man.Wz, 1e-12);
@@ -487,8 +487,8 @@ static partial class Program
 		bool threw = false;
 		try { double[] y, hi, lo, v, up, dn; Window(60, 2, new[] { 0.0, 1, 0, 0 }, out y, out hi, out lo, out v, out up, out dn); man.Build(FitWindow(y, 60, 1), hi, lo, v, null, null, 3, 0.25, 70, 0.12, 3); }
 		catch (ArgumentOutOfRangeException) { threw = true; }
-		var bad = new DvpConfig { vaPct = 0.7 };
-		Check(threw && bad.Validate() != null, "T11 passing 70 as the fraction is asserted; vaPct 0.7 is rejected by Validate");
+		var bad = new DvpConfig { vaPct = 70 };
+		Check(threw && bad.Validate() != null, "T11 passing 70 as the fraction is asserted; vaPct 70 (the old percent) is rejected by Validate");
 		Check(_ProfileMath.PocIndex(new double[] { 0, 5, 1, 5, 2, 0 }) == 3 && _ProfileMath.PocIndex(new double[] { 5, 0, 5 }) == 0, "T11 POC tie rule: nearest the volume-weighted mean row, then the lower row");
 	}
 

@@ -466,7 +466,7 @@ static class Program
 		bool same = true, diff = false;
 		for (int i = 0; i < 200; i++) { same &= x1.pocs[i] == x2.pocs[i]; diff |= x1.pocs[i] != x3.pocs[i]; }
 		Check(same && diff && x1.ci90Ticks >= 0 && x1.stability > 0 && x1.stability <= 1 && x1.zoneLo <= x1.medianPoc && x1.zoneHi >= x1.medianPoc, "VP-6 bootstrap: same seed identical, different seed differs");
-		Check(Near(_ProfileStats.Percentile(new double[] { 1, 2, 3, 4 }, 95), 3.85) && Near(_ProfileStats.Percentile(new double[] { 1, 2, 3, 4 }, 50), 2.5), "VP-6 numpy linear percentile");
+		Check(Near(_ProfileStats.Percentile(new double[] { 1, 2, 3, 4 }, 0.95), 3.85) && Near(_ProfileStats.Percentile(new double[] { 1, 2, 3, 4 }, 0.5), 2.5), "VP-6 numpy linear percentile");
 		Check(_ProfileStats.BootstrapLevels(x1, D0, D0, D0, 1, "BOOT").Count == 2, "VP-6 bootstrap LevelRefs");
 	}
 

@@ -168,9 +168,9 @@ static class Program
 		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.50, 0.93, 2, 2, 1.0, 1.5, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 0.01, 0.1, 0.01).Count == 1, "inputs: TargetWShort is fixed at 1.0");
 		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 1430, 945, 1555, 0, 0.01, 0.1, 0.01).Count == 1, "inputs: start after end is invalid");
 		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 0, 0.1, 0.01).Count == 1, "inputs: RiskFractionPct 0 is invalid (the size would be 0)");
-		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 121, 0.015, 0.1, 0.01).Count == 2, "inputs: NewsExitMinutes 121 and RiskFractionPct 0.015 are invalid (it is the #159 sizer's RiskPct, at most 0.01)");
+		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 121, 1.5, 0.1, 0.01).Count == 2, "inputs: NewsExitMinutes 121 and RiskFractionPct 1.5 are invalid (it is the #159 sizer's RiskPct, at most 1)");
 		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, -5, 0.01, 0.1, 0.01).Count == 0, "inputs: a negative NewsExitMinutes means disabled");
-		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 0.01, 0.1, 0.01).Count == 0, "inputs: RiskFractionPct 0.01 is the upper bound (§7.8.1 item 5: 0 < RiskPct <= 0.01, a fraction)");
+		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 1.0, 0.1, 0.01).Count == 0, "inputs: RiskFractionPct 1 (= 100%) is the upper bound (0 < RiskPct <= 1, a fraction; widened 2026-12-13)");
 	}
 
 	static void Stratifiers()

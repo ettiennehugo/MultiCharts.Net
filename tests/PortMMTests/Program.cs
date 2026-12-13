@@ -682,14 +682,19 @@ static class Program
 		al = double.NaN; rk = double.NaN; mx = 1.5; fx = 5;
 		w = _PortSize.Validate(ref al, ref rk, ref mx, ref fx);
 		Check(w != null && al == 0 && rk == 0.01 && mx == 0.2 && fx == 5, "Validate: NaN / > 1 replaced, valid FixedContracts kept");
-		// 0-to-1 rule (Ettienne 2026-12-09): the old percent values are now invalid, the fractions are valid; RiskPct keeps its 1% ceiling (0.01)
-		al = 50; rk = 1; mx = 20; fx = 2;
+		// 0-to-1 rule (Ettienne 2026-12-09): the old percent values are now invalid, the fractions are valid; RiskPct is (0, 1] since 2026-12-13 (default 0.01)
+		al = 50; rk = 100; mx = 20; fx = 2;
 		w = _PortSize.Validate(ref al, ref rk, ref mx, ref fx);
-		Check(w != null && w.Contains("AllocationPct(50)") && w.Contains("RiskPct(1)") && w.Contains("MaxAdvPct(20)") && al == 0 && rk == 0.01 && mx == 0.2, "Validate: the former percent values (50 / 1 / 20) are rejected under the 0-to-1 rule");
+		Check(w != null && w.Contains("AllocationPct(50)") && w.Contains("RiskPct(100)") && w.Contains("MaxAdvPct(20)") && al == 0 && rk == 0.01 && mx == 0.2, "Validate: the former percent values (50 / 100 / 20) are rejected under the 0-to-1 rule");
 		al = 0.5; rk = 0.005; mx = 1; fx = 2;
 		Check(_PortSize.Validate(ref al, ref rk, ref mx, ref fx) == null && al == 0.5 && rk == 0.005 && mx == 1, "Validate: 0.5 / 0.005 / 1 valid (RiskPct 0.5% allowed)");
 		al = 1; rk = 0.01; mx = 0.2;
-		Check(_PortSize.Validate(ref al, ref rk, ref mx, ref fx) == null, "Validate: AllocationPct 1 (= 100%) and RiskPct 0.01 (= 1%, the ceiling) valid");
+		Check(_PortSize.Validate(ref al, ref rk, ref mx, ref fx) == null, "Validate: AllocationPct 1 (= 100%) and RiskPct 0.01 (= 1%) valid");
+		al = 1; rk = 1; mx = 1;
+		Check(_PortSize.Validate(ref al, ref rk, ref mx, ref fx) == null && rk == 1, "Validate: RiskPct 1 (= 100%, the upper bound) valid");
+		al = 1; rk = 1.01; mx = 1;
+		w = _PortSize.Validate(ref al, ref rk, ref mx, ref fx);
+		Check(w != null && w.Contains("RiskPct(1.01)") && rk == 0.01, "Validate: RiskPct above 1 rejected and restored to 0.01");
 
 		// SIZE lines and skip reasons
 		p = P3(ES, 100000, 1, 5000, 4990, 1.5e6);

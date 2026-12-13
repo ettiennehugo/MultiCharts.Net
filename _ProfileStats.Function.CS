@@ -455,7 +455,7 @@ namespace PowerLanguage.Function
 			return Math.Sqrt(v / s);
 		}
 
-		/// <summary>numpy-default (linear interpolation) percentile, q in [0, 100]. Sorts a copy.</summary>
+		/// <summary>numpy-default (linear interpolation) percentile, q is a fraction in [0, 1] (0.5 = the median). Sorts a copy.</summary>
 		public static double Percentile(IList<double> values, double q)
 		{
 			if (values == null || values.Count == 0) return double.NaN;
@@ -467,7 +467,7 @@ namespace PowerLanguage.Function
 
 		private static double percentileSorted(double[] a, double q)
 		{
-			double pos = q / 100.0 * (a.Length - 1);
+			double pos = q * (a.Length - 1);
 			int lo = (int)Math.Floor(pos), hi = Math.Min(a.Length - 1, lo + 1);
 			return a[lo] + (pos - lo) * (a[hi] - a[lo]);
 		}
@@ -525,8 +525,8 @@ namespace PowerLanguage.Function
 			r.pocs = pocs;
 			if (ok.Count == 0) return r;
 			var a = ok.ToArray(); Array.Sort(a);
-			r.medianPoc = percentileSorted(a, 50);
-			r.ci90Ticks = (percentileSorted(a, 95) - percentileSorted(a, 5)) / tick;
+			r.medianPoc = percentileSorted(a, 0.5);
+			r.ci90Ticks = (percentileSorted(a, 0.95) - percentileSorted(a, 0.05)) / tick;
 			int st = 0;
 			foreach (double x in a) if (Math.Abs(x - r.medianPoc) <= tick * (1 + 1e-9)) st++;
 			r.stability = (double)st / a.Length;
@@ -602,7 +602,7 @@ namespace PowerLanguage.Function
 			double mx = 0, lo = double.MaxValue, hi = double.MinValue;
 			for (int j = 0; j < KDE_SWEEP_POINTS; j++) { lo = Math.Min(lo, r.poc[j]); hi = Math.Max(hi, r.poc[j]); }
 			for (int j = 1; j < KDE_SWEEP_POINTS; j++) { jumps[j - 1] = Math.Abs(r.poc[j] - r.poc[j - 1]); mx = Math.Max(mx, jumps[j - 1]); }
-			r.maxJ = mx; r.medJ = Percentile(jumps, 50); r.range = hi - lo;
+			r.maxJ = mx; r.medJ = Percentile(jumps, 0.5); r.range = hi - lo;
 			double med = Math.Max(r.medJ, medFloorTicks * tick);
 			if (mx > 5 * med) r.verdict = EKdeVerdict.Bimodal;
 			else if (mx < 2 * med + 1e-9 && r.range < 0.15 * r.sigma) r.verdict = EKdeVerdict.Stable;

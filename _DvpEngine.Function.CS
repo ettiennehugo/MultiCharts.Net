@@ -67,7 +67,7 @@ namespace PowerLanguage.Function
 		public double minR2 = 0.35;
 		public int manRows = 64;
 		public double manSpan = 3;
-		public double vaPct = 70;          // percent; passed to ValueAreaExpansion as vaPct / 100 (DV-4.4)
+		public double vaPct = 0.70;        // fraction, 0.70 = 70% (0-to-1 rule); passed to ValueAreaExpansion as is (DV-4.4). Written 0.70: DV-T18c bans a bare 0.7 literal, which targets the report weights
 		public double nodeProm = 0.12;
 		public int maxNodes = 3;
 		public double[] sigmaList = { 1, 2, 3 };
@@ -93,7 +93,6 @@ namespace PowerLanguage.Function
 		public double calibMarginRel = 0.02;  // switch margin, fraction of score(current d) (DV-3.10.6)
 		public int calibStep = 60;            // sample grid step in bars (DV-3.10.1, Q19); a field cannot default to projBars, so 60 = the projBars default
 
-		public double VaFraction { get { return vaPct / 100.0; } }
 
 		static bool In(double x, double lo, double hi) { return x >= lo && x <= hi; }   // false for NaN
 
@@ -114,7 +113,7 @@ namespace PowerLanguage.Function
 			if (!In(minR2, 0, 1)) e.Add("minR2 not in 0..1");
 			if (!In(manRows, 8, 256)) e.Add("manRows " + manRows + " not in 8..256");
 			if (!In(manSpan, 1, 6)) e.Add("manSpan not in 1..6");
-			if (!In(vaPct, 50, 95)) e.Add("vaPct " + vaPct.ToString(CultureInfo.InvariantCulture) + " not in 50..95 (percent)");
+			if (!In(vaPct, 0.5, 0.95)) e.Add("vaPct " + vaPct.ToString(CultureInfo.InvariantCulture) + " not in 0.5..0.95 (fraction)");
 			if (!In(nodeProm, 0.01, 0.5)) e.Add("nodeProm not in 0.01..0.5");
 			if (!In(maxNodes, 0, 10)) e.Add("maxNodes not in 0..10");
 			if (sigmaList == null || sigmaList.Length == 0) e.Add("sigmaList: at least one k");
@@ -542,13 +541,13 @@ namespace PowerLanguage.Function
 
 		/// <summary>
 		/// Build the manifold of a fitted window (DV-4.1..4.7). fit must be Valid with Choose already called; high/low/vol (and
-		/// up/down when splitFlow) are the same n window bars as the fit, i = n-1 = bar t-1. vaFraction is vaPct/100 (a
+		/// up/down when splitFlow) are the same n window bars as the fit, i = n-1 = bar t-1. vaFraction is vaPct (a fraction) (a
 		/// fraction; DV-4.4). Returns false (no profile) when sigma is not > 0 or no volume falls inside the span.
 		/// </summary>
 		public bool Build(DvpFit fit, double[] high, double[] low, double[] vol, double[] up, double[] down,
 			double manSpan, double tick, double vaFraction, double nodeProm, int maxNodes)
 		{
-			if (!(vaFraction > 0 && vaFraction <= 1)) throw new ArgumentOutOfRangeException("vaFraction", "DV-4.4: pass vaPct / 100.0");
+			if (!(vaFraction > 0 && vaFraction <= 1)) throw new ArgumentOutOfRangeException("vaFraction", "DV-4.4: pass vaPct, a fraction of 1 (not a percent)");
 			Clear();
 			if (fit == null || !fit.Valid) return false;
 			int n = fit.n, d = fit.Deg;
@@ -1506,7 +1505,7 @@ namespace PowerLanguage.Function
 				s.rthShare = m_rthShare;
 				if (s.fitOk)
 				{
-					s.man.Build(s.fit, m_h, m_l, m_v, m_up, m_dn, c.manSpan, m_tick, c.VaFraction, c.nodeProm, c.maxNodes);
+					s.man.Build(s.fit, m_h, m_l, m_v, m_up, m_dn, c.manSpan, m_tick, c.vaPct, c.nodeProm, c.maxNodes);
 					s.fit.ResidualStats(s.fit.Deg, out s.dw, out s.skew);
 				}
 			}

@@ -16,7 +16,7 @@ namespace PowerLanguage.Indicator{
 
 
 		//properties
-		[Input] public double Percentile { get; set; }
+		[Input] public double Percentile { get; set; }   //volume percentile threshold as a fraction, 0 to 1 (0.5 = 50th percentile)
 
 		//attribute
 		private IPlotObject m_plot;
@@ -27,13 +27,13 @@ namespace PowerLanguage.Indicator{
 		public _VolumePercentile(object _ctx):base(_ctx){}
 
 		protected override void Create() {
-			Percentile = 50;
+			Percentile = 0.5;
 			m_plot = AddPlot(new PlotAttributes("", EPlotShapes.Point, Color.Purple, Color.Empty, 10, 0, true));
 			m_volumePercentile = new Function._VolumePercentile(this);			
 		}
 
 		protected override void StartCalc() {
-			m_percentile = Percentile / 100;
+			m_percentile = Percentile;
 			m_volumePercentile.Instrument = Bars;
 		}
 

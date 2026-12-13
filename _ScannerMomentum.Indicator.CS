@@ -13,9 +13,9 @@ namespace PowerLanguage.Indicator
   {
     //inputs
     [Input] public EScanBullishBearish ScanBullishBearish { get; set; }  //market direction to scan
-    [Input] public double PercentageChange { get; set; }      //percentage increase/decrease in a stock price on the current/historic day - use for nano/micro/small/mid cap stocks
+    [Input] public double PercentageChange { get; set; }      //fraction (0 to 1, 0.04 = 4%) increase/decrease in a stock price on the current/historic day - use for nano/micro/small/mid cap stocks
     [Input] public double DollarChange { get; set; }          //dollar increase/decrease in a stock price on the current/historic day - use for large/mega cap stocks
-    [Input] public double PercentageCloseFactor { get; set; } //factor used to determine how far the price should close from the low/high to meet momentum criteria
+    [Input] public double PercentageCloseFactor { get; set; } //fraction of the bar range (0 to 1) used to determine how far the price should close from the low/high to meet momentum criteria
     [Input] public int ConsecutiveDayFilter { get; set; }      //filter out stocks that are up/down by consecutive bars, must be less than this number
     [Input] public double MinimumPrice { get; set; }          //minimum price for stock
     [Input] public double MinimumAverageVolume { get; set; }  //minimum average volume for stock to trade at

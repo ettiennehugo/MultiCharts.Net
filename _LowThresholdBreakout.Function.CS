@@ -56,8 +56,8 @@ namespace PowerLanguage
 			public const EScanBullishBearish SCAN_BULLISH_BEARISH = EScanBullishBearish.BullishAndBearish;
 			public const int TRADE_INTENSITY_SHORT_PERIOD = 7;
 			public const int TRADE_INTENSITY_LONG_PERIOD = 65;
-			public const double TRADE_INTENSITY_PERCENT = 5.0;
-			public const double PREVIOUS_DAY_INCREASE_PERCENT = 2.0;
+			public const double TRADE_INTENSITY_PERCENT = 0.05;   //fraction, 0.05 = 5%
+			public const double PREVIOUS_DAY_INCREASE_PERCENT = 0.02;   //fraction, 0.02 = 2%
 			public const double MINIMUM_PRICE = 10.0;
 			public const int MINIMUM_AVERAGE_VOLUME = 100000;
 			public const int AVERAGE_VOLUME_LENGTH = 3;
@@ -67,8 +67,8 @@ namespace PowerLanguage
 			public EScanBullishBearish ScanBullishBearish { get; set; }  //market direction to scan
 			public int TradeIntensityShortPeriod { get; set; }  //short period for the trade intensity filter
 			public int TradeIntensityLongPeriod { get; set; }  //short period for the trade intensity filter
-			public double TradeIntensityPercent { get; set; } //percentage for trade intensity
-			public double PreviousDayIncreasePercent { get; set; }  //percentage increase for pervious trading day to limit how much price can move before the low threshold detection
+			public double TradeIntensityPercent { get; set; } //fraction for trade intensity, 0 to 1 (0.05 = 5%)
+			public double PreviousDayIncreasePercent { get; set; }  //fraction (0 to 1, 0.02 = 2%) increase for previous trading day to limit how much price can move before the low threshold detection
 			public double MinimumPrice { get; set; }          //minimum price for stock
 			public double MinimumAverageVolume { get; set; }  //minimum average volume for stock to trade at
 			public int AverageVolumeLength { get; set; }      //length in number of bars used to compute average volume
@@ -146,10 +146,10 @@ namespace PowerLanguage
 				m_currentBarDirection = ECurrentBarDirection.None;
 
 				//compute general values based off inputs
-				m_tradeIntensityPercent = TradeIntensityPercent / 100.0;
+				m_tradeIntensityPercent = TradeIntensityPercent;
 				m_bullishTradeIntensity = 1.0 + m_tradeIntensityPercent;
 				m_bearishTradeIntensity = 1.0 - m_tradeIntensityPercent;
-				m_previousDayIncreasePercent = PreviousDayIncreasePercent / 100.0;
+				m_previousDayIncreasePercent = PreviousDayIncreasePercent;
 				m_bullishPreviousDayDecreasePercent = 1.0 + m_previousDayIncreasePercent;
 				m_bearishPreviousDayDecreasePercent = 1.0 - m_previousDayIncreasePercent;
 
