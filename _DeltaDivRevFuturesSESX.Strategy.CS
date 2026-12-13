@@ -613,7 +613,7 @@ namespace PowerLanguage.Strategy
 				logSkip("warm-up", _POCPullbackLELX.skipDetail("calibrator(absDelta) sessions(" + m_absDelta.CompletedSessions.ToString(ci) + "/" + m_absDelta.NeededSessions.ToString(ci) + ")", double.NaN, "CalibSessions=" + CalibSessions.ToString(ci)));
 				return;
 			}
-			double minFall = minDeltaFall(DeltaFallMult, m_absDelta.Percentile(50));
+			double minFall = minDeltaFall(DeltaFallMult, m_absDelta.Percentile(0.5));
 			if (!bearishDivergence(cS.Value, cP.Value, minFall))
 			{
 				logSkip("no divergence", _POCPullbackLELX.skipDetail("cS(" + _POCPullbackLELX.px(cS.Value) + ") cP(" + _POCPullbackLELX.px(cP.Value) + ") need(" + _POCPullbackLELX.px(minFall) + ")", double.NaN, "DeltaFallMult=" + _POCPullbackLELX.px(DeltaFallMult)));
