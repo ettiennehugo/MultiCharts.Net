@@ -356,7 +356,7 @@ namespace PowerLanguage.Strategy
 			CvdReset = _OrderFlow.ResetMode.Session;
 			CalibSessions = 20;   // D-10 §10 D7
 			EdgeTicks = 2; AbsorbVolMult = 2.0; HoldTicks = 1;   // engine defaults (D-10 §3.6)
-			VolPctl = 90; ZoneTicks = 4; EntryValidBars = 3;   // D-10 §10 D7
+			VolPctl = 0.9; ZoneTicks = 4; EntryValidBars = 3;   // D-10 §10 D7
 			StopBufferTicks = 1;
 		}
 
