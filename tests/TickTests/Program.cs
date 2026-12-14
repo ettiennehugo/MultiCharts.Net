@@ -455,6 +455,17 @@ static class Program
 		var skAfter = skDayFlush.Flush();
 		Check(skAfter.Count == 1 && skAfter[0] == "skip summary (run): risk budget=1, total=1", "SkipTally: after OnDay, Flush writes only the run total (the last quiet day has no counts)");
 
+		// RUN-END flush then a same-day skip (the last chart bar sits in the Globex day of the evening before): counted, but not a first occurrence
+		{
+			var skPost = new SkipTally(); string skPostDay; DateTime skPostD = new DateTime(2024, 12, 31);
+			Check(skPost.Add(skPostD, "flow quality", out skPostDay), "SkipTally after-flush: the first skip of the day is a first-of-day");
+			Check(skPost.Flush().Count == 2, "SkipTally after-flush: RUN-END Flush writes the day and the run lines");
+			Check(!skPost.Add(skPostD, "flow quality", out skPostDay) && skPostDay == null, "SkipTally after-flush: the same reason on the same day after Flush is not logged again");
+			Check(skPost.Add(skPostD, "risk budget", out skPostDay), "SkipTally after-flush: a different reason on that day is still a first");
+			Check(skPost.Total == 3 && skPost.Dirty, "SkipTally after-flush: both later skips are counted and the tally is dirty again");
+			Check(skPost.Add(skPostD.AddDays(1), "flow quality", out skPostDay) && skPostDay != null, "SkipTally after-flush: a new day opens the reason again");
+		}
+
 		// RB-48: a skipped cross is counted once under the host reason (not also under the sizing helpers)
 		{
 			var once = new SkipTally(); string unused; int firsts = 0; const int n = 8176;

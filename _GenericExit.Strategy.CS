@@ -402,6 +402,19 @@ namespace PowerLanguage.Function
 			return pendingMarket ?? "";
 		}
 
+		/// <summary>Reason for the EXIT CLOSE line once MC is flat: the decided reason, unless the order that actually closed the position was a
+		/// resting stop or limit of a different kind. A TARGET decided on one bar leaves its limit resting while the stop stays live, so the next
+		/// bar's stop fill closed the trade at -1R and EXIT CLOSE still said TARGET (D-10 follow-up, 2024-09-06 PPBLE). Market exits (LX / SX)
+		/// and an unknown name keep the decided reason; a STOP / TRAIL-THROUGH decided reason stays when the fill was the stop.</summary>
+		public static string ReconcileFillReason(string pendingReason, string exitOrderName)
+		{
+			if (string.IsNullOrEmpty(pendingReason)) return UnloggedFillReason("", exitOrderName);
+			string actual = ReasonFromExitOrder(exitOrderName, "");
+			if (string.IsNullOrEmpty(actual) || actual == pendingReason) return pendingReason;
+			bool pendingStop = pendingReason == "STOP" || pendingReason == "TRAIL-THROUGH";
+			return pendingStop && actual == "STOP" ? pendingReason : actual;
+		}
+
 		/// <summary>Reason to log when a resting limit filled before this bar's Manage. Null when a decision was already logged, or the order name does not say.</summary>
 		public static string UnloggedFillReason(string pendingReason, string exitOrderName)
 		{
@@ -1160,6 +1173,14 @@ namespace PowerLanguage.Function
 			return minutesTo > 0 && minutesTo < newsMinutes + barMinutes;
 		}
 
+		/// <summary>True when the NEXT time bar (the bar this bar's exit order fills on) closes strictly after the cutoff, so this is the last bar
+		/// that can flatten before it. Only for intraday time bars (0 &lt; BarMinutes &lt; 1440).</summary>
+		public static bool NextBarEndsAfter(ExitBar bar, DateTime cutoff)
+		{
+			if (bar.BarMinutes <= 0 || bar.BarMinutes >= 1440 || cutoff == DateTime.MaxValue) return false;
+			return bar.TimeEt.AddMinutes(bar.BarMinutes) > cutoff;
+		}
+
 		public bool SessionFlatten(ExitPosition p, ExitBar bar)
 		{
 			if (Config.SessionExit != ESessionExit.FlatBy) return false;
@@ -1178,7 +1199,12 @@ namespace PowerLanguage.Function
 				DateTime earlyAt = CutoffOn(bar.TimeEt.Date, MinusMinutes(bar.RthCloseHHMM, 5));
 				if (earlyAt > p.FillTime && earlyAt < deadline) { deadline = earlyAt; why = "early close"; }
 			}
-			bool hit = bar.TimeEt >= deadline;
+			// D-10 follow-up (Analyst native check, 10-min POC pullback): the exit order is sent at this bar's close and fills on the next bar's
+			// open, so the exit must go on the last bar that closes at or before the cutoff. Waiting for the first bar that closes at or after it
+			// sent the order one bar late whenever the cutoff fell inside a bar (14:55 on 10-min bars: 14:50 holds, 15:00 is the last bar of the
+			// session and fills after the close). Bars that end exactly on the cutoff (5-min at 14:55) behave as before. Intraday time bars only:
+			// BarMinutes is 0 for non-time bars (no look-ahead) and a daily or longer bar never gets here (MappedTf D1).
+			bool hit = bar.TimeEt >= deadline || NextBarEndsAfter(bar, deadline);
 			p.FlatNote = hit ? why : null;
 			return hit;
 		}

@@ -7783,8 +7783,7 @@ namespace PowerLanguage.Strategy
 				}
 			}
 			catch (Exception) { }
-			string reason = m_gxExitReason;
-			if (string.IsNullOrEmpty(reason)) reason = ExitSession.UnloggedFillReason("", name);
+			string reason = ExitSession.ReconcileFillReason(m_gxExitReason, name);   // the closing order's name wins over a stale TARGET / T1 decision
 			m_gxCloseLogged = true;
 			if (string.IsNullOrEmpty(reason)) return;
 			m_gxExitReason = reason;
