@@ -563,7 +563,7 @@ namespace PowerLanguage.Strategy
 				logSkip("session entry limit", _POCPullbackLELX.skipDetail("entries(" + entries.ToString(ci) + ")", double.NaN, "MaxEntriesPerSession=" + MaxEntriesPerSession.ToString(ci)));
 				return;
 			}
-			if (rollSkip()) return;
+			if (rollOn(1)) { logSkip("roll day", _POCPullbackLELX.skipDetail("Data1 is on a roll: no entry", double.NaN, "RollDetection=" + RollDetectionText(RollDetection))); return; }   // D-10 §2.9: the detail ends with risk$/ct(..) rule(..)
 			// §3.3 item 2: the absorption bar at ago = 1 (final once bar t has closed)
 			_OrderFlow.FlowValue a = Absorption(1, BUY ? _OrderFlow.Side.Sell : _OrderFlow.Side.Buy, EdgeTicks, AbsorbVolMult, HoldTicks);
 			_OrderFlow.FootprintBar fp = Footprint(1);
