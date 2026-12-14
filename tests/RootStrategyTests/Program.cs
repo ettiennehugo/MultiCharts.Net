@@ -1719,8 +1719,14 @@ static class Program
 			string zl2 = Body(absAll, "private List<double> zoneLevels(") ?? "";
 			Check(zl2.Contains("PriorRthProfile()") && zl2.Contains("profileCrossesRoll(prior)") && zl2.Contains("prior.poc") && zl2.Contains("prior.vah") && zl2.Contains("prior.val") && zl2.Contains("prior.hvns")
 				&& zl2.Contains("if (Vwap1Active) levels.Add(CurrentVwap1);") && zl2.Contains("if (Vwap2Active && CurrentVwap2Stream == 3) levels.Add(CurrentVwap2);") && !zl2.Contains("DevelopingExtra"), "D10 3.2 Absorption level set: usable prior POC / VAH / VAL / HVN, VWAP slot 1, slot 2 on Data3 only");
+			foreach (string rf in new string[] { "_AbsorptionRevFuturesLELX.Strategy.CS", "_AbsorptionRevFuturesSESX.Strategy.CS", "_StackedImblContLELX.Strategy.CS", "_StackedImblContSESX.Strategy.CS" })
+			{
+				string rs = Src(rf);
+				Check(rs.Contains("if (rollOn(1)) { logSkip(\"roll day\", _POCPullbackLELX.skipDetail(\"Data1 is on a roll: no entry\", double.NaN, \"RollDetection=\" + RollDetectionText(RollDetection))); return; }") && !rs.Contains("rollSkip()"),
+					"A-8 " + rf + " roll day skip detail ends with risk$/ct(NA) rule(RollDetection=<mode>)");
+			}
 			string absLook = Body(absAll, "private void lookForSetup()") ?? "";
-			string[] absOrder = { "ensureFloor()", "sessionEntryAllowed(", "rollSkip()", "Absorption(1, BUY ? _OrderFlow.Side.Sell : _OrderFlow.Side.Buy, EdgeTicks, AbsorbVolMult, HoldTicks)", "m_absVol.Ready", "Bars.Ticks[1]", "zoneLevels(", "atZone(", "enteringZone(BUY, Bars.High[2], Bars.Low[2], level)", "IsRth()", "entryCutoff()", "absEntryPrice(", "absStructuralStop(", "widenStop(", "RecalcPending", "proposeSize(" };
+			string[] absOrder = { "ensureFloor()", "sessionEntryAllowed(", "rollOn(1)", "Absorption(1, BUY ? _OrderFlow.Side.Sell : _OrderFlow.Side.Buy, EdgeTicks, AbsorbVolMult, HoldTicks)", "m_absVol.Ready", "Bars.Ticks[1]", "zoneLevels(", "atZone(", "enteringZone(BUY, Bars.High[2], Bars.Low[2], level)", "IsRth()", "entryCutoff()", "absEntryPrice(", "absStructuralStop(", "widenStop(", "RecalcPending", "proposeSize(" };
 			int atA = -1; bool okA = true; string missA = "";
 			foreach (string o in absOrder) { int i3 = absLook.IndexOf(o, atA + 1, StringComparison.Ordinal); if (i3 < 0) { okA = false; missA = o; break; } atA = i3; }
 			Check(okA, "D10 3.3 / 3.4 Absorption decision order (floor, entries, roll, absorption at ago 1, warm-up, volume, levels, zone, entering, RTH, cutoff, prices, widen, recalc, size) " + missA);
