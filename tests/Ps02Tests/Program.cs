@@ -34,6 +34,7 @@ static class Program
 		Precedence();
 		TrailMonotone();
 		T1Skipped();
+		MinT1RMultiple();
 		RiskSizedScaleOut();
 		Console.WriteLine("Ps02Tests: " + s_pass + " passed, " + s_fail + " failed");
 		if (s_fail > 0) Environment.Exit(1);
@@ -369,6 +370,107 @@ static class Program
 			e.Manage(p, Bar(5020.5, 5012, 5020));
 			Check(p.T1Qty == q / 2 && p.OpenQty == q - q / 2, "L scale-out: q=" + q + " -> " + q / 2 + " at T1, " + (q - q / 2) + " run");
 		}
+	}
+
+	// Spec 01 rev 1.7 section 12 (owner 2026-12-13): MinT1RMultipleLong / MinT1RMultipleShort. Each side is checked on its own.
+	static List<string> MinR(double ml, double ms)
+	{
+		return _Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 0.01, 0.1, 0.01, false, ml, ms);
+	}
+
+	static void MinT1RMultiple()
+	{
+		// planned T1 beyond the planned entry: unchanged, not adjusted, no line
+		foreach (int side in new[] { +1, -1 })
+		{
+			double entry = 5011, stop = side > 0 ? 5007.5 : 5014.5, t1 = side > 0 ? 5020 : 5002;
+			bool adj;
+			double r = _Ps02Rules.PlanT1(side, entry, stop, t1, 1.0, Tick, out adj);
+			Check(!adj && r == t1, S(side) + " MinT1R: a T1 beyond the entry stays as planned, not adjusted");
+		}
+		// long: T1 <= entry -> entry + m x R rounded UP to the tick (R = |entry - widened stop|)
+		bool a1;
+		double l1 = _Ps02Rules.PlanT1(+1, 5011, 5007.5, 5011, 1.0, Tick, out a1);      // T1 == entry, R 3.5 -> 5014.5 (on the grid)
+		Check(a1 && Near(l1, 5014.5), "L MinT1R: T1 at the entry -> entry + 1 R (" + l1 + ")");
+		l1 = _Ps02Rules.PlanT1(+1, 5011, 5007.5, 5005, 1.0, Tick, out a1);               // T1 behind the entry
+		Check(a1 && Near(l1, 5014.5), "L MinT1R: T1 behind the entry -> entry + 1 R (" + l1 + ")");
+		l1 = _Ps02Rules.PlanT1(+1, 5011, 5007.4, 5005, 1.0, Tick, out a1);               // R 3.6 -> 5014.6 -> up to 5014.75
+		Check(a1 && Near(l1, 5014.75), "L MinT1R: rounded UP to the tick (" + l1 + ")");
+		l1 = _Ps02Rules.PlanT1(+1, 5011, 5007.5, 5005, 1.5, Tick, out a1);               // 1.5 R = 5.25 -> 5016.25 (on the grid)
+		Check(a1 && Near(l1, 5016.25), "L MinT1R: 1.5 R (" + l1 + ")");
+		l1 = _Ps02Rules.PlanT1(+1, 5011, 5007.4, 5005, 1.5, Tick, out a1);               // 1.5 x 3.6 = 5.4 -> 5016.4 -> up to 5016.5
+		Check(a1 && Near(l1, 5016.5), "L MinT1R: 1.5 R rounded UP (" + l1 + ")");
+		l1 = _Ps02Rules.PlanT1(+1, 5011, 5007.5, 5005, 0.5, Tick, out a1);               // 0.5 R = 1.75 -> 5012.75
+		Check(a1 && Near(l1, 5012.75) && l1 > 5011, "L MinT1R: 0.5 R stays beyond the entry (" + l1 + ")");
+		// short: T1 >= entry -> entry - m x R rounded DOWN to the tick
+		bool a2;
+		double s1 = _Ps02Rules.PlanT1(-1, 5011, 5014.5, 5011, 1.0, Tick, out a2);        // T1 == entry, R 3.5 -> 5007.5
+		Check(a2 && Near(s1, 5007.5), "S MinT1R: T1 at the entry -> entry - 1 R (" + s1 + ")");
+		s1 = _Ps02Rules.PlanT1(-1, 5011, 5014.5, 5018, 1.0, Tick, out a2);               // T1 behind the entry
+		Check(a2 && Near(s1, 5007.5), "S MinT1R: T1 behind the entry -> entry - 1 R (" + s1 + ")");
+		s1 = _Ps02Rules.PlanT1(-1, 5011, 5014.6, 5018, 1.0, Tick, out a2);               // R 3.6 -> 5007.4 -> down to 5007.25
+		Check(a2 && Near(s1, 5007.25), "S MinT1R: rounded DOWN to the tick (" + s1 + ")");
+		s1 = _Ps02Rules.PlanT1(-1, 5011, 5014.6, 5018, 1.5, Tick, out a2);               // 1.5 x 3.6 = 5.4 -> 5005.6 -> down to 5005.5
+		Check(a2 && Near(s1, 5005.5), "S MinT1R: 1.5 R rounded DOWN (" + s1 + ")");
+		// a non-tick-aligned entry still lands on the tick grid (6E tick 0.00005)
+		double e6 = _Ps02Rules.MinR1Level(+1, 1.08000, 1.07900, 1.0, 0.00005);
+		Check(Near(e6, 1.08100, 1e-12), "6E L MinT1R: exact multiple stays on the grid (" + e6 + ")");
+		e6 = _Ps02Rules.MinR1Level(-1, 1.08000, 1.08123, 1.0, 0.00005);              // R 0.00123 -> 1.07877 -> down to 1.07875
+		Check(Near(e6, 1.07875, 1e-12), "6E S MinT1R: rounded down on a small tick (" + e6 + ")");
+		// each side uses its own value; the Info line names the value of the side used and the original and adjusted T1
+		bool aa;
+		double tl = _Ps02Rules.PlanT1(+1, 5011, 5007.5, 5005, 2.0, Tick, out aa);
+		double ts = _Ps02Rules.PlanT1(-1, 5011, 5014.5, 5018, 3.0, Tick, out aa);
+		Check(Near(tl, 5018.0) && Near(ts, 5000.5), "MinT1R: the long and short values are used independently (long 2.0 -> " + tl + ", short 3.0 -> " + ts + ")");
+		string lt = _Ps02Rules.T1AdjustedText(+1, 5005, tl, 5011, 5007.5, 2.0), st = _Ps02Rules.T1AdjustedText(-1, 5018, ts, 5011, 5014.5, 3.0);
+		Check(lt == "T1-ADJUSTED side(+1) origT1(5005) t1(5018) entry(5011) stop(5007.5) minT1R(2) reason(T1 not beyond entry)", "MinT1R long T1-ADJUSTED line: " + lt);
+		Check(st == "T1-ADJUSTED side(-1) origT1(5018) t1(5000.5) entry(5011) stop(5014.5) minT1R(3) reason(T1 not beyond entry)", "MinT1R short T1-ADJUSTED line: " + st);
+		// Validate: > 0 each, either side <= 0 -> Error (no trades), defaults 1.0 / 1.0 are valid
+		Check(MinR(1.0, 1.0).Count == 0 && MinR(0.5, 2.5).Count == 0 && MinR(1e-6, 1e6).Count == 0, "MinT1R inputs: default 1.0 / 1.0 and any positive pair are valid");
+		Check(MinR(0, 1.0).Count == 1 && MinR(1.0, 0).Count == 1 && MinR(0, 0).Count == 2, "MinT1R inputs: 0 on a side is an Error, each side checked on its own");
+		Check(MinR(-1, 1.0).Count == 1 && MinR(1.0, -0.5).Count == 1, "MinT1R inputs: a negative value is an Error");
+		Check(MinR(0, 1.0)[0].Contains("MinT1RMultipleLong") && MinR(1.0, 0)[0].Contains("MinT1RMultipleShort"), "MinT1R inputs: the Error names the input: " + MinR(0, 1.0)[0]);
+		Check(MinR(double.NaN, 1.0).Count == 1 && MinR(1.0, double.PositiveInfinity).Count == 1, "MinT1R inputs: NaN and infinity are Errors");
+		Check(_Ps02Rules.Validate(3, 0.6, 2, 2, 0.25, 0.25, 0.93, 2, 2, 1.0, 1.0, 2, 2, 0.25, 0.25, 945, 1430, 1555, 0, 0.01, 0.1, 0.01).Count == 0, "MinT1R inputs: the older Validate call (no pair) keeps the 1.0 / 1.0 default");
+		// the adjusted T1 is what GX plans and sends: no T1-SKIPPED for the original T1 being at or behind the entry
+		foreach (int side in new[] { +1, -1 })
+		{
+			double entry = 5011, stop = side > 0 ? 5007.5 : 5014.5, orig = side > 0 ? 5005 : 5018;
+			bool adj;
+			double t1 = _Ps02Rules.PlanT1(side, entry, stop, orig, 1.0, Tick, out adj);
+			var e = Gx(Math.Abs(t1 - entry), ESingleLotMode.ExitAtT1, 2);
+			var p = Open(e, side, 2, entry, stop, entry);   // filled at the planned entry
+			Check(adj && !p.T1Skipped && p.T1Qty == 1 && Near(p.T1Level, t1) && (side > 0 ? p.T1Level > entry : p.T1Level < entry), S(side) + " MinT1R: GX plans the adjusted T1 (" + p.T1Level + "), beyond the entry; no T1-SKIPPED for the original");
+			Check(!e.Log.Any(x => x.Contains("T1-SKIPPED")), S(side) + " MinT1R: no T1-SKIPPED line when the fill is short of the adjusted T1");
+			// T1-SKIPPED only when the fill itself is at or beyond the ADJUSTED T1 (a gap through it), compared with the adjusted level
+			var e2 = Gx(Math.Abs(t1 - entry), ESingleLotMode.ExitAtT1, 2);
+			var p2 = Open(e2, side, 2, entry, stop, t1);
+			Check(p2.T1Skipped && e2.Log.Any(x => x.Contains("T1-SKIPPED side(" + (side > 0 ? "+1" : "-1") + ")") && x.Contains("t1(" + _Ps02Rules.Num(t1) + ")")), S(side) + " MinT1R: a fill at the adjusted T1 is T1-SKIPPED against the adjusted level");
+			var e3 = Gx(Math.Abs(t1 - entry), ESingleLotMode.ExitAtT1, 2);
+			var p3 = Open(e3, side, 2, entry, stop, t1 + (side > 0 ? 1.0 : -1.0));
+			Check(p3.T1Skipped, S(side) + " MinT1R: a fill beyond the adjusted T1 is T1-SKIPPED");
+		}
+		// the strategy plans T1 once and uses the adjusted level everywhere (source check on the strategy file)
+		string src = System.IO.File.ReadAllText(Ps02Source());
+		Check(src.Contains("[Input] public double MinT1RMultipleLong") && src.Contains("[Input] public double MinT1RMultipleShort") && src.Contains("MinT1RMultipleLong = 1.0; MinT1RMultipleShort = 1.0;"), "MinT1R source: the input pair, default 1.0 / 1.0");
+		Check(src.Contains("OutlierRemovalPct, MechanicsStopWidth, MinT1RMultipleLong, MinT1RMultipleShort);"), "MinT1R source: StartCalc validates the pair (an invalid value is the invalid-inputs Error with no trades)");
+		int plan = src.IndexOf("_Ps02Rules.PlanT1(side, c, widened, t1Orig, minT1R, tick, out t1Adjusted)", StringComparison.Ordinal);
+		int dest = src.IndexOf("_Ps02Rules.NearestDestination(side, t1, destinations(side)", StringComparison.Ordinal);
+		int cfg = src.IndexOf("configureGx(side, c, t1, dest, q);", StringComparison.Ordinal);
+		int line = src.IndexOf("_Ps02Rules.T1AdjustedText(side, t1Orig, t1, c, gxStop, minT1R)", StringComparison.Ordinal);
+		int arm = src.IndexOf("journalArm(name, c, gxStop, t1, ctx);", StringComparison.Ordinal);
+		Check(plan > 0 && dest > plan && cfg > dest && line > cfg && arm > line && src.Contains("minT1R = side > 0 ? MinT1RMultipleLong : MinT1RMultipleShort"), "MinT1R source: T1 is adjusted before the runner destination, the GX plan and the ARM / journal, with the side's own multiple, and the Info line is written");
+	}
+
+	static string Ps02Source()
+	{
+		string d = System.IO.Directory.GetCurrentDirectory();
+		for (int i = 0; i < 8 && d != null; i++, d = System.IO.Path.GetDirectoryName(d))
+		{
+			string f = System.IO.Path.Combine(d, "sandbox", "_PS_02_BalanceBreakClose.Strategy.CS");
+			if (System.IO.File.Exists(f)) return f;
+		}
+		return System.IO.Path.Combine("Generated", "Ps02.cs");
 	}
 
 	static void T1Skipped()
