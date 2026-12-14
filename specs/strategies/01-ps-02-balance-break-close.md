@@ -2,7 +2,7 @@
 
 > **Percent inputs are fractions (0–1), per PR #200.** §8 input defaults and ranges are fractions, as in the `_PS_02` code on main. `RiskFractionPct` default 0.01 follows the code (the earlier 0.5 was the superseded 0.5% sizing, Prog §7.8.3).
 
-**Rev 1.7 (draft), Sunday 13 Dec 2026 (ET)** — owner decision 2026-12-13: when the planned T1 is not beyond the planned entry (long: T1 ≤ entry; short: T1 ≥ entry), T1 is **adjusted** to a minimum R multiple past the entry instead of being left where it is (new input `MinT1RMultiple`, §5, §5a, §8, §12).
+**Rev 1.7, Sunday 13 Dec 2026 (ET)** — owner decision 2026-12-13: when the planned T1 is not beyond the planned entry (long: T1 ≤ entry; short: T1 ≥ entry), T1 is **adjusted** to a minimum R multiple past the entry instead of being left where it is (new Long/Short input pair `MinT1RMultipleLong` / `MinT1RMultipleShort`, §5, §5a, §8, §8.2, §12). The adjustment takes precedence over the Prog §7.2a `T1-SKIPPED` rule (see §5).
 
 **Rev 1.6 (draft), 11 Nov 2026 (EST)** — owner short-side answers applied (Ettienne 2026-11-11 09:52 ET: *"1. Yes, flag it and don't trade it.  2. Yes, and big-winner rule applies to it.  3. Accept them for now and we can clarify them using testing - note that in the signals that testing needs to confirm the short side trades. 4. Get their own values.  5. Yes, trail the whole position, log an info message.  6. Make it an input setting using an enum  7. Yes keep it the same - we might have to change it later on for the short side so make a note of that."*): Long/Short input pairs (§8.2); T1-SKIPPED rule (Prog §7.2a); losing-side rule (Prog §6 item 12).
 
@@ -74,7 +74,7 @@ Evaluated on closed 5m bars only.
 | Item | Primary rule | Source |
 |---|---|---|
 | **Initial stop** | Long: comp.vah − `StopWidthW` × W (default 0.25 W), i.e. back inside the composite by 0.25 W. Widened to the cost floor if closer than the floor: ES 14 ticks, NQ 19, CL 15, 6E 18, measured from the planned entry (the signal close) (Prog §4). **Minimum** = cost floor. **Maximum** = none in Primary (a stop wider than the 1%-equity budget skips the trade). BookSpec: 0.30 W, min ATR5 + 2 ticks, max 1.5 × Atr20d (skip outside). | Cat. PS-02; A2-41; Cat. §2.1 |
-| **First target (T1)** | Limit at comp.vah + `TargetW` × W (1.0 W beyond the broken edge, measured from the edge, not from entry): Keller 3.3's measured objective, "balance width projected". **Rev 1.7 (owner decision 2026-12-13):** if this T1 is not beyond the planned entry (T1 ≤ planned entry, the signal close), T1 is moved to planned entry + `MinT1RMultiple` × (planned entry − widened stop), i.e. at least `MinT1RMultiple` R past the entry (R = planned entry to the widened stop the order carries), rounded **up** to the tick; Info line `PS-02 Info: T1-ADJUSTED side(+1) origT1(<px>) t1(<px>) entry(<px>) stop(<px>) minT1R(<MinT1RMultiple>) reason(T1 not beyond entry)`. The adjusted T1 is used everywhere T1 is used (GX plan, runner destination, ARM line, journal). The Prog §7.2a `T1-SKIPPED` rule at the fill is unchanged. | Cat. PS-02; Keller B1 Ch 3.3; Keller B4 §2.4/§8.4 Rule 4; EX-03 |
+| **First target (T1)** | Limit at comp.vah + `TargetW` × W (1.0 W beyond the broken edge, measured from the edge, not from entry): Keller 3.3's measured objective, "balance width projected". **Rev 1.7 (owner decision 2026-12-13):** if this T1 is not beyond the planned entry (T1 ≤ planned entry, the signal close), T1 is moved to planned entry + `MinT1RMultipleLong` × (planned entry − widened stop), i.e. at least `MinT1RMultipleLong` R past the entry (R = planned entry to the widened stop the order carries), rounded **up** to the tick; Info line `PS-02 Info: T1-ADJUSTED side(+1) origT1(<px>) t1(<px>) entry(<px>) stop(<px>) minT1R(<MinT1RMultipleLong>) reason(T1 not beyond entry)`, where `minT1R` is the value of the side used. The adjusted T1 is used everywhere T1 is used (GX plan, runner destination, ARM line, journal). **Precedence over Prog §7.2a (Coder review of PR #204):** for PS-02 the T1 adjustment takes precedence over the program-wide `T1-SKIPPED` rule. T1 is planned at the adjusted level, which is beyond the planned entry, so §7.2a never skips T1 because the original T1 was at or behind the entry. §7.2a still applies only at the fill, and only against the adjusted T1: if the entry **fill** itself is at or beyond the adjusted T1 (long: fill ≥ adjusted T1; short: fill ≤ adjusted T1, e.g. a gap through it), T1 is not sent and the trade follows §7.2a as before. | Cat. PS-02; Keller B1 Ch 3.3; Keller B4 §2.4/§8.4 Rule 4; EX-03 |
 | **Scale-out** | At T1, exit ⌊q/2⌋ contracts (limit `PS02LT1`); runner = the rest (test size 2 → 1 + 1). q = 1 → `SingleLotMode` (default `ExitAtT1`: the whole position exits at T1; owner-accepted 2026-11-10). | Cat. PS-02 "scale 50% at 1.0 W"; **Keller B4 §2.4** ("a scale-out at 1.0 with a runner beyond it is the structure the data actually supports") and §8.4 Rule 4 (FX/crypto evidence, not futures); split rule Prog §7.2 (odd-lot rule **PROPOSED**) |
 | **Subsequent target** | Primary: none; the runner exits by trail, stop, failed-break exit or the session flatten (Cat. PS-02; Keller 3.3 trend-day "trail, don't fade your own position"). Optional `RunnerTarget = NearestDestination` (Keller B4 §8.4 steps 7–8, "run the remainder against the nearest destination"; Rule 2): a runner limit at the nearest destination beyond T1, i.e. the nearer of the next composite HVN low edge and the nearest naked POC, minus 2 ticks (offset **PROPOSED**). The trail still applies. A pre-registered ablation, not the primary, to keep the catalogue host unchanged. | Cat. PS-02; Keller B1 Ch 3.3; Keller B4 §8.4 |
 | **Break-even** | **None in Primary** (the catalogue does not specify it; do not add). BookSpec: after T1, runner stop → entry + 0 ticks (A2-41). | Cat. PS-02; A2-41 |
@@ -100,7 +100,7 @@ Short values come from the `…Short` inputs (§8.2). Source status: the catalog
 | Stratifiers | `lvnBeyond` / `hvnBeyond` = a composite LVN / HVN within 0.5 W **below** comp.val. |
 | Entry | `MarketNextBar` **SellShort** `PS02SE` at the next bar's open. One attempt per instrument per day for both sides together (a long attempt uses the day). |
 | Initial stop | **comp.val + `StopWidthW` × W** (back inside the composite), `PS02SS` (buy-to-cover stop). Widened **upward** to entry + cost floor (ES 14, NQ 19, CL 15, 6E 18 ticks) if closer. BookSpec: comp.val + 0.30 W, skip rules unchanged. Risk > 1% equity → skip. |
-| T1 | Buy-to-cover limit `PS02ST1` at **comp.val − `TargetW` × W** (1.0 W below the broken edge, measured from the edge). Split and `SingleLotMode` as the long. **Rev 1.7:** if this T1 is not beyond the planned entry (T1 ≥ planned entry), T1 is moved to planned entry − `MinT1RMultiple` × (widened stop − planned entry), rounded **down** to the tick; same Info line with side(−1). |
+| T1 | Buy-to-cover limit `PS02ST1` at **comp.val − `TargetW` × W** (1.0 W below the broken edge, measured from the edge). Split and `SingleLotMode` as the long. **Rev 1.7:** if this T1 is not beyond the planned entry (T1 ≥ planned entry), T1 is moved to planned entry − `MinT1RMultipleShort` × (widened stop − planned entry), rounded **down** to the tick; same Info line with side(−1) and `minT1R(<MinT1RMultipleShort>)`. The §5 precedence over Prog §7.2a applies to the short as well: `T1-SKIPPED` only if the fill itself is at or below the adjusted T1. |
 | Runner target (`NearestDestination`) | The nearer, **below** T1, of the next composite HVN's **high** edge and the nearest naked POC, **+ 2 ticks**, `PS02ST`. |
 | Break-even | Primary none. BookSpec: after T1, runner stop → **entry − 0 ticks**. |
 | Trailing (EX-05) | After T1: on each confirmed layer-0 pivot **high** labelled **`EPivotLabel.LH`** whose extreme is after the entry bar, candidate = pivot price **+ 1 tick**; stop = **min(stop, candidate)**, capped one tick above the last close (Prog §7.3). BookSpec: **lowest** 30m close since entry **+ 0.5 W**, plus a hard exit on a 30m close back **above comp.val** (inside the VA). |
@@ -134,7 +134,7 @@ All `[Input]` properties. "Tuned" means research-tuned within the registered cat
 | `MaxEntropy` | double | 0.93 | normalised entropy | 0.80–1.00 | Fixed (Keller B4 §8.4) | Entropy veto threshold |
 | `DeltaMinTicks` | int | 2 | ticks | 1–8 | Fixed | Floor of δ = max(ticks, 0.10 × ATR5) |
 | `TargetW` | double | 1.0 | × W | fixed 1.0 | Fixed (Keller B4 §8.4) | T1 distance beyond the edge |
-| `MinT1RMultiple` | double | 1.0 | × R (R = planned entry to widened stop) | > 0 (≤ 0 → Error + no trades, as the other invalid inputs) | Fixed (owner 2026-12-13) | Rev 1.7: minimum T1 distance past the planned entry when the planned T1 is not beyond it (§5) |
+| `MinT1RMultipleLong` / `MinT1RMultipleShort` (§8.2) | double | 1.0 / 1.0 | × R (R = planned entry to widened stop) | > 0 (≤ 0 → Error + no trades, as the other invalid inputs) | Fixed (owner 2026-12-13) | Rev 1.7: minimum T1 distance past the planned entry when the planned T1 is not beyond it (§5) |
 | `FailedBreakExit` | bool | true | — | on/off | Fixed (Keller B1 3.3) | Exit when the break is accepted back inside value |
 | `FailCloses` | int | 2 | 5m closes | 1–3 | Fixed (**PROPOSED**) | Closes back inside VAH − δ for the failed-break exit |
 | `AcceptFlowCheck` | bool | false | — | on/off | Fixed (ablation; **PROPOSED** thresholds) | Keller 3.3 developing-POC and volume-beyond-edge check |
@@ -187,17 +187,19 @@ Each input below is replaced by a Long/Short pair. Wherever §4, §5, §5a, §8 
 | `TargetW` | `TargetWLong` / `TargetWShort` | double | 1.0 / 1.0 | as the single input it replaces |
 | `FailCloses` | `FailClosesLong` / `FailClosesShort` | int | 2 / 2 | as the single input it replaces |
 | `VolBeyondPct` | `VolBeyondPctLong` / `VolBeyondPctShort` | double | 0.25 / 0.25 | as the single input it replaces |
+| `MinT1RMultiple` (rev 1.7) | `MinT1RMultipleLong` / `MinT1RMultipleShort` | double | 1.0 / 1.0 | > 0 each, as the §8 row |
 
-### 8.3 `MinT1RMultiple` (rev 1.7, header §17 style)
+### 8.3 `MinT1RMultipleLong` / `MinT1RMultipleShort` (rev 1.7, header §17 style)
 ```
-// Input: MinT1RMultiple
+// Input: MinT1RMultipleLong / MinT1RMultipleShort (Long/Short pair, §8.2)
 // Purpose: when the planned T1 (comp.vah / comp.val ± TargetW × W) is not beyond the planned entry
-//          (long: T1 <= entry; short: T1 >= entry), move T1 to at least MinT1RMultiple × R past the entry instead of keeping a T1 at or behind it.
-// Default: 1.0
+//          (long: T1 <= entry; short: T1 >= entry), move T1 to at least MinT1RMultipleLong / MinT1RMultipleShort × R past the entry instead of keeping a T1 at or behind it.
+// Default: 1.0 / 1.0 (short default = long default, §8.2)
 // Units: multiple of R, where R = |planned entry − widened stop|
-// Range: > 0 (invalid: Error, no trades)
-// Effect: long T1 = planned entry + MinT1RMultiple × R, rounded up to the tick; short T1 = planned entry − MinT1RMultiple × R, rounded down to the tick
-//         (away from entry). Not used when the planned T1 is already beyond the planned entry. Info line PS-02 Info: T1-ADJUSTED … with the original and adjusted T1 and the reason.
+// Range: > 0 each (invalid: Error, no trades)
+// Effect: long T1 = planned entry + MinT1RMultipleLong × R, rounded up to the tick; short T1 = planned entry − MinT1RMultipleShort × R, rounded down to the tick
+//         (away from entry). Not used when the planned T1 is already beyond the planned entry. Info line PS-02 Info: T1-ADJUSTED … with the original and adjusted T1, minT1R(<value of the side used>) and the reason.
+//         Takes precedence over Prog §7.2a: T1 is planned at the adjusted level; T1-SKIPPED only if the fill itself is at or beyond the adjusted T1 (§5).
 // Interactions: TargetW, TargetWLong / TargetWShort, StopWidthW (sets R), RunnerTarget (destination is looked up beyond the adjusted T1)
 // Fixed or research-tuned: fixed (owner 2026-12-13)
 ```
@@ -230,7 +232,7 @@ Prog §6 defaults, plus the Cat. PS-02 kill and the A2-41 kill for BookSpec. Pol
 - [ ] Depends on the shared cost-row item (Prog §9 item 1) for NQ/CL/6E floors.
 - [ ] Off-MC tests: acceptance counter, split rule (q = 1, 2, 3), precedence table, trail monotonicity.
 - [ ] Native: temporary `Compile Include`, compile, smoke chart (To ≤ 12/31/2024), remove include; `git diff -- PLStudies.csproj` empty.
-- [ ] **Rev 1.7:** `MinT1RMultiple` input (double, default 1.0, > 0) and the T1 adjustment of §5 / §5a with its `T1-ADJUSTED` Info line; off-MC tests: planned T1 beyond entry → unchanged and no line; long T1 ≤ entry → entry + MinT1RMultiple × R rounded up to tick; short T1 ≥ entry → entry − MinT1RMultiple × R rounded down to tick; `MinT1RMultiple` ≤ 0 → Error + no trades.
+- [ ] **Rev 1.7:** `MinT1RMultipleLong` / `MinT1RMultipleShort` inputs (double, default 1.0 each, > 0 each) and the T1 adjustment of §5 / §5a with its `T1-ADJUSTED` Info line; off-MC tests: planned T1 beyond entry → unchanged and no line; long T1 ≤ entry → entry + MinT1RMultipleLong × R rounded up to tick; short T1 ≥ entry → entry − MinT1RMultipleShort × R rounded down to tick; each side uses its own value (set the pair to different values and check the `minT1R` field shows the side used); either input ≤ 0 → Error + no trades; an adjusted T1 is planned and sent (no `T1-SKIPPED` for the original T1 being at or behind entry); `T1-SKIPPED` only when the fill itself is at or beyond the adjusted T1.
 - [ ] Long/Short input pairs per §8.2 (short defaults = long defaults); `T1-SKIPPED` rule and Info line (Prog §7.2a) where the spec has a T1.
 
 ## 13. Header mapping
