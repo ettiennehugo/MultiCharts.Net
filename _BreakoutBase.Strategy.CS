@@ -57,7 +57,7 @@ namespace PowerLanguage.Strategy
 		// Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); AbsoluteSize > 0 (where it exists) overrides the sizer.
 		// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
 		// Input: AbsoluteSize
-		// Purpose: fixed-contract opt-in; 0 = #159 ThreeCap default. Default 0. Greater than 0 sends AbsoluteSize contracts and bypasses the sizer.
+		// Purpose: fixed-contract opt-in; 0 = #159 ThreeCap default. Default 0. Greater than 0 sends AbsoluteSize contracts and bypasses the sizer, but an entry whose protective stop is on the wrong side of the entry is still skipped (Info "stop on wrong side of entry", size 0).
 		[Input] public int AbsoluteSize { get; set; }           // fixed-contract opt-in; 0 = #159 ThreeCap default (pr191-sizing-followup §3.5)
 		[Input] public ESizingMode SizingMode { get; set; }
 		[Input] public double AllocationPct { get; set; }
@@ -376,24 +376,28 @@ namespace PowerLanguage.Strategy
 			}
 		}
 
-		/// <summary>pr191-sizing-followup §4.3: AbsoluteSize > 0 is the fixed-contract opt-in; otherwise the #159 ThreeCap proposal
-		/// q = min(qA, qR, qV) at IntradayClose with the protective stop m_projectedStopLossPrice as the structural stop (the risk cap
-		/// uses the cost-floor widened stop when it is wider). A q of 0 writes the sizer's rate-limited "size 0 (<cap>)" line.</summary>
+		/// <summary>pr191-sizing-followup §4.3 (rev 2.3): the wrong-side stop check runs first, on every sizing path. A stop on the wrong side
+		/// of the entry skips the entry (Info, returns 0) whether AbsoluteSize > 0 or the sizer would be called. Then AbsoluteSize > 0 is the
+		/// fixed-contract opt-in; otherwise the #159 ThreeCap proposal q = min(qA, qR, qV) at IntradayClose with the protective stop
+		/// m_projectedStopLossPrice as the structural stop (the risk cap uses the cost-floor widened stop when it is wider). A q of 0
+		/// writes the sizer's rate-limited "size 0 (<cap>)" line.</summary>
 		protected int positionSize()
 		{
+			// Analyst ruling on #199 note 7 (2026-12-08), extended to AbsoluteSize > 0 by owner decision 2026-12-13 (spec rev 2.3): a protective stop
+			// on the wrong side of the entry (gaps) is a normal market state, not an Error. Skip here, before AbsoluteSize and before the sizer
+			// (which would call it Invalid and log an Error), with a rate-limited Info line.
+			if (stopOnWrongSide(m_longPosition, IntradayClose, m_projectedStopLossPrice))
+			{
+				logSkip(STOP_WRONG_SIDE_SKIP_REASON, m_longPosition ? "+1: stop >= entry" : "-1: stop <= entry");
+				return 0;
+			}
+
 			if (AbsoluteSize > 0)
 			{
 				trace(ETraceLevel.Verbose, $"positionSize - AbsoluteSize({AbsoluteSize})");
 				return AbsoluteSize;
 			}
 
-			// Analyst ruling on #199 note 7 (2026-12-08): a protective stop on the wrong side of the entry (gaps) is a normal market state,
-			// not an Error. Skip here, before the sizer (which would call it Invalid and log an Error), with a rate-limited Info line.
-			if (stopOnWrongSide(m_longPosition, IntradayClose, m_projectedStopLossPrice))
-			{
-				logSkip(STOP_WRONG_SIDE_SKIP_REASON, m_longPosition ? "+1: stop >= entry" : "-1: stop <= entry");
-				return 0;
-			}
 			int size = proposeSize(m_longPosition ? +1 : -1, IntradayClose, m_projectedStopLossPrice);
 			trace(ETraceLevel.Verbose, $"positionSize - Size({size}) IntradayClose({IntradayClose}) StopLoss({m_projectedStopLossPrice}) (#159 ThreeCap)");
 			return size;
