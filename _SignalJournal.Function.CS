@@ -66,20 +66,22 @@ namespace PowerLanguage.Function
 		private readonly System.Collections.Generic.SortedDictionary<string, int> m_dayCounts = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
 		private readonly System.Collections.Generic.SortedDictionary<string, int> m_runCounts = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
 		private long m_total;
+		// reasons whose line was already offered on m_day: kept across Flush() (RUN-END clears the day counts, but a skip that follows it on the same trading day is not a first occurrence)
+		private readonly System.Collections.Generic.HashSet<string> m_dayLogged = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
 
 		/// <summary>Skips counted this run (every occurrence).</summary>
 		public long Total { get { return m_total; } }
 		/// <summary>True when a skip was counted since the last Flush (so a second flush of an unchanged run writes nothing).</summary>
 		public bool Dirty { get; private set; }
 
-		public void Reset() { m_day = DateTime.MinValue; m_dayCounts.Clear(); m_runCounts.Clear(); m_total = 0; Dirty = false; }
+		public void Reset() { m_day = DateTime.MinValue; m_dayLogged.Clear(); m_dayCounts.Clear(); m_runCounts.Clear(); m_total = 0; Dirty = false; }
 
 		/// <summary>Call on each bar: when the trading day has moved on, returns the finished day's summary (null if nothing was counted) so it can be written without waiting for the next skip or RUN-END.</summary>
 		public string OnDay(DateTime day)
 		{
 			if (day == m_day) return null;
 			string line = FlushDay();
-			m_day = day;
+			m_day = day; m_dayLogged.Clear();
 			return line;
 		}
 
@@ -87,7 +89,7 @@ namespace PowerLanguage.Function
 		public bool Add(DateTime day, string reason, out string dayLine)
 		{
 			dayLine = null;
-			if (day != m_day) { dayLine = FlushDay(); m_day = day; }
+			if (day != m_day) { dayLine = FlushDay(); m_day = day; m_dayLogged.Clear(); }
 			if (reason == null) reason = "";
 			int n; m_dayCounts.TryGetValue(reason, out n);
 			m_dayCounts[reason] = n + 1;
@@ -95,7 +97,7 @@ namespace PowerLanguage.Function
 			m_runCounts[reason] = n + 1;
 			m_total++;
 			Dirty = true;
-			return m_dayCounts[reason] == 1;
+			return m_dayLogged.Add(reason);
 		}
 
 		/// <summary>The current day's summary line (null when nothing was counted); clears the day.</summary>
