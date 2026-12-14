@@ -646,7 +646,7 @@ namespace PowerLanguage.Strategy
 				logSkip("session entry limit", _POCPullbackLELX.skipDetail("entries(" + entries.ToString(ci) + ")", double.NaN, "MaxEntriesPerSession=" + MaxEntriesPerSession.ToString(ci)));
 				return;
 			}
-			if (rollSkip()) return;
+			if (rollOn(1)) { logSkip("roll day", _POCPullbackLELX.skipDetail("Data1 is on a roll: no entry", double.NaN, "RollDetection=" + RollDetectionText(RollDetection))); return; }   // D-10 §2.9: the detail ends with risk$/ct(..) rule(..)
 			if (entryCutoff()) return;
 			double entry = close;
 			double structural = ddrStructuralStop(swingHigh, StopBufferTicks, tick);
