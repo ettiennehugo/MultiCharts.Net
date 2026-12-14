@@ -1648,9 +1648,15 @@ static class Program
 				"D10 2.5 / 6.2 DDR SE absDelta: |BarDelta(0)| of closed RTH bars at or better than MinFlowQuality, keyed by tradingDayKey, never on a roll bar");
 			string decD = Body(sD, "private void decide()") ?? "";
 			string[] order = { "stallOrHigherHigh(", "samePeriod(", "cvdOk(cS, \"swing\")", "m_absDelta.Ready", "bearishDivergence(", "cvdFalling(", "noChase(", "bearishClose(", "IsRth()", "IsExist(2)", "ensureFloor()",
-				"sessionEntryAllowed(", "rollSkip()", "entryCutoff()", "ddrStructuralStop(", "widenStop(BUY, entry, structural, m_floorTicks, tick)", "RecalcPending", "proposeSize(BUY ? 1 : -1, entry, structural, widened)", "m_entry.Send(q);", "armExit(entry, structural, q, targetPts);" };
+				"sessionEntryAllowed(", "rollOn(1)", "entryCutoff()", "ddrStructuralStop(", "widenStop(BUY, entry, structural, m_floorTicks, tick)", "RecalcPending", "proposeSize(BUY ? 1 : -1, entry, structural, widened)", "m_entry.Send(q);", "armExit(entry, structural, q, targetPts);" };
 			int atD = -1; bool inOrder = true; string miss = "";
 			foreach (string o in order) { int i2 = decD.IndexOf(o, atD + 1, StringComparison.Ordinal); if (i2 < 0) { inOrder = false; miss = o; break; } atD = i2; }
+			foreach (string rf in new string[] { "_DeltaDivRevFuturesSESX.Strategy.CS" })
+			{
+				string rs = Src(rf);
+				Check(rs.Contains("if (rollOn(1)) { logSkip(\"roll day\", _POCPullbackLELX.skipDetail(\"Data1 is on a roll: no entry\", double.NaN, \"RollDetection=\" + RollDetectionText(RollDetection))); return; }") && !rs.Contains("rollSkip()"),
+					"A-8 " + rf + " roll day skip detail ends with risk$/ct(NA) rule(RollDetection=<mode>)");
+			}
 			Check(inOrder, "D10 6.2 / 6.3 DDR SE decision order: stall, period, CVD, warm-up, divergence, momentum, chase, close, RTH, Data2, floor, entries, roll, cutoff, stop, widen, recalc, size, send, GX " + miss);
 			Check(decD.Contains("Footprint(k), fpP = Footprint(prevAgo)") && decD.Contains("CumDelta(k), cP = CumDelta(prevAgo), c0 = CumDelta(0)") && decD.Contains("minDeltaFall(DeltaFallMult, m_absDelta.Percentile(0.5))")
 				&& decD.Contains("if (q < 1) return;") && !Regex.IsMatch(sD, @"q\s*=\s*1;|Math\.Max\(1,|MaxContracts|capByNotional|MaximumEquityPerPosPercent|riskBasedPositionSize"), "D10 6.2 / 2.6 DDR SE host CVD reads, median threshold, #159 sizer only, no cap, no forced 1");
