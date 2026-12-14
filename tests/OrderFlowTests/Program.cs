@@ -274,8 +274,10 @@ static class Program
 		Check(e7.BarDelta(0).Source == Src.BarUpDown && e7.BarDelta(0).Quality == Q.Low && Near(e7.BarDelta(0).Value, 1) && !e7.Closed(0).HasLadder, "T7 up 7 + down 6 == 13 -> BarUpDown, Low, delta +1, no ladder");
 		Check(e7.DiagonalImbalances(0).Count == 0 && e7.Absorption(0, Side.Sell).Source == Src.Unavailable, "T7 BarUpDown is never used for ladders");
 		e7.CloseBar(Bar(2, Ms(200), Regime.BarsOnly, vol: 13, up: 6, down: 6));
-		Check(e7.BarDelta(0).Source == Src.Unavailable && double.IsNaN(e7.BarDelta(0).Value), "T7 zero-tick volume dropped (6 + 6 != 13) -> Unavailable");
-		Check(e7.CumDelta(0).Source == Src.Unavailable, "a cumulative value over an Unavailable bar is Unavailable");
+		Check(e7.BarDelta(0).Source == Src.BarUpDown && e7.BarDelta(0).Quality == Q.Low && Near(e7.BarDelta(0).Value, 0) && Near(e7.Closed(0).Unbooked, 1), "T7 zero-tick volume dropped (6 + 6 != 13): still BarUpDown, Low, delta over the booked volume, 1 unbooked");
+		Check(e7.CumDelta(0).Source == Src.BarUpDown && e7.CumDelta(0).Quality == Q.Low && Near(e7.CumDelta(0).Value, 1), "a cumulative value over a BarUpDown bar with unbooked volume is available (Low)");
+		e7.CloseBar(Bar(3, Ms(300), Regime.BarsOnly, vol: 10, up: 7, down: 6));
+		Check(e7.BarDelta(0).Source == Src.Unavailable && e7.CumDelta(0).Source == Src.Unavailable, "T7 up + down above the total (7 + 6 > 10): no usable split, Unavailable, and the cumulative value over it too");
 		var e7u = Engine(false);   // BuildVolumeOn not stated
 		e7u.CloseBar(Bar(1, Ms(100), Regime.BarsOnly, vol: 13, up: 7, down: 6));
 		Check(e7u.BarDelta(0).Source == Src.Unavailable, "T7 BarUpDown needs BuildVolumeOn = TradeVolume");
@@ -681,12 +683,26 @@ static class Program
 			eu.AddMcLevels(Ms(1000), new[] { 100.00 }, new[] { 7.0 }, new[] { 5.0 });
 			Check(eu.CloseBar(Bar(1, Ms(1000), Regime.BarsOnly, vol: 12, up: 5, down: 4)).Source == Src.McBidAsk && wo.Count == 0, "VB7 Unknown basis (unmapped BVO value): existing behaviour, MC set compared");
 			// BarUpDownQualifies against the Ticks total
-			Check(OF.FlowEngine.BarUpDownQualifies(OF.VolumeBasis.TradeVolume, 13, 7, 6) && !OF.FlowEngine.BarUpDownQualifies(OF.VolumeBasis.TradeVolume, 16, 7, 6)
-				&& !OF.FlowEngine.BarUpDownQualifies(OF.VolumeBasis.Unknown, 13, 7, 6) && !OF.FlowEngine.BarUpDownQualifies(OF.VolumeBasis.TickCount, 13, 7, 6),
-				"BU1 up + down == Ticks qualifies; unchanged volume (7 + 6 != 16) does not; TradeVolume only");
+			Check(OF.FlowEngine.BarUpDownUsable(OF.VolumeBasis.TradeVolume, 13, 7, 6) && OF.FlowEngine.BarUpDownUsable(OF.VolumeBasis.TradeVolume, 16, 7, 6)
+				&& !OF.FlowEngine.BarUpDownUsable(OF.VolumeBasis.TradeVolume, 10, 7, 6) && !OF.FlowEngine.BarUpDownUsable(OF.VolumeBasis.TradeVolume, 0, 0, 0)
+				&& !OF.FlowEngine.BarUpDownUsable(OF.VolumeBasis.TradeVolume, 13, -1, 6) && !OF.FlowEngine.BarUpDownUsable(OF.VolumeBasis.TradeVolume, double.NaN, 7, 6)
+				&& !OF.FlowEngine.BarUpDownUsable(OF.VolumeBasis.Unknown, 13, 7, 6) && !OF.FlowEngine.BarUpDownUsable(OF.VolumeBasis.TickCount, 13, 7, 6),
+				"BU1 up + down <= Ticks is usable (unchanged volume 7 + 6 < 16 too); up + down above the total, no volume, a negative or NaN input, or a basis other than TradeVolume is not");
 			var evb = Engine(false, OF.VolumeBasis.TradeVolume);
 			evb.CloseBar(Bar(1, Ms(100), Regime.BarsOnly, vol: 16, up: 7, down: 6));
-			Check(evb.BarDelta(0).Source == Src.Unavailable, "BU2 unchanged volume: up 7 + down 6 != Ticks 16 -> Unavailable");
+			Check(evb.BarDelta(0).Source == Src.BarUpDown && evb.BarDelta(0).Quality == Q.Low && Near(evb.BarDelta(0).Value, 1) && Near(evb.Closed(0).Unbooked, 3), "BU2 unchanged volume: up 7 + down 6 < Ticks 16 -> BarUpDown, Low, delta +1, 3 unbooked");
+			// FlowTickSource None, a Globex day: the first bar after the open has a zero-tick shortfall (up + down < total). CumDelta(0) stays available,
+			// BarUpDown / Low, for the whole reset period and the next day starts again (the _DeltaDivRevFuturesSESX swing CVD and the _StackedImbl
+			// flow-quality line read exactly these two values)
+			var eday = Engine(false, OF.VolumeBasis.TradeVolume);
+			DateTime day1 = T0.Date, day2 = T0.Date.AddDays(1);
+			eday.CloseBar(Bar(1, Ms(100), Regime.BarsOnly, vol: 40, up: 15, down: 20, session: day1));   // 5 unbooked: the open
+			for (int i = 2; i <= 6; i++) eday.CloseBar(Bar(i, Ms(100 * i), Regime.BarsOnly, vol: 10, up: i % 2 == 0 ? 6 : 3, down: i % 2 == 0 ? 4 : 7, session: day1));
+			OF.FlowValue cv = eday.CumDelta(0);
+			Check(cv.IsAvailable && cv.Source == Src.BarUpDown && cv.Quality == Q.Low && !cv.Truncated && Near(cv.Value, -5 + 2 - 4 + 2 - 4 + 2), "BU4 CumDelta over a day whose first bar has unbooked volume: BarUpDown, Low, " + cv);
+			Check(eday.CumDelta(5).IsAvailable && eday.Closed(5).Source == Src.BarUpDown && Near(eday.Closed(5).Unbooked, 5), "BU4 the open bar itself reads BarUpDown with 5 unbooked");
+			eday.CloseBar(Bar(7, Ms(700), Regime.BarsOnly, vol: 10, up: 8, down: 2, session: day2));
+			Check(eday.CumDelta(0).IsAvailable && Near(eday.CumDelta(0).Value, 6) && eday.CumDelta(1).IsAvailable, "BU4 the next reset period starts from its own first bar");
 			var ed = Engine(true, OF.VolumeBasis.TradeVolume);   // all-down bar in a tick gap: Bars.Volume (up) is 0, Ticks is 8
 			ed.CloseBar(Bar(1, Ms(100), Regime.TickStream, vol: 8, up: 0, down: 8));
 			Check(ed.BarDelta(0).Source == Src.BarUpDown && Near(ed.BarDelta(0).Value, -8), "BU3 all-down bar with total 8 is not an empty bar: BarUpDown delta -8");
