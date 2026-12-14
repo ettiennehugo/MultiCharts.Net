@@ -177,6 +177,7 @@ namespace PowerLanguage.Function
 			public FlowSource Source = FlowSource.Unavailable;
 			public FlowQuality Quality = FlowQuality.Unknown;   // after the AllowMixed session rule
 			public double Buy, Sell, Volume;
+			public double Unbooked;                             // BarUpDown only: bar volume MC booked as neither up nor down (zero ticks); the delta covers Buy + Sell
 			public int Trades, StaleQuoteTrades;
 			public double McDelta = double.NaN;                 // S1: MC level-set delta (ask - bid) when matched (Prefer or CrossCheckOnly)
 			public double McAsk = double.NaN, McBid = double.NaN;   // diag: ask/bid sums of the level set stamped at this bar (also on volMismatch)
@@ -423,11 +424,12 @@ namespace PowerLanguage.Function
 					fp.Source = quotes ? FlowSource.Quote : FlowSource.TickRule;   // an empty bar: nothing traded, delta 0
 					fp.Quality = quotes ? FlowQuality.High : FlowQuality.Medium;
 				}
-				else if (BarUpDownQualifies(Cfg.BuildVolumeOn, b.Volume, b.UpTicks, b.DownTicks))
+				else if (BarUpDownUsable(Cfg.BuildVolumeOn, b.Volume, b.UpTicks, b.DownTicks))
 				{
 					fp.Ladder.Clear(); fp.Trades = 0;
 					fp.Source = FlowSource.BarUpDown; fp.Quality = FlowQuality.Low;
 					fp.Buy = b.UpTicks; fp.Sell = b.DownTicks; fp.Volume = b.Volume;
+					fp.Unbooked = Math.Max(0, b.Volume - b.UpTicks - b.DownTicks);
 				}
 				else clearToUnavailable(fp);
 				if (Cfg.McBidAsk != EMcBidAsk.Off && b.Regime != Regime.IogHistoryNoMagnifier && Cfg.BuildVolumeOn != VolumeBasis.TickCount) applyMc(fp, b);
@@ -489,12 +491,16 @@ namespace PowerLanguage.Function
 					+ "Tick Count counts trades, not contracts, so volume profiles, VWAP and order flow would be wrong.";
 			}
 
-			/// <summary>T7 gate: Trade Volume basis and Up + Down == Volume (the bar total, Bars.Ticks[0]) on this bar. Unchanged-price
-			/// volume that MC does not book as up or down makes Up + Down differ from the total, and the bar does not qualify.</summary>
-			public static bool BarUpDownQualifies(VolumeBasis basis, double volume, double up, double down)
+			/// <summary>T7 gate: Trade Volume basis and a split MC can have produced from the bar total (Bars.Ticks[0]): up and down are not
+			/// negative and Up + Down does not exceed the total. Unchanged-price (zero-tick) volume that MC books as neither up nor down leaves
+			/// Up + Down below the total: the bar is still BarUpDown / Low (base-class spec T7: "mark BarUpDown as Low"), its delta covers only the
+			/// booked volume (FootprintBar.Unbooked is the rest). Marking such a bar Unavailable made CumDelta Unavailable for the whole reset
+			/// period, so with FlowTickSource None a CVD strategy never had a value. Up + Down above the total means the basis is not the total
+			/// (Bars.Volume is not the bar total): no usable split.</summary>
+			public static bool BarUpDownUsable(VolumeBasis basis, double volume, double up, double down)
 			{
-				if (basis != VolumeBasis.TradeVolume || volume <= 0 || up < 0 || down < 0) return false;
-				return Math.Abs(up + down - volume) <= 1e-9 * Math.Max(1, volume);
+				if (basis != VolumeBasis.TradeVolume || !(volume > 0) || !(up >= 0) || !(down >= 0)) return false;
+				return up + down <= volume + 1e-9 * Math.Max(1, volume);
 			}
 
 			public FlowValue BarDelta(int ago)
