@@ -1437,6 +1437,14 @@ static class Program
 				"D10 2.7 POC SE code is the exact mirror of LE (only the side flag, order action, ID and class differ)");
 		}
 
+		// -------- D-10 follow-up: embedded GX closes (Analyst native check, POC pullback) --------
+		{
+			string csGx = Src("_CustomSignal.Strategy.CS"), geGx = Src("_GenericExit.Strategy.CS");
+			string flatClose = Body(csGx, "private void gxLogFlatClose()") ?? "";
+			Check(flatClose.Contains("ExitSession.ReconcileFillReason(m_gxExitReason, name)") && !flatClose.Contains("string reason = m_gxExitReason;"), "D10 fix: EXIT CLOSE takes the reason from the closing order's name when it contradicts the stale decision");
+			Check(geGx.Contains("bool hit = bar.TimeEt >= deadline || NextBarEndsAfter(bar, deadline);"), "D10 fix: the flat-by exit goes on the last bar that closes at or before the cutoff (next-bar look-ahead)");
+		}
+
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;
 	}

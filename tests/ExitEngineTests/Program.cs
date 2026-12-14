@@ -43,6 +43,7 @@ static class Program
 		FlatByFromRegularSession();
 		FlatByResolvedLogRateLimit();
 		FlatByEarlyClose(); EntryCutoffNextBar();
+		FlatByLastBarBeforeCutoff(); ReconcileCloseReason();
 		MaxHoldSessions();
 		EmbeddedFillAnchorsStop();
 		Control();
@@ -703,6 +704,54 @@ static class Program
 		Check(ExitSession.EntryBlocked(new DateTime(2024, 11, 29, 12, 9, 0), m1, early), "12:09 bar is blocked: its fill would be stamped 12:10");
 		Check(ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 55, 0), TimeSpan.Zero, reg) && !ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 54, 0), TimeSpan.Zero, reg), "zero interval (non-time bars) falls back to barClose >= cutoff");
 		Check(ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 50, 0), TimeSpan.FromMinutes(5), reg) && !ExitSession.EntryBlocked(new DateTime(2024, 11, 27, 14, 45, 0), TimeSpan.FromMinutes(5), reg), "5-minute bars: the 14:50 bar is blocked, 14:45 may send");
+	}
+
+	// D-10 follow-up (Analyst native check, 10-min POC pullback): the exit order goes at a bar's close and fills on the next bar's open, so the flat-by
+	// exit belongs on the last bar that closes at or before the cutoff, not on the first bar that closes after it.
+	static void FlatByLastBarBeforeCutoff()
+	{
+		foreach (bool lng in new[] { true, false })
+		{
+			string side = lng ? "L" : "S";
+			Func<int, int, DateTime, string> at = (barMinutes, flatBy, t) =>
+			{
+				var e = Eng(c => c.FlatByHHMM = flatBy);
+				var p = new ExitPosition();
+				e.Open(p, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2024, 6, 3, 10, 0, 0), 0);
+				var b = Quiet(lng, t);
+				b.BarMinutes = barMinutes;
+				return e.Manage(p, b).Reason;
+			};
+			DateTime d = new DateTime(2024, 6, 3);
+			// 10-min bars close at :x0 (RTH 08:30 CT start): the 14:55 cutoff is inside the 14:50-15:00 bar, so 14:50 is the last bar that can flatten
+			Check(at(10, 1455, d.AddHours(14).AddMinutes(40)) == null, side + " 10-min: the 14:40 bar holds");
+			Check(at(10, 1455, d.AddHours(14).AddMinutes(50)) == "FLATBY", side + " 10-min: the 14:50 bar flattens (the 15:00 bar would send the order after the close)");
+			Check(at(10, 1450, d.AddHours(14).AddMinutes(40)) == null && at(10, 1450, d.AddHours(14).AddMinutes(50)) == "FLATBY", side + " 10-min: a cutoff on a bar close fires on that bar, not the one before");
+			// bars that end exactly on the cutoff behave as before
+			Check(at(5, 1455, d.AddHours(14).AddMinutes(50)) == null && at(5, 1455, d.AddHours(14).AddMinutes(55)) == "FLATBY", side + " 5-min: 14:50 holds, 14:55 flattens");
+			Check(at(1, 1455, d.AddHours(14).AddMinutes(54)) == null && at(1, 1455, d.AddHours(14).AddMinutes(55)) == "FLATBY", side + " 1-min: 14:54 holds, 14:55 flattens");
+			Check(at(15, 1455, d.AddHours(14).AddMinutes(30)) == null && at(15, 1455, d.AddHours(14).AddMinutes(45)) == "FLATBY", side + " 15-min: 14:30 holds, 14:45 flattens");
+			Check(at(0, 1455, d.AddHours(14).AddMinutes(50)) == null && at(0, 1455, d.AddHours(14).AddMinutes(55)) == "FLATBY", side + " non-time bars (BarMinutes 0): no look-ahead");
+			// early close (cutoff 13:10 = close 13:15 - 5): the same rule
+			var ee = Eng(c => c.FlatByHHMM = 1455);
+			var pe = new ExitPosition();
+			ee.Open(pe, lng, 5000, 5000, lng ? 4900 : 5100, 1, 0.25, 50, 100000, "LE", new DateTime(2024, 6, 3, 10, 0, 0), 0);
+			var eb = Quiet(lng, d.AddHours(13)); eb.EarlyClose = true; eb.RthCloseHHMM = 1315; eb.BarMinutes = 10;
+			Check(ee.Manage(pe, eb).Reason == null, side + " early close, 10-min: the 13:00 bar holds (the next bar ends exactly at the cutoff)");
+			eb.BarMinutes = 15;
+			Check(ee.Manage(pe, eb).Reason == "FLATBY", side + " early close, 15-min: the 13:00 bar is the last before the 13:10 cutoff");
+		}
+	}
+
+	// D-10 follow-up (2024-09-06 PPBLE): EXIT CLOSE said TARGET with R=-1.00 while the journal (from the order name) said STOP
+	static void ReconcileCloseReason()
+	{
+		Check(ExitSession.ReconcileFillReason("TARGET", "PPBLELS") == "STOP" && ExitSession.ReconcileFillReason("TARGET", "PPBSESS") == "STOP", "a stale TARGET decision does not hide the stop fill (LS / SS)");
+		Check(ExitSession.ReconcileFillReason("T1", "PPBLELS") == "STOP" && ExitSession.ReconcileFillReason("TARGET", "Stop Loss") == "STOP" && ExitSession.ReconcileFillReason("FLATBY", "PPBLELF") == "STOP", "T1 / TARGET / FLATBY decisions give way to a stop fill (LS, Stop Loss, LF)");
+		Check(ExitSession.ReconcileFillReason("STOP", "PPBLELT") == "TARGET" && ExitSession.ReconcileFillReason("TARGET", "PPBLELT1") == "T1", "a limit fill names the limit that filled");
+		Check(ExitSession.ReconcileFillReason("STOP", "PPBLELS") == "STOP" && ExitSession.ReconcileFillReason("TRAIL-THROUGH", "PPBLELS") == "TRAIL-THROUGH" && ExitSession.ReconcileFillReason("TARGET", "PPBLELT") == "TARGET", "a decision that matches the fill is kept (TRAIL-THROUGH fills on the working stop)");
+		Check(ExitSession.ReconcileFillReason("FLATBY", "PPBLELX") == "FLATBY" && ExitSession.ReconcileFillReason("TARGET", "") == "TARGET" && ExitSession.ReconcileFillReason("NEWS", "PPBLESX") == "NEWS", "market exits and unknown names keep the decided reason");
+		Check(ExitSession.ReconcileFillReason("", "PPBLELT1") == "T1" && ExitSession.ReconcileFillReason("", "PPBLELX") == null && ExitSession.ReconcileFillReason(null, "") == null, "no decision: the order name decides (as UnloggedFillReason), market names log nothing");
 	}
 
 	static void FlatByEarlyClose()
