@@ -1254,7 +1254,7 @@ static class Program
 				Check(!s.Contains("RiskBasedPositionSizing") && s.Contains("minStopDistance(close, ma, atr, MinStopAtrMult)") && s.Contains("proposeSize(side, close, sizingStop(close, dist, side))"), "T4 " + f + " no RiskBasedPositionSizing; the RB-48 min stop is the sizing distance");
 			}
 			Func<string, string, string, bool> before = (s, a, z) => { int i = s.IndexOf(a, StringComparison.Ordinal), j = s.IndexOf("proposeSize(", StringComparison.Ordinal); return i >= 0 && j > i && s.Substring(i, j - i).Contains(z); };
-			Check(before(Body(Src("_BreakoutBase.Strategy.CS"), "protected int positionSize()") ?? "", "if (AbsoluteSize > 0)", "return AbsoluteSize;"), "T5 _BreakoutBase AbsoluteSize > 0 returns AbsoluteSize before proposeSize");
+			Check(before(Body(Src("_BreakoutBase.Strategy.CS"), "protected int positionSize()") ?? "", "if (AbsoluteSize > 0)", "return AbsoluteSize;"), "T5 _BreakoutBase AbsoluteSize > 0 returns AbsoluteSize before proposeSize (rev 2.3: after the wrong-side-stop check, T12)");
 			Check(before(Body(Src("_ParabolicShortSESX.Strategy.CS"), "protected int entryPositionSize()") ?? "", "if (AbsoluteSize > 0)", "return AbsoluteSize;"), "T5 _ParabolicShortSESX AbsoluteSize > 0 returns AbsoluteSize before proposeSize");
 			foreach (string f in new[] { "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS" })
 				Check(before(Src(f), "int size = AbsoluteSize;", "if (size <= 0)"), "T5 " + f + " AbsoluteSize > 0 is used before proposeSize");
@@ -1279,8 +1279,13 @@ static class Program
 			int guard = bbSize.IndexOf("if (stopOnWrongSide(m_longPosition, IntradayClose, m_projectedStopLossPrice))", StringComparison.Ordinal);
 			int skip = bbSize.IndexOf("logSkip(STOP_WRONG_SIDE_SKIP_REASON, m_longPosition ? \"+1: stop >= entry\" : \"-1: stop <= entry\");", StringComparison.Ordinal);
 			int prop = bbSize.IndexOf("proposeSize(", StringComparison.Ordinal), abs = bbSize.IndexOf("if (AbsoluteSize > 0)", StringComparison.Ordinal);
-			Check(guard > abs && abs >= 0 && skip > guard && bbSize.IndexOf("return 0;", skip, StringComparison.Ordinal) > skip && prop > bbSize.IndexOf("return 0;", skip, StringComparison.Ordinal),
-				"T12 _BreakoutBase checks the wrong-side stop before proposeSize and returns 0 (sizer not called)");
+			Check(guard >= 0 && skip > guard && bbSize.IndexOf("return 0;", skip, StringComparison.Ordinal) > skip && abs > bbSize.IndexOf("return 0;", skip, StringComparison.Ordinal) && prop > abs,
+				"T12 _BreakoutBase checks the wrong-side stop before AbsoluteSize and before proposeSize and returns 0 (sizer not called)");
+			// rev 2.3 (owner decision 2026-12-13): the wrong-side check is on EVERY sizing path, including AbsoluteSize > 0, which returns 0 instead of AbsoluteSize
+			string absBranch = abs >= 0 ? bbSize.Substring(abs, prop - abs) : "";
+			Check(guard >= 0 && guard < abs && skip < abs && bbSize.IndexOf("return AbsoluteSize;", StringComparison.Ordinal) > abs && !absBranch.Contains("stopOnWrongSide(") && bbSize.IndexOf("return 0;", skip, StringComparison.Ordinal) < bbSize.IndexOf("return AbsoluteSize;", StringComparison.Ordinal),
+				"T12 rev 2.3 AbsoluteSize > 0 with the stop on the wrong side returns 0 (the same Info logSkip), not AbsoluteSize; with the stop on the loss side it returns AbsoluteSize");
+			Check(Regex.Matches(bbSize, "logSkip\\(").Count == 1 && Regex.Matches(bbSize, "stopOnWrongSide\\(").Count == 1, "T12 rev 2.3 one guard and one Info logSkip cover every sizing path (no per-path copy, so one reason and one detail text)");
 			Check(!bbSize.Contains("logSkip(ETraceLevel.Error, STOP_WRONG_SIDE") && !bbSize.Contains("logSkip(ETraceLevel.Warning, STOP_WRONG_SIDE") && !bbSize.Contains("Math.Abs(IntradayClose - m_projectedStopLossPrice)"),
 				"T12 the wrong-side skip is the Info logSkip, and sizing does not use the absolute distance");
 			foreach (string f in new[] { "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS", "_DeltaDivRevFuturesLELX2.Strategy.CS" })
