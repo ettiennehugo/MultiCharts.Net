@@ -1699,6 +1699,22 @@ static class Program
 				"D4 LELX long: the stop is the lower of the structural stop and entry - floor (a wider structural stop is kept)");
 			Check(Math.Abs(Ppb.riskPerContract(5003.0, Ppb.widenStop(true, 5003.0, 4999.75, 14, 0.25), 50.0) - 175.0) < 1e-9 && Ppb.stopBeyondEntry(true, 5000.0, 4999.75) && !Ppb.stopBeyondEntry(true, 5000.0, 5000.0) && !Ppb.stopBeyondEntry(true, 5000.0, 5000.25),
 				"D4 LELX long: risk per contract on the widened stop (ES 3.50 x 50 = 175.00); a stop at or above the entry is the wrong side");
+			// K7: the journal plan is armed at the entry send, as exitPlan arms it for the sibling D-10 strategies
+			string armL = "if (journalOn()) journalArm(\"LEDDR\", close, stopPrice, target.orderPrice);";
+			int iArm = enL.IndexOf(armL, StringComparison.Ordinal), iSend = enL.IndexOf("m_le.Send(qty);", StringComparison.Ordinal);
+			Check(iArm >= 0 && iSend > iArm && iSend - iArm < 120 && Regex.Matches(sL, @"journalArm\(").Count == 1, "K7 LELX arms the journal (journalArm LEDDR, planned entry = close, initial stop, target) right before the entry send, once");
+			Check(enL.Contains("m_stopPrice = stopPrice;") && enL.Contains("double stopPrice = _POCPullbackLELX.widenStop(true, close, structural, m_floorTicks, tick);") && enL.IndexOf("double stopPrice = _POCPullbackLELX.widenStop", StringComparison.Ordinal) < iArm,
+				"K7 LELX journal initialStop is the widened stop that is sent (stopPrice), not the structural stop");
+			Check(Src("_CustomSignal.Strategy.CS").Contains("m_journalArms[entryOrderName] = new JournalArm { tag = entryOrderName, plannedEntry = plannedEntry, initialStop = initialStop, target = target, context = ctx };")
+				&& Src("_CustomSignal.Strategy.CS").Contains("double riskPerUnit = armed ? Math.Abs(entryPrice - arm.initialStop) : double.NaN;"),
+				"K7 the journal keeps plannedEntry / initialStop / target from journalArm and measures riskTicks from the armed initialStop");
+			// armed fields, floor-widened case: ES, close 5003.00, structural 4999.75 (0.25 above entry - 3.25 = 13 ticks), 14-tick floor -> widened 4999.50
+			double jEntry = 5003.0, jStruct = 4999.75, jStop = Ppb.widenStop(true, jEntry, jStruct, 14, 0.25), jTarget = 5010.0;
+			Check(jStop == 4999.5 && Math.Abs((jEntry - jStop) / 0.25 - 14) < 1e-9 && Math.Abs((jEntry - jStruct) / 0.25 - 13) < 1e-9 && jTarget > jEntry,
+				"K7 LELX floor-widened journal: plannedEntry 5003.00, initialStop 4999.50 (widened), riskTicks 14 (the structural stop alone would give 13), target above the entry");
+			// armed fields, structural stop already wider than the floor: initialStop stays the structural stop
+			double wStop = Ppb.widenStop(true, jEntry, 4990.0, 14, 0.25);
+			Check(wStop == 4990.0 && Math.Abs((jEntry - wStop) / 0.25 - 52) < 1e-9, "K7 LELX journal: a structural stop wider than the floor is the initialStop (riskTicks 52)");
 		}
 
 

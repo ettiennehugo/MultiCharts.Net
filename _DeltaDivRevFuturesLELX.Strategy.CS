@@ -767,6 +767,9 @@ namespace PowerLanguage.Strategy
 			m_entryGlobexDate = GlobexDate(Bars.Time[0]);
 
 			trace(ETraceLevel.Debug, $"send LE Div qty({qty}) LX Stop({stopPrice}) LX Target({target.orderPrice}) kind({target.kind}) touch({target.touchPrice}) armBar({m_armBar})");
+			// K7: journal plan at the entry send (entry order name LEDDR), as exitPlan does for the sibling D-10 strategies: planned entry = signal close,
+			// initial stop = the widened stop that is sent (so riskTicks is measured on it), target = the chosen target
+			if (journalOn()) journalArm("LEDDR", close, stopPrice, target.orderPrice);
 			m_le.Send(qty);
 			m_lxStop.Send(stopPrice, qty);
 			m_lxTgt.Send(target.orderPrice, qty);
