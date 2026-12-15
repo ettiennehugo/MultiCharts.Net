@@ -464,10 +464,13 @@ namespace PowerLanguage.Function
 		///   MNQ   172 = 2 × ($0.25 IBKR + $0.35 CME + $0.01 NFA = $0.61) + one $0.50 tick     → floor 35 ticks (8.75 pts). Confirmed by Ettienne 2026-12-08.
 		///   SPY     3 = per share: IBKR Pro Fixed 2 × $0.005 + one $0.01 tick per side ($0.02) = $0.03 (TAF, CAT, SEC fee left out) → floor 30 ticks ($0.30). Confirmed by Ettienne 2026-12-08.
 		///   AMD     3 = as SPY.                                                                                                       → floor 30 ticks ($0.30). Confirmed by Ettienne 2026-12-08.
+		///   CL   1472 = IBKR $1.70 + NYMEX $3.00 + NFA $0.02 + one $10 tick of slippage → floor 15 ticks ($0.15). Figure confirmed by Ettienne 2026-11-05; row confirmed 2026-11-22 (m-instr §9.1); added 2026-12-08 (Ettienne: "Follow your recommendations").
+		///   6E   1117 = $11.17 round trip → floor 18 ticks (18 × $6.25 = $112.50). Row confirmed by Ettienne 2026-11-22 (m-instr §9.1); Ettienne 2026-12-08 14:47 ET: "Make 6E $11.17 round trip".
 		/// A stock row is a whole-cent figure until the tenths-of-a-cent unit lands (m-instr §9.1 rule 2, T-C1b: then 30 mills each). m-instr §9.1 / §9.2 has the derivation and sources.</summary>
 		public Dictionary<string, long> costs = new Dictionary<string, long>(StringComparer.Ordinal) {
 			{ CostKey(EAssetClass.Future, "ES"), 1700 }, { CostKey(EAssetClass.Future, "MES"), 250 },
 			{ CostKey(EAssetClass.Future, "NQ"), 948 }, { CostKey(EAssetClass.Future, "MNQ"), 172 },
+			{ CostKey(EAssetClass.Future, "CL"), 1472 }, { CostKey(EAssetClass.Future, "6E"), 1117 },
 			{ CostKey(EAssetClass.Stock, "SPY"), 3 }, { CostKey(EAssetClass.Stock, "AMD"), 3 } };
 		public string costSource = "Ettienne 2026-10-31";   // unchanged on purpose: it is printed in every INSTR cost(...) text and hashed in configHash; per-row dates are in the summary above
 		public Dictionary<string, string> dataNotes = new Dictionary<string, string>(StringComparer.Ordinal);

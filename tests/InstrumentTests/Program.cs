@@ -694,7 +694,7 @@ static class Program
 		// PR-M4 D1: costs keyed <Class>:<ROOT>; a root-only key or an unknown class is refused (unknown-field:config)
 		Check(InstrumentConfig.CostKey(EAssetClass.Future, "ES") == "Future:ES" && InstrumentConfig.CostKey(EAssetClass.Stock, "ES") == "Stock:ES", "T9 D1 CostKey = <Class>:<ROOT>");
 		var dflt = new InstrumentConfig().costs;
-		Check(dflt.Count == 6 && dflt["Future:ES"] == 1700 && dflt["Future:MES"] == 250 && dflt["Future:NQ"] == 948 && dflt["Future:MNQ"] == 172 && dflt["Stock:SPY"] == 3 && dflt["Stock:AMD"] == 3, "T9 D1 defaults ES 1700, MES 250, NQ 948, MNQ 172, SPY 3, AMD 3 (NQ / MNQ / SPY / AMD Confirmed by Ettienne 2026-12-08)");
+		Check(dflt.Count == 8 && dflt["Future:ES"] == 1700 && dflt["Future:MES"] == 250 && dflt["Future:NQ"] == 948 && dflt["Future:MNQ"] == 172 && dflt["Stock:SPY"] == 3 && dflt["Stock:AMD"] == 3 && dflt["Future:CL"] == 1472 && dflt["Future:6E"] == 1117, "T9 D1 defaults ES 1700, MES 250, NQ 948, MNQ 172, SPY 3, AMD 3, CL 1472, 6E 1117 (NQ / MNQ / SPY / AMD Confirmed by Ettienne 2026-12-08; CL and 6E added 2026-12-08)");
 		foreach (var key in new[] { "ES", "Futures:ES", "Unsupported:ES", "Future:", "Future:es", "Future: ES", "future:ES", ":ES", "Future:ES:X" })
 		{
 			var rk = new InstrumentConfig(); rk.costs[key] = 1700;
@@ -707,8 +707,8 @@ static class Program
 		{ var ok = new InstrumentConfig(); ok.costs[InstrumentConfig.CostKey(cls, "ABC")] = 100; Check(ok.Validate() == null, "T9 D1 " + InstrumentText.ClassName(cls) + ":ABC accepted"); }
 		Check(new InstrumentConfig().CostFor(EAssetClass.Future, "ES").roundTripCents == 1700 && !new InstrumentConfig().CostFor(EAssetClass.Stock, "ES").known
 			&& !new InstrumentConfig().CostFor(EAssetClass.Unsupported, "ES").known && !new InstrumentConfig().CostFor(EAssetClass.Future, null).known, "T9 D1 CostFor reads only the symbol's own class row");
-		Check(new InstrumentConfig().Canon().Contains(";costs=[Future:ES:1700,Future:MES:250,Future:MNQ:172,Future:NQ:948,Stock:AMD:3,Stock:SPY:3,];"), "T9 D1 Canon costs=[Future:ES:1700,Future:MES:250,Future:MNQ:172,Future:NQ:948,Stock:AMD:3,Stock:SPY:3,]: " + new InstrumentConfig().Canon());
-		var a = new InstrumentConfig(); var b = new InstrumentConfig { costs = new Dictionary<string, long> { { "Stock:SPY", 3 }, { "Stock:AMD", 3 }, { "Future:NQ", 948 }, { "Future:MNQ", 172 }, { "Future:MES", 250 }, { "Future:ES", 1700 } } };
+		Check(new InstrumentConfig().Canon().Contains(";costs=[Future:6E:1117,Future:CL:1472,Future:ES:1700,Future:MES:250,Future:MNQ:172,Future:NQ:948,Stock:AMD:3,Stock:SPY:3,];"), "T9 D1 Canon costs=[Future:6E:1117,Future:CL:1472,Future:ES:1700,Future:MES:250,Future:MNQ:172,Future:NQ:948,Stock:AMD:3,Stock:SPY:3,]: " + new InstrumentConfig().Canon());
+		var a = new InstrumentConfig(); var b = new InstrumentConfig { costs = new Dictionary<string, long> { { "Stock:SPY", 3 }, { "Stock:AMD", 3 }, { "Future:NQ", 948 }, { "Future:MNQ", 172 }, { "Future:MES", 250 }, { "Future:ES", 1700 }, { "Future:CL", 1472 }, { "Future:6E", 1117 } } };
 		Check(a.Canon() == b.Canon(), "T9 Canon order-independent");
 		b.applyCostFloor = true; Check(a.Canon() != b.Canon(), "T9 Canon covers applyCostFloor");
 		// overrides replace the preset row for that root + class
@@ -760,9 +760,9 @@ static class Program
 		var six = InstrumentProfile.Build(In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000), null, null).WithSessions(g, g, FB, null);
 		Console.WriteLine("6E GLOBEX profileHash " + six.ProfileHash());
 		Check(a.ProfileHash() == "020deca78d6392b7", "T13 ES GLOBEX profileHash pinned: " + a.ProfileHash());
-		Check(six.ProfileHash() == "18a6662095fac652", "T13 6E GLOBEX profileHash pinned (SR-7: was d60dd6584c2159e9): " + six.ProfileHash());
+		Check(six.ProfileHash() == "111584b1d83d83e0", "T13 6E GLOBEX profileHash pinned (SR-7: was d60dd6584c2159e9): " + six.ProfileHash());
 		Check(six.Canon().Contains(";tick=5E-05;bpv=125000;ccy=USD;"), "T13 6E Canon carries the preset tick / bpv: " + six.Canon());
-		Check(sixLine == "INSTR ds(1) name(@6E) cat(Future) class(Future) root(6E rootSrc=mc) preset(6E) exch(CME) tz(Exchange) sessionName(test) sessions(n=9 Sun 17:00→Mon 15:15; Mon 15:30→Mon 16:30; Mon 17:00→Tue 15:15; Tue 15:30→Tue 16:30; Tue 17:00→Wed 15:15; Wed 15:30→Wed 16:30; Wed 17:00→Thu 15:15; Thu 15:30→Thu 16:30; Thu 17:00→Fri 15:15) xsessions(Central Standard Time n=9 Sun 17:00→Mon 15:15; Mon 15:30→Mon 16:30; Mon 17:00→Tue 15:15; Tue 15:30→Tue 16:30; Tue 17:00→Wed 15:15; Wed 15:30→Wed 16:30; Wed 17:00→Thu 15:15; Thu 15:30→Thu 16:30; Thu 17:00→Fri 15:15; rth 07:20-14:00) dayKey(SessionEnd) dayOpen(17:00) sessionEnd(16:30) overnight(yes) rth(07:20-14:00 src=RootTable) rthEt(08:20-15:00 valueEnd 15:00 from 07:20-14:00 valueEnd 14:00 exchange Central Standard Time) tick(5E-05) bpv(125000) tickValue(6.25) ccy(USD) bvo(Volume) calendar(CmeFx) months(HMUZ) expiry(ThirdWedMinus2Bd) roll(BusinessDaysBeforeExpiry(5)) cost(Unknown) floor(Unknown src=no-cost) cluster(FX_EUR) profileHash(18a6662095fac652)", "T13 6E INSTR line pinned in full: " + sixLine);
+		Check(sixLine == "INSTR ds(1) name(@6E) cat(Future) class(Future) root(6E rootSrc=mc) preset(6E) exch(CME) tz(Exchange) sessionName(test) sessions(n=9 Sun 17:00→Mon 15:15; Mon 15:30→Mon 16:30; Mon 17:00→Tue 15:15; Tue 15:30→Tue 16:30; Tue 17:00→Wed 15:15; Wed 15:30→Wed 16:30; Wed 17:00→Thu 15:15; Thu 15:30→Thu 16:30; Thu 17:00→Fri 15:15) xsessions(Central Standard Time n=9 Sun 17:00→Mon 15:15; Mon 15:30→Mon 16:30; Mon 17:00→Tue 15:15; Tue 15:30→Tue 16:30; Tue 17:00→Wed 15:15; Wed 15:30→Wed 16:30; Wed 17:00→Thu 15:15; Thu 15:30→Thu 16:30; Thu 17:00→Fri 15:15; rth 07:20-14:00) dayKey(SessionEnd) dayOpen(17:00) sessionEnd(16:30) overnight(yes) rth(07:20-14:00 src=RootTable) rthEt(08:20-15:00 valueEnd 15:00 from 07:20-14:00 valueEnd 14:00 exchange Central Standard Time) tick(5E-05) bpv(125000) tickValue(6.25) ccy(USD) bvo(Volume) calendar(CmeFx) months(HMUZ) expiry(ThirdWedMinus2Bd) roll(BusinessDaysBeforeExpiry(5)) cost(11.17 src=Ettienne 2026-10-31) floor(18) cluster(FX_EUR) profileHash(111584b1d83d83e0)", "T13 6E INSTR line pinned in full: " + sixLine);
 	}
 
 	// ---------------------------------------------------------------- MI-T16 R14 session ends
@@ -973,7 +973,7 @@ static class Program
 		var local = InstrumentProfile.Build(Zoned(six, ET, "Local"), null, null).WithSessions(et, et, FB, null);
 		var utc = InstrumentProfile.Build(Zoned(six, TimeZoneInfo.Utc, "GMT"), null, null).WithSessions(gmt, gmt, FB, null);
 		Console.WriteLine("D2 6E Default profileHash exchange " + exch.ProfileHash() + " local " + local.ProfileHash() + " gmt " + utc.ProfileHash());
-		Check(exch.ProfileHash() == "0d22df3db09cd6cd", "D2 6E Default on an Exchange-tz chart (SR-7: was MC adf60a3179735f02) (" + exch.ProfileHash() + ")");
+		Check(exch.ProfileHash() == "dda0491a969e13a7", "D2 6E Default on an Exchange-tz chart (SR-7: was MC adf60a3179735f02) (" + exch.ProfileHash() + ")");
 		Check(local.ProfileHash() == exch.ProfileHash() && local.Canon() == exch.Canon(), "D2 6E Default in Local ET (18:00→17:00) hashes as the Exchange CT list (" + local.ProfileHash() + ")");
 		Check(utc.ProfileHash() == exch.ProfileHash(), "D2 6E Default on a GMT bar zone (January week) hashes the same (GMT in MC: VERIFY)");
 		Check(InstrumentText.Sessions(local.sessions) == InstrumentText.Sessions(et) && local.InstrLine(1, "Future", "Local", "TickCount").Contains(" dayOpen(18:00) sessionEnd(17:00) "),
@@ -985,7 +985,7 @@ static class Program
 			"D2 INSTR keeps sessions(…) in bar time and adds xsessions(<exchange zone> …; rth …): " + ll);
 		// the bar-time hash of M3 (the PT Local evidence ac8bbad6890f1214) is what D2 removes
 		var m3Local = InstrumentProfile.Build(six, null, null).WithSessions(et, et, FB, null);   // ET list declared as exchange time = M3's bar-time canon
-		Check(m3Local.ProfileHash() == "1830aad6e43c131b", "D2 evidence: the ET list hashed as is = PT Local (SR-7: was ac8bbad6890f1214) (" + m3Local.ProfileHash() + ")");
+		Check(m3Local.ProfileHash() == "7faac154b852cba9", "D2 evidence: the ET list hashed as is = PT Local (SR-7: was ac8bbad6890f1214) (" + m3Local.ProfileHash() + ")");
 
 		// ES Default (Sun–Thu 17:00→16:00 CT, EquityIndexLegacy rth): 6cff053d1b215324 on either zone
 		var es = In("@ES", EAssetClass.Future, "ES", 25, 100, 50);
@@ -1040,7 +1040,7 @@ static class Program
 		Check(InstrumentText.Sessions(InstrumentSessions.ToExchange(et, ET, CT, summer, sub, null)) == InstrumentText.Sessions(ct), "D2 summer week: ET 18:00→17:00 = CT 17:00→16:00");
 		var sLocal = InstrumentProfile.Build(Zoned(six, ET, "Local"), null, null).WithSessions(et, et, summer, null);
 		var sGmt = InstrumentProfile.Build(Zoned(six, TimeZoneInfo.Utc, "GMT"), null, null).WithSessions(gmtSummer, gmtSummer, summer, null);
-		Check(sLocal.ProfileHash() == "0d22df3db09cd6cd" && sGmt.ProfileHash() == "0d22df3db09cd6cd", "D2 summer week: 6E Default in Local ET and GMT 22:00→21:00 keep the CT hash 0d22df3db09cd6cd (SR-7: was adf60a3179735f02) (" + sLocal.ProfileHash() + ", " + sGmt.ProfileHash() + ")");
+		Check(sLocal.ProfileHash() == "dda0491a969e13a7" && sGmt.ProfileHash() == "dda0491a969e13a7", "D2 summer week: 6E Default in Local ET and GMT 22:00→21:00 keep the CT hash dda0491a969e13a7 (SR-7: was adf60a3179735f02) (" + sLocal.ProfileHash() + ", " + sGmt.ProfileHash() + ")");
 		string wInSummer = InstrumentText.Sessions(InstrumentSessions.ToExchange(gmtWinter, TimeZoneInfo.Utc, CT, summer, sub, null));
 		Check(wInSummer == InstrumentText.Sessions(Week5(18, 17)), "D2 summer week: the January GMT list (23:00→22:00) is CT 18:00→17:00 in July (UTC offsets move): " + wInSummer);
 
@@ -1056,7 +1056,7 @@ static class Program
 		var spCt = InstrumentSessions.ToExchange(new[] { new S(DayOfWeek.Sunday, new TimeSpan(2, 0, 0), DayOfWeek.Sunday, new TimeSpan(2, 30, 0)) }, ET, CT, spring, sub, null);
 		Check(hm(spCt[0]) == "Sunday 01:00-Sunday 01:30", "D2 spring-forward gap ET→CT = 01:00-01:30 CST: " + hm(spCt[0]));
 		// the regular 6E Default week across the switch still hashes as MC (Sun 18:00 is after the 02:00 switch)
-		Check(InstrumentProfile.Build(Zoned(six, ET, "Local"), null, null).WithSessions(et, et, spring, null).ProfileHash() == "0d22df3db09cd6cd", "D2 spring-forward week: 6E Default Local ET keeps 0d22df3db09cd6cd");
+		Check(InstrumentProfile.Build(Zoned(six, ET, "Local"), null, null).WithSessions(et, et, spring, null).ProfileHash() == "dda0491a969e13a7", "D2 spring-forward week: 6E Default Local ET keeps dda0491a969e13a7");
 
 		// fall back, week of Sun 2026-11-01: 01:00-02:00 ET happens twice; .NET ConvertTime reads an ambiguous time as standard
 		// time (EST, UTC-5): 00:30 EDT → 04:30 UTC, 01:30 (ambiguous) → 06:30 UTC (not 05:30), 02:00 EST → 07:00 UTC
@@ -1067,7 +1067,7 @@ static class Program
 		Check(ET.IsAmbiguousTime(new DateTime(2026, 11, 1, 1, 30, 0)), "D2 fall-back: Sun 2026-11-01 01:30 ET is ambiguous");
 		Check(hm(fb[0]) == "Sunday 04:30-Sunday 06:30", "D2 fall-back boundary: Sun 00:30 EDT-01:30 (ambiguous, read as EST) = 04:30-06:30 UTC: " + hm(fb[0]));
 		Check(hm(fb[1]) == "Sunday 06:30-Sunday 07:00", "D2 fall-back ambiguous start: Sun 01:30 (EST)-02:00 EST = 06:30-07:00 UTC: " + hm(fb[1]));
-		Check(InstrumentProfile.Build(Zoned(six, ET, "Local"), null, null).WithSessions(et, et, fall, null).ProfileHash() == "0d22df3db09cd6cd", "D2 fall-back week: 6E Default Local ET keeps 0d22df3db09cd6cd");
+		Check(InstrumentProfile.Build(Zoned(six, ET, "Local"), null, null).WithSessions(et, et, fall, null).ProfileHash() == "dda0491a969e13a7", "D2 fall-back week: 6E Default Local ET keeps dda0491a969e13a7");
 	}
 
 	static void M6aWindow()
@@ -1122,10 +1122,10 @@ static class Program
 		var es = InstrumentProfile.Build(In("@ES", EAssetClass.Future, "ES", 25, 100, 50), null, null).WithSessions(g, g, FB, null);
 		var six = InstrumentProfile.Build(In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000), null, null).WithSessions(g, g, FB, null);
 		Check(es.cluster == "EQIDX" && es.ProfileHash() == "020deca78d6392b7", "M6f ES cluster and pin " + es.ProfileHash());
-		Check(six.cluster == "FX_EUR" && six.ProfileHash() == "18a6662095fac652", "M6f 6E cluster and pin (SR-7: was d60dd6584c2159e9) " + six.ProfileHash());
+		Check(six.cluster == "FX_EUR" && six.ProfileHash() == "111584b1d83d83e0", "M6f 6E cluster and pin (SR-7: was d60dd6584c2159e9) " + six.ProfileHash());
 		S[] ct = Week5(17, 16);
 		Check(InstrumentProfile.Build(In("@ES", EAssetClass.Future, "ES", 25, 100, 50), null, null).WithSessions(ct, ct, FB, null).ProfileHash() == "6cff053d1b215324", "M6f ES Default pin");
-		Check(InstrumentProfile.Build(In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000), null, null).WithSessions(ct, ct, FB, null).ProfileHash() == "0d22df3db09cd6cd", "M6f 6E Default pin (SR-7: was adf60a3179735f02)");
+		Check(InstrumentProfile.Build(In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000), null, null).WithSessions(ct, ct, FB, null).ProfileHash() == "dda0491a969e13a7", "M6f 6E Default pin (SR-7: was adf60a3179735f02)");
 		var esRow = InstrumentPresets.Find("ES", EAssetClass.Future);
 		var dates = new List<DateTime>();
 		for (int y = 2000; y <= 2035; y++) for (int m = 3; m <= 12; m += 3) dates.Add(InstrumentRules.Roll(esRow, y, m, EventRules.IsNyseBusinessDay, RS, null).Value);
@@ -1289,8 +1289,8 @@ static class Program
 			"SR-7 new pins for NES, NNQ, MCL, MGC, MYM");
 
 		// the moved pins (old to new is in the PR body), and the rows are what the pins hash
-		Check(pins.Contains("SR7 pin CL 5985caef35ce81ff rth=08:00-13:30 src=RootTable") && pins.Contains("SR7 pin GC 7d48fac568ec54d6 rth=07:20-12:30 src=RootTable")
-			&& pins.Contains("SR7 pin ZN d233ccb0a269278e rth=07:20-14:00 src=RootTable") && pins.Contains("SR7 pin 6E 0d22df3db09cd6cd rth=07:20-14:00 src=RootTable")
+		Check(pins.Contains("SR7 pin CL 770952e2d0a49358 rth=08:00-13:30 src=RootTable") && pins.Contains("SR7 pin GC 7d48fac568ec54d6 rth=07:20-12:30 src=RootTable")
+			&& pins.Contains("SR7 pin ZN d233ccb0a269278e rth=07:20-14:00 src=RootTable") && pins.Contains("SR7 pin 6E dda0491a969e13a7 rth=07:20-14:00 src=RootTable")
 			&& pins.Contains("SR7 pin YM a5b95f2712f8d0fa rth=08:30-15:15 src=RootTable") && pins.Contains("SR7 pin RTY 98b782ef208f594d rth=08:30-15:15 src=RootTable")
 			&& pins.Contains("SR7 pin AAPL 91941ee29db8aa53 rth=09:30-16:00 src=RootTable") && pins.Contains("SR7 pin SPY c29a71fa824693d4 rth=09:30-16:00 src=RootTable"), "SR-7 new pins for CL, GC, ZN, 6E, YM, RTY, AAPL, SPY (SPY re-pinned 2026-12-08, old 818aec62895c0788: preset=SPY, cost=3, floor=30)");
 
@@ -1438,16 +1438,35 @@ static class Program
 		var aapl = InstrumentProfile.Build(In("AAPL", EAssetClass.Stock, "AAPL", 1, 100, 1), null, null);
 		Check(aapl.presetId == null && !aapl.cost.known && aapl.costFloorTicks == -1 && aapl.floorSource == FloorSource.NoCost, "CR AAPL (no row) keeps floor(Unknown src=no-cost)");
 		// the floor arithmetic itself, per row, from the cost table and the preset tick value
-		foreach (var kv in new Dictionary<string, int> { { "Future:NQ", 19 }, { "Future:MNQ", 35 }, { "Stock:SPY", 30 }, { "Stock:AMD", 30 } })
+		foreach (var kv in new Dictionary<string, int> { { "Future:NQ", 19 }, { "Future:MNQ", 35 }, { "Stock:SPY", 30 }, { "Stock:AMD", 30 }, { "Future:CL", 15 }, { "Future:6E", 18 } })
 		{
 			string[] k = kv.Key.Split(':'); var cls = k[0] == "Future" ? EAssetClass.Future : EAssetClass.Stock; var row = InstrumentPresets.Find(k[1], cls);
 			Check(CostModel.FloorTicks(new InstrumentConfig().costs[kv.Key], row.tick, row.bigPointValue, RS, null) == kv.Value, "CR FloorTicks " + kv.Key + " = " + kv.Value);
 		}
 	}
 
+	// ---------------------------------------------------------------- cost rows CL / 6E (Ettienne 2026-12-08)
+	static void CostRowsClSixE()
+	{
+		var cfg = new InstrumentConfig();
+		Check(cfg.costs["Future:CL"] == 1472 && cfg.costs["Future:6E"] == 1117 && cfg.costs.Count == 8, "CR2 defaults hold Future:CL 1472 and Future:6E 1117 (8 rows)");
+		var cl = InstrumentPresets.Find("CL", EAssetClass.Future); var six = InstrumentPresets.Find("6E", EAssetClass.Future);
+		Check(cl != null && cl.tick == 0.01 && cl.bigPointValue == 1000 && Math.Abs(cl.tick * cl.bigPointValue - 10.0) < 1e-9, "CR2 CL preset tick 0.01 x bpv 1000 = $10.00 tick value");
+		Check(six != null && six.tick == 0.00005 && six.bigPointValue == 125000 && Math.Abs(six.tick * six.bigPointValue - 6.25) < 1e-9, "CR2 6E preset tick 0.00005 x bpv 125000 = $6.25 tick value");
+		var errs = new List<string>();
+		var clp = InstrumentProfile.Build(In("@CL", EAssetClass.Future, "CL", 1, 100, 1000), null, errs.Add);
+		Check(clp.cost.known && clp.cost.roundTripCents == 1472 && clp.costFloorTicks == 15 && clp.floorSource == null && Math.Abs(clp.costFloorTicks * clp.tick - 0.15) < 1e-9,
+			"CR2 CL 1472 cents -> floor ceil(14720 / 1000) = 15 ticks = $0.15");
+		var sixp = InstrumentProfile.Build(In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000), null, errs.Add);
+		Check(sixp.cost.known && sixp.cost.roundTripCents == 1117 && sixp.costFloorTicks == 18 && sixp.floorSource == null && Math.Abs(sixp.costFloorTicks * sixp.tick - 0.0009) < 1e-12,
+			"CR2 6E 1117 cents -> floor ceil(11170 / 625) = 18 ticks = 0.00090 ($112.50)");
+		Check(errs.Count == 0, "CR2 CL / 6E Build: no error lines: " + string.Join(" | ", errs));
+		Check(!cfg.CostFor(EAssetClass.Stock, "CL").known && !cfg.CostFor(EAssetClass.Stock, "6E").known, "CR2 CL / 6E rows are Future-keyed");
+	}
+
 	static int Main()
 	{
-		foreach (var t in new Action[] { T2Roots, T3Checks, T4Expiry, T5Digest, T6Windows, T7TradingDay, T8Derived, FxCrypto, T9Costs, CostRows20261208, T11Texts, T13Hash, T16SessionEnds, T12Lines, M3Wiring, D2ExchangeTime, M6aWindow, M6eWeekly, M6fCluster, M7Floor, FlatCalendar, Sr7Rows, Margins159 })
+		foreach (var t in new Action[] { T2Roots, T3Checks, T4Expiry, T5Digest, T6Windows, T7TradingDay, T8Derived, FxCrypto, T9Costs, CostRows20261208, CostRowsClSixE, T11Texts, T13Hash, T16SessionEnds, T12Lines, M3Wiring, D2ExchangeTime, M6aWindow, M6eWeekly, M6fCluster, M7Floor, FlatCalendar, Sr7Rows, Margins159 })
 		{
 			try { t(); } catch (Exception ex) { Check(false, t.Method.Name + " threw " + ex.GetType().Name + ": " + ex.Message + ex.StackTrace); }
 		}

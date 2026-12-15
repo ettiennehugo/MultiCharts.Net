@@ -36,7 +36,7 @@
 //
 // ## 7. Instruments
 // Market tag: futures-only
-// Typical: @ES, then @NQ (separate runs). Cost rows in code: ES, MES, NQ, MNQ (futures), SPY, AMD (stocks; Confirmed by Ettienne 2026-12-08). CL / 6E have no row yet (T-C1); a missing row stops the study with an Error.
+// Typical: @ES, then @NQ (separate runs). Cost rows in code: ES, MES, NQ, MNQ, CL, 6E (futures), SPY, AMD (stocks; Confirmed by Ettienne 2026-12-08; CL / 6E added 2026-12-08). A root with no row stops the study with an Error.
 // Validated: Not yet verified
 //
 // ## 8. Data
@@ -68,7 +68,7 @@
 //
 // ## 13. Exits
 // Hard stop: Primary comp.vah - StopWidthWLong x W (short comp.val + StopWidthWShort x W); BookSpec 0.30 W; widened to the cost floor from the signal close.
-// Target: T1 at comp.vah + TargetWLong x W (short comp.val - TargetWShort x W) for half; runner by trail, optional NearestDestination limit.
+// Target: T1 at comp.vah + TargetWLong x W (short comp.val - TargetWShort x W) for half (a T1 not beyond the planned entry moves to entry +- MinT1RMultiple x R, rev 1.7); runner by trail, optional NearestDestination limit.
 // Time exit: FlatHHMM ET (15:55), early close RTH close - 5 minutes (GX date-aware flat-by). No overnight.
 // Invalidation: FailedBreakExit: FailClosesLong consecutive 5m closes < comp.vah - delta (short > comp.val + delta) -> market exit, reason INVALIDATION, before or after T1.
 //
@@ -142,7 +142,7 @@
 // Purpose: stop distance back inside the composite, in W
 // Default: 0.25 / 0.25
 // Units: x W
-// Range: 0.25 or 0.50 (BookSpec uses 0.30)
+// Range: 0.25 or 0.50 (BookSpec uses 0.30); a mechanics run (MechanicsStopWidth = true) may use a smaller value in (0, 0.25), e.g. 0.05 (Ettienne 2026-12-08)
 // Effect: wider stop, larger R
 // Interactions: cost floor (sets the stop, so the size)
 // Fixed or research-tuned: research-tuned
@@ -179,8 +179,8 @@
 // Default: 1.0 / 1.0
 // Units: x W
 // Range: fixed 1.0
-// Effect: T1 level
-// Interactions: RunnerTarget
+// Effect: T1 level (moved when it is not beyond the planned entry: see MinT1RMultipleLong / MinT1RMultipleShort)
+// Interactions: RunnerTarget, MinT1RMultipleLong / MinT1RMultipleShort
 // Fixed or research-tuned: fixed
 //
 // Input: FailedBreakExit
@@ -309,6 +309,23 @@
 // Interactions: FlatHHMM, the early-close cutoff
 // Fixed or research-tuned: fixed
 //
+// Input: MechanicsStopWidth
+// Purpose: mechanics runs only (Ettienne 2026-12-08, decision 1): lets StopWidthWLong / StopWidthWShort take a smaller value in (0, 0.25), e.g. 0.05, to force the cost-floor widening in a native check.
+// Default: false (a normal run: StopWidthW* must be 0.25 or 0.50)
+// Range: true or false
+// Effect: true: a StopWidthW* value in (0, 0.25) is accepted, and StartCalc logs one Info line "MECHANICS RUN"; false: unchanged validation.
+// Interactions: StopWidthWLong / StopWidthWShort, cost floor. BookSpec ignores StopWidthW* (0.30 W).
+// Fixed or research-tuned: fixed (mechanics tests only)
+//
+// Input: MinT1RMultipleLong / MinT1RMultipleShort
+// Purpose: when the planned T1 (comp.vah / comp.val +- TargetW x W) is not beyond the planned entry (long: T1 <= entry; short: T1 >= entry), move T1 to at least this many R past the entry instead of keeping a T1 at or behind it (spec 01 rev 1.7, owner 2026-12-13).
+// Default: 1.0 / 1.0
+// Units: multiple of R, R = |planned entry - widened stop|
+// Range: > 0 each (invalid: Error, no trades)
+// Effect: long T1 = planned entry + MinT1RMultipleLong x R rounded up to the tick; short T1 = planned entry - MinT1RMultipleShort x R rounded down to the tick; Info line "T1-ADJUSTED" with the original and adjusted T1 and the reason; takes precedence over Prog 7.2a: T1-SKIPPED only if the fill itself is at or beyond the adjusted T1. Not used when the planned T1 is already beyond the planned entry.
+// Interactions: TargetWLong / TargetWShort, StopWidthWLong / StopWidthWShort (set R), RunnerTarget (the destination is looked up beyond the adjusted T1)
+// Fixed or research-tuned: fixed (owner 2026-12-13)
+//
 // Input: SizingMode, AllocationPct, MaxAdvPct, FixedContracts, AdvDataStream (RiskPct is RiskFractionPct above)
 // Purpose: the #159 shared sizer (programme overview §7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode.
 // Default: ThreeCap; AllocationPct 0 = class default (0.5 future, 0.3 stock / ETF / spot FX / crypto); MaxAdvPct 0.2; FixedContracts 2; AdvDataStream 0 = unset.
@@ -414,6 +431,35 @@ namespace PowerLanguage.Function
 		{
 			double w = vah - val;
 			return side > 0 ? vah + targetW * w : val - targetW * w;
+		}
+
+		/// <summary>Spec 01 rev 1.7 section 5 / 5a: the planned T1 is not beyond the planned entry (long: T1 &lt;= entry; short: T1 &gt;= entry). A NaN T1 is not moved.</summary>
+		public static bool T1NotBeyondEntry(int side, double entry, double t1) { return side > 0 ? t1 <= entry : t1 >= entry; }
+
+		/// <summary>Spec 01 rev 1.7 section 5 / 5a: long T1 = entry + minR x R rounded UP to the tick; short T1 = entry - minR x R rounded DOWN to the tick,
+		/// with R = |planned entry - widened stop|. A tick of 0 or less leaves the value unrounded.</summary>
+		public static double MinR1Level(int side, double entry, double widenedStop, double minR, double tick)
+		{
+			double r = Math.Abs(entry - widenedStop);
+			double raw = side > 0 ? entry + minR * r : entry - minR * r;
+			if (!(tick > 0)) return raw;
+			double n = raw / tick;
+			double k = side > 0 ? Math.Ceiling(n - 1e-9) : Math.Floor(n + 1e-9);
+			return k * tick;
+		}
+
+		/// <summary>Spec 01 rev 1.7: the T1 to plan. Unchanged when the planned T1 is beyond the planned entry; otherwise MinR1Level. adjusted tells which.
+		/// This is the planned T1 the GX engine and the Prog 7.2a fill-time T1-SKIPPED check use, so T1-SKIPPED is only against the adjusted T1.</summary>
+		public static double PlanT1(int side, double entry, double widenedStop, double t1, double minR, double tick, out bool adjusted)
+		{
+			adjusted = T1NotBeyondEntry(side, entry, t1);
+			return adjusted ? MinR1Level(side, entry, widenedStop, minR, tick) : t1;
+		}
+
+		/// <summary>The T1-ADJUSTED Info text (spec 01 rev 1.7 section 5), without the "PS-02 Info: " prefix; minT1R is the value of the side used.</summary>
+		public static string T1AdjustedText(int side, double origT1, double t1, double entry, double stop, double minR)
+		{
+			return "T1-ADJUSTED side(" + (side > 0 ? "+1" : "-1") + ") origT1(" + Num(origT1) + ") t1(" + Num(t1) + ") entry(" + Num(entry) + ") stop(" + Num(stop) + ") minT1R(" + Num(minR) + ") reason(T1 not beyond entry)";
 		}
 
 		/// <summary>The stop widened away from the planned entry to the cost floor (the GX ExitSession.Widen rule).</summary>
@@ -536,19 +582,32 @@ namespace PowerLanguage.Function
 			return n % 2 == 1 ? s[n / 2] : 0.5 * (s[n / 2 - 1] + s[n / 2]);
 		}
 
+		/// <summary>StopWidthW: 0.25 or 0.50 in a normal run. Ettienne 2026-12-08 (decision 1, "Follow your recommendations"): a mechanics run
+		/// (MechanicsStopWidth = true) may also use a smaller value in (0, 0.25), e.g. 0.05, to force the cost-floor widening; values above 0.50 and
+		/// anything that is not a finite number stay invalid.</summary>
+		public static bool IsStandardStopWidth(double w) { return Near(w, 0.25) || Near(w, 0.50); }
+		public static bool MechanicsStopWidthAllowed(double w) { return !double.IsNaN(w) && !double.IsInfinity(w) && w > 0 && w < 0.25; }
+		static void CheckStopWidth(List<string> e, string name, double w, bool mechanics)
+		{
+			if (IsStandardStopWidth(w)) return;
+			if (mechanics && MechanicsStopWidthAllowed(w)) return;
+			e.Add(name + "(" + Num(w) + ") not 0.25 or 0.50" + (mechanics ? ", and not a mechanics value in (0, 0.25)" : " (outside {0.25, 0.50}; a smaller value in (0, 0.25) needs MechanicsStopWidth = true)"));
+		}
+
 		/// <summary>Spec 01 section 8 / 8.2 ranges. Returns the invalid inputs (empty when all are valid).</summary>
 		public static List<string> Validate(int compositeSessions, double balanceOverlapPct, int acceptLong, int acceptShort,
 			double stopWLong, double stopWShort, double maxEntropy, int deltaLong, int deltaShort, double targetWLong, double targetWShort,
 			int failLong, int failShort, double volLong, double volShort, int startHhmm, int endHhmm, int flatHhmm,
-			int newsExitMinutes, double riskFractionPct, double maxTradePct, double outlierPct)
+			int newsExitMinutes, double riskFractionPct, double maxTradePct, double outlierPct, bool mechanicsStopWidth = false,
+			double minT1RLong = 1.0, double minT1RShort = 1.0)
 		{
 			var e = new List<string>();
 			if (compositeSessions < 3 || compositeSessions > 5) e.Add("CompositeSessions(" + compositeSessions + ") not in 3-5");
 			if (!(balanceOverlapPct >= 0.5 && balanceOverlapPct <= 0.8)) e.Add("BalanceOverlapPct(" + Num(balanceOverlapPct) + ") not in 0.5-0.8");
 			if (acceptLong < 1 || acceptLong > 2) e.Add("AcceptClosesLong(" + acceptLong + ") not 1 or 2");
 			if (acceptShort < 1 || acceptShort > 2) e.Add("AcceptClosesShort(" + acceptShort + ") not 1 or 2");
-			if (!(Near(stopWLong, 0.25) || Near(stopWLong, 0.50))) e.Add("StopWidthWLong(" + Num(stopWLong) + ") not 0.25 or 0.50");
-			if (!(Near(stopWShort, 0.25) || Near(stopWShort, 0.50))) e.Add("StopWidthWShort(" + Num(stopWShort) + ") not 0.25 or 0.50");
+			CheckStopWidth(e, "StopWidthWLong", stopWLong, mechanicsStopWidth);
+			CheckStopWidth(e, "StopWidthWShort", stopWShort, mechanicsStopWidth);
 			if (!(maxEntropy >= 0.80 && maxEntropy <= 1.00)) e.Add("MaxEntropy(" + Num(maxEntropy) + ") not in 0.80-1.00");
 			if (deltaLong < 1 || deltaLong > 8) e.Add("DeltaMinTicksLong(" + deltaLong + ") not in 1-8");
 			if (deltaShort < 1 || deltaShort > 8) e.Add("DeltaMinTicksShort(" + deltaShort + ") not in 1-8");
@@ -564,6 +623,8 @@ namespace PowerLanguage.Function
 			if (!(riskFractionPct > 0 && riskFractionPct <= RiskFractionPctMax)) e.Add("RiskFractionPct(" + Num(riskFractionPct) + ") not in (0, " + Num(RiskFractionPctMax) + "]");   // #159 §7.8.1 item 5: it is the sizer's RiskPct
 			if (!(maxTradePct > 0 && maxTradePct <= 1)) e.Add("MaxSingleTradeNetProfitPct(" + Num(maxTradePct) + ") not in (0, 1]");
 			if (!(outlierPct > 0 && outlierPct <= 0.1)) e.Add("OutlierRemovalPct(" + Num(outlierPct) + ") not in (0, 0.1]");
+			if (!(minT1RLong > 0) || double.IsInfinity(minT1RLong)) e.Add("MinT1RMultipleLong(" + Num(minT1RLong) + ") not a finite number > 0");   // spec 01 rev 1.7 section 8: > 0 each; NaN and infinity are not numbers T1 can be planned from
+			if (!(minT1RShort > 0) || double.IsInfinity(minT1RShort)) e.Add("MinT1RMultipleShort(" + Num(minT1RShort) + ") not a finite number > 0");
 			return e;
 		}
 
@@ -636,6 +697,11 @@ namespace PowerLanguage.Strategy
 		[Input] public double OutlierRemovalPct { get; set; }
 		// Owner 2026-11-22 22:50 CT: minutes before the flat-by cutoff with no new entries (header section 17). Default 25; 0 = off.
 		[Input] public int NoEntryMinutesBeforeFlat { get; set; }
+		// Ettienne 2026-12-08 (decision 1): mechanics runs only. true lets StopWidthWLong / StopWidthWShort take a smaller value in (0, 0.25), e.g. 0.05, to force the cost-floor widening. Default false: the spec 01 section 8 set {0.25, 0.50} stays.
+		[Input] public bool MechanicsStopWidth { get; set; }
+		// Spec 01 rev 1.7 (owner 2026-12-13): minimum T1 distance past the planned entry, in R, used only when the planned T1 is not beyond the planned entry. Default 1.0 / 1.0; > 0 each. Appended last so the saved positions of the other inputs do not move.
+		[Input] public double MinT1RMultipleLong { get; set; }
+		[Input] public double MinT1RMultipleShort { get; set; }
 
 		public _PS_02_BalanceBreakClose(object _ctx) : base(_ctx)
 		{
@@ -644,6 +710,8 @@ namespace PowerLanguage.Strategy
 			CompositeSessions = 3; BalanceOverlapPct = 0.6;
 			AcceptClosesLong = 2; AcceptClosesShort = 2;
 			StopWidthWLong = 0.25; StopWidthWShort = 0.25;
+			MechanicsStopWidth = false;
+			MinT1RMultipleLong = 1.0; MinT1RMultipleShort = 1.0;
 			EntropyFilter = _Ps02Rules.DefaultEntropyFilter; MaxEntropy = 0.93;
 			DeltaMinTicksLong = 2; DeltaMinTicksShort = 2;
 			TargetWLong = 1.0; TargetWShort = 1.0;
@@ -717,7 +785,10 @@ namespace PowerLanguage.Strategy
 			resetRun();
 			List<string> bad = _Ps02Rules.Validate(CompositeSessions, BalanceOverlapPct, AcceptClosesLong, AcceptClosesShort, StopWidthWLong, StopWidthWShort,
 				MaxEntropy, DeltaMinTicksLong, DeltaMinTicksShort, TargetWLong, TargetWShort, FailClosesLong, FailClosesShort, VolBeyondPctLong, VolBeyondPctShort,
-				EntryStartHHMM, EntryEndHHMM, FlatHHMM, NewsExitMinutes, RiskFractionPct, MaxSingleTradeNetProfitPct, OutlierRemovalPct);
+				EntryStartHHMM, EntryEndHHMM, FlatHHMM, NewsExitMinutes, RiskFractionPct, MaxSingleTradeNetProfitPct, OutlierRemovalPct, MechanicsStopWidth, MinT1RMultipleLong, MinT1RMultipleShort);
+			if (MechanicsStopWidth)   // traceAlways: written whatever TraceLevel is (default None), so a mechanics run is always on record
+				traceAlways(ETraceLevel.Info, Bars.Info.Name, ID + " Info: MECHANICS RUN: MechanicsStopWidth = true, StopWidthWLong(" + _Ps02Rules.Num(StopWidthWLong) + ") StopWidthWShort(" + _Ps02Rules.Num(StopWidthWShort)
+					+ ")" + (Variant == EVariant.BookSpec ? "; BookSpec ignores StopWidthW* (0.30 W)" : "") + ": not a normal run, do not use its results for acceptance");
 			if (m_sig == 2)
 			{
 				IInstrument d2 = null;
@@ -970,7 +1041,12 @@ namespace PowerLanguage.Strategy
 				signal(side, c, widened, ctx, false);
 				return;
 			}
-			double t1 = _Ps02Rules.T1Level(side, m_vah, m_val, side > 0 ? TargetWLong : TargetWShort);
+			double t1Orig = _Ps02Rules.T1Level(side, m_vah, m_val, side > 0 ? TargetWLong : TargetWShort);
+			// Spec 01 rev 1.7 (owner 2026-12-13): a planned T1 that is not beyond the planned entry is moved to MinT1RMultiple x R past it (R = planned entry to the widened stop).
+			// The adjusted T1 is the T1 everywhere (runner destination, GX plan, ARM line, journal), so Prog 7.2a T1-SKIPPED only fires if the fill is at or beyond the adjusted T1.
+			double minT1R = side > 0 ? MinT1RMultipleLong : MinT1RMultipleShort;
+			bool t1Adjusted;
+			double t1 = _Ps02Rules.PlanT1(side, c, widened, t1Orig, minT1R, tick, out t1Adjusted);
 			double dest = double.NaN;
 			if (RunnerTarget == ERunnerTarget.NearestDestination)
 			{
@@ -987,6 +1063,7 @@ namespace PowerLanguage.Strategy
 			string name = side > 0 ? "PS02LE" : "PS02SE";
 			double gxStop = exitPlan(side > 0, c, structural, q, mkt, name);
 			if (double.IsNaN(gxStop)) { skip("plan-rejected", "side(" + side + ") GX exitPlan rejected the plan"); signal(side, c, widened, ctx, false); return; }
+			if (t1Adjusted && traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, ID + " Info: " + _Ps02Rules.T1AdjustedText(side, t1Orig, t1, c, gxStop, minT1R));
 			ctx["t1"] = _Ps02Rules.Num(t1); ctx["dest"] = _Ps02Rules.Num(dest); ctx["variant"] = Variant.ToString();
 			if (journalOn()) journalArm(name, c, gxStop, t1, ctx);
 			signal(side, c, gxStop, ctx, true);
