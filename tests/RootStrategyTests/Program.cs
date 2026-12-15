@@ -1669,8 +1669,38 @@ static class Program
 				Check(Regex.IsMatch(rawD, @"// Input: [^\n]*\b" + m.Groups[1].Value + @"\b"), "D10 2.1 DDR SE header §17 documents " + m.Groups[1].Value);
 			Check(!Regex.IsMatch(sD, @"\[Input\] public (?!int |double |bool |ESizingMode |EExitControl |EFlowTickSource |_OrderFlow\.FlowQuality |_OrderFlow\.ResetMode |EDdrTarget )"), "D10 2.11 DDR SE: every input is a native type or a typed enum");
 			Check(Regex.Matches(sD, @"\[Input\]").Count == 26, "D10 2.11 / 6.5 DDR SE declares the 15 shared, 4 order-flow and 7 own inputs");
-			Check(!File.ReadAllText(Path.Combine(s_root, "_DeltaDivRevFuturesLELX.Strategy.CS")).Contains("D10-2"), "D10 6 / D4: the DeltaDiv LELX is untouched");
+			Check(!File.ReadAllText(Path.Combine(s_root, "_DeltaDivRevFuturesLELX.Strategy.CS")).Contains("D10-2"), "D10 6 / D4: the D10-2 PR did not touch the DeltaDiv LELX (D4 is the separate follow-up below)");
 		}
+
+		// -------- D4 follow-up (D-10 spec §8 (a), §10 D4): _DeltaDivRevFuturesLELX on the cost floor and the shared skip logging --------
+		{
+			const string fL = "_DeltaDivRevFuturesLELX.Strategy.CS";
+			string sL = Src(fL), rawL = File.ReadAllText(Path.Combine(s_root, fL));
+			string enL = Body(sL, "private void enterLong(") ?? "";
+			int lWrong = enL.IndexOf("stopBeyondEntry(true, close, structural)"), lFloor = enL.IndexOf("ensureFloor()"), lWiden = enL.IndexOf("widenStop(true, close, structural, m_floorTicks, tick)"),
+				lSize = enL.IndexOf("proposeSize(+1, close, structural, stopPrice)"), lHurdle = enL.IndexOf("LelxRules.MinProfit("), lArm = enL.IndexOf("m_stopPrice = stopPrice;");
+			Check(lWrong >= 0 && lFloor > lWrong && lWiden > lFloor && lSize > lWiden && lHurdle > lSize && lArm > lHurdle,
+				"D4 LELX enterLong order: wrong-side stop, cost floor, widened stop, proposeSize on (structural, widened), hurdle, arm");
+			Check(enL.Contains("logSkip(\"stop wrong side\"") && enL.IndexOf("logSkip(\"stop wrong side\"") < lFloor && !enL.Contains("close <= stopPrice"), "D4 LELX wrong-side stop is a rate-limited Info skip before the floor and the sizer (as #208), not an unthrottled trace");
+			Check(!Regex.IsMatch(sL, @"proposeSize\(\+1, close, stopPrice\)") && !enL.Contains("double stopPrice = swingLow - StopBufferTicks * tick;"), "D4 LELX no longer sizes or sends the unwidened structural stop");
+			Check(enL.Contains("m_stopPrice = stopPrice;") && enL.Contains("m_lxStop.Send(stopPrice, qty);"), "D4 LELX sends the widened stop it sized on");
+			string flL = Body(sL, "private bool ensureFloor()") ?? "";
+			Check(flL.Contains("InstrumentProfileOf(1)") && flL.Contains("p.cost.known && p.costFloorTicks > 0") && flL.Contains("logSkip(\"no-cost-floor\"") && flL.Contains("trace(ETraceLevel.Error"), "D4 LELX ensureFloor: M-INSTR cost floor or one Error and no trades (as POC pullback / _PS_02)");
+			Check(Body(sL, "override void StartCalc()") != null && (Body(sL, "override void StartCalc()") ?? "").Contains("m_floorTicks = 0; m_floorBad = false;"), "D4 LELX StartCalc resets the floor state");
+			Check(!sL.Contains("trace(ETraceLevel.Info, $\"skip size") && !sL.Contains("trace(ETraceLevel.Info, $\"skip target"), "D4 LELX skip lines go through logSkip (rate-limited), not per-bar Info traces");
+			foreach (string key in new[] { "stop wrong side", "point value missing", "no target clears hurdle", "no-cost-floor", "higher low not stall", "cvd across reset", "delta unavailable", "no divergence", "cvd not rising", "close below swing", "chase", "close not bullish", "not RTH", "entry window (flat-by)", "session entry limit", "position open", "order pending" })
+				Check(sL.Contains("logSkip(\"" + key + "\""), "D4 LELX skip key '" + key + "'");
+			string badSkip = sL.Split('\n').FirstOrDefault(l => l.Contains("logSkip(\"") && !l.Contains("skip(") && !l.Contains("skipDetail("));
+			Check(badSkip == null, "D4 LELX every host skip detail ends with risk$/ct(..) rule(..): " + badSkip);
+			Check(new[] { "capByNotional(", "riskBasedPositionSize(", "equityBasedPositionSize(", "MaximumEquityPerPosPercent", "MaxContracts", "Math.Max(1,", "RiskPercent" }.All(x => !sL.Contains(x)) && !Regex.IsMatch(sL, @"qty\s*=\s*1;"), "D4 LELX has no notional cap or percent-of-equity sizing helpers and no sizing cap of its own");
+			Check(rawL.Contains("// Input: SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream") && sL.Contains("RiskPct = _PortSize.RiskPctDefault;"), "D4 LELX keeps the #159 inputs, RiskPct default from _PortSize");
+			// the long's numbers: ES, swing low 4999.75 + 1 tick buffer = structural 4999.50 below a 5003.00 close; the 14-tick floor is 3.50
+			Check(Ppb.widenStop(true, 5003.0, 4999.5, 14, 0.25) == 4999.5 && Ppb.widenStop(true, 5003.0, 4999.75, 14, 0.25) == 4999.5 && Ppb.widenStop(true, 5003.0, 4990.0, 14, 0.25) == 4990.0,
+				"D4 LELX long: the stop is the lower of the structural stop and entry - floor (a wider structural stop is kept)");
+			Check(Math.Abs(Ppb.riskPerContract(5003.0, Ppb.widenStop(true, 5003.0, 4999.75, 14, 0.25), 50.0) - 175.0) < 1e-9 && Ppb.stopBeyondEntry(true, 5000.0, 4999.75) && !Ppb.stopBeyondEntry(true, 5000.0, 5000.0) && !Ppb.stopBeyondEntry(true, 5000.0, 5000.25),
+				"D4 LELX long: risk per contract on the widened stop (ES 3.50 x 50 = 175.00); a stop at or above the entry is the wrong side");
+		}
+
 
 		// -------- D-10 D10-3 (specs/d10-orderflow-strategies-spec.md §3, §4): Absorption and StackedImbl pairs, AbsRules, SicRules --------
 		{

@@ -17,6 +17,9 @@ namespace PowerLanguage.Strategy
 	///        streams (base properties, default -1 = off). This signal does not build a
 	///        confluence engine.
 	///
+	/// D4 (D-10 spec §8 (a), §10 D4): the stop is max(structural swing-low stop, M-INSTR cost floor); the #159 sizer measures its risk cap on that widened stop
+	/// (no separate 1% skip) and the widened stop is the one sent. A wrong-side structural stop and every other skipped entry write a rate-limited Info line.
+	///
 	/// Inheritance: _DeltaDivRevFuturesLELX : _VolumeProfileFuturesBase : _VolumeProfileBase : _CustomSignal.
 	/// Public volume-profile bar indexes are 1-based Status Bar # (FullSymbolData.Current).
 	/// </summary>
@@ -217,12 +220,16 @@ namespace PowerLanguage.Strategy
 		[Input] public int FixedContracts { get; set; }
 		[Input] public int AdvDataStream { get; set; }
 
+		private const string ID = "DDRLE";
+
 		private IOrderMarket m_le;
 		private IOrderPriced m_lxStop;
 		private IOrderPriced m_lxTgt;
 		private IOrderMarket m_lxFlat;   //RB-40
 
 		private bool m_data2Missing;
+		private int m_floorTicks;   // D4: M-INSTR cost floor in ticks (ensureFloor); 0 until known
+		private bool m_floorBad;
 		private bool m_hasPrevSwing;
 		private double m_prevSwingLow;
 		private int m_prevSwingBar;          // 1-based Status Bar # of the prior confirmed swing
@@ -277,6 +284,7 @@ namespace PowerLanguage.Strategy
 			base.StartCalc();
 			validateInputs();
 			m_data2Missing = false;
+			m_floorTicks = 0; m_floorBad = false;
 			m_hasPrevSwing = false;
 			m_prevSwingLow = 0;
 			m_prevSwingBar = 0;
@@ -312,6 +320,27 @@ namespace PowerLanguage.Strategy
 
 			tryConfirmAndEnter();
 		}
+
+		/// <summary>D4 (D-10 §2.6 item 2): the M-INSTR cost floor, or one Error and no trades (no fallback floor, as _PS_02 ensureFloor).</summary>
+		private bool ensureFloor()
+		{
+			if (m_floorTicks > 0) return true;
+			InstrumentProfile p = null;
+			try { p = InstrumentProfileOf(1); } catch (Exception) { p = null; }
+			if (!m_floorBad && p != null && p.cost.known && p.costFloorTicks > 0) { m_floorTicks = p.costFloorTicks; return true; }
+			string root = p != null && !string.IsNullOrEmpty(p.root) ? p.root : Bars.Info.Name;
+			if (!m_floorBad) { m_floorBad = true; trace(ETraceLevel.Error, ID + " Error: unknown-field:cost - no M-INSTR cost floor for " + root + "; no trades this run"); }
+			logSkip("no-cost-floor", skip("root(" + root + ")", double.NaN, "M-INSTR cost floor"));
+			return false;
+		}
+
+		/// <summary>D-10 §2.9: every skip detail ends with risk$/ct(..) rule(..) (the shared _POCPullbackLELX.skipDetail).</summary>
+		private static string skip(string body, double riskPerCt, string rule)
+		{
+			return _POCPullbackLELX.skipDetail(body, riskPerCt, rule);
+		}
+
+		private static string px(double v) { return _POCPullbackLELX.px(v); }
 
 		private void validateInputs()
 		{
@@ -517,9 +546,15 @@ namespace PowerLanguage.Strategy
 			if (canEnter)
 				enterLong(swingBar, swingLow, tick);
 			else if (diverged && !flat)
+			{
 				trace(ETraceLevel.Debug, $"entry blocked already in position({StrategyInfo.MarketPosition})");
+				logSkip("position open", skip("pos(" + px(StrategyInfo.MarketPosition) + ")", double.NaN, "flat only"));
+			}
 			else if (diverged && m_armed)
+			{
 				trace(ETraceLevel.Debug, $"entry blocked ticket already armed armBar({m_armBar})");
+				logSkip("order pending", skip("armBar(" + px(m_armBar) + ")", double.NaN, "one ticket at a time"));
+			}
 
 			rememberSwing(swingBar, swingLow);
 		}
@@ -540,6 +575,7 @@ namespace PowerLanguage.Strategy
 			if (swingLow > stallLimit)
 			{
 				trace(ETraceLevel.Debug, $"div reject higher low swing({swingLow}) prev({m_prevSwingLow}) stallLimit({stallLimit}) equalTicks({EqualLowTicks})");
+				logSkip("higher low not stall", skip("low(" + px(swingLow) + ") prevLow(" + px(m_prevSwingLow) + ") stallLimit(" + px(stallLimit) + ")", double.NaN, "EqualLowTicks=" + px(EqualLowTicks)));
 				return false;
 			}
 
@@ -547,6 +583,7 @@ namespace PowerLanguage.Strategy
 			if (!LelxRules.sameGlobexSession(GlobexDate(Bars.Time[swingAgo]), GlobexDate(Bars.Time[prevAgo])))
 			{
 				trace(ETraceLevel.Debug, $"div reject previous swing in an earlier Globex session swingAgo({swingAgo}) prevAgo({prevAgo})");
+				logSkip("cvd across reset", skip("swingDay(" + GlobexDate(Bars.Time[swingAgo]).ToString("yyyy-MM-dd") + ") prevDay(" + GlobexDate(Bars.Time[prevAgo]).ToString("yyyy-MM-dd") + ")", double.NaN, "same Globex session (RB-41)"));
 				return false;
 			}
 
@@ -563,23 +600,27 @@ namespace PowerLanguage.Strategy
 			catch (Exception ex)
 			{
 				trace(ETraceLevel.Debug, $"div reject Data2 read failed swingAgo({swingAgo}) prevAgo({prevAgo}) error({ex.Message})");
+				logSkip("delta unavailable", skip("Data2 read failed swingAgo(" + px(swingAgo) + ") prevAgo(" + px(prevAgo) + ")", double.NaN, "Data2 cumulative delta"));
 				return false;
 			}
 
 			if (double.IsNaN(deltaAtSwing) || double.IsNaN(deltaAtPrev) || double.IsNaN(deltaNow))
 			{
 				trace(ETraceLevel.Debug, $"div reject delta NaN swing({deltaAtSwing}) prev({deltaAtPrev}) now({deltaNow})");
+				logSkip("delta unavailable", skip("swing(" + px(deltaAtSwing) + ") prev(" + px(deltaAtPrev) + ") now(" + px(deltaNow) + ")", double.NaN, "Data2 cumulative delta"));
 				return false;
 			}
 			if (deltaAtSwing < deltaAtPrev + MinDeltaRise)
 			{
 				trace(ETraceLevel.Debug, $"div reject delta not higher swing({deltaAtSwing}) prev({deltaAtPrev}) minRise({MinDeltaRise})");
+				logSkip("no divergence", skip("cS(" + px(deltaAtSwing) + ") cP(" + px(deltaAtPrev) + ") need(" + px(deltaAtPrev + MinDeltaRise) + ")", double.NaN, "MinDeltaRise=" + px(MinDeltaRise)));
 				return false;
 			}
 			// Higher delta low that is already rolling over is not an entry.
 			if (!(deltaNow > deltaAtSwing))
 			{
 				trace(ETraceLevel.Debug, $"div reject delta not rising now({deltaNow}) swing({deltaAtSwing})");
+				logSkip("cvd not rising", skip("c0(" + px(deltaNow) + ") cS(" + px(deltaAtSwing) + ")", double.NaN, "c0>cS"));
 				return false;
 			}
 
@@ -587,17 +628,20 @@ namespace PowerLanguage.Strategy
 			if (close < swingLow)
 			{
 				trace(ETraceLevel.Debug, $"div reject close({close}) below swing({swingLow})");
+				logSkip("close below swing", skip("close(" + px(close) + ") low(" + px(swingLow) + ")", double.NaN, "close >= swing low"));
 				return false;
 			}
 			double distance = close - swingLow;
 			if (distance > MaxEntryDistanceTicks * tick)
 			{
 				trace(ETraceLevel.Debug, $"div reject chase close({close}) swing({swingLow}) distance({distance}) max({MaxEntryDistanceTicks * tick})");
+				logSkip("chase", skip("close(" + px(close) + ") low(" + px(swingLow) + ")", double.NaN, "MaxEntryDistanceTicks=" + px(MaxEntryDistanceTicks)));
 				return false;
 			}
 			if (RequireBullishClose && !(close > Bars.Open[0]))
 			{
 				trace(ETraceLevel.Debug, $"div reject close({close}) not above open({Bars.Open[0]})");
+				logSkip("close not bullish", skip("close(" + px(close) + ") open(" + px(Bars.Open[0]) + ")", double.NaN, "RequireBullishClose=true"));
 				return false;
 			}
 			trace(ETraceLevel.Debug, $"div pass swingAgo({swingAgo}) prevAgo({prevAgo}) swing({swingLow}) prevSwing({m_prevSwingLow}) deltaSwing({deltaAtSwing}) deltaPrev({deltaAtPrev}) deltaNow({deltaNow}) close({close}) open({Bars.Open[0]})");
@@ -626,11 +670,13 @@ namespace PowerLanguage.Strategy
 			if (state != GlobexState.Open)
 			{
 				trace(ETraceLevel.Debug, $"session reject globex({state})");
+				logSkip("not RTH", skip("globex(" + state + ")", double.NaN, "Globex Open only"));
 				return false;
 			}
 			if (inFlatWindow())
 			{
 				trace(ETraceLevel.Debug, "session reject flat window (RB-40)");
+				logSkip("entry window (flat-by)", skip("flat window", double.NaN, "FlatMinutesBeforeClose=" + px(FlatMinutesBeforeClose)));
 				return false;
 			}
 			if (InSession(MarketSession.Rth))
@@ -649,6 +695,7 @@ namespace PowerLanguage.Strategy
 				return true;
 			}
 			trace(ETraceLevel.Debug, $"session reject sessions({sessions}) allowOutsideRth({AllowOutsideRth}) allowAsia({AllowAsia})");
+			logSkip("not RTH", skip("sessions(" + sessions + ")", double.NaN, "AllowOutsideRth=" + AllowOutsideRth + " AllowAsia=" + AllowAsia));
 			return false;
 		}
 
@@ -659,17 +706,20 @@ namespace PowerLanguage.Strategy
 			DateTime today = GlobexDate(Bars.Time[0]);
 			bool blocked = m_entryGlobexDate == today;
 			trace(ETraceLevel.Debug, $"day limit globexDate({today:yyyy-MM-dd}) lastEntry({m_entryGlobexDate:yyyy-MM-dd}) blocked({blocked})");
+			if (blocked) logSkip("session entry limit", skip("globexDate(" + today.ToString("yyyy-MM-dd") + ")", double.NaN, "OneTradePerGlobexDay=true"));
 			return blocked;
 		}
 
 		private void enterLong(int swingBar, double swingLow, double tick)
 		{
 			double close = Bars.Close[0];
-			double stopPrice = swingLow - StopBufferTicks * tick;
-			trace(ETraceLevel.Debug, $"stop swing({swingLow}) bufferTicks({StopBufferTicks}) tick({tick}) stop({stopPrice}) close({close})");
-			if (close <= stopPrice)
+			double structural = swingLow - StopBufferTicks * tick;
+			trace(ETraceLevel.Debug, $"stop swing({swingLow}) bufferTicks({StopBufferTicks}) tick({tick}) structural({structural}) close({close})");
+			// D4 (pr191-sizing-followup rev 2.3, as #208): a protective stop on the wrong side of the entry is a normal market state, not an
+			// Error: skip with a rate-limited Info line before the cost floor and the sizer (which would call it Invalid).
+			if (!_POCPullbackLELX.stopBeyondEntry(true, close, structural))
 			{
-				trace(ETraceLevel.Info, $"skip size time({Bars.Time[0]:MM/dd/yyyy HH:mm}) reason(close not above stop) swing({swingLow}) close({close}) stop({stopPrice}) risk$(0)");
+				logSkip("stop wrong side", skip("entry stop side", double.NaN, "StopBufferTicks=" + px(StopBufferTicks)));
 				return;
 			}
 
@@ -677,14 +727,20 @@ namespace PowerLanguage.Strategy
 			if (double.IsNaN(pointValue) || double.IsInfinity(pointValue) || pointValue <= 0)
 			{
 				trace(ETraceLevel.Error, "BigPointValue is missing or not positive. No trade.");
-				trace(ETraceLevel.Info, $"skip size time({Bars.Time[0]:MM/dd/yyyy HH:mm}) reason(BigPointValue missing) pointValue({pointValue}) risk$(0)");
+				logSkip("point value missing", skip("pointValue(" + px(pointValue) + ")", double.NaN, "BigPointValue>0"));
 				return;
 			}
 
-			// pr191-sizing-followup §4.6: the #159 ThreeCap proposal q = min(qA, qR, qV) at the close with the protective stop (the risk cap
-			// uses the cost-floor widened stop when it is wider). A q of 0 is skipped; the sizer writes the rate-limited "size 0 (<cap>)" line.
-			double dollarRiskPerContract = Math.Round(Math.Abs(close - stopPrice) * pointValue, 2);
-			int qty = proposeSize(+1, close, stopPrice);
+			// D4 (D-10 §2.6, decision D13): stop distance = max(structural, M-INSTR cost floor). The widened stop is the stop that is sent,
+			// and the sizer's risk cap qR is measured on it, so the trade is resized to stay within RiskPct (no separate 1% skip).
+			if (!ensureFloor()) return;
+			double stopPrice = _POCPullbackLELX.widenStop(true, close, structural, m_floorTicks, tick);
+			double dollarRiskPerContract = Math.Round(_POCPullbackLELX.riskPerContract(close, stopPrice, pointValue), 2);
+			trace(ETraceLevel.Debug, $"stop structural({structural}) floorTicks({m_floorTicks}) widened({stopPrice}) risk$/ct({dollarRiskPerContract})");
+
+			// The #159 ThreeCap proposal q = min(qA, qR, qV) at the close with the structural stop and the widened stop. A q of 0 is
+			// skipped; the sizer writes the rate-limited "size 0 (<cap>)" line.
+			int qty = proposeSize(+1, close, structural, stopPrice);
 			trace(ETraceLevel.Debug, $"size dollarRiskPerContract({dollarRiskPerContract}) qty({qty}) pointValue({pointValue}) (#159 ThreeCap)");
 			if (qty < 1)
 				return;
@@ -699,7 +755,7 @@ namespace PowerLanguage.Strategy
 			int examined;
 			if (!trySelectTarget(close, pointValue, qty, minProfit, out target, out examined))
 			{
-				trace(ETraceLevel.Info, $"skip target time({Bars.Time[0]:MM/dd/yyyy HH:mm}) reason(no target clears hurdle) qty({qty}) risk$({riskDollars}) profitFactor({ProfitFactor}) minProfit({minProfit}) minTarget({minTarget}) candidates({examined})");
+				logSkip("no target clears hurdle", skip("qty(" + px(qty) + ") risk$(" + px(riskDollars) + ") minProfit(" + px(minProfit) + ") minTarget(" + px(minTarget) + ") candidates(" + px(examined) + ")", dollarRiskPerContract, "ProfitFactor=" + px(ProfitFactor)));
 				return;
 			}
 
