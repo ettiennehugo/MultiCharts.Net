@@ -15,6 +15,7 @@
 | Rev | Date | Change |
 |---|---|---|
 | 1.0 (draft) | 2026-12-08 | First draft: shared design (§2), one section per strategy pair (§3–§6), tests and MiniPC acceptance (§7), coding plan (§8), conflicts and gaps (§9), open questions (§10). |
+| 1.6 status update | 2026-12-15 | Stale status and LELX sizing text corrected: §8 status line (code PRs merged, #211 landing PR), §8 follow-up (a), §9 item 4, §6 (b), the standing-rules table and §10 D4 now say `_DeltaDivRevFuturesLELX` is already on the #159 ThreeCap sizer; outstanding is the M-INSTR cost floor (#210), GX exits and host CVD. |
 | 1.6 (draft) | 2026-12-08 | Answers to Coder's spec questions on #193–#196 (new §11: 5 + 6 + 10 + D12 questions, each confirmed, a code correction, or a spec amendment). **Dropped the §4.5 skip key `zone already has entry`** (a fill ends the zone, §4.2 item 5, so it can never fire). **D12 confirmed:** dollar risk on the `SIZE … skipped` line only, sized line unchanged. New §2.11 rule for out-of-range inputs (Error naming the input, then throw at StartCalc, no clamping). §2.9: the digit rule now names two keys (`size 0 (<bind>)` and `profile stream not data1`), `flow quality` detail, `size 0` detail now ends with `risk$/ct(…)`. §2.8: `TradesToday` is the entry counter; zone-end keys are written by the state phase; market-entry safety net. §3.3 nearest-level reading; §4.3 Arm B half-tick rounding (**code correction requested for the SE class**); §4.5 `no away move` and `warm-up atr14(0)`; §5.2 `touched before arm` vs `first test used`; §5.3 band distance from the planned entry; §6.2 signal-before-gates order; §6.3 structural target and unfilled market entry; §7.1 / §7.2 A-8 aligned. Programme overview §7.8.1 item 3: skipped `SIZE` line shows `risk$/ct(<x\|NA>)` (D12). No Ettienne decision changed. |
 | 1.5 (draft) | 2026-12-08 | Programme overview: §7.8.1 item 4 (L285), §7.8.2 item 3 consequence (a) and lead sentence (L308), and §7.8.3 rows (L315, L317, L318) aligned with D13. D13 note updated. |
 | 1.4 (draft) | 2026-12-08 | Programme overview: the four other passages that stated the old 1 % widened-risk skip (§4 L91, §7.5 L192, §7.8.1 items 7–8 L288–289, §7.8.2 item 3 table L304/L306) aligned with D13. D13 note and §9 item 7 updated to say they are aligned. |
@@ -53,7 +54,7 @@ All seven derive from `_VolumeProfileFuturesBase` today, and this spec keeps tha
 | Typed MultiCharts APIs only: no enum or member names as strings, no `Enum.Parse`, no reflection by name | Every enum input is a typed C# enum. Volume basis comes from the typed `Bars.Info.BVO` (`_CustomSignal` L1844). Bar resolution comes from `Bars.Info.Resolution`. |
 | IOG off | `[IOGMode(IOGMode.Disabled)]` on every class (as in `_OF_01` L160). |
 | No PriceAction library API changes | The swing pivot (§6) is local arithmetic over `Bars.High/Low`, as in `_DeltaDivRevFuturesLELX` L442–512. It makes no PriceAction calls. |
-| No arbitrary size caps | Size comes only from the #159 sizer, `q = min(qA, qR, qV)` (`proposeSize`, `_CustomSignal` L5884; overview §7.8.1), and from `portfolioArm` / M-PORT in Portfolio Trader. There is no `MaxContracts` or notional input. The legacy `MaximumEquityPerPosPercent` (`_DeltaDivRevFuturesLELX` L196) is **not** copied into the SESX. |
+| No arbitrary size caps | Size comes only from the #159 sizer, `q = min(qA, qR, qV)` (`proposeSize`, `_CustomSignal` L5884; overview §7.8.1), and from `portfolioArm` / M-PORT in Portfolio Trader. There is no `MaxContracts` or notional input. `_DeltaDivRevFuturesLELX` is already on the same #159 sizer, so there is no legacy notional cap such as `MaximumEquityPerPosPercent` to copy into the SESX. |
 | Rate-limited skip lines that name the condition; every skipped entry is logged at Info with the reason, the risk in dollars and the cap or rule | `logSkip(reason, detail)` (`_CustomSignal` L5508): the first line per reason per trading day, plus the per-day summary (L5490–5505). The fixed skip keys and detail fields are in §2.9. Every detail carries `risk$/ct(…)` and `rule(…)`. §9 item 8 covers the sizer's own `SIZE` skip line. |
 | 2024 data only | Every MiniPC run uses data up to 2024-12-31 (§7). Reports never include prices, equity or dollar P&L. |
 | Footprint / bid-ask code needs Build Volume On = Trade Volume; futures on Tick Count give an Error and a clear exception at startup; non-futures may use Tick Count | This is already in the base: `_VolumeProfileBase.refuseTickCountFutures` L1437–1452 writes the Error whatever the TraceLevel, then throws `InvalidOperationException`. The text comes from `_OrderFlow.FlowEngine.VolumeBasisError` L480–485. The strategies must **not** catch it. Acceptance test A-2 checks it. |
@@ -659,9 +660,9 @@ The bars are evaluated with:
 
 **Source.** Stub L10–21: Volume Profile Book 1 ch. 6.1. Price stalls at a local high while cumulative delta gains bearish momentum. The stop goes above the local high, and the target is a reward factor of 1.5–3 (HVN/VAH exits "TBD").
 
-**Mirror of `_DeltaDivRevFuturesLELX`.** The pivot, stall and divergence rules mirror LELX L442–592 one for one. Three things differ, all for the standing rules:
+**Mirror of `_DeltaDivRevFuturesLELX`.** The pivot, stall and divergence rules mirror LELX L442–592 one for one. Three things were listed as differences for the standing rules; sizing (b) is no longer one of them (status update 2026-12-15):
 - (a) delta comes from the T-OF1 host, not a Data2 delta chart (decided, §10 D4);
-- (b) size comes from the #159 sizer, not `riskBasedPositionSize` + `capByNotional` (L676–680);
+- (b) size comes from the #159 sizer. LELX is on the same sizer now (`proposeSize`, #159 ThreeCap); the old `riskBasedPositionSize` + `capByNotional` path is gone from LELX, so sizing is no longer a difference (status update 2026-12-15);
 - (c) the exit is embedded GX with the floor, not raw stop/limit orders.
 
 ### 6.1 Data
@@ -809,10 +810,10 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
 | 2 | D10-2 | DeltaDiv SESX (§6) and `DdrSeRules`. |
 | 3 | D10-3 | Absorption pair (§3) and StackedImbl pair (§4). |
 
-- **Status (rev 1.6).** The code PRs are open as drafts: D10-1 #193 (`0084f71`, on main), D10-2 #194 (`34ea934`, stacked on #193), D10-3 #195 (`aaf3157`, stacked on #194) and D12 #196 (`1cdf1ee`, on main). §11 answers their spec questions.
+- **Status (updated 2026-12-15; rev 1.6 said these were open drafts).** All four code PRs are merged (2026-12-14), but not all into main. D10-1 #193 and D12 #196 were merged into **main**. D10-2 #194 was merged into `cursor/d10-1`, and D10-3 #195 into `cursor/d10-2`; the follow-ups #206 (D10-2) and #207 (D10-3) were merged into `cursor/d10-2` and `cursor/d10-3`. The work of #194, #195, #206 and #207 is **not on main** yet: landing PR #211 (`cursor/d10-landing`, head `96a9350`, open, ready for review) rebases their 8 commits onto main, with the six non-test source files and `tests/OrderFlowTests/Program.cs` byte-identical to `cursor/d10-3`. #210 (D4, DeltaDiv LELX cost floor, draft) is stacked on #211. §11 answers the spec questions on #193–#196.
 - No csproj change in any of them, because the names are kept (decided, §10 D1).
 - Each PR: headless suites green; then Analyst Tier A on the MiniPC. For D10-2/3 the order-flow acceptance is the mechanics-only 2024 check of §7.2 Tier B (decided, §10 D2: no dxFeed tick download).
-- **Follow-up work, outside D-10** (separate later PRs, not scheduled here): (a) bring `_DeltaDivRevFuturesLELX` up to current sizing, the cost floor and GX, and to the host CVD, so the pair is symmetric (decided, §10 D4); (b) add dollar risk to the shared `SIZE … skipped` line (`_PortSize.Line`, decided §10 D12; implemented in #196, rev 1.6).
+- **Follow-up work, outside D-10** (separate later PRs, not scheduled here): (a) bring `_DeltaDivRevFuturesLELX` up to the cost floor and GX, and to the host CVD, so the pair is symmetric (decided, §10 D4). LELX is already on the #159 shared ThreeCap sizer, size = min(capital allocation from the account, RiskPct 0.01 risk at the stop including the point value, volume cap MaxAdvPct 0.2 of ADV20). Still outstanding: the M-INSTR cost floor (PR #210: stop = min(swing stop, entry − floor), sized on that widened stop, which is the one sent; a wrong-side stop gives a rate-limited `stop wrong side` skip, logged through `logSkip` with `risk$/ct` and `rule`), GX exits, and host CVD; (b) add dollar risk to the shared `SIZE … skipped` line (`_PortSize.Line`, decided §10 D12; implemented in #196, rev 1.6).
 - Coder does not merge. Ettienne merges.
 
 ---
@@ -824,11 +825,11 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
 3. **The edge direction is disputed.** Catalogue OF-04 grades absorption *fades* B(−) and expects continuation (L1554–1557). The stub trades the reversal. The spec follows the stub, and §7 tests mechanics only.
 4. **DeltaDiv LE/SE asymmetry.** `_DeltaDivRevFuturesLELX`:
    - reads CVD from a Data2 MC cumulative-delta chart (L402–440, throws if `DeltaType.None`);
-   - sizes with `riskBasedPositionSize` + `capByNotional` / `MaximumEquityPerPosPercent` (L676–680), an equity-percent notional cap outside the #159 sizer;
-   - applies no M-INSTR floor;
+   - is already on the #159 shared ThreeCap sizer (`proposeSize(+1, close, stopPrice)`, `SizingMode` ThreeCap): size = min(capital allocation from the account, RiskPct 0.01 risk at the stop including the point value, volume cap MaxAdvPct 0.2 of ADV20). The legacy `riskBasedPositionSize` + `capByNotional` / `MaximumEquityPerPosPercent` sizing is gone;
+   - applies no M-INSTR floor on main (status update 2026-12-15). PR #210 (draft, stacked on #211) adds it: stop = min(swing stop, entry − floor), sized on that widened stop, which is the one sent; a wrong-side stop gives a rate-limited `stop wrong side` skip, logged through `logSkip` with `risk$/ct` and `rule`;
    - places raw stop/limit orders, not GX.
 
-   The new SESX follows the standing rules and therefore differs. Migrating LELX is follow-up work in a later PR (decided, §10 D4).
+   The new SESX follows the standing rules and therefore differs in the CVD source, the cost floor and GX. The remaining LELX work is the M-INSTR cost floor (PR #210), GX exits and host CVD, as follow-up work (decided, §10 D4).
 5. **2024 order-flow data may not exist.**
    - Footprint-quality (tick + bid/ask) history starts at 2024-10-28 for @ES (overview L116). The start for NQ, MES and MNQ is not recorded.
    - The dxFeed window is about 2 years and may slide (`base-class-spec.md` L500; live-check L112). As of 2026-12-08 it may begin around 2024-12.
@@ -859,7 +860,7 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
 | D1 | Names | The seven existing file and class names stay, with header "Catalogue ID: none (owner variant of …)" (§2.1). No csproj change. |
 | D2 | Tick data | **No dxFeed tick download.** If too few good bid/ask sessions remain, the three order-flow strategies (Absorption, StackedImbl, DeltaDiv) get a **mechanics-only 2024 check** (§7.2 Tier B). |
 | D3 | Flow quality and DeltaDiv threshold | `MinFlowQuality` = **High** for Absorption and StackedImbl, **Medium** for DeltaDiv. `DeltaFallMult` = **1.0 × median \|bar delta\|**. |
-| D4 | DeltaDiv source and LELX parity | The DeltaDiv short (SESX) uses the **host CVD** from the order-flow helpers (`CumDelta` on Data1). Bringing the long (LELX) up to current sizing, the cost floor and GX goes in a **later PR**; follow-up work (§8). |
+| D4 | DeltaDiv source and LELX parity | The DeltaDiv short (SESX) uses the **host CVD** from the order-flow helpers (`CumDelta` on Data1). LELX is already on the #159 ThreeCap sizer. Bringing the long (LELX) up to the cost floor (#210) and GX, and to the host CVD, goes in **later PRs**; follow-up work (§8). |
 | D5 | Reward | `TargetR` = **2.0** for Absorption, StackedImbl and DeltaDiv; **1.0** for POC pullback. |
 | D6 | POC pullback | Prior **RTH** profile. Stop and target **0.15 × Atr20d**; the trade is skipped above **0.20 × Atr20d**; the limit goes **exactly at the POC** (`FrontRunTicks` 0). The **developing-POC proxy is accepted for v1 and labelled as a proxy** (§5.2). |
 | D7 | Absorption thresholds | **90th** volume percentile (`VolPctl`), **4-tick** zone (`ZoneTicks`), limit valid for **3 bars** (`EntryValidBars`), **20-session** calibration (`CalibSessions`). |
