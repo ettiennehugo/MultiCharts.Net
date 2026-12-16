@@ -3,11 +3,11 @@
 > **Percent inputs are fractions (0–1), per PR #200.** The D-10 percentile inputs and ranks are fractions too (D-10 code #193 `f2a8d2a`, #194 `d047f4c`, #195 `9943dd4`): `VolPctl` 0.9 (0.5–0.999), `LevelVolPctl` 0.7 (0–0.99), `SessionPercentile.Percentile(p)` with p in 0..1. Ordinal prose such as "90th" or "P70" describes the same rank.
 
 
-**Rev 1.6 (draft), Tuesday 2026-12-08 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. Docs only: this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges. Rev 1.1 answered Coder's review of rev 1.0 (head `607ac1d`). Rev 1.2 answered Coder's re-review of rev 1.1 (head `f0c7078`). Rev 1.3 records Ettienne's acceptance of all 13 §10 recommendations (§10). Rev 1.4 aligns the remaining overview passages with D13. Rev 1.5 aligns the last two listed lines and the §7.8.3 rows. Rev 1.6 answers Coder's spec questions on the four code PRs #193 (D10-1), #194 (D10-2), #195 (D10-3) and #196 (D12) (§11); see the changelog.
+**Rev 1.7 (draft), Tuesday 2026-12-15 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec and then implements it. Docs only: this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges. Rev 1.1 answered Coder's review of rev 1.0 (head `607ac1d`). Rev 1.2 answered Coder's re-review of rev 1.1 (head `f0c7078`). Rev 1.3 records Ettienne's acceptance of all 13 §10 recommendations (§10). Rev 1.4 aligns the remaining overview passages with D13. Rev 1.5 aligns the last two listed lines and the §7.8.3 rows. Rev 1.6 answers Coder's spec questions on the four code PRs #193 (D10-1), #194 (D10-2), #195 (D10-3) and #196 (D12) (§11). Rev 1.7 adds the §2.9 zero-tick rule, refreshes the status text in §0, §8, §9 and §10 after the merges of #210–#213, and adds §12, the implementation spec for the two remaining `_DeltaDivRevFuturesLELX` items (GX exits and host CVD); see the changelog.
 
 **Request.** Coder relayed on 2026-12-08 that Ettienne asked for this directly (t635u). Analyst writes the D-10 spec, Coder reviews it and implements it, and the same split applies to every spec from now on. D-10 itself was decided on 2026-11-30 (card t786s3672): *"Mark them as placeholders now and give implementation its own spec"* (`specs/root-strategy-bugfix-spec.md` L151, RB-46 L90, §2 item 5 L133). This is that spec.
 
-**Base.** `origin/main` @ `180560f` (the #185 merge). Every `file:line` below was read at that SHA.
+**Base.** `origin/main` @ `180560f` (the #185 merge). Every `file:line` below was read at that SHA. **Rev 1.7:** the new text (§2.9 zero-tick rule, §12) and the refreshed status lines were read at `origin/main` @ `19a9970` (the #213 merge, 2026-12-15); their `file:line` references are at that SHA.
 
 **Decisions.** On 2026-12-08 Ettienne accepted all 13 §10 recommendations as listed (relayed by Coder: *"Accept all 13 D-10 recommendations as listed"*), and Coder approved rev 1.2. §10 is now the decisions list. In the body, a value marked **decided (§10 Dn)** is one of them. A default that is not one of the 13 and is not fixed elsewhere keeps its earlier status as a spec choice.
 
@@ -16,6 +16,7 @@
 |---|---|---|
 | 1.0 (draft) | 2026-12-08 | First draft: shared design (§2), one section per strategy pair (§3–§6), tests and MiniPC acceptance (§7), coding plan (§8), conflicts and gaps (§9), open questions (§10). |
 | 1.6 status update | 2026-12-15 | Stale status and LELX sizing text corrected: §8 status line (code PRs merged, #211 landing PR), §8 follow-up (a), §9 item 4, §6 (b), the standing-rules table and §10 D4 now say `_DeltaDivRevFuturesLELX` is already on the #159 ThreeCap sizer; outstanding is the M-INSTR cost floor (#210), GX exits and host CVD. |
+| 1.7 (draft) | 2026-12-15 | (1) §2.9: new **zero-tick bar** rule. A bar whose up and down volume add to less than the bar total is classified `BarUpDown` at quality `Low`, not `Unavailable` (Ettienne 2026-12-14: *"Yes, use BarUpDown at Low"*; code `cdb28a5`, #206, on main through #211). §6.2 item 4 and §7.2 A-4 line references updated to match. (2) Status text: §0 out-of-scope note, §8 status line and follow-up (a), §9 item 4 and §10 D4 now say #210, #211, #212 and #213 are merged (2026-12-15) and main has the LELX cost floor. (3) New **§12**: implementation spec for `_DeltaDivRevFuturesLELX` on embedded GX exits (§12.3) and the host CVD from Data1 (§12.4), with inputs, skip keys, tests, MiniPC K-items and nine items marked **Proposed — for Ettienne's confirmation** (§12.10). Docs only. No code and no `PLStudies.csproj` change. |
 | 1.6 (draft) | 2026-12-08 | Answers to Coder's spec questions on #193–#196 (new §11: 5 + 6 + 10 + D12 questions, each confirmed, a code correction, or a spec amendment). **Dropped the §4.5 skip key `zone already has entry`** (a fill ends the zone, §4.2 item 5, so it can never fire). **D12 confirmed:** dollar risk on the `SIZE … skipped` line only, sized line unchanged. New §2.11 rule for out-of-range inputs (Error naming the input, then throw at StartCalc, no clamping). §2.9: the digit rule now names two keys (`size 0 (<bind>)` and `profile stream not data1`), `flow quality` detail, `size 0` detail now ends with `risk$/ct(…)`. §2.8: `TradesToday` is the entry counter; zone-end keys are written by the state phase; market-entry safety net. §3.3 nearest-level reading; §4.3 Arm B half-tick rounding (**code correction requested for the SE class**); §4.5 `no away move` and `warm-up atr14(0)`; §5.2 `touched before arm` vs `first test used`; §5.3 band distance from the planned entry; §6.2 signal-before-gates order; §6.3 structural target and unfilled market entry; §7.1 / §7.2 A-8 aligned. Programme overview §7.8.1 item 3: skipped `SIZE` line shows `risk$/ct(<x\|NA>)` (D12). No Ettienne decision changed. |
 | 1.5 (draft) | 2026-12-08 | Programme overview: §7.8.1 item 4 (L285), §7.8.2 item 3 consequence (a) and lead sentence (L308), and §7.8.3 rows (L315, L317, L318) aligned with D13. D13 note updated. |
 | 1.4 (draft) | 2026-12-08 | Programme overview: the four other passages that stated the old 1 % widened-risk skip (§4 L91, §7.5 L192, §7.8.1 items 7–8 L288–289, §7.8.2 item 3 table L304/L306) aligned with D13. D13 note and §9 item 7 updated to say they are aligned. |
@@ -42,7 +43,7 @@
 All seven derive from `_VolumeProfileFuturesBase` today, and this spec keeps that base (§2.2).
 
 **Out of scope.**
-- `_DeltaDivRevFuturesLELX` and `_DeltaDivRevFuturesLELX2`. They already trade, and RB-39…42 cover them. §9 item 4 and §10 D4 cover the asymmetry this spec creates with the new SESX.
+- `_DeltaDivRevFuturesLELX` and `_DeltaDivRevFuturesLELX2`. They already trade, and RB-39…42 cover them. §9 item 4 and §10 D4 cover the asymmetry this spec creates with the new SESX. **Rev 1.7 exception:** §12 brings `_DeltaDivRevFuturesLELX` onto embedded GX and the host CVD (§10 D4). `_DeltaDivRevFuturesLELX2` stays out of scope.
 - The sandbox catalogue implementations of the same ideas (`sandbox/_OF_01_StackedImbalanceRetest`, `_OF_04_AbsorptionAtAn`, `_OF_05_CVDDivergenceAt`, `_DV_01_DailyPOCFirst`). This spec doesn't change them (§2.1).
 - Any change to shared code: `_CustomSignal`, the VP bases, `_OrderFlow`, `_PortMM`, `_GenericExit`, `_InstrumentProfile`. There is one exception, the small MC-free calibrator class in §2.5. It goes in a file that's already in the csproj and adds no `[Input]` to a base class.
 
@@ -284,6 +285,14 @@ Note on the stub data lines: `_DeltaDivRevFuturesSESX` L14 calls for a "Secondar
 - `<key>` is a fixed string from a closed set, with **no measured values**, so the per-day rate limit groups by key (L5507). Two fixed keys contain a digit (rev 1.6): the sizer's own `size 0 (<bind>)`, produced by `_PortSize.SkipReason` (`_PortMM` L793), where `<bind>` is one of the fixed bind names (Allocation, Risk, Adv, AdvWarmup, Invalid), and `profile stream not data1` (§2.2 step 3). The digit is part of the fixed text in both. All values go in the detail. The headless test (§7.1) checks that no other key contains a digit.
 - `<detail>` always ends with ` risk$/ct(<x|NA>) rule(<input or rule name>=<value>)`. `NA` is used when no stop exists yet.
 - Prices in details print with the invariant culture. Analyst redacts them in reports; this is not a code concern.
+- **Zero-tick bars (rev 1.7; decided by Ettienne 2026-12-14: *"Yes, use BarUpDown at Low"*).** A bar on the `BarUpDown` path whose up and down volume add to **less** than the bar total, because MultiCharts booked some volume as neither up nor down (unchanged-price, "zero-tick" trades), is classified **`BarUpDown` at quality `Low`**, not `Unavailable`. Code: `_OrderFlow.FlowEngine.BarUpDownUsable` (`_OrderFlow.Function.CS` L494–504) and the `CloseBar` branch L427–433, commit `cdb28a5` (#206, on main through #211). The exact behaviour:
+  - **When the path is reached.** Only when the bar was not built from ticks: a tick-stream bar with trades is `Quote` (High) or `TickRule` (Medium), and an empty tick-stream bar has delta 0 (L417–426). A Tick Count chart and IOG history without a 1-tick magnifier are `Unavailable` first (L408–416).
+  - **Usable split.** `BarUpDownUsable(basis, volume, up, down)` is true when Build Volume On is Trade Volume, the bar total `Bars.Ticks[0]` is > 0 (not NaN), `Bars.UpTicks[0]` ≥ 0, `Bars.DownTicks[0]` ≥ 0, and up + down ≤ total (tolerance 1e-9 × max(1, total)). The host passes `Bars.Ticks[0]` as the total (`_CustomSignal` L2808–2812), because on intraday charts `Bars.Volume` is the up volume only.
+  - **A usable bar** gets `Source = BarUpDown`, `Quality = Low`, `Buy = up`, `Sell = down`, `Volume = total`, no ladder, and `FootprintBar.Unbooked = max(0, total − up − down)`. Its delta is buy − sell over the **booked** volume only. The unbooked part counts for neither side. A `BarUpDown` bar is never used for imbalances, stacks or absorption.
+  - **Not usable** (up + down **above** the total, meaning the volume basis is not the bar total, or a negative or NaN input): `Unavailable`. Any `CumDelta` whose reset period contains that bar is `Unavailable` (L523).
+  - **Consequence.** A reset period with zero-tick bars keeps a `CumDelta` value. Its quality is `Low`, the worst tag of its bars. Before `cdb28a5` one such bar made the whole period `Unavailable`, so with `FlowSource = None` a CVD strategy never had a value. With the default `MinFlowQuality` (High for §3 / §4, Medium for §6 / §12) such values are still refused with `flow quality`, detail `src(BarUpDown) q(Low) …`, so A-3 and the first A-4 run are unchanged. With `MinFlowQuality = Low` (mechanics only) the CVD rules can now trade on minute history.
+  - **Tests (existing, `tests/OrderFlowTests`):** T7 (6 + 6 < 13 is BarUpDown / Low with 1 unbooked; 7 + 6 > 10 is Unavailable), BU1 (the usable-split truth table), BU2, BU4 (a Globex day whose first bar has unbooked volume keeps `CumDelta` available, and the next reset period starts again).
+  - No new skip key and no code change. This line records the decision in the spec.
 
 | Key | When | Level | Detail (besides risk$/rule) |
 |---|---|---|---|
@@ -683,7 +692,7 @@ Let `k = PivotStrength`.
    - `CvdReset = Rth` (L2680): the key is the Globex date for **RTH** bars and the Globex date **plus one tick** for every other bar. So an RTH swing never compares with an ETH swing, and the pre-RTH and post-RTH ETH bars of one Globex date share one period.
    - **Precise rule.** The swing at `ago = k` and the previous swing at `ago = prevAgo` are in the same period if and only if `Footprint(k) != null`, `Footprint(prevAgo) != null` and `Footprint(k).ResetKey == Footprint(prevAgo).ResetKey` (a `DateTime` equality).
    - **A missing footprint** (`Footprint(ago)` returns null, for example the bar has left the retained ring, or the stored footprint's bar number does not match, `_CustomSignal` L2789–2794) is not a reset: skip with `flow quality`, detail `footprint(<ago>) null`. **Unequal keys** skip with `cvd across reset`.
-   - `CumDelta` itself sums back only to the reset (`_OrderFlow` L509), is Unavailable when any bar of the period has no usable split (L502, L512), and reports `Truncated` when the ring dropped bars of the same key (L518), so item 5's `IsAvailable` and `!Truncated` checks also cover a period longer than the ring.
+   - `CumDelta` itself sums back only to the reset (`_OrderFlow` L514–531 at `19a9970`), is Unavailable when any bar of the period has no usable split (L523), and reports `Truncated` when the ring dropped bars of the same key (L529), so item 5's `IsAvailable` and `!Truncated` checks also cover a period longer than the ring. **Rev 1.7:** since `cdb28a5` (#206) a zero-tick shortfall (up + down below the bar total) is still a usable split, `BarUpDown` / `Low` (§2.9). Only up + down above the total, a Tick Count basis or IOG history without a magnifier leaves a bar unusable.
 5. **CVD.** Read `c_s = CumDelta(k)`, `c_p = CumDelta(prevAgo)` and `c_0 = CumDelta(0)`. Each must be `IsAvailable`, `!Truncated` (L64–66), not `Developing`, and `Quality ≤ MinFlowQuality`. Otherwise skip with `flow quality`; the detail names the failing value as `cvd(swing)`, `cvd(prev)` or `cvd(now)` and adds ` truncated` or ` developing` when set (rev 1.6, §2.9).
    - **Bearish divergence:** `c_s ≤ c_p − MinDeltaFall`. Higher price, lower CVD.
    - **Momentum:** `c_0 < c_s`. CVD is still falling after the swing, mirroring L566–571.
@@ -785,7 +794,7 @@ LELX's `AllowOutsideRth`, `AllowAsia`, `FlatMinutesBeforeClose`, `TargetScanCoun
 | A-1 | each of the four roots, Data1 per §3–§6, Data2 daily, 2024-01-02 → 2024-12-31 | each of the 7 studies, defaults, `FlowSource = None` | **F7 compiles.** StartCalc has no exception. One `INSTR` line with the correct root, tick 0.25, bpv (ES 50 / MES 5 / NQ 20 / MNQ 2) and floor (14 / 20 / 19 / 35), and no `Error`, `mismatch:tick`, `mismatch:bigPointValue` or `cost-class-mismatch`. One `CFG` line (§2.10) listing every input. |
 | A-2 | `@ES` 1m with Build Volume On = **Tick Count** (Format Instrument, not saved) | `_AbsorptionRevFuturesLELX` | The Error line from `VolumeBasisError` and the study stops (exception). Restore Trade Volume afterwards. |
 | A-3 | as A-1 | Absorption ×2, StackedImbl ×2 with `FlowSource = None` | **0 entries.** The skip summary shows `flow quality` (src BarUpDown) and no other entry reason. No `no-cost-floor`. |
-| A-4 | as A-1 | DeltaDiv SESX, `FlowSource = None`, `MinFlowQuality = Medium` | 0 entries, `flow quality`. Then rerun with `MinFlowQuality = Low` (**mechanics only, labelled BarUpDown**). **Pass: ≥ 1 `Se` entry on at least one of the four roots** (not on each root: `CumDelta` is Unavailable for a whole reset period when any bar in it has no usable buy/sell split, `_OrderFlow` L502 and L512, so a root can legitimately show none). Every short's initial stop distance ≥ the floor (GX ARM journal). Only sells and buy-to-cover appear, never a long. **Fallback if all four roots show 0 entries:** rerun once as a **forced-condition sandbox check**, labelled mechanics only, with `PivotStrength = 1`, `EqualHighTicks = 20`, `DeltaFallMult = 0`, `MaxEntryDistanceTicks = 40`, `RequireBearishClose = false` (all inside the §6.5 ranges). Pass = ≥ 1 `Se` entry on at least one root with the same stop and side checks. If it is still 0, record A-4 as **"not evidenced on minute history"** (not a pass) with the skip summary by key; the headless `DdrSeRules` cases (§7.1) are then the only evidence for the rule logic. |
+| A-4 | as A-1 | DeltaDiv SESX, `FlowSource = None`, `MinFlowQuality = Medium` | 0 entries, `flow quality`. Then rerun with `MinFlowQuality = Low` (**mechanics only, labelled BarUpDown**). **Pass: ≥ 1 `Se` entry on at least one of the four roots** (not on each root: `CumDelta` is Unavailable for a whole reset period when any bar in it has no usable buy/sell split, `_OrderFlow` L523 at `19a9970`, so a root can legitimately show none; since `cdb28a5` (#206) a zero-tick shortfall no longer makes a bar unusable, §2.9 rev 1.7). Every short's initial stop distance ≥ the floor (GX ARM journal). Only sells and buy-to-cover appear, never a long. **Fallback if all four roots show 0 entries:** rerun once as a **forced-condition sandbox check**, labelled mechanics only, with `PivotStrength = 1`, `EqualHighTicks = 20`, `DeltaFallMult = 0`, `MaxEntryDistanceTicks = 40`, `RequireBearishClose = false` (all inside the §6.5 ranges). Pass = ≥ 1 `Se` entry on at least one root with the same stop and side checks. If it is still 0, record A-4 as **"not evidenced on minute history"** (not a pass) with the skip summary by key; the headless `DdrSeRules` cases (§7.1) are then the only evidence for the rule logic. |
 | A-5 | `@ES` / `@MES` 10m + daily | POC LE and SE, full 2024 | ≥ 1 entry each side on each root. Per session, at most 1 entry, filled at the prior-RTH POC (bar time and order name). The stop distance is never below the floor. `stop too wide` count reported per root. No entry after the cutoff. Every trade flat by the RTH flat-by. |
 | A-6 | as A-5 | POC LE, `ExitControl = FixedBars` | On 10m Data1, GX journals `CONTROL-BARS tf(<label>) mapped(M5) bars(12)` (`_GenericExit` L533; nearest listed timeframe at or below), and every exit comes at ≤ 12 bars or the stop. |
 | A-7 | any above | all | Sizing: every `SIZE Info` sized line has `q ≥ 1` and a bind name, with no forced 1. `SizingMode = FixedContracts` 2 → every entry qty 2. A `size 0 (…)` skip names its cap. |
@@ -810,10 +819,10 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
 | 2 | D10-2 | DeltaDiv SESX (§6) and `DdrSeRules`. |
 | 3 | D10-3 | Absorption pair (§3) and StackedImbl pair (§4). |
 
-- **Status (updated 2026-12-15; rev 1.6 said these were open drafts).** All four code PRs are merged (2026-12-14), but not all into main. D10-1 #193 and D12 #196 were merged into **main**. D10-2 #194 was merged into `cursor/d10-1`, and D10-3 #195 into `cursor/d10-2`; the follow-ups #206 (D10-2) and #207 (D10-3) were merged into `cursor/d10-2` and `cursor/d10-3`. The work of #194, #195, #206 and #207 is **not on main** yet: landing PR #211 (`cursor/d10-landing`, head `96a9350`, open, ready for review) rebases their 8 commits onto main, with the six non-test source files and `tests/OrderFlowTests/Program.cs` byte-identical to `cursor/d10-3`. #210 (D4, DeltaDiv LELX cost floor, draft) is stacked on #211. §11 answers the spec questions on #193–#196.
+- **Status (updated 2026-12-15, rev 1.7).** All D-10 code is on main, and every merge was Ettienne's. D10-1 #193 and D12 #196 were merged into main on 2026-12-14. D10-2 #194 and D10-3 #195, with their follow-ups #206 (zero-tick rule, §2.9) and #207, were merged into the stacked branches `cursor/d10-1` … `cursor/d10-3`. Landing PR #211 (`cursor/d10-landing`, head `96a9350`) brought them to main on 2026-12-15 at 09:40 ET (merge `8674c23`). #210 (D4, `_DeltaDivRevFuturesLELX` on the M-INSTR cost floor, plus the K7 journal arm `4a7d0c1`) was merged on 2026-12-15 at 10:30 ET (merge `cdcd7ce`). The rev 1.6 status update #212 was merged on 2026-12-15 at 19:50 ET (merge `d671566`). #213 (VP first-calc-bar hook retry for a connected but empty Data1 profile stream, found during the #210 check) was merged on 2026-12-15 at 19:50 ET (merge `19a9970`, current main). §11 answers the spec questions on #193–#196.
 - No csproj change in any of them, because the names are kept (decided, §10 D1).
 - Each PR: headless suites green; then Analyst Tier A on the MiniPC. For D10-2/3 the order-flow acceptance is the mechanics-only 2024 check of §7.2 Tier B (decided, §10 D2: no dxFeed tick download).
-- **Follow-up work, outside D-10** (separate later PRs, not scheduled here): (a) bring `_DeltaDivRevFuturesLELX` up to the cost floor and GX, and to the host CVD, so the pair is symmetric (decided, §10 D4). LELX is already on the #159 shared ThreeCap sizer, size = min(capital allocation from the account, RiskPct 0.01 risk at the stop including the point value, volume cap MaxAdvPct 0.2 of ADV20). Still outstanding: the M-INSTR cost floor (PR #210: stop = min(swing stop, entry − floor), sized on that widened stop, which is the one sent; a wrong-side stop gives a rate-limited `stop wrong side` skip, logged through `logSkip` with `risk$/ct` and `rule`), GX exits, and host CVD; (b) add dollar risk to the shared `SIZE … skipped` line (`_PortSize.Line`, decided §10 D12; implemented in #196, rev 1.6).
+- **Follow-up work, outside the first D-10 PRs:** (a) bring `_DeltaDivRevFuturesLELX` up to the standing rules so the pair is symmetric (decided, §10 D4). **Sizing** is done: LELX is on the #159 shared ThreeCap sizer, size = min(capital allocation from the account, RiskPct 0.01 risk at the stop including the point value, volume cap MaxAdvPct 0.2 of ADV20). **Cost floor** is done: #210, merged 2026-12-15 (`cdcd7ce`). The stop is min(swing stop, entry − floor), sized on that widened stop, which is the one sent. A wrong-side stop gives a rate-limited `stop wrong side` skip, logged through `logSkip` with `risk$/ct` and `rule`. **Still outstanding: GX exits and host CVD.** Rev 1.7 specifies both in **§12**, for one Coder PR (D10-4, §12.9). (b) Add dollar risk to the shared `SIZE … skipped` line (`_PortSize.Line`, decided §10 D12). Done in #196 (rev 1.6).
 - Coder does not merge. Ettienne merges.
 
 ---
@@ -824,12 +833,12 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
 2. **The absorption definitions differ.** The stub uses a bar **volume percentile** (L17). The host `Absorption()` uses footprint edge volume against the bar's mean level volume (L532–564). The catalogue OF-04 uses volume z ≥ 2 with |Δprice| ≤ 2 ticks (L1558). §3 requires both the host test and the percentile (decided, §10 D7).
 3. **The edge direction is disputed.** Catalogue OF-04 grades absorption *fades* B(−) and expects continuation (L1554–1557). The stub trades the reversal. The spec follows the stub, and §7 tests mechanics only.
 4. **DeltaDiv LE/SE asymmetry.** `_DeltaDivRevFuturesLELX`:
-   - reads CVD from a Data2 MC cumulative-delta chart (L402–440, throws if `DeltaType.None`);
+   - reads CVD from a Data2 MC cumulative-delta chart (`deltaStreamReady` L444–482 at `19a9970`, which throws if `DeltaType.None`; read at L595–598). §12.4 moves it to the host CVD;
    - is already on the #159 shared ThreeCap sizer (`proposeSize(+1, close, stopPrice)`, `SizingMode` ThreeCap): size = min(capital allocation from the account, RiskPct 0.01 risk at the stop including the point value, volume cap MaxAdvPct 0.2 of ADV20). The legacy `riskBasedPositionSize` + `capByNotional` / `MaximumEquityPerPosPercent` sizing is gone;
-   - applies no M-INSTR floor on main (status update 2026-12-15). PR #210 (draft, stacked on #211) adds it: stop = min(swing stop, entry − floor), sized on that widened stop, which is the one sent; a wrong-side stop gives a rate-limited `stop wrong side` skip, logged through `logSkip` with `risk$/ct` and `rule`;
+   - applies the M-INSTR floor since #210 (merged 2026-12-15, `cdcd7ce`): stop = min(swing stop, entry − floor), sized on that widened stop, which is the one sent. A wrong-side stop gives a rate-limited `stop wrong side` skip, logged through `logSkip` with `risk$/ct` and `rule`;
    - places raw stop/limit orders, not GX.
 
-   The new SESX follows the standing rules and therefore differs in the CVD source, the cost floor and GX. The remaining LELX work is the M-INSTR cost floor (PR #210), GX exits and host CVD, as follow-up work (decided, §10 D4).
+   The new SESX follows the standing rules and therefore differs in the CVD source, the cost floor and GX. The cost floor is closed by #210. The remaining LELX work is GX exits and host CVD (decided, §10 D4), specified in §12 (rev 1.7).
 5. **2024 order-flow data may not exist.**
    - Footprint-quality (tick + bid/ask) history starts at 2024-10-28 for @ES (overview L116). The start for NQ, MES and MNQ is not recorded.
    - The dxFeed window is about 2 years and may slide (`base-class-spec.md` L500; live-check L112). As of 2026-12-08 it may begin around 2024-12.
@@ -860,7 +869,7 @@ These are mechanics and behaviour checks. They are not edge evidence: the catalo
 | D1 | Names | The seven existing file and class names stay, with header "Catalogue ID: none (owner variant of …)" (§2.1). No csproj change. |
 | D2 | Tick data | **No dxFeed tick download.** If too few good bid/ask sessions remain, the three order-flow strategies (Absorption, StackedImbl, DeltaDiv) get a **mechanics-only 2024 check** (§7.2 Tier B). |
 | D3 | Flow quality and DeltaDiv threshold | `MinFlowQuality` = **High** for Absorption and StackedImbl, **Medium** for DeltaDiv. `DeltaFallMult` = **1.0 × median \|bar delta\|**. |
-| D4 | DeltaDiv source and LELX parity | The DeltaDiv short (SESX) uses the **host CVD** from the order-flow helpers (`CumDelta` on Data1). LELX is already on the #159 ThreeCap sizer. Bringing the long (LELX) up to the cost floor (#210) and GX, and to the host CVD, goes in **later PRs**; follow-up work (§8). |
+| D4 | DeltaDiv source and LELX parity | The DeltaDiv short (SESX) uses the **host CVD** from the order-flow helpers (`CumDelta` on Data1). LELX is already on the #159 ThreeCap sizer. Bringing the long (LELX) up to the cost floor is done (#210, merged 2026-12-15). Its move to GX and to the host CVD is specified in **§12** (rev 1.7) and goes in a later PR (D10-4); follow-up work (§8). |
 | D5 | Reward | `TargetR` = **2.0** for Absorption, StackedImbl and DeltaDiv; **1.0** for POC pullback. |
 | D6 | POC pullback | Prior **RTH** profile. Stop and target **0.15 × Atr20d**; the trade is skipped above **0.20 × Atr20d**; the limit goes **exactly at the POC** (`FrontRunTicks` 0). The **developing-POC proxy is accepted for v1 and labelled as a proxy** (§5.2). |
 | D7 | Absorption thresholds | **90th** volume percentile (`VolPctl`), **4-tick** zone (`ZoneTicks`), limit valid for **3 bars** (`EntryValidBars`), **20-session** calibration (`CalibSessions`). |
@@ -931,3 +940,405 @@ D13 check: all four PRs size through `proposeSize(side, entry, structural, widen
   2. Absorption nearest level (Q7). Option B: take any level in the zone that also passes the entering test (more entries).
   3. DeltaDiv `Structural` target measured from the fill (§6.3). Option B: a GX absolute-price target (needs a GX change, a separate PR).
   4. Invalid inputs stop the study with a throw rather than a quiet no-trade run (§2.11). Option B: Error plus no trades, as `_PS_02` does.
+
+---
+
+## 12. Rev 1.7: `_DeltaDivRevFuturesLELX` on GX exits and the host CVD (D10-4; Analyst, 2026-12-15)
+
+### 12.0 Scope, base and standing rules
+
+- **Why.** §10 D4 decided that the long (LELX) is brought up to the standing rules so the DeltaDiv pair is symmetric. The sizer (#159) and the cost floor (#210) are done (§8). This section specifies the last two items: **GX exits** (§12.3) and **host CVD** (§12.4). Coder implements both in one PR, D10-4 (§12.9).
+- **Base.** `origin/main` @ `19a9970`. Every `file:line` in §12 was read there. "LELX" means `_DeltaDivRevFuturesLELX.Strategy.CS` and "SESX" means `_DeltaDivRevFuturesSESX.Strategy.CS`. SESX is the model for every mechanical step, and §12 cites the SESX line Coder should copy.
+- **Long only.** LELX sends only a **Buy** entry, and its only exits are GX's long-side sell exits. It never sells short and never reverses. No short-side code is added to this class. The short side of the idea is SESX (§6). Where §12 states a rule for the long, the SESX counterpart is written out in brackets, as "[SESX: …]". It is there only to state the symmetry and is not code for this class.
+- **Files.** Only `_DeltaDivRevFuturesLELX.Strategy.CS` and the tests (§12.8) change. **No new `.CS` file** and no `PLStudies.csproj` change are expected. If Coder does add a study or function file, it must be added to `PLStudies.csproj` as a `Compile Include` in the same PR (standing rule), and that is the only csproj change allowed. PowerLanguage Editor's automatic csproj rewrites are never committed.
+- **Unchanged shared code.** `_CustomSignal`, `_OrderFlow`, `_GenericExit`, `_PortMM`, the VP bases and the PriceAction library are not touched. The order-flow engine already runs only when a strategy sets `OrderFlowEnabled = true` (`_CustomSignal` L1974, L2021), so it runs only in strategies that use it.
+- **`LelxRules` stays.** Both regions (`// <lelx-rules>` L26–174 and `// <rb-pure>` L131–172) stay, because `_DeltaDivRevFuturesLELX2` and `tests/VpHelperTests` also use `LelxRules`. New LE rule helpers are added to the `// <rb-pure>` region (§12.8 item 1).
+- **Unchanged rules.** These rules keep their current behaviour: the swing-low pivot and chain (LELX L484–569), the stall-or-lower-low test (L571–580), the no-chase and close tests (L627–646), the #159 sizer call, the #210 floor widening, and the wrong-side stop skip (L713–747).
+- **Standing rules applied:**
+  - **Percent inputs** are fractions from 0 to 1. Only the three sizer fractions exist: `AllocationPct` (0 = the class default 0.5 for futures), `RiskPct` 0.01 and `MaxAdvPct` 0.2. §12 adds no percent input and no `/100`.
+  - **Sizing** stays on the #159 ThreeCap sizer: q = min(allocation, RiskPct 0.01 risk at the **widened** stop including `BigPointValue`, MaxAdvPct 0.2 of ADV20).
+  - **Skipped entries** log at Info through `logSkip`, with the reason (the key), the dollar risk (`risk$/ct(<x|NA>)`) and the rule or cap (`rule(<input>=<value>)`) (§2.9, §12.5).
+  - **Build Volume On:** a futures chart on Tick Count logs an Error and throws at StartCalc (§12.4.1). It is never worked around.
+  - **Typed API only:** no `Enum.Parse` by name, no reflection by member name, no strings for MultiCharts enums or members. Every member named in §12 already compiles in SESX or `_CustomSignal` on main.
+  - **Logs** are written per line through the base `trace` / `logSkip` (per-line `File.AppendAllText`), never with a held-open `StreamWriter`.
+  - **Inputs** are individual native `[Input]` properties, each documented in header §17 (§12.6). There are no input classes.
+
+### 12.1 Decisions this section uses
+
+- **Decided:**
+  - §10 D3: `MinFlowQuality` Medium for DeltaDiv.
+  - §10 D4: host CVD, GX, cost floor.
+  - §10 D5: `TargetR` 2.0.
+  - §10 D8: structural targets opt-in only.
+  - §10 D9: DeltaDiv `MaxEntriesPerSession` 0, which means unlimited.
+  - §10 D2: no dxFeed tick download.
+  - §10 D13: qR is sized on the widened stop.
+  - GX spec §4.6: flat-by in the exchange zone, early closes and holiday halts.
+  - GX spec §4.9: `ControlExitBars` per timeframe.
+  - GX spec §4.10: same-bar precedence.
+  - GX spec §4.12: fill-bar stop.
+  - D-10 §2.2–§2.11.
+- **Proposed — for Ettienne's confirmation:** the nine items P-1 … P-9 listed in §12.10. Each is marked where it is used. Until Ettienne answers, Coder implements the recommended option, and the PR stays a draft.
+
+### 12.2 Class, lifecycle and what is removed
+
+- **Attribute and base:** `[IOGMode(IOGMode.Disabled)] public class _DeltaDivRevFuturesLELX : _VolumeProfileFuturesBase`. The base is kept, and the attribute is added (SESX L295–296). Embedded GX is a closed-bar engine. The old intra-bar protective resend (`maintainProtection` / `resendProtection`, L374–431) goes away.
+- **Constants:** `private const string ID = "DDRLE";` (it exists, L223) and `private const bool BUY = true;` [SESX L400–401: `DDRSE`, `false`].
+- **Constructor:** sets every `[Input]` default, as in SESX L450–470. The defaults move out of `Create()` (today L257–272), so none is implied by enum member order.
+- **`Create()`**, as SESX L472–481:
+  1. `base.Create();`
+  2. `RollDetection = ERollDetection.Table; RollTableFromProfile = true;`
+  3. `GxOrderPrefix = ID; createGxOrders();`
+  4. `m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, <entry name>, EOrderAction.Buy));`, where `<entry name>` is `ID` (Proposed P-7).
+  5. `OrderFlowEnabled = true;`
+  - `m_lxStop`, `m_lxTgt` and `m_lxFlat` (`LXStp`, `LXTgt`, `DdrFlat`, L276–278) are deleted. `UsesConfluenceZones = true` (L255) is deleted with the confluence target scanner (P-1).
+- **`StartCalc()`**, in this order (SESX L483–511):
+  1. Input check: `ddrLeInputProblem(...)` (§12.6). A problem writes `DDRLE Error: input out of range - <input>(<value>) must be <range> (D-10 spec §12.6); no trades` through `traceAlways(ETraceLevel.Error, …)` and throws `ArgumentException` (§2.11). This replaces `validateInputs()` (L345–367).
+  2. `sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));`
+  3. `FlowTickSource = FlowSource; FlowCfg.ResetMode = CvdReset;`
+  4. When `TargetMode == EDdrTarget.Structural`: `DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;` (§2.2 step 3).
+  5. `if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;`
+  6. `base.StartCalc();` This runs the Tick Count guard and the INSTR build. They are loud and must not be caught.
+  7. Reset all per-run state:
+     - `m_lastBar = -1`, `m_cfgDone`, `m_floorTicks = 0`, `m_floorBad = false`;
+     - `m_streamBad = TargetMode == Structural && DevProfileDataStream != 1`, `m_streamErrDone`, `m_cutoffLogDay`;
+     - `m_absDelta = new _OrderFlow.SessionPercentile(CalibSessions)`;
+     - the swing and candidate fields, `m_prevPosition = 0`, `m_armed = false`.
+     - No `static` mutable state.
+- **`CalcBar()`**, in this order (SESX L513–530):
+  1. `base.CalcBar();`
+  2. Closed bars only.
+  3. The `m_lastBar` guard.
+  4. `exitBar();`
+  5. The CFG line once (§12.5).
+  6. **State phase.**
+     - The market-entry safety net: `if (m_armed && pos == 0 && m_prevPosition == 0) { exitDisarm(); m_armed = false; }`, then `if (pos != 0) m_armed = false; m_prevPosition = pos;` (§2.8 item 10).
+     - `advanceSwing()`: confirm a swing **low** at `ago = PivotStrength` and keep the candidate (`m_candBar`, swing bar, previous bar, `prevAgo`, the swing low and the previous low). Every swing is remembered, whether or not it trades (LELX L559 and L562–569 today) [SESX L538–572: swing high].
+  7. **Decision phase:** `if (pos == 0 && m_candBar == Bars.CurrentBar) decide();`
+  8. `feedCalibrator();` comes last, after this bar's signal is evaluated (SESX L575–581).
+- **`StopCalc()`:** only `base.StopCalc()`.
+- **Deleted from LELX:**
+  - `maintainProtection`, `resendProtection`, `clearTicket`;
+  - `inFlatWindow`, `sessionAllowsEntry`, `blockedByDayLimit`;
+  - `deltaStreamReady` and every `BarsOfData(2)` delta read (L444–482, L590–612);
+  - `trySelectTarget`, `consider`, `collectCompletedProfiles`, `considerCompletedProfile`, `walkCompletedProfiles`, `ExitCandidate`, `profitDollars` and the other target-scanner helpers (P-1);
+  - the `m_stopPrice`, `m_targetPrice`, `m_qty`, `m_armBar`, `m_seenLong`, `m_data2Missing`, `m_data2ReadyTraced`, `m_unconnectedWarned` and `m_entryGlobexDate` fields;
+  - the `journalArm("LEDDR", …)` call before the entry send (L772). It is replaced by the K7 rule below.
+- **K7 journal (kept).** `exitPlan` arms the journal for the entry name with the planned entry and the stop, but with **no target** (`journalArm(m_gxEntryOrder, plannedEntry, stop, double.NaN)`, `_CustomSignal` L7172). A later `journalArm` call for the same name replaces the arm (L4792–4811). So, immediately after `exitPlan` returns, LELX calls `journalArm(ID, entry, widened, plannedTarget)` **once**:
+  - `RMultiple`: `plannedTarget = entry + TargetR × (entry − widened)`, rounded up to the next tick (GX §4.2 rounds a target away from the reference);
+  - `Structural`: `plannedTarget` = the chosen level.
+  - This keeps all four K7 columns filled (plannedEntry, initialStop, target, riskTicks; §12.8, K-L11). SESX has the same gap (its journal target is empty). That is noted here, not changed (out of scope for D10-4).
+
+### 12.3 GX exits
+
+**Where.** `decide()` ends exactly as SESX L651–668, with LE values:
+
+1. `entry = Close[0]` (the planned entry of a market-next-bar order).
+2. `structural = ddrLeStructuralStop(swingLow, StopBufferTicks, tick)`, which is `swingLow − StopBufferTicks × tick`.
+3. `stopBeyondEntry(true, entry, structural)` fails → skip with `stop wrong side`.
+4. `ensureFloor()` (no floor → skip with `no-cost-floor`).
+5. `widened = _POCPullbackLELX.widenStop(true, entry, structural, m_floorTicks, tick)`, which is min(structural, entry − floorTicks × tick) (#210).
+6. `risk = riskPerContract(entry, widened, BigPointValue)`.
+7. Structural target, if `TargetMode = Structural`.
+8. `RecalcPending` → `noteSkip("flow recalc pending")`.
+9. `q = proposeSize(+1, entry, structural, widened)`. When q < 1 the sizer has already logged `size 0 (<bind>)`, so return.
+10. `m_le.Send(q); armExit(entry, structural, q, targetPts); m_armed = true;` `armExit` ends with the K7 `journalArm` of §12.2.
+
+**`armExit` sets `GxConfig` before `exitPlan(BUY, entry, structural, q, market(structural), ID)`** (SESX L735–752; `market()` as SESX L754–769):
+
+| Component | `GxConfig` member = value | Effect on the long [SESX] |
+|---|---|---|
+| Initial stop | `InitialStop = EInitialStop.EntryProvided` | GX takes `structural` and widens it to `FloorTicks`, which GX fills from the same M-INSTR profile (`exitPlan`, `_CustomSignal` L7133). The initial stop therefore **equals the #210 widened stop**: min(structural, entry − floor). The host still computes `widened` itself for the sizer and the skip details. The GX ARM journal's initial stop must equal it. A difference is a bug (K-L4). [above the entry: max(structural, entry + floor)] |
+| Fill-bar stop | `FillBarDisasterStop` stays `true` (GX default) | `exitPlan` also sends GX's built-in fill-bar stop, measured from the fill (GX §4.12). The strategy sends **no** stop or target of its own. |
+| Target | `TargetMode = ETargetMode.SingleTarget`. `RMultiple` (**default**): `FinalTargetUnit = ETriggerUnit.RMultiple`, `FinalTargetValue = TargetR` (2.0). `Structural`: `FinalTargetUnit = ETriggerUnit.Points`, `FinalTargetValue = level − entry` | One limit for the whole position. R is the planned R, entry − widened (GX §4.2). `Structural`: the nearest level **above** the entry whose distance is ≥ TargetR × R (§12.3.1). As in §6.3, `Points` is measured from the fill. [level below the entry, `entry − level`] |
+| Scale-out | `SingleLotMode = ESingleLotMode.ExitAtT1`. The `T1*` members are not set (ignored in `SingleTarget`) | **None.** The stub says "no scale-out" (LELX L10). P-6. |
+| Break-even | `BreakEven = EBreakEven.Off` | None (stub: "no breakeven"). P-6. |
+| Trailing | `TrailMode = ETrailMode.None` | None. P-6. |
+| Time stop | `TimeStopBars`, `TimeStopMinutes` left at 0 (off) | None in the baseline. |
+| Control arm | `ExitControl = ExitControl` (input, default `None`), `ControlExitBarsM1/M5/M15/H1/D1 =` the inputs (30/12/8/6/5) | `FixedBars` closes after N Data1 bars, N taken from the nearest listed timeframe at or below the chart's (GX §4.9). On 1-minute Data1 that is **30 bars** (`CONTROL-BARS tf(1 min) mapped(M1) bars(30)`). The stop stays active. `RandomBars` is allowed as GX defines it. |
+| Session end | `SessionExit = ESessionExit.FlatBy`, `FlatByHHMM = flatByExchangeHhmm(-1)` (`_CustomSignal` L5294 returns −1) | GX resolves the regular-session value end minus 5 minutes **in the instrument's exchange time zone** (GX spec §4.6). For the CME equity index roots (`@ES`, `@NQ`, `@MES`, `@MNQ`, exchange zone Chicago) the RTH value end is 16:00 ET = 15:00 CT, so the flat-by is **14:55 CT, which is 15:55 ET**. It works the same on Exchange-time and Local-time charts (GX converts). It is logged once as `GX FLATBY resolved(HHMM) tz(zone) source(…)`. |
+| Hold limit | `MaxHoldDays = 0` | Intraday only. |
+| Roll | `RollExit = ERollExit.FlattenBeforeSplice` | Flat before a continuous-contract splice. Entries on a roll day are skipped (`roll day`). |
+
+**Entry cutoff.** No entry is sent while `gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat)` is true (`_CustomSignal` L7381; SESX `entryCutoff` L725–732). That logs `noteSkip("entry window (flat-by)")` and, once per trading day at Journal, `entry blocked: ` + `gxEntryCutoffNote(-1, NoEntryMinutesBeforeFlat)`. With the default of 25 minutes (P-3), the last entry signal on a regular CME day is the bar before 14:30 CT (15:30 ET), and the fill bar must end before the cutoff (L7376). This replaces LELX's own RB-40 flat window (`FlatMinutesBeforeClose` 5, `DdrFlat`), which blocked entries only in the last 5 minutes.
+
+**Holidays and early closes.** GX's flat-by is per trading date (GX spec §4.6, 1.1 amendment 2026-11-22). The cutoff is the earliest of three times, each the session end minus 5 minutes: the regular flat-by, that date's holiday halt, and that date's early RTH close. They come from the profile calendar (`InstrumentFlatCalendar`, which reads `_CmeHolidays` for `CmeEquityIndex`).
+- On an early-close day the trade is flattened at that day's earlier cutoff. The `EXIT CLOSE` journal line ends with ` - flat-by early close: <day>, session ends HH:MM <CT|ET>`.
+- The entry cutoff uses the same date-aware cutoff (`gxPastFlatCutoff` reads `gxFlatDay`, L7387–7389), so no entry is sent within `NoEntryMinutesBeforeFlat` of an early close either.
+- A full-close holiday has no session, so there is nothing to manage. A missing bar needs no calendar, because the first bar at or after the deadline flattens.
+- LELX adds no holiday code of its own.
+
+**Carry-over.** The GX deadline is the first cutoff strictly after the entry (GX §4.6). LELX entries are RTH-only and stop `NoEntryMinutesBeforeFlat` before the cutoff, so every LELX trade is flat the same trading day. Nothing is held overnight.
+
+**Same-bar multiple exits** (GX §4.10, fixed, not an input). When several exits could fire on one bar, GX decides in this order:
+1. MM `ForceClosePosition`;
+2. the protective stop (intrabar);
+3. the target limit (intrabar; when the order of the two is ambiguous, **the stop first**);
+4. news (off);
+5. the session-end flatten;
+6. the roll flatten;
+7. invalidation (LELX has none);
+8. the time stop (off);
+9. the control exit.
+
+One exit reason is journalled. Every GX exit is sized to the open position, so two exits filling on one bar cannot leave the account short (GX E3: no overshoot). This matters here because LELX is long-only. On the fill bar only the fill-bar stop is working. The working stop and target start from the bar after the fill (`exitBar`). A trade that opens and closes inside one bar still counts in `TradesToday`.
+
+**Order names after D10-4.** The entry is `DDRLE` (P-7; `LEDDR` today). The exits are GX's long-side orders `DDRLE` + `LS`, `LT1`, `LT`, `LX`, `LF`, exactly as `createGxOrders()` names them (§2.2). `LXStp`, `LXTgt` and `DdrFlat` disappear. Reports and saved charts that look for the old names must change.
+
+**Exit logging.** LELX writes no exit lines of its own. GX writes its existing lines: the ARM journal (planned entry, initial stop, target, riskTicks), `GX FLATBY resolved(…)`, `CONTROL-BARS …`, `FILLBAR-STOP`, `EXIT CLOSE … <reason>` with the early-close suffix, and the T1-SKIPPED rule for a `SingleTarget` already passed at the fill (GX §4.2). The flat-by is also covered by the cutoff note above.
+
+#### 12.3.1 `Structural` target (opt-in, §10 D8; P-1)
+
+- **Level set,** the mirror of §6.3:
+  - from `PriorRthProfile()`: POC, **VAH** and the HVN peaks, only when `priorProfileUsable()` passes (§2.3b);
+  - from `RthProfile()`: today's POC and **VAH** (null → left out).
+- **Choice:** the nearest level **above** the entry whose distance is ≥ `TargetR` × (entry − widened). It is computed by `structuralTargetLong(entry, riskDistance, targetR, levels)` (§12.8). [SESX: `structuralTarget`, below the entry]
+- **Skips:**
+  - `DevProfileDataStream != 1` → `profile stream not data1` (Error once, then Info).
+  - No level qualifies → `no target clears hurdle`, detail `levels(<n>) needTicks(<n>)`, `risk$/ct(<x>)`, rule `TargetR=<v>`.
+- **Profiles used:** the base's Own RTH profiles only. No MultiCharts volume profile on Data1 is needed in either target mode. The `RMultiple` default reads no profile at all.
+
+### 12.4 Host CVD (Data1), replacing the Data2 cumulative-delta chart
+
+#### 12.4.1 Source
+
+- **Engine.** The T-OF1 host flow engine on Data1: `OrderFlowEnabled = true` in `Create()`, with `Footprint(ago)`, `BarDelta(ago)` and `CumDelta(ago)` (`_CustomSignal` L2914–2935). It reads Data1 only.
+- **Per-bar delta** = buy − sell. MultiCharts .NET exposes no trade aggressor side, so buy and sell are approximations, taken from the first source in this chain that works (`_CustomSignal` L1966–1972; `_OrderFlow` L408–434):
+  - `Quote`, quality High: Lee-Ready on 1-tick Trade/Bid/Ask DataLoader streams, only with `FlowSource = DataLoader`;
+  - `TickRule`, quality Medium;
+  - `BarUpDown`, quality Low: `Bars.UpTicks[0]` and `Bars.DownTicks[0]` against the bar total `Bars.Ticks[0]`, under Build Volume On = Trade Volume, with the zero-tick rule of §2.9;
+  - `Unavailable`.
+- **McBidAsk** stays `Off` (the `FlowCfg` default, `_OrderFlow` L87). §12 does not use it, so `RecalcPending` stays false for the whole run (§2.8 item 8). The guard is still coded (step 8 of §12.3).
+- **Build Volume On.** `_VolumeProfileBase.StartCalc` reads the typed `Bars.Info` volume basis. A **futures** Data1 on **Tick Count** writes the `VolumeBasisError` Error (`Futures data stream … Build Volume On must be Trade Volume …`, `_OrderFlow` L488–492) and throws at StartCalc. LELX must not catch it or work around it. On a non-futures chart Tick Count is not refused and logs no warning. `BarUpDown` then has no usable split, so the CVD values are `Unavailable` and the setups skip with `flow quality`. LELX is a futures study, so that case is a misuse, not a mode.
+- **Inputs** (§12.6): `FlowSource` (`EFlowTickSource`, default `DataLoader`), `MinFlowQuality` (`_OrderFlow.FlowQuality`, default `Medium`, D3), `CvdReset` (`_OrderFlow.ResetMode`, default `Session`), `CalibSessions` (20). These are the same four inputs and defaults as SESX (§6.5).
+  - With `FlowSource = DataLoader` on history the host requests 1-tick Trade/Bid/Ask data from the feed. §10 D2 rules that out for Analyst's 2024 acceptance, so every native run uses `FlowSource = None` (§12.8).
+
+#### 12.4.2 Reset and the same-period rule
+
+- **Default `CvdReset = Session`.** The CVD period is the Globex trading day (`flowSessionKey` = `tradingDayKey`, with the boundary at 18:00 ET = 17:00 CT). That is the same period LELX's RB-41 test uses today (`LelxRules.sameGlobexSession`, L583), so the default "same period" meaning does not change.
+- **`Rth`:** RTH bars form one period and the ETH bars of that Globex date another (§6.2 item 4).
+- **Rule** (copied from §6.2 item 4; helper `_DeltaDivRevFuturesSESX.samePeriod`, SESX L317):
+  - The swing at `ago = k` and the previous swing at `ago = prevAgo` are compared only when `Footprint(k)` and `Footprint(prevAgo)` are non-null and their `ResetKey`s are equal.
+  - A null footprint skips with `flow quality`, detail `footprint(<ago>) null`.
+  - Unequal keys skip with `cvd across reset`, detail `swingKey(…) prevKey(…)`, rule `CvdReset=<v>`. This replaces the `GlobexDate` comparison at L583–588.
+
+#### 12.4.3 Reading and the divergence test (long)
+
+`decide()` runs these steps in order. Each failure writes its skip and returns:
+
+1. **Stall or lower low:** `stallOrLowerLow(swingLow, prevLow, EqualLowTicks, tick)`, i.e. swingLow ≤ prevLow + EqualLowTicks × tick. Failure → `higher low not stall` (as today). [SESX: `stallOrHigherHigh`]
+2. **Same period,** §12.4.2.
+3. **CVD values:** `cS = CumDelta(k)`, `cP = CumDelta(prevAgo)`, `c0 = CumDelta(0)`. Each must pass `_DeltaDivRevFuturesSESX.cvdUsable(IsAvailable, Truncated, Developing, (int)Quality, (int)MinFlowQuality)`, meaning available, not truncated, not developing, and quality ≤ the minimum. Otherwise skip with `flow quality`: `cvd(swing|prev|now) src(<Source>) q(<Quality>) min(<MinFlowQuality>)`, plus ` truncated` or ` developing` when set (SESX `cvdOk` L671–677).
+4. **Calibrator ready**, else `warm-up` with `calibrator(absDelta) sessions(<k>/<need>)`.
+5. **Bullish divergence:** `minRise = _DeltaDivRevFuturesSESX.minDeltaFall(DeltaRiseMult, m_absDelta.Percentile(0.5))` (the formula is side-neutral), then `bullishDivergence(cS, cP, minRise)`, i.e. **cS ≥ cP + minRise**: an equal or lower price low with a higher CVD. Failure → `no divergence`, detail `cS(…) cP(…) need(<cP + minRise>)`, rule `DeltaRiseMult=<v>`. The boundary is inclusive, as today (L613 rejects only `cS < cP + MinDeltaRise`). [SESX: cS ≤ cP − minFall]
+6. **Momentum:** `cvdRising(c0, cS)`, i.e. c0 > cS. Failure → `cvd not rising` (as today, L620). [SESX: c0 < cS]
+7. **No chase:** `noChaseLong(close, swingLow, MaxEntryDistanceTicks, tick)`: close ≥ swingLow, else `close below swing`, and close − swingLow ≤ MaxEntryDistanceTicks × tick, else `chase`. Both keys are kept.
+8. **Bullish close:** when `RequireBullishClose` is set, close > open, else `close not bullish`.
+9. **Gates,** after the signal (§6.2 item 8 order), as SESX L640–650:
+   - `!IsRth()` → `not RTH`;
+   - Data2 daily missing (`!IsExist(2)`) → `logMissingData("Data2 daily")`;
+   - `ensureFloor()`;
+   - `MaxEntriesPerSession` with `TradesToday` → `session entry limit`;
+   - `rollOn(1)` → `roll day`;
+   - `entryCutoff()`.
+10. **Stop, floor, size and GX,** §12.3.
+
+**Threshold (P-2).** The fixed `MinDeltaRise` (default 0, in delta-chart contract units, L194) is replaced by the self-calibrated `DeltaRiseMult` (default 1.0) × the median |bar delta| of the `absDelta` calibrator. This is the same rule and default as SESX `DeltaFallMult` (D3), and it scales across ES, MES, NQ and MNQ. `DeltaRiseMult = 0` gives exactly today's default test (cS ≥ cP).
+
+**Calibrator** (SESX L575–581). On every closed RTH Data1 bar that is not a roll bar, after the decision phase: if `BarDelta(0)` is available, not developing and its quality is ≤ `MinFlowQuality`, add |delta| under `tradingDayKey(Bars.Time[0])`. It is ready after ceil(`CalibSessions` / 2) completed sessions (§2.5).
+
+#### 12.4.4 Warm-up
+
+- **Pivot:** `2 × PivotStrength` bars.
+- **Calibrator:** ceil(`CalibSessions` / 2) completed RTH sessions, which is 10 at the default. `CalibSessions` ≥ 5 is enforced, so at least 3 completed sessions are always needed.
+- **First, possibly partial, CVD period of a run:** it can never trade. Any swing in it fails the calibrator readiness check (step 4), because a period cannot be both the first one seen and come after 3 completed sessions. No extra rule is needed.
+- **Ring:** `FlowCfg.MaxBars` keeps 5000 closed bars, about 3.6 Globex days of 1-minute bars. A swing whose period began before the oldest kept bar reads `Truncated` and is skipped with `flow quality … truncated`. A previous swing older than the ring has a null footprint and is skipped with `flow quality … footprint(<ago>) null`. The one-day `Session` period is always inside the ring on 1-minute bars.
+- **Recalc:** StartCalc rebuilds every counter, the calibrator and the swing state (§2.2 step 7), so a replayed bar cannot register a swing twice.
+
+#### 12.4.5 The Data2 requirement (P-5, P-4)
+
+- **Recommended: remove the Data2 cumulative-delta chart entirely.**
+  - LELX no longer calls `BarsOfData(2)` for delta and no longer checks `Info.Resolution.DeltaType`.
+  - The `delta unavailable` key, the "Data2 is not setup as a cumulative delta chart." Error and throw, and `logMissingData("Data2 cumulative delta")` are deleted.
+  - **Data2 becomes the daily series** for ADV20, with `AdvDataStream` default **2** (`DEFAULT_ADV_DATA_STREAM` 3 → 2, as §10 D11 for the seven D-10 files).
+  - A missing Data2 is `data series missing` (`logMissingData("Data2 daily")`), and ThreeCap already stops at StartCalc without a daily stream.
+  - **Migration note for saved charts:** a chart with the delta chart at Data2 and the daily at Data3 must drop the delta series and move the daily to Data2. Setting `AdvDataStream = 3` on such a chart is **not** enough: Data2 would then be an unused delta series.
+- **Alternative, not recommended:** keep an optional `CvdCrossCheckStream` input (int, default 0 = off). When ≥ 2 it reads `BarsOfData(n).Close[…]` at the three swing points and writes one Debug line per evaluated swing with both values. It never changes a decision. This keeps permanent code for a one-time check, so the recommendation is to do the parity check with a scratch probe instead (K-L12).
+
+### 12.5 Skip keys, CFG line and logs (LELX after D10-4)
+
+All host skips go through `logSkip(ETraceLevel.Info, "<key>", skipDetail(body, risk$/ct, rule))`, so every detail ends with ` risk$/ct(<x|NA>) rule(<input or rule>=<value>)`. Errors use the Error overload. Keys are fixed strings with no measured values. They are rate-limited per key per trading day and counted in the daily summary (§2.9). `NA` is used before a stop exists. The skips after widening (`no target clears hurdle`, the sizer's `size 0 (<bind>)`) print the dollar risk per contract on the widened stop.
+
+| Key | Status in D10-4 | Detail (besides risk$/rule) / rule |
+|---|---|---|
+| `higher low not stall` | kept | `low(…) prevLow(…) stallLimit(…)` / `EqualLowTicks=` |
+| `flow quality` | **new** | §12.4.3 step 3, or `footprint(<ago>) null` / `MinFlowQuality=` |
+| `cvd across reset` | kept, new detail | `swingKey(…) prevKey(…)` / `CvdReset=` |
+| `warm-up` | **new** | `calibrator(absDelta) sessions(<k>/<need>)` / `CalibSessions=` |
+| `no divergence` | kept, new rule | `cS(…) cP(…) need(…)` / `DeltaRiseMult=` |
+| `cvd not rising` | kept | `c0(…) cS(…)` / `c0>cS` |
+| `close below swing`, `chase`, `close not bullish` | kept | as today |
+| `not RTH` | kept, new detail | `time(<bar time>)` / `RTH only` |
+| `data series missing` | **new** (Error) | `logMissingData("Data2 daily")` |
+| `no-cost-floor` | kept | `root(<root>)` (Error once, then Info) |
+| `session entry limit` | kept, new detail | `entries(<n>)` / `MaxEntriesPerSession=` |
+| `roll day` | **new** | `Data1 is on a roll: no entry` / `RollDetection=` |
+| `entry window (flat-by)` | kept, now `noteSkip` | GX cutoff (§12.3) |
+| `stop wrong side` | kept | `entry stop side` / `StopBufferTicks=` |
+| `flow recalc pending` | **new** (`noteSkip`) | none |
+| `size 0 (<bind>)` | kept (written by the sizer) | the `SIZE … skipped` line with `risk$/ct` |
+| `no target clears hurdle` | kept, `Structural` only | `levels(<n>) needTicks(<n>)` / `TargetR=` |
+| `profile stream not data1` | **new**, `Structural` only | `DevProfileDataStream(<n>) must be 1` |
+| `point value missing` | kept | as today (L726–732) |
+| `delta unavailable`, `position open`, `order pending` | **removed** | There is no Data2 delta any more. The decision runs only when flat, and the market entry has no ticket. |
+
+- **CFG line** (§2.10), once on the first closed bar, as SESX `writeCfg` (L772–): `CFG DDRLE _DeltaDivRevFuturesLELX side(long) tf(…) data2(daily|missing) data3(…) profile(own-rth|default …) htfVwap(…) flow(on src=<FlowSource> minQ=<MinFlowQuality> reset=<CvdReset>) floor(<ticks>|unknown) sizer(…) gx(target=<TargetR>R|level control=<ExitControl>/<N> <mapped>)`, followed by every input as name=value.
+- **Debug traces:** the per-swing Debug lines stay (`pivot …`, `swing confirm …`, `div pass … cS cP c0 need`), each guarded with `traceOn(ETraceLevel.Debug)`.
+
+### 12.6 Inputs after D10-4 (each its own `[Input]`; header §17 documents each)
+
+| Input | Type | Default | Units | Constraints | Behaviour |
+|---|---|---|---|---|---|
+| `PivotStrength` | int | 3 | bars | ≥ 1 | Swing low confirmed at `ago = k`. Unchanged. |
+| `EqualLowTicks` | int | 1 | ticks | ≥ 0 | Stall tolerance above the previous swing low. Unchanged. |
+| `DeltaRiseMult` | double | 1.0 | × median \|bar delta\| | ≥ 0 | Replaces `MinDeltaRise` (P-2). 0 = cS ≥ cP. |
+| `MaxEntryDistanceTicks` | int | 8 | ticks | ≥ 1 | No chase. Unchanged. |
+| `StopBufferTicks` | int | 1 | ticks | ≥ 0 | Structural stop = swing low − buffer. Unchanged. |
+| `RequireBullishClose` | bool | true | n/a | n/a | Unchanged. |
+| `TargetMode` | `EDdrTarget` | `RMultiple` | n/a | n/a | `RMultiple` or `Structural` (§12.3.1). The enum is the existing `EDdrTarget` (SESX L9), and LELX is in the same namespace. P-1. |
+| `TargetR` | double | 2.0 | R | > 0 | GX single-target distance, and the `Structural` hurdle. Replaces `ProfitFactor` (same default, D5). |
+| `MaxEntriesPerSession` | int | 0 | entries per Globex day | ≥ 0 | 0 = unlimited (D9). It counts `TradesToday`. Replaces `OneTradePerGlobexDay` (false = unlimited). P-3. |
+| `NoEntryMinutesBeforeFlat` | int | 25 | minutes | not checked (negative = 0) | Entry cutoff before the GX flat-by (§12.3). P-3. |
+| `ExitControl` | `EExitControl` | `None` | n/a | n/a | GX control arm (§12.3). |
+| `ControlExitBarsM1` / `M5` / `M15` / `H1` / `D1` | int | 30 / 12 / 8 / 6 / 5 | bars | not range-checked (≤ 0 = off) | GX §4.9. On 1-minute Data1, `M1` = 30 applies. |
+| `FlowSource` | `EFlowTickSource` | `DataLoader` | n/a | n/a | Copied to `FlowTickSource`. `None` = BarUpDown only, with no tick requests. |
+| `MinFlowQuality` | `_OrderFlow.FlowQuality` | `Medium` | n/a | n/a | D3. `Low` admits BarUpDown (mechanics only). |
+| `CvdReset` | `_OrderFlow.ResetMode` | `Session` | n/a | n/a | §12.4.2. |
+| `CalibSessions` | int | 20 | completed RTH sessions | ≥ 5 | §2.5 calibrator window. |
+| `SizingMode`, `AllocationPct`, `RiskPct`, `MaxAdvPct`, `FixedContracts`, `AdvDataStream` | as today | ThreeCap, 0 (class default 0.5), **0.01**, **0.2**, 2, **2** (P-4; 3 today) | fraction 0–1 (1 = 100%) for the three Pct inputs; contracts; Data index | the sizer's own handling (§2.11) | The #159 sizer. These six may share one §17 block. |
+
+- **Removed:**
+  - `ProfitFactor` (→ `TargetR`) and `MinDeltaRise` (→ `DeltaRiseMult`);
+  - `AllowOutsideRth` and `AllowAsia` (entries are RTH-only through `IsRth()`; today's defaults are already RTH-only, false / false);
+  - `OneTradePerGlobexDay` (→ `MaxEntriesPerSession`);
+  - `FlatMinutesBeforeClose` (→ the GX `FlatBy` and `NoEntryMinutesBeforeFlat`);
+  - `TargetScanCount`, `ProfileLookback`, `HvnStrengthFloor` and `TargetAtTouch` (P-1).
+  - Saved workspaces that set removed inputs lose those values when the signal is re-inserted.
+- **`TraceLevel`** stays the base input. There are no input classes, and the inherited VP base inputs are not redeclared.
+- **Out of range:** `ddrLeInputProblem(pivotStrength, equalLowTicks, deltaRiseMult, maxEntryDistanceTicks, stopBufferTicks, targetR, maxEntriesPerSession, calibSessions)` returns the first problem as `"<Input>(<value>) must be <range>"`, or null. It mirrors SESX `ddrInputProblem` (L385–397). StartCalc logs the Error and throws (§12.2). Nothing is clamped.
+- **Header.** Replace LELX's `/// <summary>` block (L8–25) with the 22-section header of §2.1:
+  - §1: `Catalogue ID: none (owner variant of OF-05)` and `Rules version: D-10 spec rev 1.7 §12`;
+  - §4: the walkthrough of §12.7;
+  - §8 Data: Data1 1-minute with Build Volume On = Trade Volume, and Data2 daily; no delta chart;
+  - §17: the seven-line block for every input above;
+  - §21: the §12.5 keys;
+  - §22: the old Data2-delta / raw-order design, marked "superseded by D-10 spec rev 1.7 §12".
+  - Keep the "Long only" statement in §1 or §6.
+
+### 12.7 Lifecycle walkthrough (header §4 text)
+
+1. **On each closed 1-minute bar,** GX first manages any open trade (stop, target, flat-by). The strategy then checks whether the bar three bars back is a swing low.
+2. **When it is,** the strategy compares it with the previous swing low in the same cumulative-delta period (the same Globex day by default). The new low must be equal or lower. Cumulative delta, which the strategy builds from Data1's own bars, must be higher at the new low than at the old one by at least one typical bar's delta, and must still be rising now. Price must be no more than 8 ticks above the low, and the bar must close up.
+3. **Entry.** In RTH only, and not in the last 25 minutes before the flat-by or on a roll day, it buys at the next bar's open. The size comes from the three-cap sizer.
+4. **Exit.** The stop is one tick below the swing low, widened to the instrument's cost floor. The target is 2 R. GX holds both, so there is no break-even, trail or partial exit. Anything still open is closed five minutes before the regular session ends (14:55 Chicago time for the CME index futures, earlier on early-close days).
+5. **Next swing.** Whatever happens, the new swing becomes the reference for the next one. The strategy never sells short.
+
+### 12.8 Tests
+
+**Headless (Coder; CI suites):**
+
+1. **`tests/RootStrategyTests`, rule helpers.** Add MC-free `public static` LE helpers inside LELX's existing `// <rb-pure>` region (extracted as `LelxSession` by `gen.sh` L31; no `gen.sh` change):
+   - `swingLowAt(double[] lows, int k)`;
+   - `stallOrLowerLow(swingLow, prevLow, equalLowTicks, tick)`;
+   - `bullishDivergence(cS, cP, minRise)`;
+   - `cvdRising(c0, cS)`;
+   - `noChaseLong(close, swingLow, maxTicks, tick)`, which returns which test failed;
+   - `bullishClose(close, open)`;
+   - `ddrLeStructuralStop(swingLow, bufferTicks, tick)`;
+   - `structuralTargetLong(entry, riskDistance, targetR, levels)`, which returns NaN when no level qualifies;
+   - `ddrLeInputProblem(...)`.
+
+   Cases:
+   - a truth table for each helper, including the equality boundaries (cS = cP + minRise passes; c0 = cS fails; close − low = max × tick passes);
+   - explicit mirror checks against `DdrSeRules` where a mirror exists, e.g. `bullishDivergence(a, b, m) == bearishDivergence(−a, −b, m)` and `stallOrLowerLow(l, p, e, t) == stallOrHigherHigh(−l, −p, e, t)`;
+   - `structuralTargetLong` takes the nearest qualifying level above the entry and ignores levels below the entry or inside the hurdle;
+   - each out-of-range input names that input.
+
+   `samePeriod`, `cvdUsable` and `minDeltaFall` are reused from SESX and are already tested.
+2. **`tests/RootStrategyTests`, source pins to update.** These pins describe the old LELX and must change in the same PR:
+   - L241–244 (RB-14): LELX has exactly **1** `Contracts.UserSpecified` order (the entry) and no `m_lxStop`, `m_lxTgt`, `m_lxFlat`, `OrderCreator.Stop` or `OrderCreator.Limit`. LELX2 keeps its 5.
+   - L543–553 (RB-40 / RB-41 LELX pins): retire the LELX parts and keep LELX2's. Replace them with pins for `GxConfig.SessionExit = ESessionExit.FlatBy`, `GxConfig.FlatByHHMM = flatByExchangeHhmm(-1)`, `gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat)`, and `samePeriod(` over `ResetKey`.
+   - L782: LELX contains no `BarsOfData(2)`, no `DeltaType` and no `"Data2 cumulative delta"`, and does contain `logMissingData("Data2 daily")`.
+   - L1237: the LELX `AdvDataStream` default is 2 (P-4).
+   - L1688: retire this pin (it guarded the D10-2 PR and fails on any LELX comment that mentions D10-2).
+   - L1693–1721 (D4 / K7): keep the order `stopBeyondEntry` → `ensureFloor()` → `widenStop(true,` → `proposeSize(+1, entry, structural, widened)` → `m_le.Send(q)` → `armExit(`, and keep the no-notional-cap checks. The K7 pin becomes: exactly one `exitPlan(BUY,` call, followed by exactly one `journalArm(ID, entry, widened,` call (§12.2 K7 journal), and no `journalArm("LEDDR"`.
+3. **New pins:**
+   - `[IOGMode(IOGMode.Disabled)]\s*public class _DeltaDivRevFuturesLELX : _VolumeProfileFuturesBase`;
+   - `OrderFlowEnabled = true` in `Create()`;
+   - `FlowTickSource = FlowSource;` and `FlowCfg.ResetMode = CvdReset;` before `base.StartCalc()`, and `sizerNeeds(` before `base.StartCalc()`;
+   - `exitBar();` after the closed-bar guard in `CalcBar`;
+   - the `GxConfig` lines of §12.3 (`EntryProvided`, `SingleTarget`, `EBreakEven.Off`, `ETrailMode.None`, `ERollExit.FlattenBeforeSplice`);
+   - **no `EOrderAction.SellShort` and no `EOrderAction.Sell` entry** in LELX (long only);
+   - no `Enum.Parse`, no `GetProperty("`, no `StreamWriter`, no `static` mutable field;
+   - every `logSkip("` line uses `skipDetail(` or `skip(`;
+   - no key contains a digit except the two named in §2.9.
+4. **`tests/OrderFlowTests`, host-CVD parity, headless.** New cases DDR-H1 … H5, written in `Program.cs` against `FlowEngine` with `VolumeBasis.TradeVolume` and `Regime.BarsOnly` (the `FlowSource = None` path). No change to `_OrderFlow`.
+   - **H1 (reference definition):** over a Globex day of known up/down bars, `CumDelta(ago)` equals the running Σ(up − down) since the reset at every `ago`. That is what a MultiCharts up/down cumulative-delta series would show. The real Data2 chart is compared natively (K-L12).
+   - **H2:** `Session` vs `Rth` reset keys over two days. RTH bars share the Globex date key, and the ETH bars of the date share key + 1 tick. `samePeriod` gives 3 across keys.
+   - **H3:** a zero-tick bar inside the period keeps `CumDelta` available at `Low` with `Unbooked` > 0 (§2.9). The LE divergence helpers then give the expected answer on those values.
+   - **H4:** `MaxBars` 10 with a 15-bar period gives `Truncated`, and `cvdUsable` is false.
+   - **H5:** one bar with up + down above the total makes the period `Unavailable`, and `cvdUsable` is false.
+5. **Other suites:** `tests/SandboxCompile`, `GxMcCompile`, `RepoLintTests` and `VpHelperTests` stay green. `LelxRules` is unchanged, so `VpHelperTests` needs no edit.
+
+**MiniPC native K-items (Analyst, after Coder's PR).**
+
+Ground rules:
+- MultiCharts Offline; charts, workspaces and studies not saved; no QuoteManager Edit Data; no download.
+- Bar Magnifier off. Build Volume On = Trade Volume on every series. Time zone Exchange.
+- **`FlowSource = None` on every run**, because D2 rules out DataLoader tick requests.
+- Data through 2024-12-31 only.
+- Report bar times, order names, counts and the **sign** of net P&L only. No prices, equity or dollar values.
+- After the compile, the signal is removed and inserted fresh (old builds stay on charts), and `TraceLevel` and the inputs are set again.
+
+Charts:
+- **Main chart:** Data1 `@ES` 1-minute, 2024-01-02 → 2024-12-31; Data2 `@ES` daily. No MultiCharts volume profile is needed in `RMultiple` mode. For K-L1 the same chart is repeated on `@NQ`, `@MES` and `@MNQ`.
+- **Parity chart** (K-L12): Data1 `@ES` 1-minute, 2024-11-05 → 2024-12-31; Data2 `@ES` 1-minute cumulative delta (the #210 recipe series); Data3 daily. Bid/ask history starts 2024-10-28.
+
+| # | Settings | Pass |
+|---|---|---|
+| K-L1 | defaults except `FlowSource = None` | It compiles. StartCalc has no exception. One `INSTR` line per root (tick 0.25; floor ES 14 / NQ 19 / MES 20 / MNQ 35 ticks) with no `mismatch` or `unknown-field`. One `CFG DDRLE` line listing every §12.6 input, with `flow(on src=None minQ=Medium reset=Session)` and `gx(target=2R control=None/30 …)`. `GX FLATBY resolved(1455)` in the Central zone. 0 Errors. No `Data2 cumulative delta` text anywhere. |
+| K-L2 | `@ES` Data1 Build Volume On = **Tick Count** (Format Instrument, not saved) | The `VolumeBasisError` Error line, and the study stops at StartCalc. Trade Volume is restored afterwards. |
+| K-L3 | as K-L1 (`MinFlowQuality = Medium`) | **0 entries.** The skip summary shows `flow quality` with `src(BarUpDown) q(Low)` and no `delta unavailable`. |
+| K-L4 | `MinFlowQuality = Low` (**mechanics only, BarUpDown**), each root | ≥ 1 `DDRLE` entry on at least one root. Only Buy entries and GX sell exits, and the position is never negative. Every GX ARM initial stop is ≥ the floor and equals the host's widened stop. The target is TargetR × the planned R. Every `SIZE` sized line has q ≥ 1 and a bind name. If all roots show 0, rerun once with the §7.2 A-4 style forced settings (`PivotStrength 1`, `EqualLowTicks 20`, `DeltaRiseMult 0`, `MaxEntryDistanceTicks 40`, `RequireBullishClose false`), labelled as forced. If that still shows 0, record "not evidenced". |
+| K-L5 | as K-L4 | Each `EXIT CLOSE` reason is a stop, target, flat-by or fill-bar stop. No position is open after 14:55 CT on a regular day. On the calendar's early-close days in the window (CME 2024-11-29 and 2024-12-24), any open trade closes at that day's early cutoff with the ` - flat-by early close:` suffix, and no entry fills after the early cutoff minus 25 minutes. If no trade is open on those days, report "not exercised" (GX's own early-close tests cover it). |
+| K-L6 | as K-L4 | No entry fills at or after cutoff − 25 minutes (14:30 CT on a regular day). The `entry window (flat-by)` count is reported and the Journal cutoff note is present. |
+| K-L7 | as K-L4 + `ExitControl = FixedBars` | `CONTROL-BARS tf(1 min) mapped(M1) bars(30)`. Every exit comes ≤ 30 bars after the fill, or earlier by the stop or the flat-by. |
+| K-L8 | any run | Report any bar where the stop and the target were both in range: the reason is the stop (GX §4.10), and the position never goes below 0. |
+| K-L9 | `SizingMode = FixedContracts`, 2 | Every entry quantity is 2. A `size 0 (<bind>)` line names its cap and `risk$/ct(`. |
+| K-L10 | all runs | Each `SKIP <key>` appears at most once per key per trading day. Each host detail contains `risk$/ct(` and `rule(`. The daily summaries exist. |
+| K-L11 | `TraceLevel = Journal` | One journal row per entry, with plannedEntry, initialStop (= the widened stop), target and riskTicks filled (the K7 columns, from `exitPlan` plus the replacing `journalArm`, §12.2). |
+| K-L12 | parity chart, scratch probe (P-5, P-8) | A **scratch** strategy, `_ScratchDdrCvdParity` (MiniPC only, never committed, deleted afterwards). It is `: _VolumeProfileFuturesBase` with `OrderFlowEnabled = true` and `FlowTickSource = None`, and on every closed Data1 bar it appends one CSV line with per-line `File.AppendAllText`: the bar time, the host `BarDelta(0)`, the host `CumDelta(0)` value, source and quality, and Data2 `Close[0]` and `Close[0] − Close[1]` (same session). Report only counts and ratios: bars compared; the share of bars whose per-bar delta has the same sign (host vs the Data2 change); the share with equal values; the correlation; whether the Data2 series resets at the 17:00 CT Globex open; and, for the LELX swings in the window, how many bullish-divergence decisions (step 5) agree. **Report-only** (P-8). Differences are expected wherever the Data2 chart classifies buy and sell from bid/ask while the host uses up/down ticks. |
+
+### 12.9 Coding plan (Coder)
+
+| Order | PR | Content |
+|---|---|---|
+| 4 | D10-4 (`cursor/d10-4-lelx-gx-cvd`, draft) | §12.2–§12.6 in `_DeltaDivRevFuturesLELX.Strategy.CS`, plus the §12.8 headless tests and pin updates. No csproj change. No shared-code change. |
+
+- Analyst runs K-L1 … K-L12 on the MiniPC against the PR head and reports.
+- The PR stays a draft until Ettienne has answered §12.10 and the native check has passed.
+- Coder does not merge. Ettienne merges.
+
+### 12.10 Proposed — for Ettienne's confirmation
+
+| # | Topic | Recommended (Coder implements this unless Ettienne says otherwise) | Alternative |
+|---|---|---|---|
+| P-1 | LELX target | Mirror SESX: `TargetMode` `RMultiple` (default, `TargetR` 2.0) or `Structural` (prior-RTH POC / VAH / HVN, today's POC / VAH above the entry). **Delete** LELX's confluence target scanner and its four inputs. The default no longer needs a MultiCharts volume profile on Data1, which is the dependency behind the #213 retry. | Keep the confluence scanner as LELX's target (the order price passed to GX as `Points`), which keeps the four inputs and the Data1 profile dependency, and keeps the pair asymmetric. |
+| P-2 | Divergence threshold | `DeltaRiseMult` 1.0 × the median \|bar delta\| (self-calibrated, the same as SESX D3) replaces `MinDeltaRise` 0. | Keep `MinDeltaRise` in contracts, default 0. |
+| P-3 | Session and re-entry | RTH-only through `IsRth()`. `AllowOutsideRth` and `AllowAsia` are removed. `NoEntryMinutesBeforeFlat` 25 (the SESX default) replaces the 5-minute entry block. `MaxEntriesPerSession` 0 replaces `OneTradePerGlobexDay`. | Keep `NoEntryMinutesBeforeFlat` at 5, the same as today's flat window. |
+| P-4 | Daily stream | Data2 = daily, `AdvDataStream` default 2 (D11 parity). | Keep the daily at Data3 (`AdvDataStream` 3), with Data2 left empty or unused. |
+| P-5 | Data2 delta chart | Remove it. Parity is a one-time scratch probe (K-L12). | Optional `CvdCrossCheckStream` diagnostic input (§12.4.5). |
+| P-6 | Scale-out, break-even, trail | All off in v1 (the stub says "no scale-out, no breakeven"; the same as SESX §2.7). If ever enabled, it is GX's symmetric rule on both classes in one PR: break-even long = entry + offset ticks [short = entry − offset]; the trail long sits below the highest high and only moves up [short: above the lowest low, only moves down]. | Expose GX `BreakEven`, `TrailMode` and `T1*` inputs on both DeltaDiv classes now. |
+| P-7 | Entry order name | `DDRLE` (the class ID, §2.2 rule; SESX uses `DDRSE`). | Keep `LEDDR`. |
+| P-8 | Parity outcome | Report-only. Analyst flags the result to Ettienne if same-sign agreement is < 0.9 or divergence-decision agreement is < 0.8. No gate on the PR. | A hard pass threshold. |
+| P-9 | Default trading behaviour | Accept that, with the decided defaults (`FlowSource = DataLoader`, `MinFlowQuality = Medium`), LELX trades only where the host gets tick-quality flow. On minute-only history it now records `flow quality` skips where the Data2 delta chart used to give values. 2024 acceptance is mechanics-only (D2), the same as SESX. | Default `MinFlowQuality = Low` on LELX, which would make the pair asymmetric and is not recommended. |
