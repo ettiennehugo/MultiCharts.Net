@@ -2,7 +2,7 @@
 
 > **Percent inputs are fractions (0–1), per PR #200.** This spec has one percent-style input, `FibMinLegPctl` (0–1). Fibonacci ratios (0.382, 1.618, …) are ratios of a swing, not percentages, and are written as decimals throughout.
 
-**Rev 1.5.4 (draft), Tuesday 2026-12-15 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec, then implements it. **Docs only:** this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges.
+**Rev 1.5.5 (draft), Tuesday 2026-12-15 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec, then implements it. **Docs only:** this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges.
 
 **Request.** Ettienne asked on 2026-11-08 for a G0 spec that adds a Fibonacci level family and a multi-timeframe (MTF) confluence mode. On 2026-12-15 (t932u) he asked for it to be started now and driven to completion with Coder (P-14, settled).
 
@@ -23,6 +23,7 @@
 | 1.5.2 (draft) | 2026-12-15 | Coder rev 1.5.1 final check (1dbc2c0). **B-R51-1:** the "later trading day seen in Data1" release of a daily bar applies only on hosts whose `tradingDayKey` is the Globex trading day, told by the new typed virtual `FibGlobexDayKeyed`; every other host, including a plain `_CustomSignal` futures chart keyed by calendar date, releases daily k only when daily k+1 exists; T-F22 case for a Globex-template daily stamped 18:00 the previous day on a calendar-keyed host (§2.3, §3.2, §7.2). **N-R51-1:** strategy Data1 validation reuses `Gate0Data1.Check` (Regular, Tick size 1, Second size dividing 60, Minute 1); Second bars close by bar-end time like minute bars (§5.2, §10.2). **N-R51-2:** slot-to-group mapping per host: Gate 0 FibTf1..4 = 15m/30m/60m/daily; strategies FibStream1..3 → FibTf1..3, FibTf4 unused (§5.1). **Nits:** prereg cites spec rev 1.5.2; N-F5 says the daily is seen closed at the start of the next trading day (18:00 ET) when Data1 has overnight bars. |
 | 1.5.3 (draft) | 2026-12-15 | Coder rev 1.5.2 pass (4351ddb), two nits. **Slot mapping:** direct mapping `FibStreamN` → FibTfN, no skipping. All three strategy streams are required (P-18 layout Data2/3/4, P-29 resolutions), so Validate refuses any of `FibStream1/2/3` set to 0; the "0 = off" option of `FibStream2/3` is removed (§5.1, §10.2). A strategy whose chart has fewer timeframes cannot use the Fib engine in v1. Catalogue G0-F row says rev 1.5.3. |
 | 1.5.4 (draft) | 2026-12-15 | Parent correction to rev 1.5.3: the "0 = off" option of `FibStream2/3` is restored, because strategy settings must stay configurable. `FibStream1` is required (refused if 0); `FibStream2` or `FibStream3` = 0 turns that slot off. The mapping stays direct, `FibStreamN` → FibTfN; an off slot leaves its FibTf group empty (never scores), with no shifting or skipping; tfCount counts only active slots. The 1..3 strategy timeframe wording is restored; T-F24 tests refusing `FibStream1` = 0 and accepting `FibStream2/3` = 0 (§5.1, §10.2). Catalogue G0-F row says rev 1.5.4; prereg Matches line cites spec rev 1.5.4. |
+| 1.5.5 (draft) | 2026-12-15 | When `FibConfMode` is `MtfOnly` and fewer than 2 Fib slots are active, Validate writes a Warning at startup (no exception) saying that no cluster can qualify; new log line and T-F24 case (§8, §10.2). Catalogue G0-F row says rev 1.5.5; prereg Matches line cites spec rev 1.5.5. |
 
 ---
 
@@ -350,6 +351,7 @@ All lines go through the existing per-line sinks (Gate0 `journal / warn / debug 
 | `FIB CONF skip reason=Atr5NaN/Atr5Zero atr5=…` | Debug | when the 5m ATR becomes unusable or usable again (§5.2) |
 | `FIB DAILYSTAMP ds=… n=… stamp=… seenClosedAt=…` | Debug | strategies, each daily bar first seen closed: its own stamp and the Data1 time used as its close time (§2.3) |
 | `G0F REPORT …` (per-τ split, per-range split `@S<s_j>`, `CONF_NOFIB`) | Journal | Gate-0 `Finish`, Variants 14/15 EventStudy only |
+| `FIB WARN mode=MtfOnly activeSlots=… : fewer than 2 active Fib slots, no cluster can qualify` | Warning | strategies, at startup, when `FibConfMode` is `MtfOnly` and fewer than 2 Fib slots are active (rev 1.5.5); the run continues |
 | validation / instrument failures | Error, then throw | start |
 
 Times are written `yyyy-MM-dd HH:mm:ss` (exchange time, invariant culture). Enum fields are written with `ToString()`, output only.
@@ -388,7 +390,7 @@ Times are written `yyyy-MM-dd HH:mm:ss` (exchange time, invariant culture). Enum
 | T-F16 | InstrumentTests | `FibInstrumentRules`: Future → LeftInclusive, Stock/SpotFx → Strict, Index/Crypto/Unsupported → refusal reason |
 | T-F17 | Gate0Tests | DevEnd: nothing registered on or after 2025-01-01 (main and aux) |
 | T-F18 | Gate0Tests | Per-variant registration table §4.1 incl. ControlFL/ControlRT prefixes; Variant 0 without 14/15; duplicate rule across τ and ranges; report-only splits @15m/@30m/@60m/@D and per-range `@S20/@S40/@S80` (P-31); aux rows outside Holm |
-| T-F24 | MtfTests / GxMcCompile | §10.2 validation: 3 stream timeframes accepted; `FibStream1` = 0 refused; `FibStream2` = 0 and `FibStream3` = 0 accepted as off slots, with the direct mapping kept and tfCount counting only active slots (rev 1.5.4); stream resolutions per slot; Data1 rule with typed `Bars.Info.Resolution.Type`: Tick, Second and Regular Minute 1 accepted; Regular Minute 5, Minute 15, Hour and Day refused with the named exception (P-32); no `FibUseData1` input exists; duplicate timeframes compared by duration (Minute 60 vs Hour 1 refused); `FibConfMinScore` 2 and 8 accepted, 1 and 9 refused (P-30); strictness inputs out of range refused |
+| T-F24 | MtfTests / GxMcCompile | §10.2 validation: 3 stream timeframes accepted; `FibStream1` = 0 refused; `FibStream2` = 0 and `FibStream3` = 0 accepted as off slots, with the direct mapping kept and tfCount counting only active slots (rev 1.5.4); `FibConfMode` = `MtfOnly` with `FibStream2` = `FibStream3` = 0 (1 active slot) writes the `FIB WARN mode=MtfOnly` line once and does not throw; with 2 active slots no such Warning (rev 1.5.5); stream resolutions per slot; Data1 rule with typed `Bars.Info.Resolution.Type`: Tick, Second and Regular Minute 1 accepted; Regular Minute 5, Minute 15, Hour and Day refused with the named exception (P-32); no `FibUseData1` input exists; duplicate timeframes compared by duration (Minute 60 vs Hour 1 refused); `FibConfMinScore` 2 and 8 accepted, 1 and 9 refused (P-30); strictness inputs out of range refused |
 | T-F19 | Gate0Tests | Holm: m = 10 (7 FIB + 3 CONF) on Variants 14/15, m = 36 otherwise; aux rows have pHolm cleared to NaN and verdict cleared after `Analyse`, and appear only as `G0F REPORT` lines with no verdict |
 | T-F20 | Gate0Tests | **Byte-identity:** journal and result hashes of Variants 0..13 (incl. BackAdjusted runs) and every canary equal origin/main; the `G0F PRE-REGISTERED` line appears only on 14/15 |
 | T-F21 | RepoLintTests | New .CS files listed in `PLStudies.csproj`; no `Enum.Parse` or name-based reflection |
@@ -437,7 +439,7 @@ Every consumer strategy (and `_FibLevelsTest`) declares the inputs it needs from
 | `FibMinLegPctl` | double | 0 | fraction 0–1 | 0 ≤ x < 1 | Optional self-calibrated minimum (§2.4); 0 = off |
 | `FibRatioSet` | `EFibRatioSet` | StandardExt | — | enum | Which ratios to emit |
 | `FibRatioMask` | int | 0 | `EFibRatio` bits | read only when Custom; then non-zero, defined bits only | Custom selection (optimizer companion) |
-| `FibConfMode` | `EFibConfMode` (typed enum, never a string) | Any | — | MtfOnly needs ≥ 2 timeframes; FibPlusFamily needs a non-Fib group | **Strictness:** which clusters qualify (§5.5) |
+| `FibConfMode` | `EFibConfMode` (typed enum, never a string) | Any | — | MtfOnly needs ≥ 2 active Fib slots; FibPlusFamily needs a non-Fib group. If `MtfOnly` is set with fewer than 2 active Fib slots, Validate writes a Warning at startup and does not throw (rev 1.5.5) | **Strictness:** which clusters qualify (§5.5) |
 | `FibConfTolAtr` | double | 0.30 | ATR of 5m (Wilder 14) | 0 < x ≤ 1 | Tolerance (P-5, decided: Keller 0.30 × ATR on 5m) |
 | `FibConfMinScore` | int | 2 | witness count | 2..8 (P-30, decided) | **Strictness:** minimum published score |
 | `FibNearAtr` | double | 6.0 | ATR of 5m (Wilder 14, same source as the tolerance) | > 0 | **Strictness:** levels farther than this from the last close are not published or clustered (strategies only) |
