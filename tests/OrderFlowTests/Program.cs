@@ -6,6 +6,8 @@ using Src = Extracted.OrderFlow.FlowSource;
 using Q = Extracted.OrderFlow.FlowQuality;
 using Side = Extracted.OrderFlow.Side;
 using Regime = Extracted.OrderFlow.Regime;
+using DdrSe = Extracted.DdrSeRules;
+using LelxRb = Extracted.LelxRbRules;
 using IH = Extracted.InstrHost;
 using EAssetClass = Extracted.EAssetClass;
 using Cat = Extracted.ESymbolCategory;
@@ -1788,6 +1790,83 @@ static class Program
 			string ofSrc = fcs0();
 			int a = ofSrc.IndexOf("// <order-flow>"), b = ofSrc.IndexOf("// </order-flow>"), c = ofSrc.IndexOf("public sealed class SessionPercentile");
 			Check(a >= 0 && b > a && c > a && c < b, "D10 SP17 SessionPercentile sits inside the <order-flow> markers");
+		}
+
+		// ---- D-10 D10-4 (specs/d10-orderflow-strategies-spec.md §12.8 item 4): host-CVD parity cases DDR-H1..H5 for _DeltaDivRevFuturesLELX,
+		// headless on FlowEngine with VolumeBasis.TradeVolume and Regime.BarsOnly (the FlowSource = None path). No change to _OrderFlow.
+		{
+			// H1 reference definition: over a Globex day of known up/down bars, CumDelta(ago) is the running sum of (up - down) since the reset at every ago
+			var h1 = Engine(false, OF.VolumeBasis.TradeVolume);
+			DateTime h1Day = T0.Date;
+			double[] h1Up = { 12, 5, 9, 3, 7, 10, 4, 8 }, h1Dn = { 4, 9, 9, 6, 2, 3, 11, 1 };
+			for (int i = 0; i < h1Up.Length; i++) h1.CloseBar(Bar(i + 1, Ms(1000 * (i + 1)), Regime.BarsOnly, vol: h1Up[i] + h1Dn[i], up: h1Up[i], down: h1Dn[i], session: h1Day));
+			bool h1Ok = true; string h1Bad = null;
+			for (int ago = 0; ago < h1Up.Length; ago++)
+			{
+				int last = h1Up.Length - 1 - ago; double run = 0;
+				for (int i = 0; i <= last; i++) run += h1Up[i] - h1Dn[i];
+				OF.FlowValue v = h1.CumDelta(ago);
+				if (!v.IsAvailable || v.Truncated || v.Source != Src.BarUpDown || !Near(v.Value, run)) { h1Ok = false; h1Bad = "ago " + ago + ": " + v + " want " + run; break; }
+			}
+			Check(h1Ok, "DDR-H1 CumDelta(ago) = running sum of (up - down) since the Globex reset at every ago (the up/down cumulative-delta reference) " + h1Bad);
+			// a new Globex day restarts the sum from its own first bar
+			h1.CloseBar(Bar(9, Ms(9000), Regime.BarsOnly, vol: 10, up: 7, down: 3, session: h1Day.AddDays(1)));
+			Check(Near(h1.CumDelta(0).Value, 4) && h1.Closed(0).ResetKey != h1.Closed(1).ResetKey, "DDR-H1 the next Globex day starts again at its first bar (Session reset)");
+
+			// H2 Session vs Rth reset keys over two days, built with the host rule (_CustomSignal: Rth -> RTH bars gx, the other bars of the date gx + 1 tick)
+			string hostCs = System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_CustomSignal.Strategy.CS"));
+			Check(hostCs.Contains("DateTime reset = FlowCfg.ResetMode == _OrderFlow.ResetMode.Rth ? (flowIsRthBar(et) ? gx : gx.AddTicks(1)) : gx;"), "DDR-H2 the host reset-key rule the test mirrors");
+			Func<OF.ResetMode, DateTime, bool, DateTime> keyOf = (mode, gx, rth) => mode == OF.ResetMode.Rth ? (rth ? gx : gx.AddTicks(1)) : gx;
+			foreach (OF.ResetMode mode in new[] { OF.ResetMode.Session, OF.ResetMode.Rth })
+			{
+				var h2 = Engine(false, OF.VolumeBasis.TradeVolume);
+				DateTime d1 = T0.Date, d2 = T0.Date.AddDays(1);
+				// day 1: 2 ETH bars then 3 RTH bars; day 2: 2 ETH bars then 2 RTH bars (gx = the Globex date)
+				var plan = new[] { Tuple.Create(d1, false), Tuple.Create(d1, false), Tuple.Create(d1, true), Tuple.Create(d1, true), Tuple.Create(d1, true), Tuple.Create(d2, false), Tuple.Create(d2, false), Tuple.Create(d2, true), Tuple.Create(d2, true) };
+				for (int i = 0; i < plan.Length; i++)
+					h2.CloseBar(new OF.BarInput { BarNumber = i + 1, CloseTime = Ms(1000 * (i + 1)), SessionKey = plan[i].Item1, ResetKey = keyOf(mode, plan[i].Item1, plan[i].Item2), Regime = Regime.BarsOnly, Volume = 10, UpTicks = 6, DownTicks = 4 });
+				// ago: 0,1 = day-2 RTH; 2,3 = day-2 ETH; 4,5,6 = day-1 RTH; 7,8 = day-1 ETH
+				Func<int, DateTime> rk = ago => h2.Closed(ago).ResetKey;
+				int sameRthDay = DdrSe.samePeriod(h2.Closed(0) == null, h2.Closed(1) == null, rk(0), rk(1));
+				int rthVsEthSameDate = DdrSe.samePeriod(false, false, rk(0), rk(2));
+				int acrossDays = DdrSe.samePeriod(false, false, rk(0), rk(4));
+				Check(sameRthDay == 0 && acrossDays == 3, "DDR-H2 " + mode + ": two RTH bars of one Globex date share the key (0); a swing pair across two Globex dates is cvd across reset (3)");
+				if (mode == OF.ResetMode.Session)
+					Check(rthVsEthSameDate == 0 && Near(h2.CumDelta(0).Value, 2 * 4) && rk(2) == d2, "DDR-H2 Session: RTH and ETH bars of a Globex date are one period (key = Globex date), CumDelta sums all 4 bars of the date");
+				else
+					Check(rthVsEthSameDate == 3 && rk(0) == d2 && rk(2) == d2.AddTicks(1) && Near(h2.CumDelta(0).Value, 2 * 2) && Near(h2.CumDelta(2).Value, 2 * 2), "DDR-H2 Rth: the RTH bars share the Globex-date key and the ETH bars of the date key + 1 tick, so samePeriod gives 3 across them and each period sums only its own bars");
+			}
+
+			// H3 a zero-tick bar inside the period keeps CumDelta available at Low with Unbooked > 0 (D-10 §2.9), and the LE divergence helpers answer on those values
+			var h3 = Engine(false, OF.VolumeBasis.TradeVolume);
+			DateTime h3Day = T0.Date;
+			double[] h3Up = { 10, 2, 9, 1, 12, 14 }, h3Dn = { 4, 12, 3, 10, 2, 1 }, h3Vol = { 14, 16, 12, 11, 14, 15 };   // bar 2 (index 1): 2 + 12 < 16 -> 2 unbooked
+			for (int i = 0; i < h3Up.Length; i++) h3.CloseBar(Bar(i + 1, Ms(1000 * (i + 1)), Regime.BarsOnly, vol: h3Vol[i], up: h3Up[i], down: h3Dn[i], session: h3Day));
+			Check(h3.Closed(4).Source == Src.BarUpDown && h3.Closed(4).Quality == Q.Low && Near(h3.Closed(4).Unbooked, 2), "DDR-H3 the zero-tick bar is BarUpDown / Low with 2 unbooked");
+			// lows: the previous swing low at ago 4 (bar 2), the new equal-or-lower swing low at ago 2 (bar 4); CVD there: cP = 6 - 10 = -4, cS = -4 + 6 - 9 = -7, c0 = -7 + 10 + 13 = 16
+			OF.FlowValue h3P = h3.CumDelta(4), h3S = h3.CumDelta(2), h3Now = h3.CumDelta(0);
+			bool usable = DdrSe.cvdUsable(h3P.IsAvailable, h3P.Truncated, h3P.Developing, (int)h3P.Quality, (int)Q.Low) && DdrSe.cvdUsable(h3S.IsAvailable, h3S.Truncated, h3S.Developing, (int)h3S.Quality, (int)Q.Low) && DdrSe.cvdUsable(h3Now.IsAvailable, h3Now.Truncated, h3Now.Developing, (int)h3Now.Quality, (int)Q.Low);
+			Check(usable && h3S.Quality == Q.Low && Near(h3P.Value, 6 - 10) && Near(h3S.Value, 6 - 10 + 6 - 9) && Near(h3Now.Value, 6 - 10 + 6 - 9 + 10 + 13), "DDR-H3 the CVD values over the zero-tick bar are available at Low (usable only with MinFlowQuality = Low): " + h3P + " / " + h3S + " / " + h3Now);
+			Check(!DdrSe.cvdUsable(h3S.IsAvailable, h3S.Truncated, h3S.Developing, (int)h3S.Quality, (int)Q.Medium), "DDR-H3 at the default MinFlowQuality = Medium the Low value is refused ('flow quality', P-9)");
+			Check(!LelxRb.bullishDivergence(h3S.Value, h3P.Value, 0) && LelxRb.cvdRising(h3Now.Value, h3S.Value), "DDR-H3 LE helpers on these values: cS -7 < cP -4 is no bullish divergence; c0 16 > cS is rising");
+			Check(LelxRb.bullishDivergence(h3P.Value + 3, h3P.Value, 3) && !LelxRb.bullishDivergence(h3P.Value + 2.5, h3P.Value, 3), "DDR-H3 bullishDivergence boundary on the Low values: cS = cP + minRise passes, below fails");
+
+			// H4 MaxBars 10 with a 15-bar period: Truncated, and cvdUsable is false
+			var h4 = new OF.FlowEngine(TICK, new OF.FlowConfig { QuotesExpected = false, BuildVolumeOn = OF.VolumeBasis.TradeVolume, MaxBars = 10 });
+			for (int i = 1; i <= 15; i++) h4.CloseBar(Bar(i, Ms(1000 * i), Regime.BarsOnly, vol: 10, up: 6, down: 4, session: T0.Date));
+			OF.FlowValue h4v = h4.CumDelta(0);
+			Check(h4v.Truncated && !DdrSe.cvdUsable(h4v.IsAvailable, h4v.Truncated, h4v.Developing, (int)h4v.Quality, (int)Q.Low), "DDR-H4 a period longer than the ring reads Truncated and is not usable ('flow quality ... truncated'): " + h4v);
+			Check(h4.Closed(10) == null, "DDR-H4 a previous swing older than the ring has a null footprint ('flow quality ... footprint(<ago>) null')");
+
+			// H5 one bar with up + down above the total makes the period Unavailable, and cvdUsable is false
+			var h5 = Engine(false, OF.VolumeBasis.TradeVolume);
+			h5.CloseBar(Bar(1, Ms(1000), Regime.BarsOnly, vol: 10, up: 6, down: 4, session: T0.Date));
+			h5.CloseBar(Bar(2, Ms(2000), Regime.BarsOnly, vol: 10, up: 7, down: 6, session: T0.Date));   // 13 > 10
+			h5.CloseBar(Bar(3, Ms(3000), Regime.BarsOnly, vol: 10, up: 6, down: 4, session: T0.Date));
+			OF.FlowValue h5v = h5.CumDelta(0);
+			Check(!h5v.IsAvailable && h5v.Source == Src.Unavailable && !DdrSe.cvdUsable(h5v.IsAvailable, h5v.Truncated, h5v.Developing, (int)h5v.Quality, (int)Q.Low), "DDR-H5 up + down above the total makes the whole period Unavailable and not usable: " + h5v);
+			h5.CloseBar(Bar(4, Ms(4000), Regime.BarsOnly, vol: 10, up: 6, down: 4, session: T0.Date.AddDays(1)));
+			Check(h5.CumDelta(0).IsAvailable && Near(h5.CumDelta(0).Value, 2), "DDR-H5 the next reset period is available again");
 		}
 
 		Console.WriteLine("OrderFlowTests: " + s_pass + " passed, " + s_fail + " failed");

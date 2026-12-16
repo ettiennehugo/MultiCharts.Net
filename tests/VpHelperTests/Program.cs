@@ -637,7 +637,7 @@ static class Program
 		Check(body(bas, "internal double confluenceAtr20d()") == "return VpConfluenceRules.HostAtr20d(NeedsDaily, () => DailyContext == null ? double.NaN : DailyContext.Atr20d);", "confluenceAtr20d body is exactly the HostAtr20d feed");
 		Check(count(eng, "zone.independentSources =") == 1, "independentSources assigned once in the engine (no override after ZoneSourceCounts)");
 		Check(count(eng, "addZone(cluster") == 1, "zones are added only through the EmitZones callback");
-		Check(strip("_DeltaDivRevFuturesLELX.Strategy.CS").Contains("UsesConfluenceZones = true;") && strip("_VolumeProfileTest1.Strategy.CS").Contains("UsesConfluenceZones = TraceConfluence;"), "confluence-zone users declare UsesConfluenceZones");
+		Check(strip("_VolumeProfileTest1.Strategy.CS").Contains("UsesConfluenceZones = TraceConfluence;"), "confluence-zone users declare UsesConfluenceZones (D10-4: _DeltaDivRevFuturesLELX no longer uses confluence zones, P-1)");
 		Check(!eng.Contains("FALLBACK_TIMEFRAME_WEIGHT_STEP") && !bas.Contains("FALLBACK_TIMEFRAME_WEIGHT_STEP"), "fallback timeframe weight removed");
 		int c0 = bas.IndexOf("protected override void Create()"), c1 = bas.IndexOf("protected override void Destroy()");
 		string create = c0 >= 0 && c1 > c0 ? bas.Substring(c0, c1 - c0) : "";
