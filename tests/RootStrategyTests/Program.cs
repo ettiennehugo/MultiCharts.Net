@@ -1707,7 +1707,7 @@ static class Program
 			Check(!Regex.IsMatch(enL, @"m_lx(Stop|Tgt|Flat)") && !sL.Contains("OrderCreator.Stop") && !sL.Contains("OrderCreator.Limit") && axL.Contains("GxConfig.InitialStop = EInitialStop.EntryProvided;") && axL.Contains("exitPlan(BUY, entry, structural, q,"),
 				"D10-4 LELX sends no stop or target of its own: armExit sets GxConfig.InitialStop = EntryProvided and calls exitPlan(BUY, entry, structural, q, ..)");
 			string flL = Body(sL, "private void ensureFloor()") ?? "";
-			Check(flL.Contains("if (m_floorTicks <= 0) m_floorTicks = requireCostFloor(1);") && !sL.Contains("\"no-cost-floor\"") && !sL.Contains("m_floorBad") && Regex.Matches(sL, @"ensureFloor\(\);").Count == 2, "D4 / D10-4 LELX ensureFloor: the shared requireCostFloor(1) at both call sites (gates and after the point-value check), which logs the Error and throws unknown-field:cost (#216; was one Error and no trades)");
+			Check(flL.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && !sL.Contains("\"no-cost-floor\"") && !sL.Contains("m_floorBad") && Regex.Matches(sL, @"ensureFloor\(\);").Count == 3, "D4 / D10-4 LELX ensureFloor: the non-throwing optionalCostFloor(1) (Ettienne 2026-12-16), resolved at startup and read again at both call sites (gates and after the point-value check)");
 			Check(Body(sL, "override void StartCalc()") != null && (Body(sL, "override void StartCalc()") ?? "").Contains("m_floorTicks = 0;"), "D4 LELX StartCalc resets the floor state (m_floorBad removed by #216)");
 			Check(!sL.Contains("trace(ETraceLevel.Info, $\"skip size") && !sL.Contains("trace(ETraceLevel.Info, $\"skip target"), "D4 LELX skip lines go through logSkip (rate-limited), not per-bar Info traces");
 			// D10-4 (tests/RootStrategyTests L1707-1708 at 19a9970, per D-10 §12.8 item 2): delta unavailable, position open and order pending are removed (§12.5); the noteSkip keys are counted, not logged
@@ -2086,6 +2086,49 @@ static class Program
 			// all seven D-10 files are implemented now
 			foreach (string f in d10All)
 				Check(!File.ReadAllText(Path.Combine(s_root, f)).Contains("Entry: none (placeholder)") && !Src(f).Contains("StartCalc - Entry: none (placeholder)"), "RB-46 / D-10 " + f + " implemented (no placeholder left)");
+		}
+
+
+		// -------- Ettienne 2026-12-16 (voice call): D-10 roots, a symbol with no cost row logs one startup Warning and no cost floor applies --------
+		{
+			string ncfCs = Src("_CustomSignal.Strategy.CS");
+			string opt = Body(ncfCs, "protected int optionalCostFloor(int ds)") ?? "";
+			Check(opt.Contains("if (p != null && p.cost.known && p.costFloorTicks > 0) return p.costFloorTicks;"), "NCF optionalCostFloor: a symbol with a cost row and a known floor returns that floor unchanged");
+			Check(opt.Contains("if (p != null && p.floorSource == FloorSource.NoCost)") && opt.Contains("return 0;") && !opt.Contains("costMismatchKey"),
+				"NCF optionalCostFloor: only a symbol with no cost row at all (floorSource no-cost) returns 0 = no floor (spec rev 1.10)");
+			// a row present but floor unknown must still throw: the Warning path is exactly the no-cost source, so no-preset and cost-class-mismatch
+			// (row present) and config-invalid fall through to requireCostFloor
+			Check(!opt.Contains("FloorSource.NoPreset") && !opt.Contains("FloorSource.CostClassMismatch") && !opt.Contains("FloorSource.ConfigInvalid")
+				&& !opt.Contains("!p.cost.known") && opt.IndexOf("p.floorSource == FloorSource.NoCost", StringComparison.Ordinal) < opt.IndexOf("return requireCostFloor(ds);", StringComparison.Ordinal),
+				"NCF optionalCostFloor: a symbol that has a cost row but an unknown floor (no-preset, cost-class-mismatch, config-invalid) still goes to requireCostFloor (Error + throw)");
+			Check(opt.Contains("if (!m_noCostRowWarned)") && opt.Contains("m_noCostRowWarned = true;") && opt.Contains("traceAlways(ETraceLevel.Warning, sym,")
+				&& opt.Contains("\" Warning: \" + sym + \" has no cost row; no cost floor applies, the stop distance is unchanged\"") && !opt.Contains("ETraceLevel.Error") && !opt.Contains("throw"),
+				"NCF optionalCostFloor: one Warning per run naming the symbol, no Error and no throw on the no-cost-row path");
+			Check(opt.TrimEnd().TrimEnd('}').TrimEnd().EndsWith("return requireCostFloor(ds);", StringComparison.Ordinal), "NCF optionalCostFloor: every other unknown floor (no profile, invalid config, other-class row, cost row without preset) still goes through requireCostFloor");
+			string req = Body(ncfCs, "protected int requireCostFloor(int ds)") ?? "";
+			Check(req.Contains("if (p != null) return p.RequireCostFloor(\"COST\", err);") && req.Contains("throw new InvalidOperationException(text);") && !req.Contains("optionalCostFloor") && !req.Contains("Warning"),
+				"NCF requireCostFloor itself is unchanged (Error + throw unknown-field:cost)");
+			Check(ncfCs.Contains("protected virtual int gxFloorTicks() { return requireCostFloor(1); }"), "NCF the default embedded-GX floor stays requireCostFloor (throwing) for every non-D-10 host");
+			string[] d10 = { "_POCPullbackLELX", "_POCPullbackSESX", "_AbsorptionRevFuturesLELX", "_AbsorptionRevFuturesSESX", "_StackedImblContLELX", "_StackedImblContSESX", "_DeltaDivRevFuturesLELX", "_DeltaDivRevFuturesSESX" };
+			foreach (string r in d10)
+			{
+				string f = r + ".Strategy.CS", s = Src(f), raw = File.ReadAllText(Path.Combine(s_root, f));
+				string fl = Body(s, "private void ensureFloor()") ?? "";
+				Check(fl.Contains("optionalCostFloor(1)") && !s.Contains("requireCostFloor("), "NCF " + r + " ensureFloor uses the non-throwing optionalCostFloor(1), never requireCostFloor");
+				string sc = Body(s, "override void StartCalc()") ?? "";
+				int b = sc.IndexOf("base.StartCalc()", StringComparison.Ordinal), e = sc.IndexOf("ensureFloor();", StringComparison.Ordinal);
+				Check(b >= 0 && e > b && sc.Contains("m_floorResolved = false;"), "NCF " + r + " resolves the cost floor eagerly at startup (ensureFloor after base.StartCalc), so the Warning is written there once per run");
+				Check(s.Contains("protected override int gxFloorTicks() { return optionalCostFloor(1); }"), "NCF " + r + " embedded GX reads the same non-throwing floor");
+				Check(!s.Contains("m_floorTicks <= 0) return double.NaN"), "NCF " + r + " riskNow treats floor 0 as no floor, not as unknown");
+				Check(raw.Contains("a symbol with no cost row logs one Warning at startup and no cost floor applies, so the stop distance is unchanged (Ettienne 2026-12-16)") && !raw.Contains("an unknown floor logs an Error and throws unknown-field:cost (#216)"),
+					"NCF " + r + " header Costs line: Warning, no floor, stop unchanged");
+			}
+			// floor 0 = no widening: the widened stop is the structural stop on both sides
+			Check(Ppb.widenStop(true, 100.0, 99.5, 0, 0.25) == 99.5 && Ppb.widenStop(false, 100.0, 100.5, 0, 0.25) == 100.5, "NCF widenStop with floor 0 leaves the structural stop unchanged (long and short)");
+			// non-D-10 callers keep the throwing requireCostFloor
+			foreach (string f in new[] { "sandbox/_PS_02_BalanceBreakClose.Strategy.CS", "sandbox/_PS_01_BalanceBreakPullback.Strategy.CS", "sandbox/_OF_01_StackedImbalanceRetest.Strategy.CS",
+				"sandbox/_AV_01_SwingHighAVWAP.Strategy.CS", "sandbox/_AV_02_ImpulseOriginAVWAP.Strategy.CS", "sandbox/_VW_01_TrendDayFirst.Strategy.CS", "_GenericExit.Strategy.CS" })
+				Check(File.Exists(Path.Combine(s_root, f)) && Src(f).Contains("requireCostFloor(1)") && !Src(f).Contains("optionalCostFloor"), "NCF " + f + " still reads the floor through the throwing requireCostFloor(1)");
 		}
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");

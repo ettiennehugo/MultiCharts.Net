@@ -77,7 +77,7 @@ namespace PowerLanguage.Strategy
 	// Exit orders: embedded GX (GxOrderPrefix DDRLE: DDRLELS, DDRLELT1, DDRLELT, DDRLELX, DDRLELF): the built-in fill-bar stop from exitPlan, then GX's working stop, single target and flat-by from exitBar.
 	//   The old LXStp, LXTgt and DdrFlat orders are gone; reports and saved charts that look for them must change.
 	// Fill assumption: MultiCharts backtest fills on a later bar; no Bar Magnifier for the acceptance runs
-	// Costs: the M-INSTR cost floor widens the stop (ES 14 / MES 20 / NQ 19 / MNQ 35 ticks); no fallback floor: an unknown floor logs an Error and throws unknown-field:cost (#216)
+	// Costs: the M-INSTR cost floor widens the stop (ES 14 / MES 20 / NQ 19 / MNQ 35 ticks); a symbol with no cost row logs one Warning at startup and no cost floor applies, so the stop distance is unchanged (Ettienne 2026-12-16); any other unknown floor logs an Error and throws unknown-field:cost (#216)
 	//
 	// ## 12. Trade management
 	// While open: GX only (no break-even, no trail, no scale-out, P-6); the strategy sends no stop or target of its own
@@ -573,6 +573,7 @@ namespace PowerLanguage.Strategy
 		private int m_lastBar;
 		private bool m_cfgDone;
 		private int m_floorTicks;   // D4: M-INSTR cost floor in ticks (ensureFloor); 0 until known
+		private bool m_floorResolved;   // Ettienne 2026-12-16: the floor is resolved once at startup (optionalCostFloor)
 		private bool m_streamBad, m_streamErrDone;
 		private DateTime m_cutoffLogDay;
 		private _OrderFlow.SessionPercentile m_absDelta;   // D-10 §12.4.3 calibrator, rebuilt in StartCalc
@@ -638,7 +639,8 @@ namespace PowerLanguage.Strategy
 			base.StartCalc();   // Tick Count guard and INSTR build: loud, not caught
 			m_lastBar = -1;
 			m_cfgDone = false;
-			m_floorTicks = 0;
+			m_floorTicks = 0; m_floorResolved = false;
+			ensureFloor();   // Ettienne 2026-12-16: resolve the cost floor at startup, so a symbol with no cost row logs its one Warning there
 			m_streamBad = TargetMode == EDdrTarget.Structural && DevProfileDataStream != 1; m_streamErrDone = false;
 			m_cutoffLogDay = DateTime.MinValue;
 			m_absDelta = new _OrderFlow.SessionPercentile(CalibSessions);
@@ -665,6 +667,9 @@ namespace PowerLanguage.Strategy
 			if (pos == 0 && m_candBar == Bars.CurrentBar) decide();
 			feedCalibrator();   // after this bar's signal has been evaluated (D-10 §2.5)
 		}
+
+		/// <summary>Embedded GX uses the same non-throwing floor as the strategy (Ettienne 2026-12-16): 0 = no cost row, no widening.</summary>
+		protected override int gxFloorTicks() { return optionalCostFloor(1); }
 
 		protected override void StopCalc() { base.StopCalc(); }
 
@@ -866,11 +871,12 @@ namespace PowerLanguage.Strategy
 			return true;
 		}
 
-		/// <summary>D-10 §2.6 item 2 + T-C2 (#216, Ettienne 2026-12-15: Error plus exception everywhere): the M-INSTR cost floor through the shared
-		/// requireCostFloor(1), which logs the Error and throws unknown-field:cost when the floor is unknown (was one Error and no trades). No fallback floor.</summary>
+		/// <summary>D-10 §2.6 item 2 (rev 1.10, Ettienne 2026-12-16): the M-INSTR cost floor through the shared optionalCostFloor(1). A symbol with no
+		/// cost row at all logs one startup Warning and gets no floor (stop unchanged); a known floor is used as before; a symbol that has a cost row but
+		/// an unknown floor, or no profile, still goes through requireCostFloor (Error + throw unknown-field:cost, #216). No fallback floor.</summary>
 		private void ensureFloor()
 		{
-			if (m_floorTicks <= 0) m_floorTicks = requireCostFloor(1);
+			if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }
 		}
 
 		/// <summary>D-10 §12.3 entry cutoff: no entry order on or after the GX flat-by cutoff minus NoEntryMinutesBeforeFlat (as SESX entryCutoff);

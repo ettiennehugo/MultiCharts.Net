@@ -1465,6 +1465,31 @@ static class Program
 	}
 
 	// ---------------------------------------------------------------- T-C2 loud cost floor (sandbox-roll-floor-migration §2)
+	// Ettienne 2026-12-16 / D-10 spec rev 1.10: the D-10 helper optionalCostFloor (_CustomSignal) takes the Warning / no-floor path only
+	// when p.floorSource == FloorSource.NoCost (no cost row at all); a symbol that has a cost row but an unknown floor keeps
+	// requireCostFloor (Error + throw unknown-field:cost). These checks pin the floorSource values that decision reads.
+	static void NcfFloorSource()
+	{
+		var pltr = InstrumentProfile.Build(In("PLTR", EAssetClass.Stock, "PLTR", 1, 100, 1), null, null);
+		Check(pltr.floorSource == FloorSource.NoCost && !new InstrumentConfig().costs.ContainsKey("Stock:PLTR"), "NCF PLTR (no cost row) floorSource no-cost -> D-10 Warning, floor 0");
+		var zn = InstrumentProfile.Build(In("@ZN", EAssetClass.Future, "ZN", 1, 64, 1000), null, null);
+		Check(zn.floorSource == FloorSource.NoCost, "NCF ZN (preset, no cost row) floorSource no-cost -> D-10 Warning, floor 0");
+		var c6b = new InstrumentConfig(); c6b.costs["Future:6B"] = 1000;
+		var b6 = InstrumentProfile.Build(In("6BZ26", EAssetClass.Future, "6B", 1, 10000, 62500), c6b, null);
+		var e6 = Throws(s => b6.RequireCostFloor("COST", s), "NCF 6B no-preset");
+		Check(b6.cost.known && b6.floorSource == FloorSource.NoPreset && b6.floorSource != FloorSource.NoCost && e6 != null && e6.Reason == "unknown-field:cost",
+			"NCF 6B (cost row present, no preset) floorSource no-preset, not no-cost -> still Error + throw unknown-field:cost");
+		var esS = InstrumentProfile.Build(In("ES", EAssetClass.Stock, "ES", 1, 10000, 1), null, null);
+		var eS = Throws(s => esS.RequireCostFloor("COST", s), "NCF stock ES mismatch");
+		Check(esS.floorSource == FloorSource.CostClassMismatch && esS.floorSource != FloorSource.NoCost && eS != null && eS.Reason == "unknown-field:cost",
+			"NCF stock ticker ES (Future:ES row of another class) floorSource cost-class-mismatch, not no-cost -> still Error + throw unknown-field:cost");
+		var bad = new InstrumentConfig(); bad.costs["Future:ES"] = -5;
+		var eb = Throws(s => InstrumentProfile.Build(In("@ES", EAssetClass.Future, "ES", 25, 100, 50), bad, s), "NCF invalid config");
+		Check(eb != null && eb.Reason == "unknown-field:config", "NCF invalid config is refused (unknown-field:config) before a profile exists; no profile -> requireCostFloor throws: " + (eb == null ? "no throw" : eb.Reason));
+		var es = InstrumentProfile.Build(In("@ES", EAssetClass.Future, "ES", 25, 100, 50), null, null);
+		Check(es.floorSource == null && es.costFloorTicks == 14, "NCF ES (cost row, known floor) floorSource null -> floor 14 unchanged");
+	}
+
 	static void Tc2RequireCostFloor()
 	{
 		var ok = new Dictionary<string, int> { { "ES", 14 }, { "MES", 20 }, { "NQ", 19 }, { "CL", 15 }, { "6E", 18 } };
@@ -1508,7 +1533,7 @@ static class Program
 
 	static int Main()
 	{
-		foreach (var t in new Action[] { T2Roots, T3Checks, T4Expiry, T5Digest, T6Windows, T7TradingDay, T8Derived, FxCrypto, T9Costs, CostRows20261208, CostRowsClSixE, Tc2RequireCostFloor, T11Texts, T13Hash, T16SessionEnds, T12Lines, M3Wiring, D2ExchangeTime, M6aWindow, M6eWeekly, M6fCluster, M7Floor, FlatCalendar, Sr7Rows, Margins159 })
+		foreach (var t in new Action[] { T2Roots, T3Checks, T4Expiry, T5Digest, T6Windows, T7TradingDay, T8Derived, FxCrypto, T9Costs, CostRows20261208, CostRowsClSixE, Tc2RequireCostFloor, NcfFloorSource, T11Texts, T13Hash, T16SessionEnds, T12Lines, M3Wiring, D2ExchangeTime, M6aWindow, M6eWeekly, M6fCluster, M7Floor, FlatCalendar, Sr7Rows, Margins159 })
 		{
 			try { t(); } catch (Exception ex) { Check(false, t.Method.Name + " threw " + ex.GetType().Name + ": " + ex.Message + ex.StackTrace); }
 		}

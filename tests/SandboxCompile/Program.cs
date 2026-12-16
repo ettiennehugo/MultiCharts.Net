@@ -1251,7 +1251,7 @@ static class Program
 			&& ps02f.Contains("m_floorTicks = requireCostFloor(1);") && !ps02f.Contains("skip(\"no-cost-floor\")"),
 			"T-C2: _GX_00_TestHost, _A2_40_CostModel, _GenericExit.FloorTicks and PS-02 read the floor through requireCostFloor(1)");
 		string host = Regex.Replace(File.ReadAllText(Path.Combine(root, "_CustomSignal.Strategy.CS")), @"//[^\n]*", "");
-		Check(host.Contains("protected int gxFloorTicks() { return requireCostFloor(1); }") && host.Contains("protected int requireCostFloor(int ds)")
+		Check(host.Contains("protected virtual int gxFloorTicks() { return requireCostFloor(1); }") && host.Contains("protected int requireCostFloor(int ds)")
 			&& host.Contains("p.RequireCostFloor(\"COST\", err)") && host.Contains("InstrumentReason.UnknownField(\"cost\")") && host.Contains("throw new InvalidOperationException(text);"),
 			"T-C2: gxFloorTicks goes through requireCostFloor (Error + throw unknown-field:cost; no return 0)");
 	}
