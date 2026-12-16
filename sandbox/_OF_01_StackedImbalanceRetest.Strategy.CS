@@ -162,7 +162,7 @@ namespace PowerLanguage.Strategy
 	{
 		protected sealed class Of01Config
 		{
-			public int minStack = 3, atrLength = 14, costFloorTicks = 14;
+			public int minStack = 3, atrLength = 14;
 			public double ratio = 3.0, minVol = 10 /* PLACEHOLDER for P70 */, closeTopFrac = 0.30, awayAtr = 1.0, targetR = 1.0;
 			public TimeSpan flat = new TimeSpan(15, 55, 0);
 		}
@@ -285,10 +285,10 @@ namespace PowerLanguage.Strategy
 				double stop = buyRun ? run[0] - tick : run[1] + tick;
 				double entry = buyRun ? run[1] : run[0];
 				double risk = Math.Abs(entry - stop);
-				if (risk < Cfg.costFloorTicks * tick)
+				if (risk < requireCostFloor(1) * tick)
 				{
-					stop = buyRun ? entry - Cfg.costFloorTicks * tick : entry + Cfg.costFloorTicks * tick;
-					risk = Cfg.costFloorTicks * tick;
+					stop = buyRun ? entry - requireCostFloor(1) * tick : entry + requireCostFloor(1) * tick;
+					risk = requireCostFloor(1) * tick;
 				}
 				m_buyRun = buyRun;
 				m_zLo = run[0]; m_zHi = run[1]; m_stop = stop;

@@ -285,8 +285,7 @@ namespace PowerLanguage.Strategy
 		}
 		private double widen(double entry, double stop)
 		{
-			int ticks = 1;
-			try { InstrumentProfile p = InstrumentProfileOf(1); if (p != null && p.costFloorTicks > 0) ticks = p.costFloorTicks; } catch (Exception) { }
+			int ticks = requireCostFloor(1);   // T-C2/T-C3: M-INSTR cost floor; Error + throw unknown-field:cost when unknown (no 1-tick fallback)
 			double floor = ticks * tickSize();
 			return entry - stop < floor ? entry - floor : stop;
 		}

@@ -258,7 +258,7 @@ namespace PowerLanguage.Strategy
 			double height = m_vah - m_val;
 			double tick = tickSize();
 			double stop = longSide ? m_vah - 0.3 * height : m_val + 0.3 * height;
-			double floor = 14 * tick;
+			double floor = requireCostFloor(1) * tick;
 			if ((longSide ? entry - stop : stop - entry) < floor) stop = entry - (longSide ? floor : -floor);
 			double target = longSide ? m_vah + height : m_val - height;
 			int flat = m_event.Hour < 12 ? etToExchangeHhmm(1130) : -1;

@@ -264,7 +264,7 @@ namespace PowerLanguage.Strategy
 			double structural = m_side > 0 ? m_extreme - tick : m_extreme + tick;
 			double cap = entry - m_side * 1.2 * atr;
 			if (m_side * (entry - structural) > m_side * (entry - cap)) structural = cap;
-			double floor = 14 * tick;
+			double floor = requireCostFloor(1) * tick;
 			if (m_side * (entry - structural) < floor) structural = entry - m_side * floor;
 			if (!sized(entry, structural)) { if (journalOn()) trace(ETraceLevel.Journal, "A2-28 skip: sizer q 0"); m_done = true; return; }
 			string name = m_side > 0 ? "A228LE" : "A228SE";

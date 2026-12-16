@@ -149,7 +149,7 @@
 // Manual v4 example 29 - PS-22 composite LVN-edge rejection, with the HVN-ceiling veto as a separate (switchable) layer.
 // Level: LVN edges of the 20-session RTH composite (Composite(1, 20).lvns). Long: a 5m bar trades down into an LVN (low <= lvn.high)
 // from above and closes back above lvn.high + delta in its upper half (rejection close, PS-16 without the slowness filter).
-// Short mirrors at lvn.low. Entry: market next bar. Stop: max(bar extreme -/+ 1 tick, 14-tick floor). Target 1 R.
+// Short mirrors at lvn.low. Entry: market next bar. Stop: max(bar extreme -/+ 1 tick, cost floor). Target 1 R.
 // Veto (Cfg.hvnVeto, tested separately): skip a long whose 1 R target lies beyond the low of the nearest composite HVN above.
 // Window 09:45-15:00 ET, one trade per day. Chart: Data1 = 1-minute. Data2 = 5-minute. dxFeed continuous UNADJUSTED. Features: F-COMP (lvns/hvns), F-TM.
 using System;
@@ -165,7 +165,6 @@ namespace PowerLanguage.Strategy
 			public int n = 20, deltaTicks = 1;
 			public bool hvnVeto = false;              // the veto layer is its own test arm
 			public TimeSpan from = new TimeSpan(9, 45, 0), to = new TimeSpan(15, 0, 0), flat = new TimeSpan(15, 55, 0);
-			public int costFloorTicks = 14;
 		}
 		protected Ps22Config Cfg { get; } = new Ps22Config();
 
@@ -248,7 +247,7 @@ namespace PowerLanguage.Strategy
 				if (l <= z.high && BarsOfData(2).Close[1] > z.high && c > z.high + d && c >= mid) side = +1;       // support edge held
 				else if (h >= z.low && BarsOfData(2).Close[1] < z.low && c < z.low - d && c <= mid) side = -1;    // resistance edge held
 				if (side == 0) continue;
-				double stop = side > 0 ? Math.Min(l - tick, c - Cfg.costFloorTicks * tick) : Math.Max(h + tick, c + Cfg.costFloorTicks * tick);
+				double stop = side > 0 ? Math.Min(l - tick, c - requireCostFloor(1) * tick) : Math.Max(h + tick, c + requireCostFloor(1) * tick);
 				double r = Math.Abs(c - stop), target = c + side * r;
 				string why = null;
 				if (Cfg.hvnVeto && side > 0 && hvnCeilingBelow(c, target)) why = "1R target beyond HVN ceiling";

@@ -168,7 +168,6 @@ namespace PowerLanguage.Strategy
 		protected sealed class Mt02Config
 		{
 			public double zoneAtr = 0.25, stopHeight = 0.25, targetHeight = 1.0;
-			public int costFloorTicks = 14;                    // catalogue 2.1: ES cost floor; stop distance = max(structural, floor), size never shrunk
 			public int timeStopSessions = 7;
 		}
 		protected Mt02Config Cfg { get; } = new Mt02Config();
@@ -273,7 +272,7 @@ namespace PowerLanguage.Strategy
 			m_stop = m_vah - Cfg.stopHeight * m_height; m_target = m_vah + Cfg.targetHeight * m_height;
 			if (Bars.Close[0] <= m_stop || Bars.Close[0] >= m_target) { m_doneWeek = true; return; }
 			double r = Bars.Close[0] - m_stop;   // R from the planned (signal-close) entry
-			if (r < Cfg.costFloorTicks * tickSize()) { r = Cfg.costFloorTicks * tickSize(); m_stop = Bars.Close[0] - r; }   // catalogue 2.1: widen to the cost floor
+			if (r < requireCostFloor(1) * tickSize()) { r = requireCostFloor(1) * tickSize(); m_stop = Bars.Close[0] - r; }   // catalogue 2.1: widen to the cost floor
 			m_q = entryOpen() ? proposeSize(1, Bars.Close[0], m_stop) : 0;   // #159 / T-SR2: the shared sizer; not resized to fit
 			if (entryOpen() && m_q < 1) { m_doneWeek = true; journal($"skip: sizer q 0 (stop {r / tickSize():F0} ticks)"); return; }
 			(entryOpen() ? m_le : null)?.Send(m_q); m_doneWeek = true; m_lxStp.Send(m_stop);

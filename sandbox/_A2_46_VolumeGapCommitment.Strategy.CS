@@ -273,9 +273,7 @@ namespace PowerLanguage.Strategy
 
 		private int floorTicks()
 		{
-			try { InstrumentProfile p = InstrumentProfileOf(1); if (p != null && p.costFloorTicks > 0) return p.costFloorTicks; }
-			catch (Exception) { }
-			return 1;
+			return requireCostFloor(1);   // T-C2/T-C3: Error + throw unknown-field:cost when unknown (no return-1 fallback)
 		}
 		private double widen(bool longSide, double entry, double stop)
 		{

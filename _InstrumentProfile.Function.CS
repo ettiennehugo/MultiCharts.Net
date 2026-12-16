@@ -286,6 +286,36 @@ namespace PowerLanguage.Function
 				"MC stock SPY (ARCA): tick 0.01, bpv 1 (fixture 01M6HSDC62GCMK5ZANKB61PD5T)", null),
 			new InstrumentPresetRow("AMD", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
 				"Stock AMD (NASDAQ): tick 0.01, bpv 1 as every US stock in MC", "VERIFY detected tick 0.01 / bpv 1 on AMD in MC (no INSTR fixture dump yet)"),
+			// #216 (Ettienne 2026-12-15): provisional stock / ETF rows so the LE-01..07 and other stock / ETF runs have a floor after T-C2. PLTR is deliberately left
+			// without a preset and without a cost row: it is the native no-cost root for the unknown-field:cost throw check.
+			new InstrumentPresetRow("QQQ", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("TQQQ", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("SQQQ", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("IWM", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("AAPL", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("SSO", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("UPRO", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("QLD", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("SPXU", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("XLF", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("XLE", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("MSFT", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("META", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
+			new InstrumentPresetRow("JPM", EAssetClass.Stock, 0.01, 1, "USD", 0, null, null, 0, ECalendar.Nyse, null,
+				"PROVISIONAL (2026-12-15): stock / ETF preset as SPY / AMD (tick 0.01, bpv 1) so the provisional cost floor is computed", "PROVISIONAL (2026-12-15): VERIFY detected tick 0.01 / bpv 1 in MC"),
 		};
 
 		public static IList<InstrumentPresetRow> Rows { get { return Array.AsReadOnly(s_rows); } }
@@ -471,7 +501,14 @@ namespace PowerLanguage.Function
 			{ CostKey(EAssetClass.Future, "ES"), 1700 }, { CostKey(EAssetClass.Future, "MES"), 250 },
 			{ CostKey(EAssetClass.Future, "NQ"), 948 }, { CostKey(EAssetClass.Future, "MNQ"), 172 },
 			{ CostKey(EAssetClass.Future, "CL"), 1472 }, { CostKey(EAssetClass.Future, "6E"), 1117 },
-			{ CostKey(EAssetClass.Stock, "SPY"), 3 }, { CostKey(EAssetClass.Stock, "AMD"), 3 } };
+			{ CostKey(EAssetClass.Stock, "SPY"), 3 }, { CostKey(EAssetClass.Stock, "AMD"), 3 },
+			// #216 PROVISIONAL (2026-12-15): IBKR fixed fee + 1 tick slippage, not account-verified. Each 3 cents per share, as SPY / AMD:
+			// IBKR Pro Fixed 2 x $0.005 + one $0.01 tick per side ($0.02) = $0.03 -> floor 30 ticks ($0.30). No PLTR row (the native no-cost throw check root).
+			{ CostKey(EAssetClass.Stock, "QQQ"), 3 }, { CostKey(EAssetClass.Stock, "TQQQ"), 3 }, { CostKey(EAssetClass.Stock, "SQQQ"), 3 },
+			{ CostKey(EAssetClass.Stock, "IWM"), 3 }, { CostKey(EAssetClass.Stock, "AAPL"), 3 }, { CostKey(EAssetClass.Stock, "SSO"), 3 },
+			{ CostKey(EAssetClass.Stock, "UPRO"), 3 }, { CostKey(EAssetClass.Stock, "QLD"), 3 }, { CostKey(EAssetClass.Stock, "SPXU"), 3 },
+			{ CostKey(EAssetClass.Stock, "XLF"), 3 }, { CostKey(EAssetClass.Stock, "XLE"), 3 }, { CostKey(EAssetClass.Stock, "MSFT"), 3 },
+			{ CostKey(EAssetClass.Stock, "META"), 3 }, { CostKey(EAssetClass.Stock, "JPM"), 3 } };
 		public string costSource = "Ettienne 2026-10-31";   // unchanged on purpose: it is printed in every INSTR cost(...) text and hashed in configHash; per-row dates are in the summary above
 		public Dictionary<string, string> dataNotes = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -1349,6 +1386,17 @@ namespace PowerLanguage.Function
 		InstrumentProfile() { }
 
 		public InstrumentSubject Subject(string engine) { return new InstrumentSubject(engine, name, assetClass, root, sessionName); }
+
+		/// <summary>T-C2 (sandbox-roll-floor-migration §2, m-instr §9.1 rule 5): the cost floor in ticks for a floor-using study. A stream
+		/// with no known floor (no cost row, no preset, or a cost row of the other class: floor(Unknown src=…)) writes the Error line and
+		/// throws unknown-field:cost. There is no fallback floor (no 14-tick ES literal, no 1-tick or 0 floor).</summary>
+		public int RequireCostFloor(string engine, Action<string> errorSink)
+		{
+			if (cost.known && costFloorTicks > 0) return costFloorTicks;
+			InstrumentError.Fail(errorSink, Subject(engine), InstrumentReason.UnknownField("cost"), "floor(Unknown src=" + (floorSource ?? "?") + ")",
+				"add an approved InstrumentConfig.costs row (and preset) for " + (string.IsNullOrEmpty(root) ? "?" : root) + "; there is no fallback floor");
+			return -1;   // unreachable: Fail throws
+		}
 
 		/// <summary>Plain inputs (the host adapter reads them typed from Bars.Info / ASymbolInfo2).</summary>
 		public struct Inputs

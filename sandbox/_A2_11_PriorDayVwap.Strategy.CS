@@ -239,7 +239,7 @@ namespace PowerLanguage.Strategy
 			if (!(Bars.Close[0] > m_hlHigh)) return;
 			double tick = tickSize();
 			double stop = m_hl - tick;
-			double floor = 14 * tick;
+			double floor = requireCostFloor(1) * tick;
 			if (Bars.Close[0] - stop < floor) stop = Bars.Close[0] - floor;
 			double risk = Bars.Close[0] - stop;
 			VpExtra prior = PriorRthProfile();

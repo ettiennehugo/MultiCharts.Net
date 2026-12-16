@@ -165,7 +165,6 @@ namespace PowerLanguage.Strategy
 		{
 			public double k = 2.5, closeZone = 0.2, disasterTr = 1.5;
 			public TimeSpan from = new TimeSpan(10, 0, 0), to = new TimeSpan(15, 0, 0), flat = new TimeSpan(15, 55, 0);
-			public int costFloorTicks = 14;
 		}
 		protected A251Config Cfg { get; } = new A251Config();
 		private static readonly TimeSpan[] Releases = { new TimeSpan(8, 30, 0), new TimeSpan(10, 0, 0), new TimeSpan(14, 0, 0) };
@@ -226,7 +225,7 @@ namespace PowerLanguage.Strategy
 		{
 			base.CalcBar();
 			if (Bars.Status != EBarState.Close || Bars.CurrentBar < 2) return;
-			double tick = tickSize(), floor = Cfg.costFloorTicks * tick;
+			double tick = tickSize(), floor = requireCostFloor(1) * tick;
 			int pos = StrategyInfo.MarketPosition;
 			_TodNormaliser tod = TodNormaliser;
 						// Exits. The only place this bar sends an exit order. A later GX exitPlan replaces this local function.

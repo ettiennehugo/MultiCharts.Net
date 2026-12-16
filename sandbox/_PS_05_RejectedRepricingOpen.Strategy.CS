@@ -148,7 +148,7 @@
 // Manual v4 example 30 - PS-05 rejected repricing open (Keller IX-3; gap-up side shown in words, both sides coded).
 // Filter: RTH open outside the prior RTH value area by >= 0.25 x ATR20d, with |open - prior RTH close| <= 1.5 x ATR20d.
 // Signal: by 10:15 ET, two 5m closes back inside the prior VA (gap up: close <= prior VAH). Entry: sell stop 1 tick through the low
-// of the second inside bar (buy stop through the high for a gap down). Stop: max(session extreme + 1 tick, 14-tick floor).
+// of the second inside bar (buy stop through the high for a gap down). Stop: max(session extreme + 1 tick, cost floor).
 // Target: prior POC (the "then opposite VA edge" leg is not coded: one target). The prior profile is skipped if it crosses a roll.
 // Chart: Data1 = 1-minute. Data2 = 5-minute. Features: F-VP (PriorRthProfile), F-SESS (Session), M-DAILY (Atr20d), F-TM.
 using System;
@@ -164,7 +164,6 @@ namespace PowerLanguage.Strategy
 			public int insideCloses = 2;
 			public double minOutsideAtr = 0.25, maxGapAtr = 1.5;
 			public TimeSpan signalBy = new TimeSpan(10, 15, 0), flat = new TimeSpan(15, 55, 0);
-			public int costFloorTicks = 14;
 		}
 		protected Ps05Config Cfg { get; } = new Ps05Config();
 
@@ -267,7 +266,7 @@ namespace PowerLanguage.Strategy
 				m_inside = inside ? m_inside + 1 : 0;
 				if (m_inside < Cfg.insideCloses) return;
 				double trig = m_side < 0 ? BarsOfData(2).Low[0] - tick : BarsOfData(2).High[0] + tick;
-				double stop = m_side < 0 ? Math.Max(s.rthHigh + tick, trig + Cfg.costFloorTicks * tick) : Math.Min(s.rthLow - tick, trig - Cfg.costFloorTicks * tick);
+				double stop = m_side < 0 ? Math.Max(s.rthHigh + tick, trig + requireCostFloor(1) * tick) : Math.Min(s.rthLow - tick, trig - requireCostFloor(1) * tick);
 				if (m_side * (m_poc - trig) <= 0)
 				{ if (journalOn()) trace(ETraceLevel.Journal, $"PS-05 {day:yyyy-MM-dd} skip: target behind trigger"); m_done = true; return; }
 				m_trigger = trig; m_stop = stop;

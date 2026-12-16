@@ -162,7 +162,6 @@ namespace PowerLanguage.Strategy
 			public double osLevel = 20;
 			public TimeSpan from = new TimeSpan(9, 45, 0), to = new TimeSpan(15, 0, 0), flat = new TimeSpan(15, 55, 0);
 			public TimeSpan halfDayExitBefore = new TimeSpan(0, 5, 0);   // early-close days: flat at RthCloseEt - 5 min
-			public int costFloorTicks = 14;  // catalogue 2.1: ES cost floor; stop distance = max(structural, floor), size never shrunk
 			public double trailKeep = 0.5;   // after +1R: protect 50% of the peak open profit
 		}
 		protected A257Config Cfg { get; } = new A257Config();
@@ -305,7 +304,7 @@ namespace PowerLanguage.Strategy
 			if (!rthWindow) { if (journalOn()) trace(ETraceLevel.Journal, $"A2-57 first OS {t:HH:mm} outside 09:45-15:00: turn forfeited"); return true; }
 			double tick = tickSize();
 			double trigger = h + tick, planStop = Math.Min(l, double.IsNaN(prevLow) ? l : prevLow) - tick;
-			if (trigger - planStop < Cfg.costFloorTicks * tick) planStop = trigger - Cfg.costFloorTicks * tick;   // catalogue 2.1: widen to the cost floor
+			if (trigger - planStop < requireCostFloor(1) * tick) planStop = trigger - requireCostFloor(1) * tick;   // catalogue 2.1: widen to the cost floor
 			m_trigger = trigger; m_planStop = planStop;
 			m_validLeft = Cfg.validBars + 1;        // decremented on this bar's new12 pass, leaving 2 full 12m bars
 			if (journalOn())

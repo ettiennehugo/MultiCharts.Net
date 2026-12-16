@@ -52,7 +52,7 @@
 // ## 10. Position sizing and risk
 // Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). qR is the Turtle 1 percent formula: RiskPct of equity over the distance from the entry stop to the 20-day exit stop, times BigPointValue. Zero skips that side.
 // Risk limit: qR at the channel distance (RiskPct default 1, not widened to the cost floor); q < 1 skips that side with a rate-limited "size 0 (<cap>)" line.
-// Size is never shrunk to fit a stop: the channel distance is the risk. The 14-tick floor does not widen this stop.
+// Size is never shrunk to fit a stop: the channel distance is the risk. The cost floor does not widen this stop.
 //
 // ## 11. Orders, execution, and costs
 // Entry order: named in Create when this file trades.
@@ -266,8 +266,7 @@ namespace PowerLanguage.Strategy
 
 		private double widen(bool buy, double entry, double stop)
 		{
-			int ticks = 1;
-			try { InstrumentProfile p = InstrumentProfileOf(1); if (p != null && p.costFloorTicks > 0) ticks = p.costFloorTicks; } catch (Exception) { }
+			int ticks = requireCostFloor(1);   // T-C2/T-C3: M-INSTR cost floor; Error + throw unknown-field:cost when unknown (no 1-tick fallback)
 			double floor = ticks * tickSize();
 			if (buy && entry - stop < floor) return entry - floor;
 			if (!buy && stop - entry < floor) return entry + floor;

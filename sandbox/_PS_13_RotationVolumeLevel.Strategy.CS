@@ -162,7 +162,6 @@ namespace PowerLanguage.Strategy
 			public double boxAtr = 1.5, breakoutAtr = 1.5;
 			public int atrDailyLength = 200;
 			public double stopFraction = 0.10;                 // sweep {0.10, 0.20} x ATR200d
-			public int costFloorTicks = 14;                     // catalogue 2.1: ES cost floor; stop distance = max(structural, floor), size never shrunk
 			public int validSessions = 5;
 			public TimeSpan from = new TimeSpan(9, 45, 0), to = new TimeSpan(15, 30, 0), flat = new TimeSpan(15, 55, 0);   // catalogue 2.1 intraday rules
 			public TimeSpan halfDayExitBefore = new TimeSpan(0, 5, 0);   // early-close days: flat at RthCloseEt - 5 min
@@ -299,7 +298,7 @@ namespace PowerLanguage.Strategy
 			double atrD = atrDaily();
 			if (!(atrD > 0)) return;
 			double tick = tickSize();
-			double risk = Math.Max(Cfg.stopFraction * atrD, Cfg.costFloorTicks * tick);   // catalogue 2.1: stop = max(structural, cost floor)
+			double risk = Math.Max(Cfg.stopFraction * atrD, requireCostFloor(1) * tick);   // catalogue 2.1: stop = max(structural, cost floor)
 			m_level = e.poc; m_side = side; m_levelDay = GlobexDate(Bars.Time[0]); m_levelSessions = 0; justArmed = true;
 			m_stop = m_level - side * risk; m_target = m_level + side * Cfg.targetR * risk;
 			var ctx = new Dictionary<string, string> { { "boxH", boxH.ToString() }, { "boxL", boxL.ToString() }, { "atr15", atr15.ToString("F2") }, { "atrD", atrD.ToString("F2") } };

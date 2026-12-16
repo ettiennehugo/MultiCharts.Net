@@ -165,7 +165,6 @@ namespace PowerLanguage.Strategy
 		{
 			public int atrLength = 14, validCloses = 2, deltaTicks = 2, n = 20, ds60 = 3;
 			public double clusterMult = 2.0, pauseAtr = 0.7;
-			public int costFloorTicks = 14;
 		}
 		protected Ps12Config Cfg { get; } = new Ps12Config();
 
@@ -269,7 +268,7 @@ namespace PowerLanguage.Strategy
 			double tick = tickSize(), lvn = double.NaN;
 			VpExtra comp = Composite(1, Cfg.n);
 			if (comp != null) foreach (Node z in comp.lvns) if (z.high < m_cluster && (double.IsNaN(lvn) || z.low > lvn)) lvn = z.low;
-			double stop = double.IsNaN(lvn) ? m_cluster - Cfg.costFloorTicks * tick : Math.Min(lvn - tick, m_cluster - Cfg.costFloorTicks * tick);
+			double stop = double.IsNaN(lvn) ? m_cluster - requireCostFloor(1) * tick : Math.Min(lvn - tick, m_cluster - requireCostFloor(1) * tick);
 			_PriceActionEngine pa = PriceActionEngine;
 			_Pivot sh = pa != null ? pa.LastHigh(0) : null;
 			string why = sh == null || sh.price <= m_cluster ? "no swing high above" : null;
