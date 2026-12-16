@@ -12,7 +12,7 @@
 
 ## 0. Open items
 - All P-1 … P-31 are decided or taken as recommended (§12.1 of the spec).
-- **P-32** (Proposed, strategy Data1 resolution for `FibUseData1`) is strategy-side and does not change any Gate-0 constant.
+- **P-32** (decided by Ettienne 2026-12-15 9:07 PM ET: `FibUseData1` dropped, strategy Data1 1 minute or finer) is strategy-side and does not change any Gate-0 constant.
 ## 1. What is added, and what must not change
 - `EGate0Family` **appends** `Fib = 14` and `MtfConfluence = 15`; level-study Variant validation becomes 0..15.
 - **Unchanged and byte-identical (T-F20):** Variants 0..13 (incl. BackAdjusted runs), their 36 types, keys, controls, `Holm m = 36`, the shared `PreRegistration()` line, the existing buckets and `m_atr5`, and every G0-b canary. Variant 0 keeps families 1..13 only (P-8).
