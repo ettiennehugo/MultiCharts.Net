@@ -2,7 +2,7 @@
 
 > **Percent inputs are fractions (0–1), per PR #200.** This spec has one percent-style input, `FibMinLegPctl` (0–1). Fibonacci ratios (0.382, 1.618, …) are ratios of a swing, not percentages, and are written as decimals throughout.
 
-**Rev 1.0 (draft), Tuesday 2026-12-15 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec, then implements it. **Docs only:** this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges.
+**Rev 1.1 (draft), Tuesday 2026-12-15 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec, then implements it. **Docs only:** this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges.
 
 **Request.** Ettienne asked on 2026-11-08 for a G0 spec that adds a Fibonacci level family and a multi-timeframe (MTF) confluence mode, to be built after strategy exploration had produced workable signals. On 2026-12-15 (t932u) he asked for this item to be started and driven to completion with Coder.
 
@@ -14,6 +14,7 @@
 | Rev | Date | Change |
 |---|---|---|
 | 1.0 (draft) | 2026-12-15 | First draft. |
+| 1.1 (draft) | 2026-12-15 | Pre-registration note `specs/gate0-prereg-fib-mtf.md` added; P-14 marked settled (Ettienne, 2026-12-15). |
 
 ---
 
@@ -358,7 +359,7 @@ Each code PR adds its new .CS files to `PLStudies.csproj` as `Compile Include` (
 | P-11 | Pivot strengths | 5 / 4 / 3 on 30m / 60m / daily, look 8 × strength | Keller-style doubling (e.g. 20/40/80 on one timeframe) |
 | P-12 | Ratio set | StandardExt: 0.236, 0.382, 0.5, 0.618, 0.786, 1.272, 1.618 | Core (0.382/0.5/0.618) to cut the type count |
 | P-13 | Witness groups | VP, VWAP/AVWAP, PriorDay (incl. IB/ON) in Gate 0; DVP optional in strategies only | split PriorDay into PriorDay and IB/ON |
-| P-14 | Build timing | start now (t932u), although the 2026-11-08 request put it after several workable signals | wait for more workable signals |
+| P-14 | Build timing | **Settled (Ettienne, 2026-12-15, t932u): build now**, although the 2026-11-08 request put it after several workable signals | — |
 
 ---
 
