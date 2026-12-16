@@ -2,13 +2,13 @@
 
 > **Percent inputs are fractions (0–1), per PR #200.** This spec has one percent-style input, `FibMinLegPctl` (0–1). Fibonacci ratios (0.382, 1.618, …) are ratios of a swing, not percentages, and are written as decimals throughout.
 
-**Rev 1.4 (draft), Tuesday 2026-12-15 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec, then implements it. **Docs only:** this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges.
+**Rev 1.5 (draft), Tuesday 2026-12-15 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec, then implements it. **Docs only:** this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges.
 
 **Request.** Ettienne asked on 2026-11-08 for a G0 spec that adds a Fibonacci level family and a multi-timeframe (MTF) confluence mode. On 2026-12-15 (t932u) he asked for it to be started now and driven to completion with Coder (P-14, settled).
 
 **Base.** `origin/main` @ `19a9970` (the #213 merge). Every `file:line` below was read at that SHA.
 
-**Status words.** **Decided** = fixed by an earlier Ettienne decision or a standing rule (cited). **Spec choice** = Analyst's default, open to Coder review. **Decided (Ettienne, 2026-12-15 8:55 PM ET)** = answered on the §12 card. **Decided (recommended, 2026-12-15)** = recommendation taken as told to Ettienne, unless he objects. **Proposed (P-n)** = still needs Ettienne's confirmation; listed in §12. The pre-registration note `specs/gate0-prereg-fib-mtf.md` (rev 1.2) records the Gate-0 constants and is part of this PR.
+**Status words.** **Decided** = fixed by an earlier Ettienne decision or a standing rule (cited). **Spec choice** = Analyst's default, open to Coder review. **Decided (Ettienne, 2026-12-15 8:55 PM ET)** = answered on the §12 card. **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received** = a recommendation Ettienne did not answer himself (not a card answer). **Decided (Ettienne, 2026-12-15 9:03 PM ET; recommended option)** = P-27..P-31, answered at 9:03 PM ET. **Proposed (P-n)** = still needs Ettienne's confirmation; listed in §12. The pre-registration note `specs/gate0-prereg-fib-mtf.md` (rev 1.5) records the Gate-0 constants and is part of this PR.
 
 ## Changelog
 | Rev | Date | Change |
@@ -18,6 +18,7 @@
 | 1.2 (draft) | 2026-12-15 | Coder review of 96d7aa6 (22 comments, all checked against 19a9970). **Blockers fixed:** (1) Variant 15 gets a separate, never-registered witness list built as if families 1..13 were enabled (§5.1); (2) registered types per variant and mode, including ControlRT/ControlFL (§4.1); (3) Holm m = 10 on Variants 14/15, report-only rows in a separate unregistered aux study (§5.6); (4) separate `G0F PRE-REGISTERED` line on Variants 14/15 only (§8); (5) the G0-c shadow never allocates or feeds the Fib core and BackAdjusted is refused on 14/15 (§2.5); (6) strategy host in `_CustomSignal` with a virtual `fibWitnesses` hook overridden by the VP bases, typed accessor per group (§5.1.2, §7.2). **Non-blockers:** pivots now come from hosted `_PriceActionEngine` instances through their MC-free `Add()` (no mirrored tracker; warm-up = `IsWarm`) and ATR_τ is that engine's `Atr` (§2.1, §2.4); rounding is `Math.Round(x / tick) * tick` (to-even, the Gate-0 convention); DV-5.2 wording; percentile rank and history defined; "strictly after" test; study key unchanged; 60m P-3 options restated against the clock-aligned `Gate0Bucket`; no near filter in Gate 0 (stated); Data1/stream validation; HtfStreams rule; daily-session label from typed sessions; `InstrumentError.Fail` signature and null-profile scope; test placement (region extraction, MtfTests feed, InstrumentTests, GxMcCompile); §11 no stacked PRs; every new default added to §12 with a recommendation. |
 | 1.3 (draft) | 2026-12-15 | Coder re-review of e595627. **N1 (remaining part of B2):** the Gate-0 daily bar gets its real close time (the close time of the session's last RTH bar, on every day incl. half-days and early-ending data), not the trading-day date, so a daily swing confirmed at the close of session D is first registered at the open of D+1 (new §3.1 rule, §2.3, §4.2, T-F08 daily case, T-F07). **N2:** Data1 with `FibUseData1` must be Regular Minute ≥ 5, Hour or Day; Tick, Second, Minute < 5 and non-Regular Data1 are refused with a named error (§10.2). **N3:** the aux `Analyse` result's own `pHolm` and `verdict` are cleared, and `G0F REPORT` lines carry no verdict (§5.6, T-F19). Prereg bumped to rev 1.3. |
 | 1.4 (draft) | 2026-12-15 | Ettienne's §12 card answers (2026-12-15 8:55 PM ET). **P-2:** Gate 0 Fib timeframes are 15m, 30m, 60m, daily; fourth FibTf group; tfCount 0..4; Holm G0-F stays m = 10 (types unchanged, recomputed §5.6). **P-3:** 60m RTH-anchored from 09:30 with a new aggregator `FibRthBucket` (§3.1); strategy 60m stream rule and its mismatch (§3.2, new P-27). **P-11:** Keller-style doubling ranges on every timeframe: strengths 20/40/80 on each τ, lookback 8 × strength (§2.1–2.2); Fib witness groups count per τ across ranges (§5.1, §5.4); new inputs `FibPivot`/`FibRanges`. **P-5:** tolerance 0.30 × 5m ATR: Gate 0 `m_atr5`, strategies own Wilder ATR14 on RTH 5m buckets built from Data1 (§5.2). **P-18:** `FibStream1/2/3` = 2/3/4 with daily Data4; which resolution sits on which stream is P-29 (recommended 15m, 30m, daily). All other P-items decided as recommended. Coder nit: typed resolution members in §10.2. Ettienne 8:57 PM ET: strictness settings (min score, mode, near-ATR) are adjustable strategy inputs, fixed in Gate 0 (§10.1, §10.2). New Proposed: P-27 (strategy 60m alignment), P-28 (number of doubling ranges), P-29 (which three timeframes strategies use), P-30 (`FibConfMinScore` range with 4 Fib groups), P-31 (report-only split by range). |
+| 1.5 (draft) | 2026-12-15 | **Ettienne 9:03 PM ET, recommended options taken:** P-27 strategy 60m stream on the RTH day-session template, `h60Align` logged, checked in N-F5/N-F6 (§3.2); P-28 FibRanges = 3, strengths 20/40/80 (§2.1); P-29 strategy Data2 = 15m, Data3 = 30m, Data4 = daily (§3.2, §10.2); P-30 `FibConfMinScore` range 2..8 (§10.2); P-31 report-only split by doubling range added, labels `@S<s_j>` from the actual strengths (§4.1, §5.6). **Coder rev 1.4 re-review (8834517):** B-R4-1 strategy daily bar close time derived from the Data1 bar where the daily is first seen closed (§2.3, §3.2, N-F5); B-R4-2 5m ATR also from Data1 that is exactly Regular Minute 5, FibUseData1 then requires Minute 5 (**Proposed P-32**, §5.2, §10.2); N-R4-1 `rollOn(1)` named; N-R4-2 ATR5 = 0 guard; N-R4-3 60m session-close flush before next RTH-open registration; N-R4-4 duplicate timeframe compared by duration; N-R4-5 daily s = 80 warm-up; nits (prereg rev citation, §7.3, log fields); §12.1 labels for items Ettienne did not answer himself. |
 
 ---
 
@@ -106,8 +107,9 @@ B is the newer anchor, A the older one (§2.2). Let D = B − A (positive for an
 
 **Decision (P-11, Ettienne 2026-12-15 8:55 PM ET): Keller-style doubling on one timeframe replaces 5/4/3 per timeframe.** Reading used here:
 - **Base timeframe:** each Fib timeframe τ is itself the "one timeframe". On every τ the core runs the doubling ladder on that τ's own closed bars. The multi-timeframe confluence (P-2, family 15) still compares Fib levels across τ.
-- **Ladder:** ranges j = 1..FibRanges with strength **s_j = FibPivot · 2^(j−1)**: **20, 40, 80** for FibRanges = 3 (the DV-5.1 default, recommended) or 20, 40, 80, 160 for 4 (book maximum). **(P-28)**
+- **Ladder:** ranges j = 1..FibRanges with strength **s_j = FibPivot · 2^(j−1)**: **20, 40, 80** for FibRanges = 3 (the DV-5.1 default, recommended) or 20, 40, 80, 160 for 4 (book maximum). **P-28, Decided (Ettienne, 2026-12-15 9:03 PM ET; recommended option): FibRanges = 3, strengths 20, 40, 80.** Strategies may still set FibRanges 1..4.
 - **Lookback:** FibLookMult = **8** × s_j τ-bars, as Keller and DV-5.2.
+- **Daily warm-up (N-R4-5):** on the daily timeframe, s = 80 confirms 80 sessions after the extreme bar, and the lookback is 8 × 80 = 640 sessions. Early data and the period after a roll therefore have empty large daily ranges for a long time; this is expected, not an error.
 - **Range count per τ:** the doubling replaces the single swing per timeframe of rev 1.3, so each τ holds up to FibRanges swings ("ranges"), one per j.
 
 **Hosted engines.** For each (τ, j) the core owns one `_PriceActionEngine` and feeds it closed τ-bars through the existing MC-free `Add(barNumber, time, o, h, l, c, v)` (L270), the DV-5.1 hosting pattern. Config (set in code, never an input):
@@ -128,12 +130,13 @@ DV-5.2 is written for the as-of-t−1 DVP snapshot. Here it is applied with **en
 
 ### 2.3 Confirmation lag and as-of time (stated)
 - A pivot of strength s_j on τ is known at the **close of the s_j-th τ-bar after the extreme bar**. Examples with s = 20: 15m → 5 h of RTH bars; 30m → 10 RTH hours; 60m → 20 RTH hours; daily → 20 sessions. With s = 80 the lag is four times longer.
-- A range and its levels get `createdTime` = the confirming τ-bar's **real close time**: the time of the Data1 bar that closed the τ bucket (strategies: the τ-bar's own time, which MultiCharts stamps at the bar's end). **The daily bar's time is never a date at 00:00**; in Gate 0 it is the close time of the session's last RTH bar (§3.1).
+- A range and its levels get `createdTime` = the confirming τ-bar's **real close time**: the time of the Data1 bar that closed the τ bucket (strategies: an intraday τ-bar's own time, which MultiCharts stamps at the bar's end). **The daily bar's time is never a date at 00:00**; in Gate 0 it is the close time of the session's last RTH bar (§3.1).
+- **Strategy daily streams (B-R4-1).** MultiCharts is not assumed to stamp a daily bar at its close: it may stamp the date (00:00) or the session start. So the host **never uses a daily stream bar's own time**. The close time of a daily bar is **the Data1 time of the Data1 bar on which that daily bar is first seen closed** under the `HtfClosedIndex` rule (Status is Close, or Status is None and its time ≤ the Data1 time) **if** MultiCharts stamps the daily at its bar end. If the stamp is the date (00:00) or the session start, Status None with the stamp ≤ the Data1 time would hold while the daily is still forming. So the host adds one condition for daily streams: a daily bar counts as closed only when a later daily bar exists in the stream, or when a Data1 bar of a later trading day has arrived; until then the HtfClosedIndex result for the newest daily bar is ignored. The forming daily is therefore never fed, whatever its stamp.. The host records this time per daily bar number when `FibHtfFeed` first feeds it, and uses it as the bar's time in `Add()`, as createdTime of ranges confirmed on it, and in `LevelRef.createdTime`. For replayed bars the recorded time is the Data1 time of the replay call. The daily bar's own stamp is used only for diagnostics (N-F5 logs it against the session close).
 - **Usable strictly after createdTime.** Strategies: the confirming τ-bar becomes closed on some Data1 bar k (under the §3.2 rule); the new set is published on Data1 bar k+1, and bar k still sees the previous set (test T-F22). Gate 0: the set is used from the first RTH open strictly after createdTime; for a daily range confirmed at the close of session D that is the open of D+1, never the open of D (T-F08).
 - **No repaint:** levels change only when a new pivot confirms, a range leaves its lookback, or ATR_τ changes the leg-filter outcome on a new τ-bar. An anchor change creates a new set with a new `rangeId`; the old set is retired, never edited. Rebuilding from history truncated at any time T gives exactly the live set at T (T-F06).
 
 ### 2.4 Self-calibration
-- **ATR_τ for legs = the hosted engine's `Atr`** of that (τ, j) (SMA of true range over `atrLength` = 14 τ-bars, NaN until warm; `OnRoll` restarts it and skips the splice true range). Both hosts use the same source. **(P-24, decided as recommended.)** The confluence tolerance uses a separate 5m ATR (§5.2, P-5).
+- **ATR_τ for legs = the hosted engine's `Atr`** of that (τ, j) (SMA of true range over `atrLength` = 14 τ-bars, NaN until warm; `OnRoll` restarts it and skips the splice true range). Both hosts use the same source. **(P-24, Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received.)** The confluence tolerance uses a separate 5m ATR (§5.2, P-5).
 - **Optional leg percentile** (`FibMinLegPctl` = p, fraction 0–1; 0 = off, P-6):
   - History per (τ, j): |D| / ATR_τ of every anchor pair that **passed the lookback test**, recorded **before** the leg filter, keeping the last `FibLegCalibN` (= 50) pairs; a pair is recorded once, when its B first becomes the anchor.
   - Threshold: sort ascending; rank = ⌈p · n⌉ (1-based, clamped to 1..n); threshold = that value × the current ATR_τ.
@@ -142,7 +145,7 @@ DV-5.2 is written for the as-of-t−1 DVP snapshot. Here it is applied with **en
 
 ### 2.5 Rolls (A2-39 Reset) and the G0-c shadow
 - At a futures roll (Gate 0 `Gate0Bar.roll`; strategies `rollOn(ds)`), the core calls `OnRoll` on every hosted engine and clears ranges and the leg histories (A2-39 Reset). Events on the roll session ±1 are dropped by the existing Gate-0 filter.
-- **G0-c shadow (P-7, P-26; decided as recommended):** the Fib core is allocated only when `!m_shadow`, so the shadow `m_ba` never allocates or feeds it. `Configure()` returns the error "G0-c RollArm BackAdjusted is not available for Variant 14/15 (G0-F v1)" when `rollArm == BackAdjusted` and the variant is 14 or 15. No `FIB~BA` / `CONF~BA` rows exist in v1 (T-F09b, T-F20).
+- **G0-c shadow (P-7, P-26; Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received):** the Fib core is allocated only when `!m_shadow`, so the shadow `m_ba` never allocates or feeds it. `Configure()` returns the error "G0-c RollArm BackAdjusted is not available for Variant 14/15 (G0-F v1)" when `rollArm == BackAdjusted` and the variant is 14 or 15. No `FIB~BA` / `CONF~BA` rows exist in v1 (T-F09b, T-F20).
 
 ---
 
@@ -165,6 +168,7 @@ Gate 0 keeps building its own RTH buckets from closed Data1 bars. A Fib τ-bar i
   - **Minute data:** the bucket closes on the bar stamped exactly at its nominal end (PostBar rule).
   - **Tick data:** the bucket closes when a bar of a later bucket arrives (PreBar rule); the closing bar's time is not part of the bucket.
   - **End of session:** a bucket still open when the session's RTH ends is closed by the Fib core at the session close: after the last RTH bar, when the first non-RTH bar or the next trading day's first bar arrives, whichever comes first. Its time is the close time of the session's last RTH bar.
+  - **Before the next registration (N-R4-3):** this session-close flush always happens before the next RTH-open registration, so the last 60m bar of a session is fed before the next session's levels are registered. In Gate 0 the PreBar flush runs before `rthOpen` (L595–606).
   - **Normal day:** 09:30–10:30, 10:30–11:30, 11:30–12:30, 12:30–13:30, 13:30–14:30, 14:30–15:30, **15:30–16:00** (30 minutes, journaled `short=1`).
   - **Half-day** (for example an early close at 13:00): buckets 09:30–10:30, 10:30–11:30, 11:30–12:30, and the open bucket 12:30–13:00 closed at the early close (30 minutes, `short=1`). An early close that falls on a bucket boundary gives no short bucket.
   - **Difference from `Gate0Bucket(60)`:** `Gate0Bucket` is clock-aligned (`EndOf` rounds the close time up to a multiple of 60 minutes, L268–270), so its RTH buckets would be 09:30–10:00 (30 min), 10:00–11:00, …, 15:00–16:00. `FibRthBucket` shifts every boundary by 30 minutes: full hours start at 09:30, and the short bucket is last instead of first. `Gate0Bucket` is not changed.
@@ -172,24 +176,25 @@ Gate 0 keeps building its own RTH buckets from closed Data1 bars. A Fib τ-bar i
 
 ### 3.2 Strategies (`_CustomSignal` host)
 Strategies use native MultiCharts series (M-MTF, VPB-8; no internal HTF bar building).
-- **Chart layout (P-18, decided by Ettienne: `FibStream1/2/3` = 2/3/4 with a daily Data4).** Data1 = the strategy chart; Data2, Data3, Data4 = the three Fib streams. Which resolution sits on which stream is **P-29**: recommended Data2 = 15m, Data3 = 30m, Data4 = daily (RTH template), with 60m available by setting a stream to 60m. All three are listed in `HtfStreams`.
+- **Chart layout (P-18, decided by Ettienne: `FibStream1/2/3` = 2/3/4 with a daily Data4).** Data1 = the strategy chart; Data2, Data3, Data4 = the three Fib streams. Resolution layout (**P-29, Decided (Ettienne, 2026-12-15 9:03 PM ET; recommended option)**): **Data2 = 15m, Data3 = 30m, Data4 = daily (RTH day-session template)**. This layout has no strategy 60m stream, so the P-27 alignment question does not affect the defaults. A strategy may still set a stream to 60m; then the P-27 rule applies. All three are listed in `HtfStreams`.
 - **HtfStreams:** the host does **not** edit `HtfStreams`. `FibConfig.Validate` fails when a configured Fib stream is not listed in `HtfStreams`, so the same-instrument and session checks (L3574–3605) run on it.
 - **Feed:** on every Data1 closed bar, for each Fib stream ds: `i = HtfClosedIndex(ds)`, closed under the M-MTF rule (**an HTF bar is closed iff Status is Close, or Status is None and its time ≤ the Data1 time**). Its bar number n = `BarsOfData(ds).CurrentBar − i`. `FibHtfFeed` (T-F10) returns *skip* (n ≤ m), *feed one* (n = m + 1) or *replay* (n > m + 1, missed closed bars oldest-first via `HtfClosedBar(ds, ago, …)`). Each bar number is fed exactly once, and each fed bar goes to every range engine of that stream.
 - A forming HTF bar is never fed.
+- **Daily streams:** the bar time passed to `Add()` is the Data1 time at which the daily bar is first seen closed, never the daily bar's own stamp (§2.3, B-R4-1).
 - Data1 as a Fib timeframe only when `FibUseData1 = true` (default false, P-19 decided).
-- **Daily session label (P-4, decided as recommended):** `FIB CONFIG` writes `dailySession=RTH|Other|Unknown` for the daily stream, from `IInstrument.Sessions` mapped to `_MtfMath.Session`. Label only.
-- **60m stream alignment (consequence of P-3).** A native 60m series on the instrument's default (Globex) template is **clock-aligned**: its bars end on the hour, so its RTH bars are 09:30–10:00, 10:00–11:00, …, 15:00–16:00. Gate 0's RTH-anchored 60m bars are 09:30–10:30, …, 15:30–16:00. **The two do not match**, so strategy 60m swings and levels differ from Gate 0's 60m. Strategies cannot build RTH-anchored bars internally (VPB-8). A native series is anchored to its session template, so a 60m stream on an RTH day-session template starting 09:30 is expected to give RTH-anchored bars, but this is unverified in Ettienne's install. Rule until verified: a strategy 60m stream uses the RTH day-session template, `FIB CONFIG` logs `h60Align=RTH|Other|Unknown` from the typed sessions, and N-F5/N-F6 compare the logged closed 60m bars with Gate 0's 09:30-anchored buckets. **(P-27)**
+- **Daily session label (P-4, Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received):** `FIB CONFIG` writes `dailySession=RTH|Other|Unknown` for the daily stream, from `IInstrument.Sessions` mapped to `_MtfMath.Session`. Label only.
+- **60m stream alignment (consequence of P-3).** A native 60m series on the instrument's default (Globex) template is **clock-aligned**: its bars end on the hour, so its RTH bars are 09:30–10:00, 10:00–11:00, …, 15:00–16:00. Gate 0's RTH-anchored 60m bars are 09:30–10:30, …, 15:30–16:00. **The two do not match**, so strategy 60m swings and levels differ from Gate 0's 60m. Strategies cannot build RTH-anchored bars internally (VPB-8). A native series is anchored to its session template, so a 60m stream on an RTH day-session template starting 09:30 is expected to give RTH-anchored bars, but this is unverified in Ettienne's install. Rule (**P-27, Decided (Ettienne, 2026-12-15 9:03 PM ET; recommended option)**): a strategy 60m stream uses the RTH day-session template, `FIB CONFIG` logs `h60Align=RTH|Other|Unknown` from the typed sessions, and N-F5/N-F6 compare the logged closed 60m bars with Gate 0's 09:30-anchored buckets. If the native runs show that MultiCharts still clock-aligns 60m on the RTH template, the result is logged as a known difference between strategy 60m and Gate 0 60m and reported to Ettienne; the P-29 default layout uses no 60m stream.
 
 ---
 
 ## 4. Family 14 `Fib` and family 15 `MtfConfluence` in Gate 0
 
 ### 4.1 What each variant registers
-`EGate0Family` **appends** `Fib = 14, MtfConfluence = 15` (existing ordinals unchanged). Level-study Variant validation becomes 0..15. **Variant 0 (All) keeps families 1..13 only (P-8, decided as recommended):** `Fam()` is unchanged, and the Fib blocks in `candidates()` are gated by `variant == 14` / `variant == 15` explicitly (plus `m_fib != null`), not by `Fam()`.
+`EGate0Family` **appends** `Fib = 14, MtfConfluence = 15` (existing ordinals unchanged). Level-study Variant validation becomes 0..15. **Variant 0 (All) keeps families 1..13 only (P-8, Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received):** `Fam()` is unchanged, and the Fib blocks in `candidates()` are gated by `variant == 14` / `variant == 15` explicitly (plus `m_fib != null`), not by `Fam()`.
 
 | Variant | Mode | Registered with `study` (Holm G0-F, m = 10) | Report-only (aux study, §5.6) |
 |---|---|---|---|
-| 14 | EventStudy | the 7 FIB types | the 7 FIB types split by τ; and split by range j (P-31) |
+| 14 | EventStudy | the 7 FIB types | the 7 FIB types split by τ; and split by doubling range (`FIB_<ratio>@S<s_j>`, P-31 decided) |
 | 15 | EventStudy | the 3 CONF types | `CONF_NOFIB` |
 | 14 / 15 | ControlFL | the same types, shifted and prefixed `FL:` by the unchanged `registerLevels` | none |
 | 14 / 15 | ControlRT | the same types, random prior-session closes, prefixed `RT:` | none |
@@ -246,8 +251,10 @@ The host calls one virtual hook on each Data1 closed bar: `protected virtual voi
 **Decision (P-5, Ettienne 2026-12-15 8:55 PM ET): tolerance = Keller's 0.30 × ATR on 5m.**
 - `tol = FibConfTolAtr · ATR5`, with `FibConfTolAtr` = **0.30**. The tick floor of rev 1.3 is dropped (Keller's rule has none); `FibConfTolTicks` is removed.
 - Inclusive boundary (a candidate exactly tol away is inside).
+- **Not ready (N-R4-2):** while ATR5 is NaN, or ATR5 ≤ 0 (so tol would be 0), no clustering and no confluence publication happen, and `FIB CONF skip reason=Atr5NaN/Atr5Zero atr5=…` is journaled (Debug) on the transition.
 - **Gate 0:** ATR5 = `m_atr5`, Gate 0's own Wilder ATR14 on the RTH 5m buckets (L470, L784), read at the RTH open, the same value Gate 0 freezes as the A2-33 sigma (L988). It is read, never changed.
-- **Strategies:** the core keeps its own 5m ATR: RTH 5m buckets built from closed Data1 bars with the `Gate0Bucket(5)` rules (clock-aligned; 09:30 is a 5-minute boundary), fed to a Wilder ATR14 with the `Gate0Atr` recurrence (L245–258: simple mean of the first 14 TRs, then Wilder), roll reset of the previous close, value as of the last closed 5m bucket before the current Data1 bar. Data1 must therefore be 1-tick, N-second (N divides 60) or 1-minute bars, else Validate fails with "FIB: the 5m ATR needs 1-tick, N-second or 1-minute Data1".
+- **Strategies:** the core keeps its own 5m ATR: RTH 5m buckets built from closed Data1 bars with the `Gate0Bucket(5)` rules (clock-aligned; 09:30 is a 5-minute boundary), fed to a Wilder ATR14 with the `Gate0Atr` recurrence (L245–258: simple mean of the first 14 TRs, then Wilder). **Roll (N-R4-1):** on futures the 5m ATR resets its previous close when `rollOn(1)` is true on Data1; Stock/SpotFx have no roll handling (§6), so it is never reset there. The value used is the one as of the last closed 5m bucket before the current Data1 bar.
+- **Data1 resolution for the 5m ATR (B-R4-2, Proposed P-32):** if Data1 is 1-tick, N-second (N divides 60) or 1-minute, the 5m buckets are built from closed Data1 bars as above. If Data1 is **exactly Regular Minute 5** (`ChartType.Regular`, `EResolution.Minute`, `Size == 5`), each closed RTH Data1 bar is itself one 5m bucket. Any coarser or non-Regular Data1 (Minute > 5, Hour, Day, Tick-based non-Regular charts) is refused by Validate with "FIB: the 5m ATR needs 1-tick, N-second, 1-minute or 5-minute Regular Data1; Data1 is <resolution label>".
 - **Reconciliation with P-24:** P-24 keeps the hosted engines' SMA14 `Atr` of each τ for the **minimum-leg** test only. The **tolerance** uses the Wilder 5m ATR above, as Ettienne chose `m_atr5`. So the two ATRs differ in method (SMA vs Wilder) and timeframe (τ vs 5m) by design; both hosts use the same Wilder 5m source for the tolerance (test T-F11b compares the strategy 5m ATR with `m_atr5` on the same bars).
 
 ### 5.3 Clustering (M-DVP DV-6.2, deterministic and weightless)
@@ -277,10 +284,10 @@ Gate 0 (mode fixed at Any) registers qualifying clusters under three **disjoint*
 
 ### 5.6 Holm, report-only rows and result lines (Gate 0)
 - **Registered types:** `G0fTypes = { FIB_236, FIB_382, FIB_500, FIB_618, FIB_786, FIB_X1272, FIB_X1618, CONF_MTF, CONF_FIBFAM, CONF_MTF_FAM }` (10 types; adding 15m and the doubling ranges adds no registered type, only report-only splits) (a new static list; `AllTypes` is unchanged).
-- **Holm:** in `Finish()` the call becomes `HolmFixed(a2l, variant == 14 || variant == 15 ? G0fTypes.Length : AllTypes.Length)`. On Variants 14/15 the main `study` holds only G0-F types, so G0-F m = 10 is applied to them (fixed, conservative, as for the 36-type family). **Rev 1.4 recomputation:** 7 FIB types + 3 CONF types = **m = 10**, unchanged by P-2/P-11 (P-10 decided as recommended). For every other variant the call is unchanged (m = 36).
+- **Holm:** in `Finish()` the call becomes `HolmFixed(a2l, variant == 14 || variant == 15 ? G0fTypes.Length : AllTypes.Length)`. On Variants 14/15 the main `study` holds only G0-F types, so G0-F m = 10 is applied to them (fixed, conservative, as for the 36-type family). **Rev 1.4 recomputation:** 7 FIB types + 3 CONF types = **m = 10**, unchanged by P-2/P-11 (P-10 Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received). For every other variant the call is unchanged (m = 36).
 - **Report-only rows** never go through `study`:
   - A second `_LevelStudy fibAux` is created on Variants 14/15 in EventStudy mode only, with the same config, session reference and 5m bars as `study` (the `baStudy` pattern, L561).
-  - It receives the per-τ split levels (Variant 14: the same candidates typed `FIB_<ratio>@15m`, `@30m`, `@60m`, `@D`, from the parallel list keyed by τ and range; duplicates are not merged here) and, if P-31 is accepted, the per-range split `FIB_<ratio>@S20/@S40/@S80` (pooled across τ) and `CONF_NOFIB` (Variant 15), each with key `type@price#no` numbered after the main candidates.
+  - It receives the per-τ split levels (Variant 14: the same candidates typed `FIB_<ratio>@15m`, `@30m`, `@60m`, `@D`, from the parallel list keyed by τ and range; duplicates are not merged here) and the per-range split `FIB_<ratio>@S20/@S40/@S80` (pooled across τ; **P-31, Decided (Ettienne, 2026-12-15 9:03 PM ET; recommended option)**). The labels use the actual strengths s_j, written `@S<s_j>`, so with the Gate-0 default FibPivot 20 they are `@S20/@S40/@S80`. Also `CONF_NOFIB` (Variant 15). Each aux row has key `type@price#no` numbered after the main candidates.
   - In `Finish()`, `fibAux` is finished, analysed and scored by the same paired-edge path (`Analyse` → `PairedReaction` → `ScoreEdge`), with **no Holm call** by `Gate0Engine`. `_LevelStudy.Analyse` itself runs its own Holm and sets `verdict` on every type it returns (L234–235), so after `Analyse` the aux rows' `pHolm` is **cleared to NaN** and their `verdict` **cleared to ""**; neither is read again. `ScoreEdge` fills the aux `Gate0Result` the same way as the main rows, but its verdict is not used.
   - Its rows are written **only** as `G0F REPORT …` journal lines (type, levels, touches, pairs, edge, t, p, CI; **no pHolm and no verdict**). They are never added to the result list, never written as `r.Line()` or A2-33 `Summary` lines, and are filtered by DevEnd and the roll window like the main events.
 
@@ -310,8 +317,8 @@ Details:
 - `fibWitnesses` is called only when Fib is enabled and `FibConfMode` needs witnesses.
 
 ### 7.3 Cost
-- Each closed τ-bar costs one `Add()`. Levels are rebuilt only when a range changes.
-- Clustering is O(n²) over n ≤ ~80 candidates and runs only at the RTH open (Gate 0), or in strategies when a range changed or the rounded witness price set differs from the last one.
+- Each closed τ-bar costs one `Add()` per doubling range, so FibRanges `Add()` calls (3 by default), one for each range engine of that τ. Levels are rebuilt only when a range changes.
+- Clustering is O(n²) over n ≤ 84 Fib levels (4 timeframes × 3 ranges × 7 ratios) plus the witness levels and runs only at the RTH open (Gate 0), or in strategies when a range changed or the rounded witness price set differs from the last one.
 - No per-bar allocation: ring buffers and a pooled `LevelRef` list (the `DvpLattice` pattern).
 - N-F8 reports the run-time ratio with and without the engine; there is no hard gate in v1.
 
@@ -322,13 +329,15 @@ All lines go through the existing per-line sinks (Gate0 `journal / warn / debug 
 
 | Line | Level | When |
 |---|---|---|
-| `G0F PRE-REGISTERED (spec g0-fib-mtf rev 1.4, prereg gate0-prereg-fib-mtf rev 1.4): …constants…; Holm G0-F m = 10 over <types>; report-only <types> outside Holm` | Journal | Gate 0 only, in `Configure()`, **only when variant is 14 or 15** (and `StudyMode && !m_shadow`), written after the unchanged shared `PreRegistration()` line. The shared line is not edited, so Variants 0..13 stay byte-identical. On 14/15 the G0F line states that its m = 10 replaces the shared line's m for this run. |
+| `G0F PRE-REGISTERED (spec g0-fib-mtf rev 1.5, prereg gate0-prereg-fib-mtf rev 1.5): …constants…; Holm G0-F m = 10 over <types>; report-only <types> outside Holm` | Journal | Gate 0 only, in `Configure()`, **only when variant is 14 or 15** (and `StudyMode && !m_shadow`), written after the unchanged shared `PreRegistration()` line. The shared line is not edited, so Variants 0..13 stay byte-identical. On 14/15 the G0F line states that its m = 10 replaces the shared line's m for this run. |
 | `FIB CONFIG class=… root=… tick=… tie=… tfs=… pivot=… ranges=… strengths=… look=… minLegAtr=… legPctl=… legCalibN=… ratios=… mode=… tolAtr=… atr5=… minScore=… nearAtr=… witnesses=… dailySession=… h60Align=…` | Info | once at start |
-| `FIB WARMUP tf=… r=… need=…` / `FIB CALIB warming tf=… r=…` | Info | once per τ |
+| `FIB WARMUP tf=… r=… need=…` / `FIB CALIB warming tf=… r=…` | Info | once per (τ, range) |
 | `FIB RANGE tf=… r=… id=… dir=Up/Down aT=… bT=… confT=… legAtr=… lagBars=…` | Journal | on every new swing |
-| `FIB EMPTY tf=… reason=Lookback/MinLeg/Warmup` | Debug | when a swing becomes empty |
+| `FIB EMPTY tf=… r=… reason=Lookback/MinLeg/Warmup` | Debug | when a swing becomes empty |
 | `FIB CONF n=… top: score=… tf=… fam=…` | Debug | after each clustering |
-| `G0F REPORT …` (per-τ split, `CONF_NOFIB`) | Journal | Gate-0 `Finish`, Variants 14/15 EventStudy only |
+| `FIB CONF skip reason=Atr5NaN/Atr5Zero atr5=…` | Debug | when the 5m ATR becomes unusable or usable again (§5.2) |
+| `FIB DAILYSTAMP ds=… n=… stamp=… seenClosedAt=…` | Debug | strategies, each daily bar first seen closed: its own stamp and the Data1 time used as its close time (§2.3) |
+| `G0F REPORT …` (per-τ split, per-range split `@S<s_j>`, `CONF_NOFIB`) | Journal | Gate-0 `Finish`, Variants 14/15 EventStudy only |
 | validation / instrument failures | Error, then throw | start |
 
 Times are written `yyyy-MM-dd HH:mm:ss` (exchange time, invariant culture). Enum fields are written with `ToString()`, output only.
@@ -358,7 +367,7 @@ Times are written `yyyy-MM-dd HH:mm:ss` (exchange time, invariant culture). Enum
 | T-F09 | Gate0Tests | Roll reset: no swing spans a splice; warm-up and leg history restart |
 | T-F09b | Gate0Tests | G0-c: `m_ba` has no Fib core; `Configure` refuses BackAdjusted on 14/15; no `~BA` FIB/CONF rows |
 | T-F10 | MtfTests | `FibHtfFeed` + the HtfClosedIndex rule: Close → fed; None with t2 ≤ t1 → fed; None with t2 > t1, Open, Inside → not fed; skip / feed one / replay oldest-first; each number exactly once |
-| T-F11 | Gate0Tests | Tolerance = 0.30 × ATR5, inclusive boundary; no tick floor; no clustering while ATR5 is NaN |
+| T-F11 | Gate0Tests | Tolerance = 0.30 × ATR5, inclusive boundary; no tick floor; no clustering while ATR5 is NaN or ≤ 0, with the `FIB CONF skip` line; strategy 5m ATR reset on `rollOn(1)` for futures only |
 | T-F11b | Gate0Tests | Strategy-side 5m Wilder ATR14 on RTH 5m buckets built from Data1 equals Gate 0's `m_atr5` on the same bars; roll reset; refuses Data1 coarser than 1 minute |
 | T-F12 | Gate0Tests | Clustering determinism over 100 permutations |
 | T-F13 | Gate0Tests | Scores with 4 Fib groups (tfCount 0..4), one Fib group per τ across ranges (`nRanges` diagnostic), the disjoint CONF types, the mode table, the `CONF_NOFIB` pass; strictness settings `FibConfMinScore`, `FibConfMode`, `FibNearAtr` change the published set as specified |
@@ -366,12 +375,12 @@ Times are written `yyyy-MM-dd HH:mm:ss` (exchange time, invariant culture). Enum
 | T-F15 | LevelStudyTests | `ELevelKind` appends `FibRet, FibExt, FibConf` (`DvpConf` keeps its ordinal); `StudyType`/`StudyKey` |
 | T-F16 | InstrumentTests | `FibInstrumentRules`: Future → LeftInclusive, Stock/SpotFx → Strict, Index/Crypto/Unsupported → refusal reason |
 | T-F17 | Gate0Tests | DevEnd: nothing registered on or after 2025-01-01 (main and aux) |
-| T-F18 | Gate0Tests | Per-variant registration table §4.1 incl. ControlFL/ControlRT prefixes; Variant 0 without 14/15; duplicate rule across τ and ranges; report-only splits @15m/@30m/@60m/@D |
-| T-F24 | MtfTests / GxMcCompile | §10.2 validation: 4 timeframes accepted (`FibUseData1` + 3 streams), 5 refused; stream resolutions per slot; Data1 rule with typed `Bars.Info.Resolution.ChartType == ChartType.Regular` and `Resolution.Type == EResolution.Minute/Hour/Day`; 5m ATR Data1 rule; strictness inputs out of range refused |
+| T-F18 | Gate0Tests | Per-variant registration table §4.1 incl. ControlFL/ControlRT prefixes; Variant 0 without 14/15; duplicate rule across τ and ranges; report-only splits @15m/@30m/@60m/@D and per-range `@S20/@S40/@S80` (P-31); aux rows outside Holm |
+| T-F24 | MtfTests / GxMcCompile | §10.2 validation: 4 timeframes accepted (`FibUseData1` + 3 streams), 5 refused; stream resolutions per slot; Data1 rules with typed `Bars.Info.Resolution.ChartType == ChartType.Regular` and `Resolution.Type == EResolution.Minute/Hour/Day`: under P-32, `FibUseData1 = true` is accepted only for Regular Minute 5 and refused for Minute 15, Hour and Day; 5m ATR source from Data1 ≤ 1m and from Regular Minute 5, refused for coarser Data1; duplicate timeframes compared by duration (Minute 60 vs Hour 1 refused); `FibConfMinScore` 2 and 8 accepted, 1 and 9 refused (P-30); strictness inputs out of range refused |
 | T-F19 | Gate0Tests | Holm: m = 10 (7 FIB + 3 CONF) on Variants 14/15, m = 36 otherwise; aux rows have pHolm cleared to NaN and verdict cleared after `Analyse`, and appear only as `G0F REPORT` lines with no verdict |
 | T-F20 | Gate0Tests | **Byte-identity:** journal and result hashes of Variants 0..13 (incl. BackAdjusted runs) and every canary equal origin/main; the `G0F PRE-REGISTERED` line appears only on 14/15 |
 | T-F21 | RepoLintTests | New .CS files listed in `PLStudies.csproj`; no `Enum.Parse` or name-based reflection |
-| T-F22 | MtfTests | "Strictly after": on the Data1 bar where the confirming τ-bar becomes closed, the published set is still the old one; it changes on the next Data1 bar. The deferred publish is part of `FibHtfFeed` (it holds a pending revision until the next Data1 call), so it is testable without MultiCharts |
+| T-F22 | MtfTests | "Strictly after": on the Data1 bar where the confirming τ-bar becomes closed, the published set is still the old one; it changes on the next Data1 bar. The deferred publish is part of `FibHtfFeed` (it holds a pending revision until the next Data1 call), so it is testable without MultiCharts. Daily case (B-R4-1): a daily bar stamped 00:00 of its date is fed with the Data1 time at which it is first seen closed, and its ranges are usable only from the next Data1 bar |
 | T-F23 | GxMcCompile | `_CustomSignal` host, the two `fibWitnesses` overrides and `_FibLevelsTest` compile against the MC stubs |
 
 ### 9.2 Native checks (Analyst on EttienneMiniPC)
@@ -382,7 +391,7 @@ Analyst sets up the charts. Dev window only (data before 2025-01-01). Results ar
 | N-F2 | `_TestGate0` Variant 14 on @ES 1-minute (2024 window): `G0F PRE-REGISTERED` and `FIB CONFIG` lines correct, swings journaled with lag = s_j τ-bars, 0 Errors, G0-F rows and `G0F REPORT` rows present |
 | N-F3 | `_TestGate0` Variant 15: CONF rows, `CONF_NOFIB` report row, 0 Errors; BackAdjusted on Variant 15 stops with the §2.5 message |
 | N-F4 | Regression: Variants 1 and 6 (spot check) give the same journal as the pre-change build, same chart and dates; no `G0F` line |
-| N-F5 | `_FibLevelsTest` on @ES 1-minute with Data2 15m, Data3 30m (default template) and Data4 daily on an RTH template (P-29 layout); plus a 60m stream on an RTH template to check the P-27 alignment against Gate 0's RTH-anchored 60m buckets: levels change only on the Data1 bar after an HTF bar closed; strictness inputs changed one at a time change the published clusters as §10.2 says; Data Window values match an offline recomputation from the logged closed HTF bars |
+| N-F5 | `_FibLevelsTest` on @ES 1-minute with Data2 15m, Data3 30m (default template) and Data4 daily on an RTH template (P-29 layout, decided); plus a 60m stream on an RTH template to check the P-27 alignment against Gate 0's RTH-anchored 60m buckets: levels change only on the Data1 bar after an HTF bar closed; strictness inputs changed one at a time change the published clusters as §10.2 says; Data Window values match an offline recomputation from the logged closed HTF bars. **Daily stamp check (B-R4-1):** each `FIB DAILYSTAMP` line is compared with the session close; the daily ranges' createdTime must equal `seenClosedAt`, never `stamp`, and must fall on the first Data1 bar of the next session when the daily bar closes at the session end |
 | N-F6 | Same as N-F5 on @NQ |
 | N-F7 | Detection: SPY chart logs `class=Stock tie=Strict` and runs; an unsupported chart stops with the clear exception; profiles off + Fib on stops with the null-profile message |
 | N-F8 | Run time with the engine on vs off (same chart), reported as a ratio |
@@ -406,12 +415,12 @@ Every consumer strategy (and `_FibLevelsTest`) declares the inputs it needs from
 
 | Input | Type | Default | Units | Constraints | Purpose / behaviour |
 |---|---|---|---|---|---|
-| `FibStream1` | int | 2 | data stream | ≥ 2, listed in `HtfStreams` | Fib stream 1 (P-18, decided: 2/3/4; resolution layout P-29, recommended 15m) |
-| `FibStream2` | int | 3 | data stream | 0 = off, else ≥ 2, in `HtfStreams`, distinct | Fib stream 2 (recommended 30m, P-29) |
-| `FibStream3` | int | 4 | data stream | 0 = off, else as above | Fib stream 3 (daily on an RTH template, P-4) |
-| `FibUseData1` | bool | false | — | when true: `Bars.Info.Resolution.ChartType == ChartType.Regular` and `Bars.Info.Resolution.Type` = `EResolution.Minute` with `Size` ≥ 5, or `EResolution.Hour`, or `EResolution.Day` | Also use Data1 as a Fib timeframe (P-19, decided) |
+| `FibStream1` | int | 2 | data stream | ≥ 2, listed in `HtfStreams` | Fib stream 1 (P-18, decided: 2/3/4). **Resolution: 15m** (P-29, decided) |
+| `FibStream2` | int | 3 | data stream | 0 = off, else ≥ 2, in `HtfStreams`, distinct | Fib stream 2. **Resolution: 30m** (P-29, decided) |
+| `FibStream3` | int | 4 | data stream | 0 = off, else as above | Fib stream 3. **Resolution: daily on an RTH template** (P-29, P-4) |
+| `FibUseData1` | bool | false | — | when true: Data1 must be **exactly Regular Minute 5** (`ChartType.Regular`, `EResolution.Minute`, `Size == 5`) (Proposed P-32); anything else is refused with "FIB: FibUseData1 needs Regular 5-minute Data1; Data1 is <resolution label>" | Also use Data1 as a Fib timeframe (P-19, default false)
 | `FibPivot` | int | 20 | τ-bars each side | 2..100 | Keller base pivot strength; range j uses FibPivot·2^(j−1) (P-11) |
-| `FibRanges` | int | 3 | ranges per timeframe | 1..4 | Number of doubling ranges on each timeframe (P-28) |
+| `FibRanges` | int | 3 | ranges per timeframe | 1..4 | Number of doubling ranges on each timeframe (P-28, decided: 3, strengths 20/40/80) |
 | `FibLookMult` | int | 8 | × strength, τ-bars | 2..20 | Max age of both anchors (DV-5.2) |
 | `FibMinLegAtr` | double | 1.5 | ATR_τ | ≥ 0 | Minimum swing size |
 | `FibMinLegPctl` | double | 0 | fraction 0–1 | 0 ≤ x < 1 | Optional self-calibrated minimum (§2.4); 0 = off |
@@ -419,7 +428,7 @@ Every consumer strategy (and `_FibLevelsTest`) declares the inputs it needs from
 | `FibRatioMask` | int | 0 | `EFibRatio` bits | read only when Custom; then non-zero, defined bits only | Custom selection (optimizer companion) |
 | `FibConfMode` | `EFibConfMode` (typed enum, never a string) | Any | — | MtfOnly needs ≥ 2 timeframes; FibPlusFamily needs a non-Fib group | **Strictness:** which clusters qualify (§5.5) |
 | `FibConfTolAtr` | double | 0.30 | ATR of 5m (Wilder 14) | 0 < x ≤ 1 | Tolerance (P-5, decided: Keller 0.30 × ATR on 5m) |
-| `FibConfMinScore` | int | 2 | witness count | 2..8 (P-30) | **Strictness:** minimum published score |
+| `FibConfMinScore` | int | 2 | witness count | 2..8 (P-30, decided) | **Strictness:** minimum published score |
 | `FibNearAtr` | double | 6.0 | ATR of 5m (Wilder 14, same source as the tolerance) | > 0 | **Strictness:** levels farther than this from the last close are not published or clustered (strategies only) |
 | `FibWitnessVp` | bool | true | — | — | Count VP levels (VP bases only) |
 | `FibWitnessVwap` | bool | true | — | — | Count VWAP slots ± σ (VP bases only) |
@@ -430,9 +439,9 @@ Every consumer strategy (and `_FibLevelsTest`) declares the inputs it needs from
 
 **Timeframe slots and validation** (`FibConfig.Validate()` reports every violation in one Error line, then throws; no clamping):
 - **Slot order:** FibTf1 = Data1 if `FibUseData1`, then FibStream1, FibStream2, FibStream3 in input order, skipping zeros. Every slot runs the same doubling ladder (FibPivot, FibRanges).
-- **Limits:** the total number of timeframes must be 1..4 (`FibUseData1` plus up to 3 streams gives at most 4, so the limit is reached exactly when Data1 is used with all three streams). A stream that is not listed in `HtfStreams` or a duplicate stream fails. When `FibUseData1` is true, Data1 must satisfy `Bars.Info.Resolution.ChartType == ChartType.Regular` and `Bars.Info.Resolution.Type == EResolution.Minute` with `Bars.Info.Resolution.Size >= 5`, or `Resolution.Type == EResolution.Hour`, or `Resolution.Type == EResolution.Day` (P-19; typed members, Coder nit). Refused with the error "FIB: FibUseData1 needs Regular Data1 of 5-minute bars or coarser (Minute ≥ 5, Hour, Day); Data1 is <resolution label>": Tick and Second Data1, Minute with size 1..4, Week or coarser, and any non-Regular chart type. The label is for the message only, never parsed.
-- **Slot resolution:** each Fib stream must be Regular with a resolution of at least 15 minutes (typed check as above). Two Fib streams with the same resolution fail with "Fib streams: duplicate timeframe".
-- **5m ATR:** Data1 must be 1-tick, N-second (N divides 60) or 1-minute (§5.2).
+- **Limits:** the total number of timeframes must be 1..4 (`FibUseData1` plus up to 3 streams gives at most 4, so the limit is reached exactly when Data1 is used with all three streams). A stream that is not listed in `HtfStreams` or a duplicate stream fails. When `FibUseData1` is true, Data1 must be **exactly Regular Minute 5**: `Bars.Info.Resolution.ChartType == ChartType.Regular`, `Bars.Info.Resolution.Type == EResolution.Minute` and `Bars.Info.Resolution.Size == 5` (**Proposed P-32**, B-R4-2; rev 1.4 allowed Minute ≥ 5, Hour and Day, which contradicted the 5m ATR rule). Everything other than Regular Minute 5 (Tick, Second, Minute 1..4, Minute > 5, Hour, Day, Week or coarser, any non-Regular chart type) is refused. The resolution label is for the message only, never parsed.
+- **Slot resolution:** each Fib stream must be Regular with a resolution of at least 15 minutes (typed check as above). Two Fib streams with the same **duration** fail with "Fib streams: duplicate timeframe". The duration is compared in minutes (Minute size = size, Hour size = 60 × size, Day = one session), so Minute 60 and Hour 1 are the same timeframe (N-R4-4). If `FibUseData1` is true, a stream with Data1's duration is a duplicate too.
+- **5m ATR:** Data1 must be 1-tick, N-second (N divides 60), 1-minute, or exactly Regular Minute 5 (direct 5m buckets; Proposed P-32, §5.2).
 
 ### 10.3 Outputs that strategies consume (`_CustomSignal`, read-only)
 - `ELevelKind` **appends** `FibRet, FibExt, FibConf` after `DvpConf` (ordinals unchanged).
@@ -465,19 +474,20 @@ Every consumer strategy (and `_FibLevelsTest`) declares the inputs it needs from
 
 ## 12. Decisions and remaining Proposed items
 
-### 12.1 Decided (Ettienne's §12 card, 2026-12-15 8:55 PM ET, and the 8:57 PM ET strictness note)
+### 12.1 Decided or taken (Ettienne's §12 card, 2026-12-15 8:55 PM ET; his 8:57 PM ET strictness note; his P-27..P-31 answers, 9:03 PM ET)
+"Decided" rows are Ettienne's own answers. Rows marked **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received** were not answered by him and are not presented as his decisions.
 | ID | Choice | Decision | Where specced |
 |---|---|---|---|
 | P-1 | Extension convention | **Decided (as recommended):** E(f) = A + f·D, beyond B | §1.2 |
 | P-2 | Gate-0 Fib timeframes | **Decided (against the recommendation):** 15m, 30m, 60m, daily (four timeframes) | §3.1, §5.1, §5.4, §5.6 |
 | P-3 | 60m alignment | **Decided (against the recommendation):** RTH-anchored from 09:30, new `FibRthBucket` | §3.1, §3.2 |
-| P-4 | Daily stream template | **Decided (as recommended):** RTH day-session template; `dailySession` label only | §3.2 |
+| P-4 | Daily stream template | **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received:** RTH day-session template; `dailySession` label only | §3.2 |
 | P-5 | Confluence tolerance | **Decided (against the recommendation):** Keller's 0.30 × ATR on 5m (Gate 0 `m_atr5`) | §5.2 |
 | P-6 | Leg filter | **Decided (as recommended):** 1.5 × ATR_τ, percentile off; doubling does not replace it | §2.2, §2.4 |
-| P-7 | G0-c shadow | **Decided (recommended, 2026-12-15):** families 14/15 never in the shadow | §2.5 |
-| P-8 | Variant 0 | **Decided (recommended, 2026-12-15):** stays families 1..13 | §4.1 |
-| P-9 | Report-only control | **Decided (recommended, 2026-12-15):** keep `CONF_NOFIB` | §5.5 |
-| P-10 | Holm | **Decided (recommended, 2026-12-15):** separate G0-F family, m = 10, fixed | §5.6 |
+| P-7 | G0-c shadow | **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received:** families 14/15 never in the shadow | §2.5 |
+| P-8 | Variant 0 | **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received:** stays families 1..13 | §4.1 |
+| P-9 | Report-only control | **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received:** keep `CONF_NOFIB` | §5.5 |
+| P-10 | Holm | **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received:** separate G0-F family, m = 10, fixed | §5.6 |
 | P-11 | Pivot strengths | **Decided (against the recommendation):** Keller-style doubling on one timeframe: strengths 20/40/80 on each τ, lookback 8 × strength | §2.1, §2.2 |
 | P-12 | Ratio set | **Decided (as recommended):** StandardExt, seven ratios incl. extensions | §1.1 |
 | P-13 | Gate-0 witness groups | **Decided (as recommended):** VP, VWAP/AVWAP, PriorDay incl. IB/ON | §5.1.1 |
@@ -486,23 +496,24 @@ Every consumer strategy (and `_FibLevelsTest`) declares the inputs it needs from
 | P-16 | `FibNearAtr` | **Decided (as recommended; question skipped):** 6.0 in strategies only; adjustable strategy input (8:57 PM ET) | §10.2 |
 | P-17 | `FibConfMode` | **Decided (as recommended; question skipped):** Any; adjustable typed-enum strategy input (8:57 PM ET) | §10.2 |
 | P-18 | `FibStream1/2/3` | **Decided (against the recommendation):** 2 / 3 / 4, with a daily Data4 | §3.2, §10.2 |
-| P-19 | `FibUseData1` | **Decided (as recommended):** false | §10.2 |
+| P-19 | `FibUseData1` | **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received:** false | §10.2 |
 | P-20 | `FibWitness*` | **Decided (as recommended):** VP, VWAP, PriorDay on; DVP off | §5.1.2 |
-| P-21 | `FibRatioMask` | **Decided (recommended, 2026-12-15):** 0 | §10.2 |
-| P-22 | `FibLegCalibN` | **Decided (recommended, 2026-12-15):** 50, minimum 20, rank ⌈p·n⌉ | §2.4 |
-| P-23 | Tie rule | **Decided (recommended, 2026-12-15):** Future LeftInclusive, Stock/SpotFx Strict | §6 |
-| P-24 | ATR source for legs | **Decided (recommended, 2026-12-15):** hosted engine `Atr` (SMA14); tolerance uses the 5m Wilder ATR (P-5) | §2.4, §5.2 |
-| P-25 | Strategy witness scope | **Decided (recommended, 2026-12-15):** completed prior profile only | §5.1.2 |
-| P-26 | BackAdjusted on 14/15 | **Decided (recommended, 2026-12-15):** refused with a clear error | §2.5 |
+| P-21 | `FibRatioMask` | **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received:** 0 | §10.2 |
+| P-22 | `FibLegCalibN` | **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received:** 50, minimum 20, rank ⌈p·n⌉ | §2.4 |
+| P-23 | Tie rule | **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received:** Future LeftInclusive, Stock/SpotFx Strict | §6 |
+| P-24 | ATR source for legs | **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received:** hosted engine `Atr` (SMA14); tolerance uses the 5m Wilder ATR (P-5) | §2.4, §5.2 |
+| P-25 | Strategy witness scope | **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received:** completed prior profile only | §5.1.2 |
+| P-26 | BackAdjusted on 14/15 | **Recommended; Ettienne was told these would be taken unless he objects (2026-12-15); no objection received:** refused with a clear error | §2.5 |
+| P-27 | Strategy 60m alignment | **Decided (Ettienne, 2026-12-15 9:03 PM ET; recommended option):** a strategy 60m stream uses the RTH day-session template, logs `h60Align`, and is checked in N-F5/N-F6 | §3.2 |
+| P-28 | Doubling ranges per timeframe | **Decided (Ettienne, 2026-12-15 9:03 PM ET; recommended option):** FibRanges = 3 (strengths 20/40/80) | §2.1, §10.2 |
+| P-29 | Strategy stream layout | **Decided (Ettienne, 2026-12-15 9:03 PM ET; recommended option):** Data2 = 15m, Data3 = 30m, Data4 = daily (RTH) | §3.2, §10.2 |
+| P-30 | `FibConfMinScore` range | **Decided (Ettienne, 2026-12-15 9:03 PM ET; recommended option):** 2..8 | §10.2 |
+| P-31 | Report-only split by doubling range | **Decided (Ettienne, 2026-12-15 9:03 PM ET; recommended option):** added, `FIB_<ratio>@S<s_j>` (`@S20/@S40/@S80` at FibPivot 20), outside Holm | §4.1, §5.6 |
 
 ### 12.2 Still Proposed — for Ettienne's confirmation
 | ID | Choice | Recommendation | Alternative |
 |---|---|---|---|
-| P-27 | Strategy 60m alignment after P-3 | a strategy 60m stream uses an RTH day-session template starting 09:30 (expected to give RTH-anchored bars); log `h60Align`; verify in N-F5/N-F6; if MultiCharts still clock-aligns, accept and log that strategy 60m differs from Gate 0 | drop 60m from strategies (P-29 layout without 60m) |
-| P-28 | Number of doubling ranges per timeframe | FibRanges = 3 (strengths 20/40/80), the DV-5.1 default | 4 (20/40/80/160, book maximum) |
-| P-29 | Which three timeframes sit on Data2/3/4 in strategies | Data2 = 15m, Data3 = 30m, Data4 = daily (RTH); avoids the unverified 60m alignment | Data2 = 30m, Data3 = 60m, Data4 = daily, or add a 15m Data5 via a fourth stream input |
-| P-30 | `FibConfMinScore` input range | 2..8 (4 Fib groups + 4 non-Fib groups) | keep 2..7 |
-| P-31 | Report-only split by doubling range | add `FIB_<ratio>@S20/@S40/@S80` report rows (pooled across τ), outside Holm | per-τ split only |
+| P-32 | Data1 resolution when `FibUseData1` = true (Coder B-R4-2) | the 5m ATR is built from Data1 ≤ 1 minute, or taken directly from Data1 that is exactly Regular 5-minute; `FibUseData1` = true then needs Data1 = Regular 5-minute and refuses anything else with a clear exception; default stays false | require Data1 ≤ 1 minute for every Fib strategy and drop `FibUseData1` |
 
 ## 13. Catalogue and index changes
 - This PR adds a **G0-F** row to the catalogue module table (`specs/trading-idea-catalogue.md` §2, after the Gate0 row) and a §8 build-order row, both marked "spec draft". `docs/trading-idea-catalogue.pdf` is not regenerated here.

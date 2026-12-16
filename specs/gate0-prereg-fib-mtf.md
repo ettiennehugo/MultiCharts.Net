@@ -1,26 +1,23 @@
 # Pre-registration: Gate 0, Fibonacci family (Variant 14) and multi-timeframe confluence family (Variant 15)
 
-**Rev 1.4, 2026-12-15 (ET). Status: NEW PRE-REGISTRATION, proposed in PR #214 (branch `analyst/spec-g0-fib-mtf`).** It is registered when Ettienne merges PR #214, before PR-F2. Base: `origin/main` @ `19a9970`.
-**Matches:** G0-F spec `specs/g0-fib-mtf-spec.md` **rev 1.4** (§1–§5, §8, §10.1, §12).
+**Rev 1.5, 2026-12-15 (ET). Status: NEW PRE-REGISTRATION, proposed in PR #214 (branch `analyst/spec-g0-fib-mtf`).** It is registered when Ettienne merges PR #214, before PR-F2. Base: `origin/main` @ `19a9970`.
+**Matches:** G0-F spec `specs/g0-fib-mtf-spec.md` **rev 1.5** (§1–§5, §8, §10.1, §12).
 **Revision history:**
 - Rev 1.2 applied Coder's review of 96d7aa6.
 - Rev 1.3 applied Coder's re-review of e595627.
 - Rev 1.4 applies Ettienne's §12 card answers (2026-12-15 8:55 PM ET): four Gate-0 timeframes incl. 15m (P-2), RTH-anchored 60m (P-3), Keller doubling ranges (P-11), tolerance 0.30 × 5m ATR (P-5). It also applies his 8:57 PM ET note that the strictness settings are fixed in Gate 0.
+- Rev 1.5 applies Ettienne's P-28 and P-31 answers (2026-12-15 9:03 PM ET, recommended options taken): FibRanges 3 (20/40/80) and the report-only split by doubling range. P-27, P-29 and P-30 concern strategies only and do not change Gate-0 constants. It also records Coder's rev 1.4 re-review (8834517); its blockers B-R4-1 and B-R4-2 are strategy-side.
 **Sources:** the spec above; Ettienne's request of 2026-11-08 and his 2026-12-15 instruction to start now (t932u); Keller B5 lattice doubling (educator notes keller-b5-p1-2 L72, keller-b5-p6-appx L53); M-DVP `specs/m-dvp-spec.md` DV-5.1 (hosting, doubling ladder), DV-5.2 (anchor), DV-6.2/DV-6.5 (clustering, weightless score); the engines-manual rule that Gate-0 constants are pre-registered.
 **This document contains no results.**
 
 ## 0. Open items
-- All P-1 … P-26 are decided (§12.1 of the spec).
-- The Gate-0 constants below depend on two items still Proposed:
-  - **P-28:** number of doubling ranges, recommended 3 (20/40/80).
-  - **P-31:** report-only split by range.
-- If Ettienne decides either differently, this note gets a new rev **before** any Variant 14/15 run is read.
-
+- All P-1 … P-31 are decided or taken as recommended (§12.1 of the spec).
+- **P-32** (Proposed, strategy Data1 resolution for `FibUseData1`) is strategy-side and does not change any Gate-0 constant.
 ## 1. What is added, and what must not change
 - `EGate0Family` **appends** `Fib = 14` and `MtfConfluence = 15`; level-study Variant validation becomes 0..15.
 - **Unchanged and byte-identical (T-F20):** Variants 0..13 (incl. BackAdjusted runs), their 36 types, keys, controls, `Holm m = 36`, the shared `PreRegistration()` line, the existing buckets and `m_atr5`, and every G0-b canary. Variant 0 keeps families 1..13 only (P-8).
 - `_TestGate0` gets no new inputs. Every constant below, **including the strictness settings** (minimum score 2, mode Any, no near filter), is a fixed pre-registered `Gate0Engine` constant, not an input (Ettienne, 2026-12-15 8:57 PM ET).
-- **Separate journal line:** `G0F PRE-REGISTERED (spec g0-fib-mtf rev 1.4, prereg gate0-prereg-fib-mtf rev 1.4): …` is written in `Configure()` **only when the variant is 14 or 15** (study mode, not the shadow), after the unchanged shared line. It lists every constant in §2 and states that Holm m = 10 over the G0-F types replaces the shared line's m for this run.
+- **Separate journal line:** `G0F PRE-REGISTERED (spec g0-fib-mtf rev 1.5, prereg gate0-prereg-fib-mtf rev 1.5): …` is written in `Configure()` **only when the variant is 14 or 15** (study mode, not the shadow), after the unchanged shared line. It lists every constant in §2 and states that Holm m = 10 over the G0-F types replaces the shared line's m for this run.
 
 ## 2. Registered constants
 | Item | Registered value | Spec |
@@ -29,7 +26,7 @@
 | 60m alignment | RTH-anchored from 09:30: 09:30–10:30, …, 14:30–15:30, last 15:30–16:00 (30 min, `short=1`); half-day: the open bucket closes at the early close (short unless on a boundary); differs from clock-aligned `Gate0Bucket(60)` by 30 minutes | §3.1, P-3 |
 | Daily bar time | the Eastern close time of the session's last RTH bar; never the trading-day date | §3.1 |
 | Pivots | hosted `_PriceActionEngine` per (τ, range j), fed by `Add()`: Fractal, `layers = 1`, `minBreakoutLayer = 0`, `atrLength = volumeLength = 14`, `candles = false`, `history = 50`; tie rule `LeftInclusive` on futures; no pivots before `IsWarm` | §2.1, P-23 |
-| Doubling ranges | Keller ladder s_j = 20·2^(j−1) on **each** τ: **20, 40, 80** (FibRanges 3; P-28) | §2.1, P-11 |
+| Doubling ranges | Keller ladder s_j = 20·2^(j−1) on **each** τ: **20, 40, 80** (FibRanges 3; P-28, decided by Ettienne 2026-12-15 9:03 PM ET) | §2.1, P-11 |
 | Anchor | DV-5.2 with endBar = the latest closed τ-bar, per (τ, j); lookback 8 × s_j, inclusive, no fallback | §2.2 |
 | ATR_τ for legs | the hosted engine's `Atr` (SMA14 of TR) | §2.4, P-24 |
 | Minimum leg | 1.5 × ATR_τ; percentile term off | §2.2, §2.4, P-6 |
@@ -46,7 +43,7 @@
 ## 3. What each variant registers
 | Variant | Mode | Registered (main study, Holm G0-F) | Report-only (aux study, no Holm) |
 |---|---|---|---|
-| 14 | EventStudy | `FIB_236`, `FIB_382`, `FIB_500`, `FIB_618`, `FIB_786`, `FIB_X1272`, `FIB_X1618` (pooled across the 4 timeframes and all ranges) | split by τ (`FIB_<ratio>@15m/@30m/@60m/@D`); split by range (`FIB_<ratio>@S20/@S40/@S80`, P-31) |
+| 14 | EventStudy | `FIB_236`, `FIB_382`, `FIB_500`, `FIB_618`, `FIB_786`, `FIB_X1272`, `FIB_X1618` (pooled across the 4 timeframes and all ranges) | split by τ (`FIB_<ratio>@15m/@30m/@60m/@D`); split by range (`FIB_<ratio>@S20/@S40/@S80` at FibPivot 20, labels `@S<s_j>` from the actual strengths; P-31, decided by Ettienne 2026-12-15 9:03 PM ET) |
 | 15 | EventStudy | `CONF_MTF`, `CONF_FIBFAM`, `CONF_MTF_FAM` (Fib levels computed internally, **not** registered) | `CONF_NOFIB` |
 | 14 / 15 | ControlFL / ControlRT | the same types through the unchanged `registerLevels` (prefix `FL:` / `RT:`) | none |
 | 14 / 15 | Strategy / Canary | not runnable / not a valid canary Variant (unchanged) | — |
