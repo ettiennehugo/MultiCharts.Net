@@ -1350,6 +1350,17 @@ namespace PowerLanguage.Function
 
 		public InstrumentSubject Subject(string engine) { return new InstrumentSubject(engine, name, assetClass, root, sessionName); }
 
+		/// <summary>T-C2 (sandbox-roll-floor-migration §2, m-instr §9.1 rule 5): the cost floor in ticks for a floor-using study. A stream
+		/// with no known floor (no cost row, no preset, or a cost row of the other class: floor(Unknown src=…)) writes the Error line and
+		/// throws unknown-field:cost. There is no fallback floor (no 14-tick ES literal, no 1-tick or 0 floor).</summary>
+		public int RequireCostFloor(string engine, Action<string> errorSink)
+		{
+			if (cost.known && costFloorTicks > 0) return costFloorTicks;
+			InstrumentError.Fail(errorSink, Subject(engine), InstrumentReason.UnknownField("cost"), "floor(Unknown src=" + (floorSource ?? "?") + ")",
+				"add an approved InstrumentConfig.costs row (and preset) for " + (string.IsNullOrEmpty(root) ? "?" : root) + "; there is no fallback floor");
+			return -1;   // unreachable: Fail throws
+		}
+
 		/// <summary>Plain inputs (the host adapter reads them typed from Bars.Info / ASymbolInfo2).</summary>
 		public struct Inputs
 		{

@@ -7115,15 +7115,23 @@ namespace PowerLanguage.Strategy
 			}
 		}
 
-		protected int gxFloorTicks()
+		/// <summary>T-C2: the GX floor when the host left ExitMarket.FloorTicks at 0. Goes through requireCostFloor, so an unknown floor
+		/// fails loudly instead of running GX with no floor (it returned 0 before T-C2).</summary>
+		protected int gxFloorTicks() { return requireCostFloor(1); }
+
+		/// <summary>T-C2 (sandbox-roll-floor-migration §2, m-instr §9.1 rule 5): the one host check for every floor-using study. Returns
+		/// the M-INSTR cost floor of stream ds in ticks; with no known floor it logs an Error and throws unknown-field:cost
+		/// (InstrumentProfile.RequireCostFloor). With no profile (InstrumentConfig.enabled = false, or no such stream) the floor cannot be
+		/// known either: Error line, then throw. No fallback floor: the sandbox 14-tick and 1-tick fallbacks were removed by T-C3.</summary>
+		protected int requireCostFloor(int ds)
 		{
-			try
-			{
-				InstrumentProfile p = InstrumentProfileOf(1);
-				if (p != null && p.costFloorTicks > 0) return p.costFloorTicks;
-			}
-			catch (Exception) { }
-			return 0;
+			InstrumentProfile p = InstrumentProfileOf(ds);
+			Action<string> err = msg => traceAlways(ETraceLevel.Error, p != null && !string.IsNullOrEmpty(p.name) ? p.name : Bars.Info.Name, msg);
+			if (p != null) return p.RequireCostFloor("COST", err);
+			string text = InstrumentReason.UnknownField("cost") + ": no instrument profile for Data" + ds + " (InstrumentConfig.enabled = false, or no such stream);"
+				+ " a floor-using study needs the M-INSTR cost floor and there is no fallback floor";
+			err(text);
+			throw new InvalidOperationException(text);
 		}
 
 		/// <summary>

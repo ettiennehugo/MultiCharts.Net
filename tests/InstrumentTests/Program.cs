@@ -1464,9 +1464,39 @@ static class Program
 		Check(!cfg.CostFor(EAssetClass.Stock, "CL").known && !cfg.CostFor(EAssetClass.Stock, "6E").known, "CR2 CL / 6E rows are Future-keyed");
 	}
 
+	// ---------------------------------------------------------------- T-C2 loud cost floor (sandbox-roll-floor-migration §2)
+	static void Tc2RequireCostFloor()
+	{
+		var ok = new Dictionary<string, int> { { "ES", 14 }, { "MES", 20 }, { "NQ", 19 }, { "CL", 15 }, { "6E", 18 } };
+		var ins = new Dictionary<string, InstrumentProfile.Inputs> {
+			{ "ES", In("@ES", EAssetClass.Future, "ES", 25, 100, 50) }, { "MES", In("@MES", EAssetClass.Future, "MES", 25, 100, 5) },
+			{ "NQ", In("@NQ", EAssetClass.Future, "NQ", 25, 100, 20) }, { "CL", In("@CL", EAssetClass.Future, "CL", 1, 100, 1000) },
+			{ "6E", In("@6E", EAssetClass.Future, "6E", 5, 99999.999999999985, 125000) } };
+		foreach (var kv in ok)
+		{
+			var sink = new List<string>();
+			var p = InstrumentProfile.Build(ins[kv.Key], null, sink.Add);
+			int f = -2;
+			try { f = p.RequireCostFloor("COST", sink.Add); } catch (InstrumentException e) { Check(false, "TC2 " + kv.Key + " threw " + e.Message); }
+			Check(f == kv.Value && sink.Count == 0, "TC2 " + kv.Key + " RequireCostFloor = " + kv.Value + " with no Error line (got " + f + ")");
+		}
+		// a futures root with a preset but no cost row (ZN) throws unknown-field:cost, Error line first
+		var zn = InstrumentProfile.Build(In("@ZN", EAssetClass.Future, "ZN", 1, 64, 1000), null, null);
+		var ez = Throws(s => zn.RequireCostFloor("COST", s), "TC2 ZN");
+		Check(ez != null && ez.Reason == "unknown-field:cost" && ez.Root == "ZN" && ez.Message.Contains("floor(Unknown src=no-cost)") && ez.Message.Contains("no fallback floor"), "TC2 ZN (no cost row) throws unknown-field:cost: " + (ez == null ? "no throw" : ez.Message));
+		// a stock with no approved row (AAPL) throws; a stock ticker ES never uses the Future:ES row and throws too
+		var ea = Throws(s => InstrumentProfile.Build(In("AAPL", EAssetClass.Stock, "AAPL", 1, 100, 1), null, null).RequireCostFloor("COST", s), "TC2 AAPL");
+		Check(ea != null && ea.Reason == "unknown-field:cost" && ea.AssetClass == EAssetClass.Stock && ea.Message.Contains("src=no-cost"), "TC2 stock AAPL (no approved row) throws unknown-field:cost");
+		var es = Throws(s => InstrumentProfile.Build(In("ES", EAssetClass.Stock, "ES", 1, 10000, 1), null, null).RequireCostFloor("COST", s), "TC2 stock ES");
+		Check(es != null && es.Reason == "unknown-field:cost" && es.Message.Contains("src=cost-class-mismatch"), "TC2 stock ticker ES (Future:ES row not used) throws unknown-field:cost");
+		// an approved stock row (SPY) gives its floor
+		var spyIn = In("SPY", EAssetClass.Stock, "SPY", 1, 100, 1); spyIn.exchange = "ARCA"; spyIn.exchangeZone = ET; spyIn.exchangeZoneId = "Eastern Standard Time"; spyIn.barZone = ET;
+		Check(InstrumentProfile.Build(spyIn, null, null).RequireCostFloor("COST", null) == 30, "TC2 SPY (approved row) RequireCostFloor = 30");
+	}
+
 	static int Main()
 	{
-		foreach (var t in new Action[] { T2Roots, T3Checks, T4Expiry, T5Digest, T6Windows, T7TradingDay, T8Derived, FxCrypto, T9Costs, CostRows20261208, CostRowsClSixE, T11Texts, T13Hash, T16SessionEnds, T12Lines, M3Wiring, D2ExchangeTime, M6aWindow, M6eWeekly, M6fCluster, M7Floor, FlatCalendar, Sr7Rows, Margins159 })
+		foreach (var t in new Action[] { T2Roots, T3Checks, T4Expiry, T5Digest, T6Windows, T7TradingDay, T8Derived, FxCrypto, T9Costs, CostRows20261208, CostRowsClSixE, Tc2RequireCostFloor, T11Texts, T13Hash, T16SessionEnds, T12Lines, M3Wiring, D2ExchangeTime, M6aWindow, M6eWeekly, M6fCluster, M7Floor, FlatCalendar, Sr7Rows, Margins159 })
 		{
 			try { t(); } catch (Exception ex) { Check(false, t.Method.Name + " threw " + ex.GetType().Name + ": " + ex.Message + ex.StackTrace); }
 		}
