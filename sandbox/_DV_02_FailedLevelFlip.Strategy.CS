@@ -150,7 +150,7 @@
 // Failure: after the first touch of L, a 5m close >= s x the bracket distance beyond L on the far side within M bars, with
 // "no reaction" (max adverse excursion against the break after the touch < 0.25 x bracket). Entry: limit at L in the break
 // direction, valid to the session end (X = 1 session), one flip per level. Bracket: +/- f x ATR20d (f = 0.10); the stop side is widened to
-// the 14-tick floor if narrower (target unchanged), skipped only on a sizer q of 0, never resized. s = 1.0 and f = 0.10 are catalogue grid points; M = 12 bars is a PLACEHOLDER.
+// the cost floor if narrower (target unchanged), skipped only on a sizer q of 0, never resized. s = 1.0 and f = 0.10 are catalogue grid points; M = 12 bars is a PLACEHOLDER.
 // Every armed flip is logged with logSignal(taken = true); skipped ones with taken = false (needs TraceLevel >= Journal).
 // Chart: Data1 = 1-minute. Data2 = 5-minute. Features: F-EVT/CS-8 (logSignal, ControlMode, controlAdjustLevel,
 // controlAdjustDelayBars), F-VP (PriorRthProfile), M-DAILY (Atr20d), F-TM.
@@ -167,7 +167,6 @@ namespace PowerLanguage.Strategy
 		{
 			public int breakWithinBars = 12;   // M: PLACEHOLDER
 			public double s = 1.0, f = 0.10, noReaction = 0.25;
-			public int costFloorTicks = 14;
 			public TimeSpan flat = new TimeSpan(15, 55, 0);
 		}
 		protected Dv02Config Cfg { get; } = new Dv02Config();
@@ -294,7 +293,7 @@ namespace PowerLanguage.Strategy
 			m_level = controlAdjustLevel(prior.poc);
 			string gw;
 			if (!pocGate(day, prior.poc, ref m_br, out gw)) { if (journalOn()) trace(ETraceLevel.Journal, $"DV-02 {day:yyyy-MM-dd} gate: {gw}"); m_done = true; return; }
-			m_sd = Math.Max(m_br, Cfg.costFloorTicks * tickSize());   // stop = max(structural bracket, 14-tick floor); the target stays f x ATR20d
+			m_sd = Math.Max(m_br, requireCostFloor(1) * tickSize());   // stop = max(structural bracket, cost floor); the target stays f x ATR20d
 		}
 
 		private DateTime m_bookDay = DateTime.MinValue;

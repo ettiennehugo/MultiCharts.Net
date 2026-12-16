@@ -206,8 +206,7 @@ namespace PowerLanguage.Strategy
 			double run = Bars.High[5] - runLow;
 			if (!(run > 0)) return;
 			double entry = Bars.Close[0];
-			int ticks = 1;
-			try { InstrumentProfile p = InstrumentProfileOf(1); if (p != null && p.costFloorTicks > 0) ticks = p.costFloorTicks; } catch (Exception) { }
+			int ticks = requireCostFloor(1);   // T-C2/T-C3: M-INSTR cost floor; Error + throw unknown-field:cost when unknown (no 1-tick fallback)
 			double stop = runLow - tickSize();
 			if (entry - stop < ticks * tickSize()) stop = entry - ticks * tickSize();
 			if (!sized(entry, stop)) { if (journalOn()) trace(ETraceLevel.Journal, "A2-68 skip: sizer q 0"); m_done = true; return; }

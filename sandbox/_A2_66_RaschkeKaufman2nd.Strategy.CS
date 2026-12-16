@@ -208,8 +208,7 @@ namespace PowerLanguage.Strategy
 			if (!(atr > 0)) return;
 			double entry = Bars.Close[0];
 			m_stop = entry - 2.5 * atr;
-			int ticks = 1;
-			try { InstrumentProfile p = InstrumentProfileOf(1); if (p != null && p.costFloorTicks > 0) ticks = p.costFloorTicks; } catch (Exception) { }
+			int ticks = requireCostFloor(1);   // T-C2/T-C3: M-INSTR cost floor; Error + throw unknown-field:cost when unknown (no 1-tick fallback)
 			if (entry - m_stop < ticks * tickSize()) m_stop = entry - ticks * tickSize();
 			m_q = entryOpen() ? proposeSize(1, entry, m_stop) : 0;   // #159 / T-SR2: the shared sizer
 			if (entryOpen() && m_q < 1) return;   // proposeSize wrote the size 0 line

@@ -163,7 +163,7 @@ namespace PowerLanguage.Strategy
 	{
 		protected sealed class Of07Config
 		{
-			public int rangeLen = 20, costFloorTicks = 14;
+			public int rangeLen = 20;
 			public double minRangeMult = 1.5, targetR = 0.75;
 			public TimeSpan from = new TimeSpan(9, 35, 0), to = new TimeSpan(15, 30, 0), flat = new TimeSpan(15, 55, 0);
 		}
@@ -252,7 +252,7 @@ namespace PowerLanguage.Strategy
 			mean /= Cfg.rangeLen;
 			if (h - l < Cfg.minRangeMult * mean) return;
 			double stop = (h + l) / 2;
-			if (side * (c - stop) < Cfg.costFloorTicks * tick) stop = c - side * Cfg.costFloorTicks * tick;
+			if (side * (c - stop) < requireCostFloor(1) * tick) stop = c - side * requireCostFloor(1) * tick;
 			double r = Math.Abs(c - stop);
 			m_q = entryOpen() ? proposeSize(side, c, stop) : 0;   // #159 / T-SR2: the shared sizer; arms M-PORT with the unit cost (replaces portfolioArm)
 			if (entryOpen() && m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"OF-07 {Bars.Time[0]:yyyy-MM-dd HH:mm} skip: sizer q 0"); return; }

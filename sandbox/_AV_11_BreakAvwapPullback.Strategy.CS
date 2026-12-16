@@ -150,7 +150,7 @@
 // (09:45-14:30 ET). The AVWAP and its volume-weighted sigma are accumulated here from that bar (typical price), because the
 // M-AVWAP Breakout anchor is a PA break-of-structure event, not a composite-edge break (see pitfall in section 5).
 // Entry: the first pullback whose low trades into AVWAP +/- 0.25 sigma and that prints a PA HL; buy stop 1 tick above that bar.
-// Stop: max(AVWAP - 1 sigma, 14-tick floor). Target: VAH + 1.0 W (PS-01 target). Invalidation: a 5m close < composite VAH - delta.
+// Stop: max(AVWAP - 1 sigma, cost floor). Target: VAH + 1.0 W (PS-01 target). Invalidation: a 5m close < composite VAH - delta.
 // Chart: Data1 = 1-minute. Data2 = 5-minute. Features: F-COMP, F-VP, M-PA, F-TM.
 using System;
 using PowerLanguage.Function;
@@ -165,7 +165,6 @@ namespace PowerLanguage.Strategy
 			public int n = 3, deltaTicks = 2;
 			public double zoneSigma = 0.25, stopSigma = 1.0, targetW = 1.0, balanceOverlap = 0.6;
 			public TimeSpan from = new TimeSpan(9, 45, 0), to = new TimeSpan(14, 30, 0), flat = new TimeSpan(15, 55, 0);
-			public int costFloorTicks = 14;
 		}
 		protected Av11Config Cfg { get; } = new Av11Config();
 
@@ -289,7 +288,7 @@ namespace PowerLanguage.Strategy
 				if (p != null && p.label == want)
 				{
 					double trig = m_longBreak ? BarsOfData(2).High[0] + tick : BarsOfData(2).Low[0] - tick;
-					double stop = m_longBreak ? Math.Min(av - Cfg.stopSigma * sig, trig - Cfg.costFloorTicks * tick) : Math.Max(av + Cfg.stopSigma * sig, trig + Cfg.costFloorTicks * tick);
+					double stop = m_longBreak ? Math.Min(av - Cfg.stopSigma * sig, trig - requireCostFloor(1) * tick) : Math.Max(av + Cfg.stopSigma * sig, trig + requireCostFloor(1) * tick);
 					m_q = proposeSize(m_longBreak ? 1 : -1, trig, stop);   // #159 / T-SR2: the shared sizer (arms M-PORT); 0 logs "size 0 (<cap>)"
 					if (m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, "AV-11 " + day.ToString("yyyy-MM-dd") + " skip: sizer q 0"); m_done = true; return; }
 					m_trigger = trig; m_stop = stop; m_target = m_longBreak ? m_vah + Cfg.targetW * m_w : m_val - Cfg.targetW * m_w;

@@ -149,7 +149,7 @@
 // Level: a new bullish FVG on closed 30m bars (Fvgs, minAtrFrac = g x ATR30m; g = 0.25 is a PLACEHOLDER). The level is the FVG start
 // edge (high of bar 1, fvgLevel(f, true)) and is kept only if it lies within 0.2 x ATR30m of an HVN edge of the range profile of the
 // last 20 closed 30m bars (RangeProfileBars). Entry (DV-03/04 host style): buy limit at the level while the gap is live and untouched,
-// valid until the gap fills or expires. Bracket: +/- f x ATR20d, f = 0.10 (catalogue grid point); the stop is widened to the 14-tick floor if narrower; skipped only on a sizer q of 0.
+// valid until the gap fills or expires. Bracket: +/- f x ATR20d, f = 0.10 (catalogue grid point); the stop is widened to the cost floor if narrower; skipped only on a sizer q of 0.
 // Chart: Data1 = 1-minute. Data2 = 30-minute. Features: F-FVG (Fvgs, FvgDetector.NewThisBar/Live, fvgLevel -> LevelRef),
 // F-RANGE (RangeProfiles.enabled, RangeProfileBars), M-DAILY (Atr20d), F-TM.
 using System;
@@ -164,7 +164,6 @@ namespace PowerLanguage.Strategy
 		{
 			public int profileBars = 20;
 			public double gapAtr = 0.25, alignAtr = 0.2, f = 0.10;   // gapAtr PLACEHOLDER; alignAtr and f from the catalogue
-			public int costFloorTicks = 14;
 		}
 		protected Dv08Config Cfg { get; } = new Dv08Config();
 
@@ -244,7 +243,7 @@ namespace PowerLanguage.Strategy
 			bool aligned = false;
 			foreach (Node n in rp.hvns)
 				if (Math.Abs(lv.price - n.high) <= Cfg.alignAtr * atr30 || Math.Abs(lv.price - n.low) <= Cfg.alignAtr * atr30) { aligned = true; break; }
-			double br = Cfg.f * atrD, sd = Math.Max(br, Cfg.costFloorTicks * tick);   // stop = max(structural, 14-tick floor)
+			double br = Cfg.f * atrD, sd = Math.Max(br, requireCostFloor(1) * tick);   // stop = max(structural, cost floor)
 			string why = !aligned ? "no HVN edge within 0.2 ATR30m" : null;   // T-SR2: the sizer sizes the limit on every bar it is sent
 			if (why != null) { if (journalOn()) trace(ETraceLevel.Journal, $"DV-08 {lv.tag} skip: {why}"); return; }
 			m_gap = f; m_level = lv.price; m_br = br; m_sd = sd;

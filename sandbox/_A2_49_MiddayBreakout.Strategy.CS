@@ -209,7 +209,6 @@ namespace PowerLanguage.Strategy
 			public TimeSpan halfDayExitBefore = new TimeSpan(0, 5, 0);
 			public double disasterR = 1.5;
 			public int maxEntries = 3;              // the first break plus at most two reversals per afternoon
-			public int costFloorTicks = 14;
 		}
 		protected A249Config Cfg { get; } = new A249Config();
 
@@ -357,7 +356,7 @@ namespace PowerLanguage.Strategy
 			string why;
 			if (!entryAllowed(out why)) { if (journalOn()) logSignal("A2-49", side, Bars.Close[0], double.NaN, new Dictionary<string, string> { { "blocked", why } }, false); return; }
 			double entry = c2;
-			double r = Math.Max(Cfg.disasterR * (m_hi - m_lo), Cfg.costFloorTicks * tick);   // floor rule
+			double r = Math.Max(Cfg.disasterR * (m_hi - m_lo), requireCostFloor(1) * tick);   // floor rule
 			m_q = entryOpen() ? proposeSize(side, entry, entry - side * r) : 0;   // #159 / T-SR2: the shared sizer
 			if (entryOpen() && m_q < 1) { budgetSkip(side, entry, r, tick, null); return; }
 			m_stop = entry - side * r;
@@ -397,7 +396,7 @@ namespace PowerLanguage.Strategy
 			if (side == 0 || side == Math.Sign(pos)) return;
 			string why;
 			if (!entryAllowed(out why)) { if (journalOn()) logSignal("A2-49", side, entry, double.NaN, new Dictionary<string, string> { { "blocked", why }, { "arm", Arm.ToString() } }, false); return; }
-			double r = Math.Max(Cfg.disasterR * width, Cfg.costFloorTicks * tick);
+			double r = Math.Max(Cfg.disasterR * width, requireCostFloor(1) * tick);
 			m_q = entryOpen() ? proposeSize(side, entry, entry - side * r) : 0;   // #159 / T-SR2: the shared sizer
 			if (entryOpen() && m_q < 1) { budgetSkip(side, entry, r, tick, Arm.ToString()); return; }
 			m_stop = entry - side * r;

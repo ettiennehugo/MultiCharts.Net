@@ -105,7 +105,7 @@
 // Interactions: VwapSlot
 // Fixed or research-tuned: research-tuned. The two members are the catalogue grid. The default is the previous cell.
 // Input: Bracket
-// Purpose: 1:1 stop and target as a fraction of ATR20d, then the 14-tick floor
+// Purpose: 1:1 stop and target as a fraction of ATR20d, then the cost floor
 // Default: F015 — 0.15. This is the previous distance.
 // Units: ATR20d
 // Range: F010 = 0.10, F015 = 0.15. Any other value throws in StartCalc.
@@ -194,7 +194,6 @@ namespace PowerLanguage.Strategy
 		{
 			public int emaLength = 20, sideBars = 3, slopeBars = 8, atrLength = 14;
 			public TimeSpan firstEntry = new TimeSpan(10, 0, 0), lastEntry = new TimeSpan(15, 0, 0), flat = new TimeSpan(15, 55, 0);
-			public int costFloorTicks = 14;
 		}
 		protected Dv15Config Cfg { get; } = new Dv15Config();
 
@@ -317,7 +316,7 @@ namespace PowerLanguage.Strategy
 			double vw = m_vwap[m_vwap.Count - 1], slope = vw - m_vwap[m_vwap.Count - 1 - Cfg.slopeBars];
 			double atr = averageTrueRange(Bars, Cfg.atrLength);
 			if (!(atr > 0) || Math.Sign(slope) != side || Math.Abs(slope) < slopeMin() * atr || Math.Sign(c - vw) != side) return;
-			double d = Math.Max(bracketFrac() * DailyContext.Atr20d, Cfg.costFloorTicks * tick);
+			double d = Math.Max(bracketFrac() * DailyContext.Atr20d, requireCostFloor(1) * tick);
 			if (!(d > 0)) { if (journalOn()) trace(ETraceLevel.Journal, $"DV-15 {Bars.Time[0]:yyyy-MM-dd HH:mm} skip: bracket {d / tick:F0} ticks"); return; }
 			double entry = Math.Round(m_ema / tick) * tick;
 			int anchor = (int)Math.Round(entry / tick);

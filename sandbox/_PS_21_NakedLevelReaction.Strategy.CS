@@ -164,7 +164,6 @@ namespace PowerLanguage.Strategy
 			public ELevelSet levels = ELevelSet.Poc; // sweep {POC, VAH/VAL}
 			public int touchTicks = 1;               // delta of "first touch +/- delta"
 			public int stopBufferTicks = 4;          // structural stop: this far beyond the level (an assumption of this example)
-			public int costFloorTicks = 14;          // catalogue 2.1: ES cost floor; stop distance = max(structural, floor), size never shrunk
 			public TimeSpan from = new TimeSpan(9, 30, 0), to = new TimeSpan(15, 30, 0), flat = new TimeSpan(15, 55, 0);
 			public TimeSpan halfDayExitBefore = new TimeSpan(0, 5, 0);   // early-close days: flat at RthCloseEt - 5 min
 		}
@@ -290,7 +289,7 @@ namespace PowerLanguage.Strategy
 		{
 			double stop = m_level - side * Cfg.stopBufferTicks * tick;
 			double r = Math.Abs(planned - stop);
-			if (r < Cfg.costFloorTicks * tick) { r = Cfg.costFloorTicks * tick; stop = planned - side * r; }   // catalogue 2.1: widen to the cost floor
+			if (r < requireCostFloor(1) * tick) { r = requireCostFloor(1) * tick; stop = planned - side * r; }   // catalogue 2.1: widen to the cost floor
 			m_q = entryOpen() ? proposeSize(side, planned, stop) : 0;   // #159 / T-SR2: the shared sizer (qR on the widened stop); not resized to fit
 			if (entryOpen() && m_q < 1)
 			{

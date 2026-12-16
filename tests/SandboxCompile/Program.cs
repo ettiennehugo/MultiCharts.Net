@@ -96,6 +96,7 @@ static class Program
 		SkipLogChecks(files, root);
 		SkipLogProbes(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Generated", "bin", "Release", "net8.0", "SandboxLib.dll"));
 		SizerMigrationChecks(files);
+		CostFloorChecks(files, root);
 		SizerMigrationProbes(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Generated", "bin", "Release", "net8.0", "SandboxLib.dll"));
 
 		Console.WriteLine("SandboxCompile: semantic compile succeeded; " + s_pass + " checks passed, " + s_fail + " failed");
@@ -1226,6 +1227,31 @@ static class Program
 
 	// ---- Skip log (Ettienne 2026-12-02: "add log lines when trades are skipped due to some condition not being met") ----
 	// Source pins: the skip sites route through the shared _CustomSignal helpers, so no host can quietly go back to a silent skip.
+	/// <summary>T-C2 / T-C3 (sandbox-roll-floor-migration §2): no hard-coded ES floor (costFloorTicks = 14, 14 * tick) and no silent
+	/// 1-tick (int ticks = 1;) or return-1 floor fallback in the sandbox. The floor comes from requireCostFloor, which logs an Error and
+	/// throws unknown-field:cost. PS-01, OF-01, AV-01, AV-02 and VW-01 are excluded until their full-spec PRs land (PS-02 has landed).</summary>
+	static void CostFloorChecks(List<string> files, string root)
+	{
+		var excluded = new[] { "_PS_01_", "_OF_01_", "_AV_01_", "_AV_02_", "_VW_01_" };
+		var rx = new Regex(@"costFloorTicks\s*=\s*14\b|\b14\s*\*\s*tick\b|\bint\s+ticks\s*=\s*1\s*;|costFloorTicks;[^\n]*(\n[^\n]*)?\breturn\s+1\s*;", RegexOptions.CultureInvariant);
+		var bad = new List<string>(); int uses = 0, skipped = 0;
+		foreach (string path in files)
+		{
+			string n = Path.GetFileName(path);
+			if (Array.Exists(excluded, x => n.StartsWith(x, StringComparison.Ordinal))) { skipped++; continue; }
+			string code = Regex.Replace(File.ReadAllText(path), @"//[^\n]*", "");
+			if (rx.IsMatch(code)) bad.Add(n);
+			if (code.Contains("requireCostFloor(1)")) uses++;
+		}
+		foreach (string b in bad) Console.WriteLine("FAIL " + b + " still has a hard-coded 14-tick floor or a silent 1-tick floor fallback (T-C3)");
+		Check(skipped == 5, "T-C3: the five batch-1 exclusions exist (" + skipped + ")");
+		Check(bad.Count == 0 && uses >= 188, "T-C3: no costFloorTicks = 14, 14 * tick, int ticks = 1; or return-1 floor fallback; " + uses + " sandbox files read the floor through requireCostFloor(1)");
+		string host = Regex.Replace(File.ReadAllText(Path.Combine(root, "_CustomSignal.Strategy.CS")), @"//[^\n]*", "");
+		Check(host.Contains("protected int gxFloorTicks() { return requireCostFloor(1); }") && host.Contains("protected int requireCostFloor(int ds)")
+			&& host.Contains("p.RequireCostFloor(\"COST\", err)") && host.Contains("InstrumentReason.UnknownField(\"cost\")") && host.Contains("throw new InvalidOperationException(text);"),
+			"T-C2: gxFloorTicks goes through requireCostFloor (Error + throw unknown-field:cost; no return 0)");
+	}
+
 	static void SkipLogChecks(List<string> files, string root)
 	{
 		string cs = File.ReadAllText(Path.Combine(root, "_CustomSignal.Strategy.CS"));

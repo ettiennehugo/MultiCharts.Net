@@ -167,7 +167,7 @@ namespace PowerLanguage.Strategy
 	{
 		protected sealed class A227Config
 		{
-			public int kMax = 3, acceptCloses = 2, atrLength = 14, costFloorTicks = 14, timeStopMin = 90;
+			public int kMax = 3, acceptCloses = 2, atrLength = 14, timeStopMin = 90;
 			public double minPi = 0.30, minVoidDepth = 0.5, minSepAtr30 = 1.0, stopCapAtr5 = 1.0, minRR = 1.2;
 			public TimeSpan from = new TimeSpan(9, 45, 0), to = new TimeSpan(14, 30, 0), flat = new TimeSpan(15, 55, 0);
 		}
@@ -280,8 +280,8 @@ namespace PowerLanguage.Strategy
 			double atr5 = averageTrueRange(BarsOfData(2), Cfg.atrLength);
 			bool buy = goLong;
 			double stop = buy ? Math.Max(m_mu1 - tick, c - Cfg.stopCapAtr5 * atr5) : Math.Min(m_mu2 + tick, c + Cfg.stopCapAtr5 * atr5);
-			if (buy && c - stop < Cfg.costFloorTicks * tick) stop = c - Cfg.costFloorTicks * tick;
-			if (!buy && stop - c < Cfg.costFloorTicks * tick) stop = c + Cfg.costFloorTicks * tick;
+			if (buy && c - stop < requireCostFloor(1) * tick) stop = c - requireCostFloor(1) * tick;
+			if (!buy && stop - c < requireCostFloor(1) * tick) stop = c + requireCostFloor(1) * tick;
 			double r = Math.Abs(c - stop);
 			double target = buy ? m_mu2 : m_mu1;
 			string why = Math.Abs(target - c) < Cfg.minRR * r ? "target < 1.2R" : null;

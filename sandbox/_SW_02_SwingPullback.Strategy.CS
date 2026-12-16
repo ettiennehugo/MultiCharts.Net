@@ -164,7 +164,6 @@ namespace PowerLanguage.Strategy
 			public int smaLong = 200, smaExit = 5, rsiLength = 2, maxHoldBars = 5, atrLength = 20;
 			public double rsiEntry = 10, disasterAtr = 3.0;
 			public int compositeDays = 20;
-			public int costFloorTicks = 14;
 		}
 		protected Sw02Config Cfg { get; } = new Sw02Config();
 
@@ -252,7 +251,7 @@ namespace PowerLanguage.Strategy
 			}
 			double tick = tickSize(), atr = averageTrueRange(BarsOfData(2), Cfg.atrLength);
 			if (!(atr > 0)) return;
-			double r = Math.Max(Cfg.disasterAtr * atr, Cfg.costFloorTicks * tick);
+			double r = Math.Max(Cfg.disasterAtr * atr, requireCostFloor(1) * tick);
 			m_q = proposeSize(1, c, c - r);   // #159 / T-SR2: the shared sizer
 			if (m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"SW-02 {Bars.Time[0]:yyyy-MM-dd} skip: sizer q 0 (stop {r / tick:F0} ticks)"); return; }
 			m_stop = c - r;

@@ -238,7 +238,7 @@ namespace PowerLanguage.Strategy
 			double thr = DeltaMin == EDeltaMin.D050 ? 0.5 : 0.25;
 			if (!(d > thr) || !(Bars.Close[0] > vwap)) { logSkip("setup not met", "divergence(" + d + ") threshold(" + thr + ") close(" + Bars.Close[0] + ") vwap(" + vwap + ")"); m_done = true; return; }
 			double tick = tickSize();
-			double stop = Bars.Close[0] - Math.Max(m_atr, 14 * tick);
+			double stop = Bars.Close[0] - Math.Max(m_atr, requireCostFloor(1) * tick);
 			double risk = Bars.Close[0] - stop;
 			int q = proposeSize(1, Bars.Close[0], stop);   // #159 / T-SR2: the shared sizer (arms M-PORT); 0 logs "size 0 (<cap>)"
 			if (q < 1)

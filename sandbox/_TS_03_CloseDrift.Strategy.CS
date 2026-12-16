@@ -163,7 +163,6 @@ namespace PowerLanguage.Strategy
 			public TimeSpan driftFrom = new TimeSpan(15, 30, 0), entryAt = new TimeSpan(15, 50, 0), exitAt = new TimeSpan(16, 0, 0);
 			public int minDriftTicks = 1;
 			public int atrLength = 14;   // ATR(14) of the 5-minute Data2 stream. The catalogue name "ATR5" means that stream, not a length of 5.
-			public int costFloorTicks = 14;
 		}
 		protected Ts03Config Cfg { get; } = new Ts03Config();
 
@@ -269,7 +268,7 @@ namespace PowerLanguage.Strategy
 			if (!entryAllowed(out why)) return;
 			double atr = atr14Of5Minute();
 			if (double.IsNaN(atr)) return;
-			double r = Math.Max(atr, Cfg.costFloorTicks * tick);               // floor rule
+			double r = Math.Max(atr, requireCostFloor(1) * tick);               // floor rule
 			double entry = Bars.Close[0];
 			m_q = entryOpen() ? proposeSize(side, entry, entry - side * r) : 0;   // #159 / T-SR2: the shared sizer
 			if (entryOpen() && m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"TS-03 {Bars.Time[0]:yyyy-MM-dd} skip: sizer q 0 (stop {r / tick:F0} ticks)"); return; }

@@ -167,7 +167,6 @@ namespace PowerLanguage.Strategy
 			public double stopAtr = 0.5;           // stop 0.5 x ATR5 back inside the ON extreme
 			public double targetR = 1.0;           // b (catalogue sweep {0.75, 1.5})
 			public int atrLength = 14;
-			public int costFloorTicks = 14;        // catalogue 2.1 cost floor; stop = max(structural, floor), size never shrunk
 		}
 		protected Ps24Config Cfg { get; } = new Ps24Config();
 
@@ -261,7 +260,7 @@ namespace PowerLanguage.Strategy
 				m_runUp = m_runDn = 0; return;
 			}
 			double entry = Bars.Close[0], stop = level - side * Cfg.stopAtr * atr;
-			if (side * (entry - stop) < Cfg.costFloorTicks * tick) stop = entry - side * Cfg.costFloorTicks * tick;   // catalogue 2.1 floor
+			if (side * (entry - stop) < requireCostFloor(1) * tick) stop = entry - side * requireCostFloor(1) * tick;   // catalogue 2.1 floor
 			double r = Math.Abs(entry - stop);
 			m_q = entryOpen() ? proposeSize(side, entry, stop) : 0;
 			if (entryOpen() && m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"PS-24 {Bars.Time[0]:yyyy-MM-dd HH:mm} skip: sizer q 0 (stop {r / tick:F0} ticks)"); m_tradedToday = true; return; }
