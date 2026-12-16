@@ -2,7 +2,7 @@
 
 > **Percent inputs are fractions (0–1), per PR #200.** This spec has one percent-style input, `FibMinLegPctl` (0–1). Fibonacci ratios (0.382, 1.618, …) are ratios of a swing, not percentages, and are written as decimals throughout.
 
-**Rev 1.2 (draft), Tuesday 2026-12-15 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec, then implements it. **Docs only:** this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges.
+**Rev 1.3 (draft), Tuesday 2026-12-15 (ET).** Prepared by Analyst (Grok Bot) for Coder. Coder reviews this spec, then implements it. **Docs only:** this PR changes no code and does not touch `PLStudies.csproj`. Ettienne merges.
 
 **Request.** Ettienne asked on 2026-11-08 for a G0 spec that adds a Fibonacci level family and a multi-timeframe (MTF) confluence mode. On 2026-12-15 (t932u) he asked for it to be started now and driven to completion with Coder (P-14, settled).
 
@@ -16,6 +16,7 @@
 | 1.0 (draft) | 2026-12-15 | First draft. |
 | 1.1 (draft) | 2026-12-15 | Pre-registration note `specs/gate0-prereg-fib-mtf.md` added; P-14 marked settled (Ettienne, 2026-12-15). |
 | 1.2 (draft) | 2026-12-15 | Coder review of 96d7aa6 (22 comments, all checked against 19a9970). **Blockers fixed:** (1) Variant 15 gets a separate, never-registered witness list built as if families 1..13 were enabled (§5.1); (2) registered types per variant and mode, including ControlRT/ControlFL (§4.1); (3) Holm m = 10 on Variants 14/15, report-only rows in a separate unregistered aux study (§5.6); (4) separate `G0F PRE-REGISTERED` line on Variants 14/15 only (§8); (5) the G0-c shadow never allocates or feeds the Fib core and BackAdjusted is refused on 14/15 (§2.5); (6) strategy host in `_CustomSignal` with a virtual `fibWitnesses` hook overridden by the VP bases, typed accessor per group (§5.1.2, §7.2). **Non-blockers:** pivots now come from hosted `_PriceActionEngine` instances through their MC-free `Add()` (no mirrored tracker; warm-up = `IsWarm`) and ATR_τ is that engine's `Atr` (§2.1, §2.4); rounding is `Math.Round(x / tick) * tick` (to-even, the Gate-0 convention); DV-5.2 wording; percentile rank and history defined; "strictly after" test; study key unchanged; 60m P-3 options restated against the clock-aligned `Gate0Bucket`; no near filter in Gate 0 (stated); Data1/stream validation; HtfStreams rule; daily-session label from typed sessions; `InstrumentError.Fail` signature and null-profile scope; test placement (region extraction, MtfTests feed, InstrumentTests, GxMcCompile); §11 no stacked PRs; every new default added to §12 with a recommendation. |
+| 1.3 (draft) | 2026-12-15 | Coder re-review of e595627. **N1 (remaining part of B2):** the Gate-0 daily bar gets its real close time (the close time of the session's last RTH bar, on every day incl. half-days and early-ending data), not the trading-day date, so a daily swing confirmed at the close of session D is first registered at the open of D+1 (new §3.1 rule, §2.3, §4.2, T-F08 daily case, T-F07). **N2:** Data1 with `FibUseData1` must be Regular Minute ≥ 5, Hour or Day; Tick, Second, Minute < 5 and non-Regular Data1 are refused with a named error (§10.2). **N3:** the aux `Analyse` result's own `pHolm` and `verdict` are cleared, and `G0F REPORT` lines carry no verdict (§5.6, T-F19). Prereg bumped to rev 1.3. |
 
 ---
 
@@ -117,8 +118,8 @@ DV-5.2 is written for the as-of-t−1 DVP snapshot. Here it is applied with **en
 
 ### 2.3 Confirmation lag and as-of time (stated)
 - A pivot of strength s on τ is known at the **close of the s-th τ-bar after the extreme bar** (30m, s = 5 → 2.5 h; 60m, s = 4 → 4 RTH hours; daily, s = 3 → 3 sessions).
-- A swing and its levels get `createdTime` = the confirming τ-bar's close time (B's confirmTime).
-- **Usable strictly after createdTime.** Strategies: the confirming τ-bar becomes closed on some Data1 bar k (under the §3.2 rule); the new set is published on Data1 bar k+1, and bar k still sees the previous set (test T-F22). Gate 0: the set is used from the first RTH open strictly after createdTime.
+- A swing and its levels get `createdTime` = the confirming τ-bar's **real close time**: the time of the Data1 bar that closed the τ bucket (strategies: the τ-bar's own time, which MultiCharts stamps at the bar's end; hourly τ-bars of clock-aligned 60m likewise). **The daily bar's time is never a date at 00:00** (a trading-day date would put createdTime before that session's 09:30 open and let the swing be used in its own confirming session); in Gate 0 it is the close time of the session's last RTH bar (§3.1). The daily confirmation lag of s sessions therefore ends at the close of that session, not at its midnight.
+- **Usable strictly after createdTime.** Strategies: the confirming τ-bar becomes closed on some Data1 bar k (under the §3.2 rule); the new set is published on Data1 bar k+1, and bar k still sees the previous set (test T-F22). Gate 0: the set is used from the first RTH open strictly after createdTime; for a daily swing confirmed at the close of session D that is the open of D+1, never the open of D (T-F08).
 - **No repaint:** levels change only when a new pivot confirms, a swing leaves the lookback, or ATR_τ changes the leg-filter outcome on a new τ-bar. An anchor change creates a new set with a new `swingId`; the old set is retired, never edited. Rebuilding from history truncated at any time T gives exactly the live set at T (T-F06).
 
 ### 2.4 Self-calibration
@@ -140,7 +141,8 @@ DV-5.2 is written for the as-of-t−1 DVP snapshot. Here it is applied with **en
 ### 3.1 Gate 0 (event study)
 Gate 0 keeps building its own RTH buckets from closed Data1 bars (it predates VPB-8; families 1..13 depend on it). A Fib τ-bar is only ever a bucket Gate 0 has already closed (stamped end reached, or a bar of a later bucket arrived), the Gate-0 equivalent of the HtfClosedIndex rule.
 
-Gate-0 Fib timeframes (constants, **P-2**): **30m** (the existing RTH 30m buckets), **60m**, and **daily** (the RTH session bar `rthO/H/L/C`, fed at `closeRth` with the session's trading day as its time).
+Gate-0 Fib timeframes (constants, **P-2**): **30m** (the existing RTH 30m buckets), **60m**, and **daily** (the RTH session bar `rthO/H/L/C`, fed when `closeRth` closes the session).
+- **Daily bar time (N1):** the daily engine is fed with bar time = **the Eastern close time of the session's last RTH bar**, which the Fib core tracks itself (the last RTH Data1 bar seen for `m_cur`; no new field on `Gate0Session`). This equals 16:00 on a normal day and the early close on a half-day, and it is the last available bar when data ends early. It is never `Gate0Bar.day` (a date at 00:00) and never the time of the bar on which `closeRth` runs. Pivots, `confirmTime` and `createdTime` of daily swings are therefore real session-close times (§2.3), so the RTH open of the confirming session is before createdTime and the swing is first registered at the next session's open. The rule does not depend on when `closeRth` runs. The session's trading day is kept only as the age key (date part).
 - **60m alignment (P-3).** `Gate0Bucket` is clock-aligned (`EndOf`, L268–270). Two options:
   - **Clock-aligned (recommended):** reuse `new Gate0Bucket(60)`, fed with RTH bars only, as the 30m bucket is. RTH 60m bars are 09:30–10:00 (a 30-minute first bucket, journaled `short=1`), 10:00–11:00, …, 15:00–16:00. No new aggregator; hour boundaries match a 60m MultiCharts series on a Globex template for every bar after 10:00.
   - **RTH-anchored:** a new aggregator in the core with buckets starting at 09:30 (last bucket 15:30–16:00 is 30 minutes). `Gate0Bucket` cannot be reused.
@@ -177,7 +179,7 @@ Strategies use native MultiCharts series (M-MTF, VPB-8; no internal HTF bar buil
 - In both, families 1..13 register nothing (`Fam()` is false for them), as for any single-family variant.
 
 ### 4.2 Variant 14 candidates
-At each RTH open, for each τ with a non-empty swing whose createdTime is before the RTH open bar, for each ratio of the Gate-0 set (**StandardExt**, 7 ratios, constant): `addQ(type, price, age, quality)` with
+At each RTH open, for each τ with a non-empty swing whose createdTime is before the RTH open bar (so a daily swing confirmed at session D's close is first registered at the open of D+1, §3.1), for each ratio of the Gate-0 set (**StandardExt**, 7 ratios, constant): `addQ(type, price, age, quality)` with
 - **type** = `FIB_236`, `FIB_382`, `FIB_500`, `FIB_618`, `FIB_786`, `FIB_X1272`, `FIB_X1618` (pooled across τ);
 - **age** = the number of sessions from the session in which B confirmed to the registering session (prior session or overnight before this open = 1); the existing `addQ` filter keeps 1..`MaxAge` (15);
 - **quality** = |D| / ATR_τ (leg size in ATRs), for the existing quality terciles;
@@ -252,8 +254,8 @@ Gate 0 (mode fixed at Any) registers qualifying clusters under three **disjoint*
 - **Report-only rows** never go through `study`:
   - A second `_LevelStudy fibAux` is created on Variants 14/15 in EventStudy mode only, with the same config, session reference and 5m bars as `study` (the `baStudy` pattern, L561).
   - It receives the per-τ split levels (Variant 14: the same candidates typed `FIB_<ratio>@30m`, `@60m`, `@D`, from the parallel τ-keyed list; duplicates are not merged here) and `CONF_NOFIB` (Variant 15), each with key `type@price#no` numbered after the main candidates.
-  - In `Finish()`, `fibAux` is finished, analysed and scored by the same paired-edge path (`Analyse` → `PairedReaction` → `ScoreEdge`), with **no Holm call** (pHolm stays NaN).
-  - Its rows are written **only** as `G0F REPORT …` journal lines. They are never added to the result list, never written as `r.Line()` or A2-33 `Summary` lines, and are filtered by DevEnd and the roll window like the main events.
+  - In `Finish()`, `fibAux` is finished, analysed and scored by the same paired-edge path (`Analyse` → `PairedReaction` → `ScoreEdge`), with **no Holm call** by `Gate0Engine`. `_LevelStudy.Analyse` itself runs its own Holm and sets `verdict` on every type it returns (L234–235), so after `Analyse` the aux rows' `pHolm` is **cleared to NaN** and their `verdict` **cleared to ""**; neither is read again. `ScoreEdge` fills the aux `Gate0Result` the same way as the main rows, but its verdict is not used.
+  - Its rows are written **only** as `G0F REPORT …` journal lines (type, levels, touches, pairs, edge, t, p, CI; **no pHolm and no verdict**). They are never added to the result list, never written as `r.Line()` or A2-33 `Summary` lines, and are filtered by DevEnd and the roll window like the main events.
 
 ---
 ## 6. Instrument auto-detection and per-instrument config
@@ -293,7 +295,7 @@ All lines go through the existing per-line sinks (Gate0 `journal / warn / debug 
 
 | Line | Level | When |
 |---|---|---|
-| `G0F PRE-REGISTERED (spec g0-fib-mtf rev 1.2, prereg gate0-prereg-fib-mtf rev 1.2): …constants…; Holm G0-F m = 10 over <types>; report-only <types> outside Holm` | Journal | Gate 0 only, in `Configure()`, **only when variant is 14 or 15** (and `StudyMode && !m_shadow`), written after the unchanged shared `PreRegistration()` line. The shared line is not edited, so Variants 0..13 stay byte-identical. On 14/15 the G0F line states that its m = 10 replaces the shared line's m for this run. |
+| `G0F PRE-REGISTERED (spec g0-fib-mtf rev 1.3, prereg gate0-prereg-fib-mtf rev 1.3): …constants…; Holm G0-F m = 10 over <types>; report-only <types> outside Holm` | Journal | Gate 0 only, in `Configure()`, **only when variant is 14 or 15** (and `StudyMode && !m_shadow`), written after the unchanged shared `PreRegistration()` line. The shared line is not edited, so Variants 0..13 stay byte-identical. On 14/15 the G0F line states that its m = 10 replaces the shared line's m for this run. |
 | `FIB CONFIG class=… root=… tick=… tie=… tfs=… s=… look=… minLegAtr=… legPctl=… legCalibN=… ratios=… mode=… tolAtr=… tolTicks=… minScore=… nearAtr=… witnesses=… dailySession=…` | Info | once at start |
 | `FIB WARMUP tf=… need=…` / `FIB CALIB warming tf=…` | Info | once per τ |
 | `FIB SWING tf=… id=… dir=Up/Down aT=… bT=… confT=… legAtr=… lagBars=…` | Journal | on every new swing |
@@ -324,8 +326,8 @@ Times are written `yyyy-MM-dd HH:mm:ss` (exchange time, invariant culture). Enum
 | T-F04 | Gate0Tests | Min leg: ATR term; percentile term with rank ⌈p·n⌉, history recorded before the leg filter, n < 20 → off, roll restart |
 | T-F05 | Gate0Tests | L(f), E(f), up- and down-legs; `Math.Round(x / tick) * tick` incl. exact midpoints (to even); every preset mask; Custom mask 0 / undefined bits fail |
 | T-F06 | Gate0Tests | No repaint: live set at T = set from history truncated at T, 200 random T |
-| T-F07 | Gate0Tests | 60m buckets (as chosen in P-3) incl. the short bucket and a half-day; daily bar from `rthO/H/L/C` |
-| T-F08 | Gate0Tests | Registration at RTH open uses only swings created before the open bar; age rule; `MaxAge` cut; keys `type@price#no` unchanged |
+| T-F07 | Gate0Tests | 60m buckets (as chosen in P-3) incl. the short bucket and a half-day; daily bar from `rthO/H/L/C`, stamped with the last RTH bar's close time (normal day, half-day early close, data ending before the RTH end), never the trading-day date |
+| T-F08 | Gate0Tests | Registration at RTH open uses only swings created before the open bar; **daily case:** a daily swing whose confirming pivot completes at the close of session D is not registered at the open of D and is first registered at the open of D+1 with age 1 (also across a weekend and a half-day); no daily level is ever registered at an open on or before its confirming session's close; age rule; `MaxAge` cut; keys `type@price#no` unchanged |
 | T-F09 | Gate0Tests | Roll reset: no swing spans a splice; warm-up and leg history restart |
 | T-F09b | Gate0Tests | G0-c: `m_ba` has no Fib core; `Configure` refuses BackAdjusted on 14/15; no `~BA` FIB/CONF rows |
 | T-F10 | MtfTests | `FibHtfFeed` + the HtfClosedIndex rule: Close → fed; None with t2 ≤ t1 → fed; None with t2 > t1, Open, Inside → not fed; skip / feed one / replay oldest-first; each number exactly once |
@@ -337,7 +339,7 @@ Times are written `yyyy-MM-dd HH:mm:ss` (exchange time, invariant culture). Enum
 | T-F16 | InstrumentTests | `FibInstrumentRules`: Future → LeftInclusive, Stock/SpotFx → Strict, Index/Crypto/Unsupported → refusal reason |
 | T-F17 | Gate0Tests | DevEnd: nothing registered on or after 2025-01-01 (main and aux) |
 | T-F18 | Gate0Tests | Per-variant registration table §4.1 incl. ControlFL/ControlRT prefixes; Variant 0 without 14/15 |
-| T-F19 | Gate0Tests | Holm: m = 10 on Variants 14/15, m = 36 otherwise; aux rows have pHolm NaN and appear only as `G0F REPORT` lines |
+| T-F19 | Gate0Tests | Holm: m = 10 on Variants 14/15, m = 36 otherwise; aux rows have pHolm cleared to NaN and verdict cleared after `Analyse`, and appear only as `G0F REPORT` lines with no verdict |
 | T-F20 | Gate0Tests | **Byte-identity:** journal and result hashes of Variants 0..13 (incl. BackAdjusted runs) and every canary equal origin/main; the `G0F PRE-REGISTERED` line appears only on 14/15 |
 | T-F21 | RepoLintTests | New .CS files listed in `PLStudies.csproj`; no `Enum.Parse` or name-based reflection |
 | T-F22 | MtfTests | "Strictly after": on the Data1 bar where the confirming τ-bar becomes closed, the published set is still the old one; it changes on the next Data1 bar. The deferred publish is part of `FibHtfFeed` (it holds a pending revision until the next Data1 call), so it is testable without MultiCharts |
@@ -378,7 +380,7 @@ Every consumer strategy (and `_FibLevelsTest`) declares the inputs it needs from
 | `FibStream1` | int | 2 | data stream | ≥ 2, listed in `HtfStreams` | First HTF Fib timeframe (intended 30m) |
 | `FibStream2` | int | 3 | data stream | 0 = off, else ≥ 2, in `HtfStreams`, distinct | Second (intended 60m) |
 | `FibStream3` | int | 0 | data stream | 0 = off, else as above | Third (intended daily, RTH template) |
-| `FibUseData1` | bool | false | — | Data1 ≥ 5-minute bars (typed `Resolution` check) | Also use Data1 as a Fib timeframe |
+| `FibUseData1` | bool | false | — | Data1 is Regular and Minute with size ≥ 5, Hour, or Day (typed `Resolution` members) | Also use Data1 as a Fib timeframe |
 | `FibStrengthData1` | int | 10 | Data1 bars each side | 1..50 | Pivot strength when `FibUseData1` |
 | `FibStrength1` | int | 5 | τ-bars each side | 1..20 | Strength on FibStream1; confirmation lag = this many bars |
 | `FibStrength2` | int | 4 | τ-bars each side | 1..20 | Strength on FibStream2 |
@@ -400,7 +402,7 @@ Every consumer strategy (and `_FibLevelsTest`) declares the inputs it needs from
 
 **Timeframe slots and validation** (`FibConfig.Validate()` reports every violation in one Error line, then throws; no clamping):
 - **Slot order:** FibTf1 = Data1 if `FibUseData1`, then FibStream1, FibStream2, FibStream3 in input order, skipping zeros. Each stream keeps its own strength input, and Data1 uses `FibStrengthData1`.
-- **Limits:** the total number of timeframes must be 1..3. Exceeding it fails with "Fib timeframes: at most 3 (FibUseData1 plus FibStream1..3)". A stream that is not listed in `HtfStreams`, a duplicate stream, or Data1 below 5 minutes when `FibUseData1` also fail.
+- **Limits:** the total number of timeframes must be 1..3. Exceeding it fails with "Fib timeframes: at most 3 (FibUseData1 plus FibStream1..3)". A stream that is not listed in `HtfStreams` or a duplicate stream also fails. When `FibUseData1` is true, Data1 must be a **Regular** chart (typed `ChartType.Regular`) with `Resolution.Type` = `Minute` and size ≥ 5, or `Hour`, or `Day` (P-19). Refused with the error "FIB: FibUseData1 needs Regular Data1 of 5-minute bars or coarser (Minute ≥ 5, Hour, Day); Data1 is <resolution label>": Tick and Second Data1, Minute with size 1..4, Week or coarser, and any non-Regular chart type (Renko, Kagi, point-and-figure, volume/Contract, range/Point, Change). Tick and Second bars are refused because a single Data1 bar would then be a Fib timeframe finer than 5 minutes; the label is for the message only, never parsed.
 - The tolerance base is always the FibTf1 slot.
 
 ### 10.3 Outputs that strategies consume (`_CustomSignal`, read-only)
