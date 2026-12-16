@@ -993,6 +993,22 @@ static class Program
 		Check((Body(vp, "private void vpConnectionDiagnostics()") ?? "").Contains("if (!traceStampReady()) return"), "#176 VP diagnostics wait for a stamped bar before hook retry or run summary");
 		Check(Body(vp, "protected override void StartCalc()").Contains("m_hookBarSeen = false; m_hookLines.Clear();"), "#170-b StartCalc resets the held lines");
 
+		// VP retry follow-up (#210 native check): the one-shot first-calc-bar retry also re-reads a Data1 stream that is connected but has 0 items
+		{
+			string d = Body(vp, "private void vpConnectionDiagnostics()") ?? "";
+			Check(d.Contains("if (!connected || items == 0)") && d.Contains("int items = connected ? profileStreamItemCount(1) : 0;"),
+				"VP retry re-reads Data1 when it is disconnected or connected with 0 items");
+			Check(d.Split(new[] { "m_hookRetried = true;" }, StringSplitOptions.None).Length == 2 && d.IndexOf("m_hookRetried = true;") < d.IndexOf("if (!connected || items == 0)"),
+				"VP retry stays one-shot (m_hookRetried set before the retry condition)");
+			Check(d.Contains("unhookStreams();") && d.Contains("hookStreams();") && d.Contains(@"connected ? ""connected-but-empty"" : ""disconnected"""),
+				"VP retry unhooks/rehooks and names the reason (disconnected vs connected-but-empty)");
+			Check(d.Contains("trace(connectedAfter && itemsAfter > 0 ? ETraceLevel.Info : ETraceLevel.Warning,") && d.Contains("items({itemsAfter})"),
+				"VP retry outcome line logs the item count after retry: Info when connected with items, Warning otherwise");
+			string c = Body(vp, "private int profileStreamItemCount(int datastream)") ?? "";
+			Check(c.Contains("sp.pack.Items.Count") && !c.Contains("Enum.Parse") && !c.Contains("GetType"),
+				"VP retry counts items with the typed pack.Items.Count");
+		}
+
 		// #176 / #170-b recheck: stub or design-time instances must not emit VP hook, run summary, or StartCalc-deferred Info at 0001-01-01
 		Check(!Cs.isTraceStampTime(DateTime.MinValue) && !Cs.isTraceStampTime(default(DateTime)) && !Cs.isTraceStampTime(new DateTime(1, 1, 1)) && Cs.isTraceStampTime(new DateTime(2024, 11, 3)),
 			"#176 default / year-1 times are not a chart stamp; 2024-11-03 is");

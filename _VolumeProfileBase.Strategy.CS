@@ -2655,7 +2655,17 @@ namespace PowerLanguage.Strategy
 		private int m_zeroVolumeBars;
 		private bool m_vpDiagSummaryDone;
 
-		// First calc bar: retry the hook once when Data1 was not connected at StartCalc (VP load race). Closed Data1 bars with zero
+		// Raw item count of the hooked profile stream (pack.Items.Count, as the hook log reports it); 0 when not connected,
+		// Items is null, or Items cannot be read.
+		private int profileStreamItemCount(int datastream)
+		{
+			StreamPack sp;
+			if (m_streams == null || !m_streams.TryGetValue(datastream, out sp) || sp == null || sp.pack == null) return 0;
+			try { return sp.pack.Items == null ? 0 : sp.pack.Items.Count; }
+			catch { return 0; }
+		}
+
+		// First calc bar: retry the hook once when Data1 was not connected at StartCalc, or was connected with 0 items (VP load race). Closed Data1 bars with zero
 		// volume are counted (Warning on the first); on the last bar one Info line reports empty profiles skipped and the count.
 		private void vpConnectionDiagnostics()
 		{
@@ -2664,11 +2674,18 @@ namespace PowerLanguage.Strategy
 			if (!m_hookRetried)
 			{
 				m_hookRetried = true;
-				if (!IsProfileStreamConnected(1))
+				bool connected = IsProfileStreamConnected(1);
+				int items = connected ? profileStreamItemCount(1) : 0;
+				// also re-read a Data1 stream that hooked but is still empty (VP load race: connected with 0 items)
+				if (!connected || items == 0)
 				{
+					string reason = connected ? "connected-but-empty" : "disconnected";
 					unhookStreams();
 					hookStreams();
-					trace(IsProfileStreamConnected(1) ? ETraceLevel.Info : ETraceLevel.Warning, $"VP hook retry on first calc bar: Data1 connected({IsProfileStreamConnected(1)})");
+					bool connectedAfter = IsProfileStreamConnected(1);
+					int itemsAfter = connectedAfter ? profileStreamItemCount(1) : 0;
+					trace(connectedAfter && itemsAfter > 0 ? ETraceLevel.Info : ETraceLevel.Warning,
+						$"VP hook retry on first calc bar ({reason}): Data1 connected({connectedAfter}) items({itemsAfter})");
 				}
 			}
 			// Bars.Ticks = the bar total; intraday Bars.Volume is the up volume only, so an all-down bar read as "zero volume"
