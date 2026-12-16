@@ -1,7 +1,7 @@
 # Pre-registration: Gate 0, Fibonacci family (Variant 14) and multi-timeframe confluence family (Variant 15)
 
 **Rev 1.5, 2026-12-15 (ET). Status: NEW PRE-REGISTRATION, proposed in PR #214 (branch `analyst/spec-g0-fib-mtf`).** It is registered when Ettienne merges PR #214, before PR-F2. Base: `origin/main` @ `19a9970`.
-**Matches:** G0-F spec `specs/g0-fib-mtf-spec.md` **rev 1.5.2** (§1–§5, §8, §10.1, §12).
+**Matches:** G0-F spec `specs/g0-fib-mtf-spec.md` **rev 1.5.3** (§1–§5, §8, §10.1, §12).
 **Revision history:**
 - Rev 1.2 applied Coder's review of 96d7aa6.
 - Rev 1.3 applied Coder's re-review of e595627.
