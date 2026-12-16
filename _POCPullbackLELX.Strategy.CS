@@ -66,7 +66,7 @@ namespace PowerLanguage.Strategy
 	// Entry order: buy limit named PPBLE
 	// Exit orders: embedded GX (GxOrderPrefix PPBLE): the built-in fill-bar stop from exitPlan, then GX's working stop, single target and flat-by from exitBar
 	// Fill assumption: MultiCharts backtest fills on a later bar; no Bar Magnifier for the acceptance runs
-	// Costs: the M-INSTR cost floor widens the stop (ES 14 / MES 20 / NQ 19 / MNQ 35 ticks); no fallback floor: an unknown floor writes one Error and every setup skips 'no-cost-floor'
+	// Costs: the M-INSTR cost floor widens the stop (ES 14 / MES 20 / NQ 19 / MNQ 35 ticks); no fallback floor: an unknown floor logs an Error and throws unknown-field:cost (#216)
 	//
 	// ## 12. Trade management
 	// While open: GX only (no break-even, no trail in v1, D-10 §2.7); the strategy sends no stop or target of its own
@@ -213,7 +213,7 @@ namespace PowerLanguage.Strategy
 	// ## 21. Log diagnostics
 	// journalArm name: PPBLE (exitPlan)
 	// logSignal tag: Not applicable
-	// Skip / flatten lines: 'CFG PPBLE ...' at the first closed bar; SKIP keys: warm-up, data series missing, profile stream not data1, no-cost-floor, session entry limit, roll day, stop wrong side, stop too wide, entry window (flat-by), flow recalc pending, order pending, size 0 (<bind>) (the sizer's own SIZE line); every host skip detail ends with risk$/ct(..) rule(..); own keys: touched before arm, first test used, no away move, prior profile crosses roll
+	// Skip / flatten lines: 'CFG PPBLE ...' at the first closed bar; SKIP keys: warm-up, data series missing, profile stream not data1, session entry limit, roll day, stop wrong side, stop too wide, entry window (flat-by), flow recalc pending, order pending, size 0 (<bind>) (the sizer's own SIZE line); every host skip detail ends with risk$/ct(..) rule(..); own keys: touched before arm, first test used, no away move, prior profile crosses roll
 	// How to turn logging on: engines manual §1.5 (TraceLevel Journal). Do not paste that section.
 	//
 	// ## 22. Notes
