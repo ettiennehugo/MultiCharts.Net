@@ -413,7 +413,6 @@ namespace PowerLanguage.Strategy
 		private int m_lastBar;
 		private bool m_cfgDone;
 		private int m_floorTicks;
-		private bool m_floorBad;
 		private bool m_streamBad, m_streamErrDone;
 		private DateTime m_day, m_cutoffLogDay;
 		private _OrderFlow.SessionPercentile m_absVol;   // D-10 §3.3 item 3 calibrator, rebuilt in StartCalc
@@ -472,7 +471,7 @@ namespace PowerLanguage.Strategy
 			base.StartCalc();   // Tick Count guard and INSTR build: loud, not caught
 			m_lastBar = -1;
 			m_cfgDone = false;
-			m_floorTicks = 0; m_floorBad = false;
+			m_floorTicks = 0;
 			m_streamBad = DevProfileDataStream != 1; m_streamErrDone = false;
 			m_day = DateTime.MinValue; m_cutoffLogDay = DateTime.MinValue;
 			m_absVol = new _OrderFlow.SessionPercentile(CalibSessions);
@@ -556,7 +555,7 @@ namespace PowerLanguage.Strategy
 				m_streamErrDone = true;
 				return;
 			}
-			if (!ensureFloor()) return;
+			ensureFloor();
 			int entries = TradesToday;
 			if (!_POCPullbackLELX.sessionEntryAllowed(entries, MaxEntriesPerSession))
 			{
@@ -650,17 +649,11 @@ namespace PowerLanguage.Strategy
 			return levels;
 		}
 
-		/// <summary>D-10 §2.6 item 2: the M-INSTR cost floor, or one Error and no trades (no fallback floor, as _PS_02 ensureFloor).</summary>
-		private bool ensureFloor()
+		/// <summary>D-10 §2.6 item 2 + T-C2 (#216, Ettienne 2026-12-15: Error plus exception everywhere): the M-INSTR cost floor through the shared
+		/// requireCostFloor(1), which logs the Error and throws unknown-field:cost when the floor is unknown (was one Error and no trades). No fallback floor.</summary>
+		private void ensureFloor()
 		{
-			if (m_floorTicks > 0) return true;
-			InstrumentProfile p = null;
-			try { p = InstrumentProfileOf(1); } catch (Exception) { p = null; }
-			if (!m_floorBad && p != null && p.cost.known && p.costFloorTicks > 0) { m_floorTicks = p.costFloorTicks; return true; }
-			string root = p != null && !string.IsNullOrEmpty(p.root) ? p.root : Bars.Info.Name;
-			if (!m_floorBad) { m_floorBad = true; trace(ETraceLevel.Error, ID + " Error: unknown-field:cost - no M-INSTR cost floor for " + root + "; no trades this run"); }
-			logSkip("no-cost-floor", _POCPullbackLELX.skipDetail("root(" + root + ")", double.NaN, "M-INSTR cost floor"));
-			return false;
+			if (m_floorTicks <= 0) m_floorTicks = requireCostFloor(1);
 		}
 
 		/// <summary>No entry order on or after the flat-by cutoff minus NoEntryMinutesBeforeFlat (as _PS_10 entryCutoff).</summary>

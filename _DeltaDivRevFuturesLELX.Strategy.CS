@@ -229,7 +229,6 @@ namespace PowerLanguage.Strategy
 
 		private bool m_data2Missing;
 		private int m_floorTicks;   // D4: M-INSTR cost floor in ticks (ensureFloor); 0 until known
-		private bool m_floorBad;
 		private bool m_hasPrevSwing;
 		private double m_prevSwingLow;
 		private int m_prevSwingBar;          // 1-based Status Bar # of the prior confirmed swing
@@ -284,7 +283,7 @@ namespace PowerLanguage.Strategy
 			base.StartCalc();
 			validateInputs();
 			m_data2Missing = false;
-			m_floorTicks = 0; m_floorBad = false;
+			m_floorTicks = 0;
 			m_hasPrevSwing = false;
 			m_prevSwingLow = 0;
 			m_prevSwingBar = 0;
@@ -321,17 +320,11 @@ namespace PowerLanguage.Strategy
 			tryConfirmAndEnter();
 		}
 
-		/// <summary>D4 (D-10 §2.6 item 2): the M-INSTR cost floor, or one Error and no trades (no fallback floor, as _PS_02 ensureFloor).</summary>
-		private bool ensureFloor()
+		/// <summary>D-10 §2.6 item 2 + T-C2 (#216, Ettienne 2026-12-15: Error plus exception everywhere): the M-INSTR cost floor through the shared
+		/// requireCostFloor(1), which logs the Error and throws unknown-field:cost when the floor is unknown (was one Error and no trades). No fallback floor.</summary>
+		private void ensureFloor()
 		{
-			if (m_floorTicks > 0) return true;
-			InstrumentProfile p = null;
-			try { p = InstrumentProfileOf(1); } catch (Exception) { p = null; }
-			if (!m_floorBad && p != null && p.cost.known && p.costFloorTicks > 0) { m_floorTicks = p.costFloorTicks; return true; }
-			string root = p != null && !string.IsNullOrEmpty(p.root) ? p.root : Bars.Info.Name;
-			if (!m_floorBad) { m_floorBad = true; trace(ETraceLevel.Error, ID + " Error: unknown-field:cost - no M-INSTR cost floor for " + root + "; no trades this run"); }
-			logSkip("no-cost-floor", skip("root(" + root + ")", double.NaN, "M-INSTR cost floor"));
-			return false;
+			if (m_floorTicks <= 0) m_floorTicks = requireCostFloor(1);
 		}
 
 		/// <summary>D-10 §2.9: every skip detail ends with risk$/ct(..) rule(..) (the shared _POCPullbackLELX.skipDetail).</summary>
@@ -733,7 +726,7 @@ namespace PowerLanguage.Strategy
 
 			// D4 (D-10 §2.6, decision D13): stop distance = max(structural, M-INSTR cost floor). The widened stop is the stop that is sent,
 			// and the sizer's risk cap qR is measured on it, so the trade is resized to stay within RiskPct (no separate 1% skip).
-			if (!ensureFloor()) return;
+			ensureFloor();
 			double stopPrice = _POCPullbackLELX.widenStop(true, close, structural, m_floorTicks, tick);
 			double dollarRiskPerContract = Math.Round(_POCPullbackLELX.riskPerContract(close, stopPrice, pointValue), 2);
 			trace(ETraceLevel.Debug, $"stop structural({structural}) floorTicks({m_floorTicks}) widened({stopPrice}) risk$/ct({dollarRiskPerContract})");

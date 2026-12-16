@@ -1678,7 +1678,7 @@ static class Program
 			string slD = Body(sD, "private bool structuralLevel(") ?? "";
 			Check(slD.Contains("PriorRthProfile()") && slD.Contains("priorProfileProblem(") && slD.Contains("prior.poc") && slD.Contains("prior.val") && slD.Contains("prior.hvns") && slD.Contains("RthProfile()") && slD.Contains("dev.poc") && slD.Contains("dev.val")
 				&& slD.Contains("\"no target clears hurdle\"") && slD.Contains("\"profile stream not data1\""), "D10 6.3 DDR SE Structural sources: usable prior POC / VAL / HVN peaks and today's RTH POC / VAL");
-			foreach (string key in new[] { "lower high not stall", "cvd across reset", "no divergence", "cvd not falling", "chase", "close not bearish", "no target clears hurdle", "flow quality", "warm-up", "not RTH", "session entry limit", "no-cost-floor", "stop wrong side" })
+			foreach (string key in new[] { "lower high not stall", "cvd across reset", "no divergence", "cvd not falling", "chase", "close not bearish", "no target clears hurdle", "flow quality", "warm-up", "not RTH", "session entry limit", "stop wrong side" })
 				Check(sD.Contains("logSkip(\"" + key + "\"") || sD.Contains("\"" + key + "\","), "D10 6.4 / 2.9 DDR SE skip key '" + key + "'");
 			Check(Regex.Matches(sD, @"_POCPullbackLELX\.skipDetail\(").Count >= 13, "D10 2.9 DDR SE details end with risk$/ct and rule (the shared skipDetail)");
 			foreach (Match m in Regex.Matches(sD, @"\[Input\] public [\w\.]+ (\w+) \{"))
@@ -1700,11 +1700,11 @@ static class Program
 			Check(enL.Contains("logSkip(\"stop wrong side\"") && enL.IndexOf("logSkip(\"stop wrong side\"") < lFloor && !enL.Contains("close <= stopPrice"), "D4 LELX wrong-side stop is a rate-limited Info skip before the floor and the sizer (as #208), not an unthrottled trace");
 			Check(!Regex.IsMatch(sL, @"proposeSize\(\+1, close, stopPrice\)") && !enL.Contains("double stopPrice = swingLow - StopBufferTicks * tick;"), "D4 LELX no longer sizes or sends the unwidened structural stop");
 			Check(enL.Contains("m_stopPrice = stopPrice;") && enL.Contains("m_lxStop.Send(stopPrice, qty);"), "D4 LELX sends the widened stop it sized on");
-			string flL = Body(sL, "private bool ensureFloor()") ?? "";
-			Check(flL.Contains("InstrumentProfileOf(1)") && flL.Contains("p.cost.known && p.costFloorTicks > 0") && flL.Contains("logSkip(\"no-cost-floor\"") && flL.Contains("trace(ETraceLevel.Error"), "D4 LELX ensureFloor: M-INSTR cost floor or one Error and no trades (as POC pullback / _PS_02)");
-			Check(Body(sL, "override void StartCalc()") != null && (Body(sL, "override void StartCalc()") ?? "").Contains("m_floorTicks = 0; m_floorBad = false;"), "D4 LELX StartCalc resets the floor state");
+			string flL = Body(sL, "private void ensureFloor()") ?? "";
+			Check(flL.Contains("if (m_floorTicks <= 0) m_floorTicks = requireCostFloor(1);") && !sL.Contains("\"no-cost-floor\"") && !sL.Contains("m_floorBad"), "D4 LELX ensureFloor: the shared requireCostFloor(1), which logs the Error and throws unknown-field:cost (#216; was one Error and no trades)");
+			Check(Body(sL, "override void StartCalc()") != null && (Body(sL, "override void StartCalc()") ?? "").Contains("m_floorTicks = 0;"), "D4 LELX StartCalc resets the floor state (m_floorBad removed by #216)");
 			Check(!sL.Contains("trace(ETraceLevel.Info, $\"skip size") && !sL.Contains("trace(ETraceLevel.Info, $\"skip target"), "D4 LELX skip lines go through logSkip (rate-limited), not per-bar Info traces");
-			foreach (string key in new[] { "stop wrong side", "point value missing", "no target clears hurdle", "no-cost-floor", "higher low not stall", "cvd across reset", "delta unavailable", "no divergence", "cvd not rising", "close below swing", "chase", "close not bullish", "not RTH", "entry window (flat-by)", "session entry limit", "position open", "order pending" })
+			foreach (string key in new[] { "stop wrong side", "point value missing", "no target clears hurdle", "higher low not stall", "cvd across reset", "delta unavailable", "no divergence", "cvd not rising", "close below swing", "chase", "close not bullish", "not RTH", "entry window (flat-by)", "session entry limit", "position open", "order pending" })
 				Check(sL.Contains("logSkip(\"" + key + "\""), "D4 LELX skip key '" + key + "'");
 			string badSkip = sL.Split('\n').FirstOrDefault(l => l.Contains("logSkip(\"") && !l.Contains("skip(") && !l.Contains("skipDetail("));
 			Check(badSkip == null, "D4 LELX every host skip detail ends with risk$/ct(..) rule(..): " + badSkip);
@@ -1886,8 +1886,8 @@ static class Program
 				Check(arm.Contains("EInitialStop.EntryProvided") && arm.Contains("ETargetMode.SingleTarget") && arm.Contains("ETriggerUnit.RMultiple") && arm.Contains("FinalTargetValue = TargetR") && arm.Contains("EBreakEven.Off") && arm.Contains("ETrailMode.None")
 					&& arm.Contains("ESessionExit.FlatBy") && arm.Contains("flatByExchangeHhmm(-1)") && arm.Contains("ERollExit.FlattenBeforeSplice") && arm.Contains("GxConfig.ExitControl = ExitControl;") && arm.Contains("exitPlan(BUY, entry, structural, q, market(structural), "),
 					"D10 2.7 " + f + " GX: EntryProvided stop, single R target, no BE / trail, flat-by, roll flatten, control arm");
-				string[] keys = ab ? new[] { "volume below percentile", "no zone level", "not entering zone", "zone broken", "limit expired", "prior profile crosses roll", "flow quality", "warm-up", "not RTH", "session entry limit", "no-cost-floor" }
-					: new[] { "zone broken", "zone expired", "no away move", "limit expired", "flow quality", "warm-up", "not RTH", "session entry limit", "no-cost-floor" };
+				string[] keys = ab ? new[] { "volume below percentile", "no zone level", "not entering zone", "zone broken", "limit expired", "prior profile crosses roll", "flow quality", "warm-up", "not RTH", "session entry limit" }
+					: new[] { "zone broken", "zone expired", "no away move", "limit expired", "flow quality", "warm-up", "not RTH", "session entry limit" };
 				foreach (string key in keys)
 					Check(s.Contains("logSkip(\"" + key + "\"") || s.Contains("\"" + key + "\","), "D10 3.5 / 4.5 / 2.9 " + f + " skip key '" + key + "'");
 				foreach (string nk in ab ? new[] { "no absorption", "order pending" } : new[] { "no stack", "order pending", "zone replaced", "zone active" })

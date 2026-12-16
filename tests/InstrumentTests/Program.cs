@@ -176,8 +176,8 @@ static class Program
 		Check(e != null && e.Reason == "mismatch:bigPointValue", "T3 ES bpv 5 -> mismatch:bigPointValue");
 		e = Throws(s => InstrumentProfile.Build(In("@ES", EAssetClass.Future, "ES", 0, 100, 50), null, s), "T3 tick0");
 		Check(e != null && e.Reason == "mismatch:tick", "T3 ES MinMove 0 -> mismatch:tick (preset cross-check runs before the tick refusal, PR-M3 review)");
-		e = Throws(s => InstrumentProfile.Build(In("AAPL", EAssetClass.Stock, "AAPL", 0, 100, 1), null, s), "T3 tick0 no preset");
-		Check(e != null && e.Reason == "tick", "T3 MinMove 0 without a preset -> tick");
+		e = Throws(s => InstrumentProfile.Build(In("PLTR", EAssetClass.Stock, "PLTR", 0, 100, 1), null, s), "T3 tick0 no preset");
+		Check(e != null && e.Reason == "tick", "T3 MinMove 0 without a preset (PLTR) -> tick");
 		e = Throws(s => InstrumentProfile.Build(In("@ES", EAssetClass.Future, "ES", 25, 100, 50, null), null, s), "T3 ccy");
 		Check(e != null && e.Reason == "currency", "T3 non-USD -> currency");
 		e = Throws(s => InstrumentProfile.Build(In("X", EAssetClass.Unsupported, "X", 1, 100, 1), null, s), "T3 class");
@@ -694,7 +694,7 @@ static class Program
 		// PR-M4 D1: costs keyed <Class>:<ROOT>; a root-only key or an unknown class is refused (unknown-field:config)
 		Check(InstrumentConfig.CostKey(EAssetClass.Future, "ES") == "Future:ES" && InstrumentConfig.CostKey(EAssetClass.Stock, "ES") == "Stock:ES", "T9 D1 CostKey = <Class>:<ROOT>");
 		var dflt = new InstrumentConfig().costs;
-		Check(dflt.Count == 8 && dflt["Future:ES"] == 1700 && dflt["Future:MES"] == 250 && dflt["Future:NQ"] == 948 && dflt["Future:MNQ"] == 172 && dflt["Stock:SPY"] == 3 && dflt["Stock:AMD"] == 3 && dflt["Future:CL"] == 1472 && dflt["Future:6E"] == 1117, "T9 D1 defaults ES 1700, MES 250, NQ 948, MNQ 172, SPY 3, AMD 3, CL 1472, 6E 1117 (NQ / MNQ / SPY / AMD Confirmed by Ettienne 2026-12-08; CL and 6E added 2026-12-08)");
+		Check(dflt.Count == 22 && dflt["Future:ES"] == 1700 && dflt["Future:MES"] == 250 && dflt["Future:NQ"] == 948 && dflt["Future:MNQ"] == 172 && dflt["Stock:SPY"] == 3 && dflt["Stock:AMD"] == 3 && dflt["Future:CL"] == 1472 && dflt["Future:6E"] == 1117, "T9 D1 defaults ES 1700, MES 250, NQ 948, MNQ 172, SPY 3, AMD 3, CL 1472, 6E 1117 (NQ / MNQ / SPY / AMD Confirmed by Ettienne 2026-12-08; CL and 6E added 2026-12-08)");
 		foreach (var key in new[] { "ES", "Futures:ES", "Unsupported:ES", "Future:", "Future:es", "Future: ES", "future:ES", ":ES", "Future:ES:X" })
 		{
 			var rk = new InstrumentConfig(); rk.costs[key] = 1700;
@@ -707,8 +707,8 @@ static class Program
 		{ var ok = new InstrumentConfig(); ok.costs[InstrumentConfig.CostKey(cls, "ABC")] = 100; Check(ok.Validate() == null, "T9 D1 " + InstrumentText.ClassName(cls) + ":ABC accepted"); }
 		Check(new InstrumentConfig().CostFor(EAssetClass.Future, "ES").roundTripCents == 1700 && !new InstrumentConfig().CostFor(EAssetClass.Stock, "ES").known
 			&& !new InstrumentConfig().CostFor(EAssetClass.Unsupported, "ES").known && !new InstrumentConfig().CostFor(EAssetClass.Future, null).known, "T9 D1 CostFor reads only the symbol's own class row");
-		Check(new InstrumentConfig().Canon().Contains(";costs=[Future:6E:1117,Future:CL:1472,Future:ES:1700,Future:MES:250,Future:MNQ:172,Future:NQ:948,Stock:AMD:3,Stock:SPY:3,];"), "T9 D1 Canon costs=[Future:6E:1117,Future:CL:1472,Future:ES:1700,Future:MES:250,Future:MNQ:172,Future:NQ:948,Stock:AMD:3,Stock:SPY:3,]: " + new InstrumentConfig().Canon());
-		var a = new InstrumentConfig(); var b = new InstrumentConfig { costs = new Dictionary<string, long> { { "Stock:SPY", 3 }, { "Stock:AMD", 3 }, { "Future:NQ", 948 }, { "Future:MNQ", 172 }, { "Future:MES", 250 }, { "Future:ES", 1700 }, { "Future:CL", 1472 }, { "Future:6E", 1117 } } };
+		Check(new InstrumentConfig().Canon().Contains(";costs=[Future:6E:1117,Future:CL:1472,Future:ES:1700,Future:MES:250,Future:MNQ:172,Future:NQ:948,Stock:AAPL:3,Stock:AMD:3,Stock:IWM:3,Stock:JPM:3,Stock:META:3,Stock:MSFT:3,Stock:QLD:3,Stock:QQQ:3,Stock:SPXU:3,Stock:SPY:3,Stock:SQQQ:3,Stock:SSO:3,Stock:TQQQ:3,Stock:UPRO:3,Stock:XLE:3,Stock:XLF:3,];"), "T9 D1 Canon costs=[Future:6E:1117,Future:CL:1472,Future:ES:1700,Future:MES:250,Future:MNQ:172,Future:NQ:948,Stock:AMD:3,Stock:SPY:3,]: " + new InstrumentConfig().Canon());
+		var a = new InstrumentConfig(); var b = new InstrumentConfig { costs = new Dictionary<string, long> { { "Stock:SPY", 3 }, { "Stock:AMD", 3 }, { "Future:NQ", 948 }, { "Future:MNQ", 172 }, { "Future:MES", 250 }, { "Future:ES", 1700 }, { "Future:CL", 1472 }, { "Future:6E", 1117 }, { "Stock:QQQ", 3 }, { "Stock:TQQQ", 3 }, { "Stock:SQQQ", 3 }, { "Stock:IWM", 3 }, { "Stock:AAPL", 3 }, { "Stock:SSO", 3 }, { "Stock:UPRO", 3 }, { "Stock:QLD", 3 }, { "Stock:SPXU", 3 }, { "Stock:XLF", 3 }, { "Stock:XLE", 3 }, { "Stock:MSFT", 3 }, { "Stock:META", 3 }, { "Stock:JPM", 3 } } };
 		Check(a.Canon() == b.Canon(), "T9 Canon order-independent");
 		b.applyCostFloor = true; Check(a.Canon() != b.Canon(), "T9 Canon covers applyCostFloor");
 		// overrides replace the preset row for that root + class
@@ -1001,7 +1001,7 @@ static class Program
 		S[] dayCt = Daily(DayOfWeek.Monday, DayOfWeek.Friday, new TimeSpan(8, 30, 0), new TimeSpan(15, 0, 0), false);
 		var aEt = InstrumentProfile.Build(Zoned(aapl, ET, "Exchange", "NASDAQ"), null, null).WithSessions(dayEt, dayEt, FB, null);
 		var aCt = InstrumentProfile.Build(Zoned(aapl, CT, "Local", "NASDAQ"), null, null).WithSessions(dayCt, dayCt, FB, null);
-		Check(aEt.ProfileHash() == "91941ee29db8aa53", "D2 AAPL (NASDAQ, ET bar zone = exchange zone; SR-7: was 41886799d411dd0d) (" + aEt.ProfileHash() + ")");
+		Check(aEt.ProfileHash() == "f6b9a857bb88c861", "D2 AAPL (NASDAQ, ET bar zone = exchange zone; SR-7: was 41886799d411dd0d; #216 provisional preset + cost row: was 91941ee29db8aa53) (" + aEt.ProfileHash() + ")");
 		Check(aCt.ProfileHash() == aEt.ProfileHash() && aCt.Canon().Contains(";rth=09:30-16:00 src=RootTable"), "D2 stock row hashed in exchange time (the CT chart does not change it): " + aCt.Canon());
 		Check(aCt.rthSplit.Text() == "08:30-15:00 src=RootTable" && aCt.InstrLine(1, "Stock", "Local", "Volume").Contains("; rth 09:30-16:00) dayKey("), "D2 engine rth stays in bar time; xsessions shows the hashed rth");
 
@@ -1292,7 +1292,7 @@ static class Program
 		Check(pins.Contains("SR7 pin CL 770952e2d0a49358 rth=08:00-13:30 src=RootTable") && pins.Contains("SR7 pin GC 7d48fac568ec54d6 rth=07:20-12:30 src=RootTable")
 			&& pins.Contains("SR7 pin ZN d233ccb0a269278e rth=07:20-14:00 src=RootTable") && pins.Contains("SR7 pin 6E dda0491a969e13a7 rth=07:20-14:00 src=RootTable")
 			&& pins.Contains("SR7 pin YM a5b95f2712f8d0fa rth=08:30-15:15 src=RootTable") && pins.Contains("SR7 pin RTY 98b782ef208f594d rth=08:30-15:15 src=RootTable")
-			&& pins.Contains("SR7 pin AAPL 91941ee29db8aa53 rth=09:30-16:00 src=RootTable") && pins.Contains("SR7 pin SPY c29a71fa824693d4 rth=09:30-16:00 src=RootTable"), "SR-7 new pins for CL, GC, ZN, 6E, YM, RTY, AAPL, SPY (SPY re-pinned 2026-12-08, old 818aec62895c0788: preset=SPY, cost=3, floor=30)");
+			&& pins.Contains("SR7 pin AAPL f6b9a857bb88c861 rth=09:30-16:00 src=RootTable") && pins.Contains("SR7 pin SPY c29a71fa824693d4 rth=09:30-16:00 src=RootTable"), "SR-7 new pins for CL, GC, ZN, 6E, YM, RTY, AAPL, SPY (SPY re-pinned 2026-12-08, old 818aec62895c0788: preset=SPY, cost=3, floor=30)");
 
 		// rthSplit (bar time) and exchangeRth (exchange time) of a CL profile on an Exchange chart and on a Local-ET chart
 		var cl = RowIn("CL");
@@ -1434,9 +1434,9 @@ static class Program
 		Check(mt != null && mt.Reason == "mismatch:tick", "CR SPY with a 0.05 tick -> mismatch:tick");
 		var mb = Throws(sk => InstrumentProfile.Build(In("AMD", EAssetClass.Stock, "AMD", 1, 100, 100), null, sk), "CR AMD bpv 100");
 		Check(mb != null && mb.Reason == "mismatch:bigPointValue", "CR AMD with bpv 100 -> mismatch:bigPointValue");
-		// a stock with no row of its own (AAPL) still has no preset and no floor
-		var aapl = InstrumentProfile.Build(In("AAPL", EAssetClass.Stock, "AAPL", 1, 100, 1), null, null);
-		Check(aapl.presetId == null && !aapl.cost.known && aapl.costFloorTicks == -1 && aapl.floorSource == FloorSource.NoCost, "CR AAPL (no row) keeps floor(Unknown src=no-cost)");
+		// a stock with no row of its own (PLTR; AAPL has a provisional #216 row) still has no preset and no floor
+		var aapl = InstrumentProfile.Build(In("PLTR", EAssetClass.Stock, "PLTR", 1, 100, 1), null, null);
+		Check(aapl.presetId == null && !aapl.cost.known && aapl.costFloorTicks == -1 && aapl.floorSource == FloorSource.NoCost, "CR PLTR (no row) keeps floor(Unknown src=no-cost)");
 		// the floor arithmetic itself, per row, from the cost table and the preset tick value
 		foreach (var kv in new Dictionary<string, int> { { "Future:NQ", 19 }, { "Future:MNQ", 35 }, { "Stock:SPY", 30 }, { "Stock:AMD", 30 }, { "Future:CL", 15 }, { "Future:6E", 18 } })
 		{
@@ -1449,7 +1449,7 @@ static class Program
 	static void CostRowsClSixE()
 	{
 		var cfg = new InstrumentConfig();
-		Check(cfg.costs["Future:CL"] == 1472 && cfg.costs["Future:6E"] == 1117 && cfg.costs.Count == 8, "CR2 defaults hold Future:CL 1472 and Future:6E 1117 (8 rows)");
+		Check(cfg.costs["Future:CL"] == 1472 && cfg.costs["Future:6E"] == 1117 && cfg.costs.Count == 22, "CR2 defaults hold Future:CL 1472 and Future:6E 1117 (8 confirmed + 14 provisional #216 rows)");
 		var cl = InstrumentPresets.Find("CL", EAssetClass.Future); var six = InstrumentPresets.Find("6E", EAssetClass.Future);
 		Check(cl != null && cl.tick == 0.01 && cl.bigPointValue == 1000 && Math.Abs(cl.tick * cl.bigPointValue - 10.0) < 1e-9, "CR2 CL preset tick 0.01 x bpv 1000 = $10.00 tick value");
 		Check(six != null && six.tick == 0.00005 && six.bigPointValue == 125000 && Math.Abs(six.tick * six.bigPointValue - 6.25) < 1e-9, "CR2 6E preset tick 0.00005 x bpv 125000 = $6.25 tick value");
@@ -1484,9 +1484,21 @@ static class Program
 		var zn = InstrumentProfile.Build(In("@ZN", EAssetClass.Future, "ZN", 1, 64, 1000), null, null);
 		var ez = Throws(s => zn.RequireCostFloor("COST", s), "TC2 ZN");
 		Check(ez != null && ez.Reason == "unknown-field:cost" && ez.Root == "ZN" && ez.Message.Contains("floor(Unknown src=no-cost)") && ez.Message.Contains("no fallback floor"), "TC2 ZN (no cost row) throws unknown-field:cost: " + (ez == null ? "no throw" : ez.Message));
-		// a stock with no approved row (AAPL) throws; a stock ticker ES never uses the Future:ES row and throws too
-		var ea = Throws(s => InstrumentProfile.Build(In("AAPL", EAssetClass.Stock, "AAPL", 1, 100, 1), null, null).RequireCostFloor("COST", s), "TC2 AAPL");
-		Check(ea != null && ea.Reason == "unknown-field:cost" && ea.AssetClass == EAssetClass.Stock && ea.Message.Contains("src=no-cost"), "TC2 stock AAPL (no approved row) throws unknown-field:cost");
+		// a stock with no row (PLTR, kept without a row as the native no-cost throw check root) throws; a stock ticker ES never uses the Future:ES row and throws too
+		var ea = Throws(s => InstrumentProfile.Build(In("PLTR", EAssetClass.Stock, "PLTR", 1, 100, 1), null, null).RequireCostFloor("COST", s), "TC2 PLTR");
+		Check(ea != null && ea.Reason == "unknown-field:cost" && ea.AssetClass == EAssetClass.Stock && ea.Message.Contains("src=no-cost"), "TC2 stock PLTR (no row) throws unknown-field:cost");
+		// #216 provisional stock / ETF rows: 3 cents per share as SPY / AMD, floor 30; PLTR has neither a cost row nor a preset
+		var prov = new[] { "QQQ", "TQQQ", "SQQQ", "IWM", "AAPL", "SSO", "UPRO", "QLD", "SPXU", "XLF", "XLE", "MSFT", "META", "JPM" };
+		foreach (var r in prov)
+		{
+			var pin = In(r, EAssetClass.Stock, r, 1, 100, 1); pin.exchange = "NASDAQ";
+			var pp = InstrumentProfile.Build(pin, null, null);
+			Check(pp.presetId == r && pp.cost.known && pp.cost.roundTripCents == 3 && pp.RequireCostFloor("COST", null) == 30 && pp.floorSource == null
+				&& InstrumentPresets.Find(r, EAssetClass.Stock).verify != null && InstrumentPresets.Find(r, EAssetClass.Stock).verify.StartsWith("PROVISIONAL (2026-12-15)", StringComparison.Ordinal),
+				"#216 " + r + ": provisional preset + 3 cents -> floor 30, marked PROVISIONAL");
+		}
+		var pltrP = InstrumentPresets.Find("PLTR", EAssetClass.Stock);
+		Check(pltrP == null && !new InstrumentConfig().costs.ContainsKey("Stock:PLTR") && prov.Length == 14, "#216 PLTR has no preset and no cost row (native no-cost throw check root)");
 		var es = Throws(s => InstrumentProfile.Build(In("ES", EAssetClass.Stock, "ES", 1, 10000, 1), null, null).RequireCostFloor("COST", s), "TC2 stock ES");
 		Check(es != null && es.Reason == "unknown-field:cost" && es.Message.Contains("src=cost-class-mismatch"), "TC2 stock ticker ES (Future:ES row not used) throws unknown-field:cost");
 		// an approved stock row (SPY) gives its floor

@@ -2150,10 +2150,11 @@ namespace PowerLanguage.Strategy
 			return Math.Abs(StrategyInfo.MarketPosition);
 		}
 
+		/// <summary>T-C2 (#216, Ettienne 2026-12-15: Error plus exception everywhere): the M-INSTR cost floor through the shared requireCostFloor(1),
+		/// which logs the Error and throws unknown-field:cost when the floor is unknown (returned 0 before, so GX ran with no floor).</summary>
 		private int FloorTicks()
 		{
-			try { InstrumentProfile p = InstrumentProfileOf(1); if (p != null && p.costFloorTicks > 0) return p.costFloorTicks; } catch (Exception) { }
-			return 0;
+			return requireCostFloor(1);
 		}
 
 		private void SendStop(bool longSide, int qty)

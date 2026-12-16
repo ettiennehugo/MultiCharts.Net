@@ -153,8 +153,7 @@ namespace PowerLanguage.Strategy
 			DateTime day = Bars.Time[0].Date;
 			if (day == m_day) return;
 			m_day = day;
-			double costFloor = tickSize();
-			try { InstrumentProfile p = InstrumentProfileOf(1); if (p != null && p.costFloorTicks > 0) costFloor = p.costFloorTicks * tickSize(); } catch (Exception) { }
+			double costFloor = requireCostFloor(1) * tickSize();   // T-C2 (#216): shared loud check, Error + throw unknown-field:cost when unknown (was a 1-tick fallback)
 			if (journalOn()) trace(ETraceLevel.Journal, "A2-40 " + day.ToString("yyyy-MM-dd") + " Cost floor " + costFloor.ToString("0.00") + ". This file does not set Commission or Slippage.");
 		}
 	}

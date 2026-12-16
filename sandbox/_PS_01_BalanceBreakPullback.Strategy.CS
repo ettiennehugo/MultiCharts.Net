@@ -165,7 +165,6 @@ namespace PowerLanguage.Strategy
 			public int n = 3, deltaTicks = 2, acceptCloses = 2;
 			public double holdW = 0.25, targetW = 1.0, balanceOverlap = 0.6;
 			public TimeSpan from = new TimeSpan(9, 45, 0), to = new TimeSpan(14, 30, 0), flat = new TimeSpan(15, 55, 0);
-			public int costFloorTicks = 14;
 		}
 		protected Ps01Config Cfg { get; } = new Ps01Config();
 
@@ -277,7 +276,7 @@ namespace PowerLanguage.Strategy
 				{
 					m_trigger = m_side > 0 ? BarsOfData(2).High[0] + tick : BarsOfData(2).Low[0] - tick;
 					double stop = p.price - m_side * tick;
-					if (m_side * (m_trigger - stop) < Cfg.costFloorTicks * tick) stop = m_trigger - m_side * Cfg.costFloorTicks * tick;
+					if (m_side * (m_trigger - stop) < requireCostFloor(1) * tick) stop = m_trigger - m_side * requireCostFloor(1) * tick;
 					m_entryRisk = Math.Abs(m_trigger - stop);
 					m_stop = stop; m_target = m_side > 0 ? m_vah + Cfg.targetW * m_w : m_val - Cfg.targetW * m_w;
 					if (journalOn()) journalArm(m_side > 0 ? "PS01LE" : "PS01SE", m_trigger, m_stop, m_target, null);

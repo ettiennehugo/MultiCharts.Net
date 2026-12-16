@@ -1005,7 +1005,7 @@ namespace PowerLanguage.Strategy
 			bool book = Variant == EVariant.BookSpec;
 			double stopW = book ? BookSpecStopW : side > 0 ? StopWidthWLong : StopWidthWShort;
 			double structural = _Ps02Rules.StructuralStop(side, m_vah, m_val, stopW);
-			if (!ensureFloor()) { signal(side, c, structural, ctx, false); return; }
+			ensureFloor();
 			double widened = _Ps02Rules.Widen(c, structural, m_floorTicks * tick);
 			if (book)
 			{
@@ -1103,19 +1103,11 @@ namespace PowerLanguage.Strategy
 			GxConfig.ExitControl = EExitControl.None;
 		}
 
-		/// <summary>M-INSTR 9.1 / Prog 9 item 1: the profile cost floor, or Error and no trades (no fallback floor).</summary>
-		private bool ensureFloor()
+		/// <summary>M-INSTR 9.1 / Prog 9 item 1 + T-C2 (#216, Ettienne 2026-12-15: Error plus exception everywhere): the profile cost floor through the shared
+		/// requireCostFloor(1), which logs the Error and throws unknown-field:cost when the floor is unknown (was one Error and no trades). No fallback floor.</summary>
+		private void ensureFloor()
 		{
-			if (m_floorTicks > 0) return true;
-			if (m_invalid) return false;
-			InstrumentProfile p = null;
-			try { p = InstrumentProfileOf(1); } catch (Exception) { p = null; }
-			if (p != null && p.cost.known && p.costFloorTicks > 0) { m_floorTicks = p.costFloorTicks; return true; }
-			m_invalid = true;
-			string root = p != null && !string.IsNullOrEmpty(p.root) ? p.root : Bars.Info.Name;
-			trace(ETraceLevel.Error, ID + " Error: unknown-field:cost - no M-INSTR cost floor for " + root + " (add its InstrumentConfig.costs row); no trades this run");
-			skip("no-cost-floor", "root(" + root + ")");
-			return false;
+			if (m_floorTicks <= 0) m_floorTicks = requireCostFloor(1);
 		}
 
 		private List<double> destinations(int side)
@@ -1302,7 +1294,7 @@ namespace PowerLanguage.Strategy
 		private void logCfg()
 		{
 			m_cfgLogged = true;
-			if (!m_invalid) ensureFloor();
+			ensureFloor();   // T-C2: the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
 			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") variant(" + Variant + ") side(" + Side + ") policy(" + AcceptancePolicy + ") maxTradePct(" + _Ps02Rules.Num(MaxSingleTradeNetProfitPct)
 				+ ") outlierPct(" + _Ps02Rules.Num(OutlierRemovalPct) + ") costFloor(on) floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") evtCoverage(" + (EventConfig.allowPartialCoverage ? "partial" : "strict")
