@@ -192,7 +192,7 @@ static partial class Program
 		Check(new Gate0Engine { tick = 0.25, mode = EGate0Mode.Canary, variant = 134 }.Configure() != null && new Gate0Engine { tick = 0.25, mode = EGate0Mode.Canary, variant = 129 }.Configure() != null
 			&& new Gate0Engine { tick = 0.25, mode = EGate0Mode.Canary, variant = 124 }.Configure() != null, "KD-02 sweep cell out of range rejected (129, 134; 124..129 unused)");
 		Check(new Gate0Engine { tick = 0.25, mode = EGate0Mode.Canary, variant = 124 }.Configure() != null, "A2-53 sweep cell out of range rejected");
-		Check(new Gate0Engine { tick = 0.25, mode = EGate0Mode.EventStudy, variant = 14 }.Configure() != null, "level variant out of range rejected");
+		Check(new Gate0Engine { tick = 0.25, mode = EGate0Mode.EventStudy, variant = 16 }.Configure() != null, "level variant out of range rejected (16; 14/15 are G0-F since PR-F2)");
 		Check(new Gate0Engine { tick = 0.25, mode = EGate0Mode.EventStudy, variant = 0 }.Configure() == null, "valid configuration accepted");
 		{
 			var sink = new List<string>();

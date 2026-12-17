@@ -38,6 +38,7 @@ static partial class Program
 		FibClusterTests();
 		FibConfigTests();
 		FibWitnessTests();
+		FibGate0Tests();   // PR-F2: the Gate-0 side (FibGate0Tests.cs)
 	}
 
 	// ---- T-F05: ratios, presets, level formula, rounding ----

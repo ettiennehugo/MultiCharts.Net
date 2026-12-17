@@ -25,8 +25,8 @@ namespace PowerLanguage.Function
 
 	public enum EGate0Mode { Strategy = 0, EventStudy = 1, ControlRT = 2, ControlFL = 3, Canary = 4 }
 
-	/// <summary>Variant in the level-study modes. 0 = all families.</summary>
-	public enum EGate0Family { All = 0, PriorProfile = 1, NakedPoc = 2, IbEdge = 3, Overnight = 4, Avwap = 5, Vwap = 6, Weekly = 7, CompositeVa = 8, SinglePrint = 9, DvSource = 10, HvnLvn = 11, Mixture = 12, SigmaMixture = 13 }
+	/// <summary>Variant in the level-study modes. 0 = all families 1..13 (G0-F: Variant 0 never includes 14/15, P-8). 14/15 = G0-F (spec g0-fib-mtf).</summary>
+	public enum EGate0Family { All = 0, PriorProfile = 1, NakedPoc = 2, IbEdge = 3, Overnight = 4, Avwap = 5, Vwap = 6, Weekly = 7, CompositeVa = 8, SinglePrint = 9, DvSource = 10, HvnLvn = 11, Mixture = 12, SigmaMixture = 13, Fib = 14, MtfConfluence = 15 }
 
 	/// <summary>Variant in Canary mode (A2-53 sweep cells are Variant 100..123, see Gate0Engine.DecodeA253; KD-02 sweep cells are
 	/// Variant 130..133, see Gate0Engine.DecodeKd02). KD02 is APPENDED (M-DVP PR-D8, DV-R4): Gate0 calls the MC-free // <dvp-core>.</summary>
@@ -505,6 +505,348 @@ namespace PowerLanguage.Function
 		public double Atr5 { get { return m_atr5.Value; } }
 		public double Atr30 { get { return m_atr30.Value; } }
 
+
+		// ================================ G0-F: families 14 Fib / 15 MtfConfluence (spec g0-fib-mtf, prereg gate0-prereg-fib-mtf) ================================
+		// Pre-registered constants (prereg §2); never inputs, never optimized. Allocated only when !m_shadow and Variant is 14 or 15 (§7.1).
+		public const int FibPivot = 20, FibRangeCount = 3, FibLookMult = 8, FibLegCalibN = 50, FibConfMinScore = 2;
+		public const double FibMinLegAtr = 1.5, FibMinLegPctl = 0, FibConfTolAtr = 0.30;
+		public const EFibRatioSet FibRatioSetG0 = EFibRatioSet.StandardExt;
+		public const EFibConfMode FibConfModeG0 = EFibConfMode.Any;
+		/// <summary>Slot labels (output only): FibTf1 = 15m, FibTf2 = 30m, FibTf3 = 60m (RTH-anchored), FibTf4 = daily.</summary>
+		public static readonly string[] FibTfLabels = { "15m", "30m", "60m", "D" };
+		public const int FibSlot15 = 0, FibSlot30 = 1, FibSlot60 = 2, FibSlotD = 3;
+		/// <summary>§5.6: the G0-F Holm family (7 FIB + 3 CONF). AllTypes is unchanged.</summary>
+		public static readonly string[] G0fTypes = { "FIB_236", "FIB_382", "FIB_500", "FIB_618", "FIB_786", "FIB_X1272", "FIB_X1618", "CONF_MTF", "CONF_FIBFAM", "CONF_MTF_FAM" };
+		public const string ConfNoFib = "CONF_NOFIB";
+
+		/// <summary>§6: tie rule from the host (FibInstrumentRules.TieRule of the Data1 asset class). Required on Variant 14/15; null = not set.</summary>
+		public EPivotTieRule? fibTie;
+		/// <summary>Output only (FIB CONFIG class=...): the host's asset class name.</summary>
+		public string fibClass = "";
+		/// <summary>Info sink (FIB CONFIG / FIB WARMUP / FIB CALIB). Null = not written.</summary>
+		public Action<string> info;
+		/// <summary>§5.6: report-only study (Variant 14/15, EventStudy only); null otherwise.</summary>
+		internal _LevelStudy fibAux;
+
+		private FibCore m_fib; private FibRthBucket m_fib60; private readonly int[] m_fibN = new int[FibConst.MaxSlots];
+		private DateTime m_fibLastRth;   // close time of the last RTH Data1 bar of m_cur (the daily bar's time, §3.1 N1)
+		private bool m_fibMidRoll;       // the current session had a roll after its first RTH bar: its daily τ-bar is not fed
+		private readonly long[,] m_fibId = new long[FibConst.MaxSlots, 4]; private readonly DateTime[,] m_fibDay = new DateTime[FibConst.MaxSlots, 4];
+		private FibClusterer m_fibCl, m_fibClW; private EFibConfSkip m_fibSkip;
+		private DateTime m_fibOpenEt = DateTime.MaxValue; private double m_fibOpenPx = double.NaN;
+		private readonly List<KeyValuePair<string, double[]>> m_fibAuxCands = new List<KeyValuePair<string, double[]>>();
+		private List<KeyValuePair<string, double[]>> m_fibWitness = new List<KeyValuePair<string, double[]>>();
+
+		/// <summary>True on Variant 14/15 in a level-study mode (the families that host the Fib core).</summary>
+		public bool FibVariant { get { return mode != EGate0Mode.Canary && (variant == (int)EGate0Family.Fib || variant == (int)EGate0Family.MtfConfluence); } }
+		/// <summary>Tests: the Fib core (null unless Variant 14/15 and not the shadow), the aux study, the last witness list and the
+		/// last clusterers (Fib + witnesses; witnesses only), and the G0F REPORT rows of the last Finish.</summary>
+		public FibCore Fib { get { return m_fib; } }
+		internal _LevelStudy FibAux { get { return fibAux; } }
+		public IList<KeyValuePair<string, double[]>> FibWitnesses { get { return m_fibWitness; } }
+		public FibClusterer FibClusters { get { return m_fibCl; } }
+		public FibClusterer FibClustersNoFib { get { return m_fibClW; } }
+		public List<Gate0Result> FibReport { get; private set; } = new List<Gate0Result>();
+		public int FibBars(int slot) { return m_fibN[slot]; }
+		/// <summary>Tests: time stamp of the last daily τ-bar fed (§3.1 N1) and the Fib levels seen at the last registration.</summary>
+		public DateTime FibLastDailyStamp { get; private set; }
+		internal List<FibCand> FibLastLevels { get; private set; } = new List<FibCand>();
+
+		/// <summary>§4.2 type of a Gate-0 ratio (StandardExt): FIB_236 ... FIB_786, FIB_X1272, FIB_X1618; null for ratios outside the set.</summary>
+		public static string FibType(EFibRatio r)
+		{
+			switch (r)
+			{
+				case EFibRatio.R236: return "FIB_236";
+				case EFibRatio.R382: return "FIB_382";
+				case EFibRatio.R500: return "FIB_500";
+				case EFibRatio.R618: return "FIB_618";
+				case EFibRatio.R786: return "FIB_786";
+				case EFibRatio.X1272: return "FIB_X1272";
+				case EFibRatio.X1618: return "FIB_X1618";
+				default: return null;
+			}
+		}
+		/// <summary>§5.5 Gate-0 CONF type name; null for EFibConfType.None.</summary>
+		public static string ConfTypeName(EFibConfType t)
+		{
+			switch (t)
+			{
+				case EFibConfType.Mtf: return "CONF_MTF";
+				case EFibConfType.FibFam: return "CONF_FIBFAM";
+				case EFibConfType.MtfFam: return "CONF_MTF_FAM";
+				default: return null;
+			}
+		}
+		/// <summary>§5.1.1 witness group of a candidate type (witness path); null = not a witness (SP*, DV*, GMM*, SIG*, the HCV arms).</summary>
+		public static EFibWitness? WitnessGroup(string type)
+		{
+			switch (type)
+			{
+				case "POC": case "VAH": case "VAL": case "NPOC": case "WPOC": case "WVAH": case "WVAL": case "CVAH": case "CVAL": case "HVN": case "LVN":
+					return EFibWitness.VolumeProfile;
+				case "VWAP": case "VWAP+1": case "VWAP-1": case "AV_PH": case "AV_PL": case "AV_WK": case "AV_MO": case "AV_PC":
+					return EFibWitness.Vwap;
+				case "IBH": case "IBL": case "ONH": case "ONL": case "PDH": case "PDL": case "PDC":
+					return EFibWitness.PriorDay;
+				default: return null;
+			}
+		}
+		/// <summary>§5.1.1 witness-path family predicate: families 1..8 and 11 (HvnLvn, base types) regardless of Variant.</summary>
+		public static bool WitnessFamily(EGate0Family f)
+		{
+			switch (f)
+			{
+				case EGate0Family.PriorProfile: case EGate0Family.NakedPoc: case EGate0Family.IbEdge: case EGate0Family.Overnight:
+				case EGate0Family.Avwap: case EGate0Family.Vwap: case EGate0Family.Weekly: case EGate0Family.CompositeVa: case EGate0Family.HvnLvn:
+					return true;
+				default: return false;
+			}
+		}
+
+		/// <summary>The G0F pre-registration line (Variant 14/15 only, after the shared PreRegistration line).</summary>
+		public string G0fPreRegistration()
+		{
+			string ratios = FibRatios.MaskText(FibRatios.Mask(FibRatioSetG0, 0));
+			string report = variant == (int)EGate0Family.Fib
+				? "FIB_<ratio>@15m/@30m/@60m/@D (per tau) and FIB_<ratio>@S" + FibPivot + "/@S" + (FibPivot << 1) + "/@S" + (FibPivot << 2) + " (per range, pooled across tau)"
+				: ConfNoFib;
+			return string.Format(CultureInfo.InvariantCulture,
+				"G0F PRE-REGISTERED (spec g0-fib-mtf rev 1.5, prereg gate0-prereg-fib-mtf rev 1.5): variant({0} {1}) " +
+				"tf(15m = RTH 15m buckets, 30m = RTH 30m buckets, 60m = RTH-anchored 09:30 FibRthBucket, D = RTH session bar stamped with its last RTH bar's close time) " +
+				"engine(Fractal, layers 1, ATR/volume {2}, history {3}, tie {4}) ranges({5} doubling, strengths {6}/{7}/{8}) lookback({9} x s_j) minLeg({10} x ATR_tau, percentile off) ratios({11}) " +
+				"asOf(levels from the first RTH open strictly after createdTime; a daily range confirmed at session D's close is first registered at the open of D+1) " +
+				"age(sessions from the confirming session, 1..{12}) quality(FIB |D|/ATR_tau; CONF score) duplicates(same tick price and type once: higher tau, then larger strength) " +
+				"conf(mode {13}, minScore {14}, no near filter, tol {15} x m_atr5 at the RTH open, ref RTH open price, witnesses VolumeProfile/Vwap/PriorDay) roll(Reset) " +
+				"g0c(BackAdjusted refused on 14/15; the shadow never allocates the core) devEnd({16:yyyy-MM-dd}); " +
+				"Holm G0-F m = {17} over {18} (replaces the shared line's m = {19} for this run); report-only {20} outside Holm",
+				variant, (EGate0Family)variant, FibConst.AtrLength, FibConst.History, fibTie.HasValue ? fibTie.Value.ToString() : "?", FibRangeCount,
+				FibPivot, FibPivot << 1, FibPivot << 2, FibLookMult, FibConst.Num(FibMinLegAtr), ratios, MaxAge,
+				FibConfModeG0, FibConfMinScore, FibConst.Num(FibConfTolAtr), DevEnd, G0fTypes.Length, string.Join(",", G0fTypes), AllTypes.Length, report);
+		}
+
+		/// <summary>§8 FIB CONFIG (Info, once at Configure on Variant 14/15).</summary>
+		public string FibConfigLine()
+		{
+			return string.Format(CultureInfo.InvariantCulture,
+				"FIB CONFIG class={0} root={1} tick={2} tie={3} tfs={4} pivot={5} ranges={6} strengths={7}/{8}/{9} look={10} minLegAtr={11} legPctl={12} legCalibN={13} ratios={14} " +
+				"mode={15} tolAtr={16} atr5=Gate0 m_atr5 (Wilder 14, RTH 5m) minScore={17} nearAtr=off witnesses=VolumeProfile,Vwap,PriorDay dailySession=RTH h60Align=09:30",
+				fibClass, root, FibConst.Num(tick), fibTie.HasValue ? fibTie.Value.ToString() : "?", string.Join(",", FibTfLabels), FibPivot, FibRangeCount,
+				FibPivot, FibPivot << 1, FibPivot << 2, FibLookMult, FibConst.Num(FibMinLegAtr), FibConst.Num(FibMinLegPctl), FibLegCalibN,
+				FibRatios.MaskText(FibRatios.Mask(FibRatioSetG0, 0)), FibConfModeG0, FibConst.Num(FibConfTolAtr), FibConfMinScore);
+		}
+
+		/// <summary>§7.1: allocate the Fib core, the 60m bucket, the clusterers and fibAux (Variant 14/15, !m_shadow only).</summary>
+		private string fibConfigure()
+		{
+			if (!fibTie.HasValue) return "FIB: tie rule not set (the host sets fibTie from FibInstrumentRules.TieRule of the Data1 asset class)";
+			var st = new FibCoreSettings
+			{
+				slotLabels = (string[])FibTfLabels.Clone(), pivot = FibPivot, ranges = FibRangeCount, lookMult = FibLookMult,
+				minLegAtr = FibMinLegAtr, minLegPctl = FibMinLegPctl, legCalibN = FibLegCalibN, ratioMask = FibRatios.Mask(FibRatioSetG0, 0),
+				tick = tick, tieRule = fibTie.Value
+			};
+			m_fib = new FibCore(st) { journal = journal, info = info, debug = debug };
+			m_fib60 = new FibRthBucket();
+			m_fib60.closed = x => fibFeed(FibSlot60, x.time, x.time.Date, x.o, x.h, x.l, x.c, x.v);
+			if (variant == (int)EGate0Family.MtfConfluence) { m_fibCl = new FibClusterer(); m_fibClW = new FibClusterer(); }
+			if (mode == EGate0Mode.EventStudy) fibAux = new _LevelStudy { config = study.config, tickSize = tick };
+			if (info != null) info(FibConfigLine());
+			return null;
+		}
+
+		/// <summary>One closed τ-bar into a slot; records the trading day of every new set (the age key, §4.2).</summary>
+		private void fibFeed(int slot, DateTime time, DateTime day, double o, double h, double l, double c, double v)
+		{
+			if (m_fib == null) return;
+			if (!m_fib.Add(slot, ++m_fibN[slot], time, o, h, l, c, v)) return;
+			for (int j = 1; j <= FibRangeCount; j++)
+			{
+				FibSwingInfo s;
+				if (m_fib.Range(slot, j, out s) && s.rangeId != m_fibId[slot, j - 1]) { m_fibId[slot, j - 1] = s.rangeId; m_fibDay[slot, j - 1] = day.Date; }
+			}
+		}
+
+		/// <summary>§3.1 daily τ-bar: the RTH session bar, stamped with the close time of its last RTH bar (fed when closeRth closes it).</summary>
+		private void fibDaily(Gate0Session s)
+		{
+			if (m_fib == null || s == null || !s.HasRth) return;
+			if (m_fibMidRoll)
+			{
+				// Analyst N-F check on #222 (reading #4): a mid-session roll reset the daily slot after this session's RTH began,
+				// so the session bar would mix pre-roll prices into the new contract. It is not fed.
+				m_fibMidRoll = false;
+				if (info != null) info("FIB DAILY skip day=" + s.day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " reason=mid-session roll (daily bar not fed)");
+				return;
+			}
+			FibLastDailyStamp = m_fibLastRth;
+			fibFeed(FibSlotD, m_fibLastRth, s.day, s.rthO, s.rthH, s.rthL, s.rthC, s.profile.total);
+		}
+
+		/// <summary>§4.2 age: sessions from the set's creation session to the registering session (prior session or overnight = 1).</summary>
+		private int fibAge(DateTime created, DateTime reg)
+		{
+			int a = sessionDays.BinarySearch(created.Date); if (a < 0) a = ~a;
+			int b = sessionDays.BinarySearch(reg.Date); if (b < 0) b = ~b;
+			return Math.Max(1, b - a);
+		}
+
+		internal struct FibCand { public string type; public double price; public int slot, strength, age; public long rangeId; public double quality; }
+
+		/// <summary>Every current Fib level (FibCore.CollectLevels) of a set created before the RTH open bar, all slots and ranges, with
+		/// age and quality. Order: slots high to low, then strengths high to low, then ratio order, so the §4.2 duplicate winner comes first.</summary>
+		private List<FibCand> fibLevels(DateTime openEt, DateTime regDay)
+		{
+			var res = new List<FibCand>(); var buf = new List<FibLevel>();
+			for (int sl = FibConst.MaxSlots - 1; sl >= 0; sl--)
+			{
+				buf.Clear(); m_fib.CollectLevels(sl, buf);
+				for (int j = FibRangeCount; j >= 1; j--)
+				{
+					FibSwingInfo s;
+					if (!m_fib.Range(sl, j, out s) || !(s.createdTime < openEt)) continue;
+					DateTime cd = s.rangeId == m_fibId[sl, j - 1] ? m_fibDay[sl, j - 1] : s.createdTime.Date;
+					int age = fibAge(cd, regDay);
+					foreach (var lv in buf)
+					{
+						if (lv.range != j || lv.rangeId != s.rangeId) continue;
+						string ty = FibType(lv.ratio); if (ty == null) continue;
+						res.Add(new FibCand { type = ty, price = lv.price, slot = sl, strength = lv.strength, rangeId = lv.rangeId, age = age, quality = s.legAtr });
+					}
+				}
+			}
+			return res;
+		}
+
+		/// <summary>§5.1.1 witness list (never registered): families 1..8 and 11 regardless of Variant, witness types only, plus PDH/PDL/PDC.</summary>
+		private List<KeyValuePair<string, double[]>> fibWitnesses()
+		{
+			var w = new List<KeyValuePair<string, double[]>>();
+			foreach (var kv in candidates(null, WitnessFamily, false))
+				if (WitnessGroup(kv.Key).HasValue) w.Add(new KeyValuePair<string, double[]>(kv.Key, new[] { Math.Round(kv.Value[0] / tick) * tick, kv.Value[1], kv.Value[2] }));
+			Gate0Session p1 = m_hist.Count > 0 ? m_hist[m_hist.Count - 1] : null;
+			if (p1 != null && p1.HasRth)
+			{
+				w.Add(new KeyValuePair<string, double[]>("PDH", new[] { Math.Round(p1.rthH / tick) * tick, 1, double.NaN }));
+				w.Add(new KeyValuePair<string, double[]>("PDL", new[] { Math.Round(p1.rthL / tick) * tick, 1, double.NaN }));
+				w.Add(new KeyValuePair<string, double[]>("PDC", new[] { Math.Round(p1.rthC / tick) * tick, 1, double.NaN }));
+			}
+			return w;
+		}
+
+		private static string fibTfText(int mask)
+		{
+			var sb = new StringBuilder();
+			for (int i = 0; i < FibTfLabels.Length; i++) if ((mask & (1 << i)) != 0) { if (sb.Length > 0) sb.Append('|'); sb.Append(FibTfLabels[i]); }
+			return sb.Length > 0 ? sb.ToString() : "-";
+		}
+		private static string fibFamText(int mask)
+		{
+			var sb = new StringBuilder();
+			for (int g = (int)EFibWitness.VolumeProfile; g <= (int)EFibWitness.Dvp; g++) if ((mask & (1 << g)) != 0) { if (sb.Length > 0) sb.Append('|'); sb.Append(((EFibWitness)g).ToString()); }
+			return sb.Length > 0 ? sb.ToString() : "-";
+		}
+		private void fibConfLine(FibClusterer cl)
+		{
+			if (debug == null) return;
+			if (cl.ClusterCount == 0) { debug("FIB CONF n=0"); return; }
+			var t = cl.At(0);
+			debug(string.Format(CultureInfo.InvariantCulture, "FIB CONF n={0} top: score={1} tf={2} fam={3} price={4}", cl.ClusterCount, t.score, fibTfText(t.tfMask), fibFamText(t.famMask), FibConst.Num(t.price)));
+		}
+
+		/// <summary>Family 14/15 candidates for the session that opens now (registration path only). Variant 14: the 7 FIB types,
+		/// duplicates merged (§4.2), and the aux per-τ / per-range splits (not merged). Variant 15: the CONF types (§5.5) and the
+		/// aux CONF_NOFIB rows. addQ applies the 1..MaxAge filter.</summary>
+		private void fibCandidates(Action<string, double, int, double> addQ)
+		{
+			m_fibAuxCands.Clear();
+			DateTime openEt = m_fibOpenEt, regDay = m_cur != null ? m_cur.day : m_day;
+			Action<string, double, int, double> aux = (ty, px, age, q) => { if (fibAux != null && px > 0 && age >= 1 && age <= MaxAge) m_fibAuxCands.Add(new KeyValuePair<string, double[]>(ty, new[] { px, age, q })); };
+			if (variant == (int)EGate0Family.Fib)
+			{
+				var lv = fibLevels(openEt, regDay); FibLastLevels = lv;
+				var seen = new HashSet<string>(StringComparer.Ordinal);
+				foreach (var c in lv)
+					if (seen.Add(c.type + "@" + ((long)Math.Round(c.price / tick)).ToString(CultureInfo.InvariantCulture))) addQ(c.type, c.price, c.age, c.quality);
+				foreach (var c in lv) aux(c.type + "@" + FibTfLabels[c.slot], c.price, c.age, c.quality);
+				foreach (var c in lv) aux(c.type + "@S" + c.strength.ToString(CultureInfo.InvariantCulture), c.price, c.age, c.quality);
+				return;
+			}
+			// Variant 15 (§5.1–§5.5)
+			m_fibCl.Clear(); m_fibClW.Clear();
+			EFibConfSkip skip; double atr5 = m_atr5.Value, tol = FibConfluence.Tolerance(FibConfTolAtr, atr5, out skip);
+			string sk = FibConfluence.SkipTransition(ref m_fibSkip, skip, atr5);
+			if (sk != null && debug != null) debug(sk);
+			if (skip != EFibConfSkip.None) return;
+			m_fibWitness = fibWitnesses();
+			FibLastLevels = fibLevels(openEt, regDay);
+			foreach (var c in FibLastLevels) m_fibCl.Add(c.price, (EFibWitness)c.slot, c.rangeId);
+			foreach (var w in m_fibWitness) { var g = WitnessGroup(w.Key).Value; m_fibCl.Add(w.Value[0], g, -1); m_fibClW.Add(w.Value[0], g, -1); }
+			m_fibCl.Cluster(tol, m_fibOpenPx); fibConfLine(m_fibCl);
+			for (int i = 0; i < m_fibCl.ClusterCount; i++)
+			{
+				var c = m_fibCl.At(i);
+				if (!FibConfluence.Qualifies(c, FibConfModeG0, FibConfMinScore)) continue;
+				string ty = ConfTypeName(FibConfluence.ConfType(c.tfCount, c.famCount)); if (ty == null) continue;
+				addQ(ty, c.price, 1, c.score);
+			}
+			m_fibClW.Cluster(tol, m_fibOpenPx); fibConfLine(m_fibClW);
+			for (int i = 0; i < m_fibClW.ClusterCount; i++) { var c = m_fibClW.At(i); if (FibConfluence.QualifiesNoFib(c)) aux(ConfNoFib, c.price, 1, c.score); }
+		}
+
+		/// <summary>§5.6 report-only rows: fibAux analysed and scored like the main rows, pHolm / verdict cleared, G0F REPORT lines only.</summary>
+		private void fibReport()
+		{
+			FibReport = new List<Gate0Result>();
+			if (fibAux == null) return;
+			fibAux.Finish();
+			var kept = new List<LevelEvent>();
+			foreach (var e in fibAux.Events) if (e.day < DevEnd && !InRollWindow(e.day)) kept.Add(e);
+			var a2l = _LevelStudy.Analyse(kept, fibAux.config);
+			var a2 = new Dictionary<string, LevelTypeResult>(StringComparer.Ordinal);
+			foreach (var r in a2l) { r.pHolm = double.NaN; r.verdict = ""; a2[r.type] = r; }
+			foreach (var kv in pairDiffs(kept))
+			{
+				var r = new Gate0Result { type = kv.Key, verdictRun = VerdictRun };
+				LevelTypeResult lr; a2.TryGetValue(kv.Key, out lr);
+				ScoreEdge(r, kv.Value, lr, seed);
+				r.pHolm = double.NaN; r.verdict = ""; r.a2Verdict = "";
+				FibReport.Add(r);
+				if (journal != null) journal(G0fReportLine(r));
+			}
+		}
+
+		/// <summary>§8 G0F REPORT line: type, levels, touches, pairs, edge, t, p, CI; no Holm and no verdict.</summary>
+		public static string G0fReportLine(Gate0Result r)
+		{
+			return string.Format(CultureInfo.InvariantCulture,
+				"G0F REPORT type({0}) levels({1}) touched({2}) pairs({3}) edgeR({4:+0.000;-0.000;0.000}) t({5:0.00}) p({6:0.0000}) ci95[{7:0.000},{8:0.000}] report-only (outside Holm, no verdict)",
+				r.type, r.levels, r.touches, r.pairs, r.edge, r.t, r.p, r.ciLo, r.ciHi);
+		}
+
+		/// <summary>Paired A2-33 differences per type for the session block bootstrap (main rows and the G0-F aux rows).</summary>
+		private static SortedDictionary<string, List<KeyValuePair<DateTime, double>>> pairDiffs(List<LevelEvent> kept)
+		{
+			var ctlBy = new Dictionary<string, List<LevelEvent>>();
+			foreach (var e in kept)
+			{
+				if (!e.control) continue;
+				string k = e.type + "|" + e.day.Ticks + "|" + e.levelNo; List<LevelEvent> c;
+				if (!ctlBy.TryGetValue(k, out c)) ctlBy[k] = c = new List<LevelEvent>(); c.Add(e);
+			}
+			var diffs = new SortedDictionary<string, List<KeyValuePair<DateTime, double>>>(StringComparer.Ordinal);
+			foreach (var e in kept)
+			{
+				if (e.control) continue;
+				List<KeyValuePair<DateTime, double>> dl;
+				if (!diffs.TryGetValue(e.type, out dl)) diffs[e.type] = dl = new List<KeyValuePair<DateTime, double>>();
+				List<LevelEvent> ctl; ctlBy.TryGetValue(e.type + "|" + e.day.Ticks + "|" + e.levelNo, out ctl);
+				double d = PairedReaction(e, ctl);
+				if (!double.IsNaN(d)) dl.Add(new KeyValuePair<DateTime, double>(e.day, d));
+			}
+			return diffs;
+		}
+
 		/// <summary>A2-53 sweep cell: Variant 100..123 -> idx = Variant-100; gap g = {0.3,0.5,0.8}%[idx/8]; j = 1 + (idx/4)%2;
 		/// bar = (idx/2)%2 == 0 ? 30m : 15m; vol filter = idx%2 == 0 (on). Variant 5 = the default cell 108 (0.5%, j=1, 30m, filter on).</summary>
 		public static bool DecodeA253(int v, out double gap, out int j, out int minutes, out bool filter)
@@ -540,7 +882,8 @@ namespace PowerLanguage.Function
 				throw ex;
 			}
 			if (mode == EGate0Mode.Canary && !((variant >= 0 && variant <= 8) || (variant >= 100 && variant <= 123) || (variant >= 130 && variant <= 133))) return "Canary Variant must be 0..8, 100..123 (A2-53 sweep) or 130..133 (KD-02 sweep)";
-			if (mode != EGate0Mode.Canary && (variant < 0 || variant > 13)) return "level-study Variant must be 0..13";
+			if (mode != EGate0Mode.Canary && (variant < 0 || variant > 15)) return "level-study Variant must be 0..15";
+			if (rollArm == EGate0RollArm.BackAdjusted && FibVariant) return "G0-c RollArm BackAdjusted is not available for Variant 14/15 (G0-F v1)";
 			if (rollArm == EGate0RollArm.BackAdjusted && mode != EGate0Mode.EventStudy) return "G0-c RollArm BackAdjusted runs in EventStudy mode only";
 			if (mode == EGate0Mode.Canary && Cv == EGate0Canary.A2_53) DecodeA253(variant, out a253Gap, out a253Bar, out a253Minutes, out a253Filter);
 			if (mode == EGate0Mode.Canary && m_diag == null) m_diag = new Gate0CanaryDiag();
@@ -557,6 +900,12 @@ namespace PowerLanguage.Function
 			m_inited = true;
 			string err = study.Configure();
 			if (err == null && journal != null && StudyMode && !m_shadow) journal(PreRegistration());
+			if (err == null && FibVariant && StudyMode && !m_shadow)
+			{
+				// G0-F §7.1: the core, the 60m bucket, the clusterers and fibAux exist only here (never in the G0-c shadow)
+				if (!fibTie.HasValue) err = "FIB: tie rule not set (the host sets fibTie from FibInstrumentRules.TieRule of the Data1 asset class)";
+				else { if (journal != null) journal(G0fPreRegistration()); err = fibConfigure(); }
+			}
 			if (err == null && rollArm == EGate0RollArm.BackAdjusted && !m_shadow)
 			{
 				baStudy = new _LevelStudy { config = study.config, tickSize = tick };
@@ -600,6 +949,13 @@ namespace PowerLanguage.Function
 			// so the first 5m/30m TR on the new contract is that bucket's own range, not the cross-contract gap. Done AFTER the
 			// PreBar flush: on tick data a bucket still open from the old contract closes here and keeps its legitimate TR.
 			if (b.roll) { m_atr5.ResetPrev(); m_atr30.ResetPrev(); }
+			if (m_fib != null)
+			{
+				// G0-F §3.1: on a roll the open 60m bucket closes first (as the PreBar flush above), then the engines reset (§2.5)
+				if (b.roll) { m_fib60.Flush(); m_fib.OnRoll(b.et); if (m_rthOn) m_fibMidRoll = true; }   // roll after the session's first RTH bar
+				m_fib60.Add(b.et, b.day, b.o, b.h, b.l, b.c, b.v);
+				if (rth) m_fibLastRth = b.et;
+			}
 			double tp = (b.h + b.l + b.c) / 3;
 			if (!rth && m_prevRth) m_avPc.Reset();
 			m_prevRth = rth;
@@ -721,10 +1077,11 @@ namespace PowerLanguage.Function
 		{
 			m_rthOn = true;
 			var s = m_cur; s.rthO = b.o;
+			m_fibOpenEt = b.et; m_fibOpenPx = b.o;   // G0-F: the as-of bar and the clustering reference
 			m_block = null; m_blockPre = false;
 			if (StudyMode)
 			{
-				study.BeginSession(b.day); if (baStudy != null) baStudy.BeginSession(b.day);
+				study.BeginSession(b.day); if (baStudy != null) baStudy.BeginSession(b.day); if (fibAux != null) fibAux.BeginSession(b.day);
 				m_studyOn = b.day < DevEnd && !m_shadow;
 				if (m_shadow) { if (b.day < DevEnd) baCapture(b); }
 				else if (m_studyOn) registerLevels(b);
@@ -736,6 +1093,7 @@ namespace PowerLanguage.Function
 		{
 			if (m_cur == null || !m_cur.HasRth) return;
 			var s = m_cur;
+			if (m_fib != null) fibDaily(s);   // G0-F §3.1: the daily τ-bar, stamped with the last RTH bar's close time
 			double poc, vah, val;
 			if (s.profile.ValueArea(vaPct, out poc, out vah, out val)) { s.poc = poc; s.vah = vah; s.val = val; }
 			closeBlock();
@@ -784,14 +1142,16 @@ namespace PowerLanguage.Function
 			m_atr5.Add(h, l, c);
 			if (!IsRthTime(end.TimeOfDay)) return;
 			if (m_cur != null && l > 0 && h >= l) { double x = Math.Log(h / l); m_cur.pkSum += x * x; m_cur.pkN++; }
-			if (StudyMode && m_studyOn) { study.Bar(o, h, l, c, v); if (baStudy != null) baStudy.Bar(o, h, l, c, v); }
+			if (StudyMode && m_studyOn) { study.Bar(o, h, l, c, v); if (baStudy != null) baStudy.Bar(o, h, l, c, v); if (fibAux != null) fibAux.Bar(o, h, l, c, v); }
 		}
 		private void on15m(DateTime end, double o, double h, double l, double c, double v)
 		{
+			if (m_fib != null) fibFeed(FibSlot15, end, end.Date, o, h, l, c, v);
 			if (mode == EGate0Mode.Canary && a253Minutes == 15) canaryGapBar(end);
 		}
 		private void on30m(DateTime end, double o, double h, double l, double c, double v)
 		{
+			if (m_fib != null) fibFeed(FibSlot30, end, end.Date, o, h, l, c, v);
 			double atrPrev = m_atr30.Value;
 			m_atr30.Add(h, l, c);
 			var bar = closeBlock();
@@ -872,10 +1232,12 @@ namespace PowerLanguage.Function
 
 		// ================================ levels =================================
 		/// <summary>Raw (type, {price, age, quality}) candidates of the enabled families for the session that opens now.</summary>
-		public List<KeyValuePair<string, double[]>> Candidates() { return candidates(null); }
+		public List<KeyValuePair<string, double[]>> Candidates() { return candidates(null, Fam, true); }
 
-		/// <summary>Candidates; when pre != null it receives, per candidate, whether its source holds back-adjusted pre-splice bars (G0-c shadow).</summary>
-		private List<KeyValuePair<string, double[]>> candidates(List<bool> pre)
+		/// <summary>Candidates; when pre != null it receives, per candidate, whether its source holds back-adjusted pre-splice bars (G0-c shadow).
+		/// fam = the family predicate (registration path: Fam; G0-F witness path: WitnessFamily). withFib adds the family 14/15 blocks
+		/// (registration path only; gated by Variant 14/15 and m_fib, never by fam, so Variant 0 keeps families 1..13).</summary>
+		private List<KeyValuePair<string, double[]>> candidates(List<bool> pre, Func<EGate0Family, bool> fam, bool withFib)
 		{
 			var r = new List<KeyValuePair<string, double[]>>();
 			bool cpre = false;   // G0-c: source flag of the candidates added next
@@ -883,14 +1245,14 @@ namespace PowerLanguage.Function
 			Action<string, double, int> add = (ty, px, age) => addQ(ty, px, age, double.NaN);
 			int n = m_hist.Count;
 			Gate0Session p1 = n > 0 ? m_hist[n - 1] : null;
-			if (Fam(EGate0Family.PriorProfile))
+			if (fam(EGate0Family.PriorProfile))
 				for (int a = 1; a <= Math.Min(PriorProfileMaxAge, n); a++) { var s = m_hist[n - a]; cpre = s.baPre; add("POC", s.poc, a); add("VAH", s.vah, a); add("VAL", s.val, a); }
-			if (Fam(EGate0Family.NakedPoc))
+			if (fam(EGate0Family.NakedPoc))
 				for (int a = 2; a <= Math.Min(NakedPocMaxAge, n); a++) { var s = m_hist[n - a]; cpre = s.baPre; if (s.pocNaked) add("NPOC", s.poc, a); }
 			cpre = p1 != null && p1.baPre;
-			if (p1 != null && Fam(EGate0Family.IbEdge)) { add("IBH", p1.ibH, 1); add("IBL", p1.ibL, 1); }
-			if (m_cur != null && Fam(EGate0Family.Overnight) && m_cur.onH > double.MinValue) { cpre = m_cur.baPre; add("ONH", m_cur.onH, 1); add("ONL", m_cur.onL, 1); }
-			if (p1 != null && Fam(EGate0Family.Avwap))
+			if (p1 != null && fam(EGate0Family.IbEdge)) { add("IBH", p1.ibH, 1); add("IBL", p1.ibL, 1); }
+			if (m_cur != null && fam(EGate0Family.Overnight) && m_cur.onH > double.MinValue) { cpre = m_cur.baPre; add("ONH", m_cur.onH, 1); add("ONL", m_cur.onL, 1); }
+			if (p1 != null && fam(EGate0Family.Avwap))
 			{
 				cpre = p1.baPre; add("AV_PH", p1.avHi.Value, 1); add("AV_PL", p1.avLo.Value, 1);
 				cpre = m_avWeek.pre; if (m_avWeek.Ready) add("AV_WK", m_avWeek.Value, 1);
@@ -898,28 +1260,28 @@ namespace PowerLanguage.Function
 				cpre = m_avPc.pre; if (m_avPc.Ready) add("AV_PC", m_avPc.Value, 1);
 			}
 			cpre = p1 != null && p1.baPre;
-			if (p1 != null && Fam(EGate0Family.Vwap) && p1.vwap.Ready)
+			if (p1 != null && fam(EGate0Family.Vwap) && p1.vwap.Ready)
 			{ double vw = p1.vwap.Value, sd = p1.vwap.Sigma; add("VWAP", vw, 1); if (sd > 0) { add("VWAP+1", vw + sd, 1); add("VWAP-1", vw - sd, 1); } }
-			if (Fam(EGate0Family.Weekly) && m_lastWeek != null && m_lastWeekAge >= 1 && m_lastWeekAge <= 5)
+			if (fam(EGate0Family.Weekly) && m_lastWeek != null && m_lastWeekAge >= 1 && m_lastWeekAge <= 5)
 			{
 				double pc, ph, pl; var w = new Gate0Profile(tick); cpre = false; foreach (var p in m_lastWeek) { w.Merge(p); cpre |= m_baPreProfiles.Contains(p); }
 				if (w.ValueArea(vaPct, out pc, out ph, out pl)) { add("WPOC", pc, m_lastWeekAge); add("WVAH", ph, m_lastWeekAge); add("WVAL", pl, m_lastWeekAge); }
 			}
-			if (Fam(EGate0Family.CompositeVa) && n >= CompositeSessions)
+			if (fam(EGate0Family.CompositeVa) && n >= CompositeSessions)
 			{
 				var cp = new Gate0Profile(tick); cpre = false; for (int i = n - CompositeSessions; i < n; i++) { cp.Merge(m_hist[i].profile); cpre |= m_hist[i].baPre; }
 				double pc, ph, pl; if (cp.ValueArea(vaPct, out pc, out ph, out pl)) { add("CVAH", ph, 1); add("CVAL", pl, 1); }
 			}
 			cpre = p1 != null && p1.baPre;
-			if (p1 != null && Fam(EGate0Family.SinglePrint))
+			if (p1 != null && fam(EGate0Family.SinglePrint))
 			{
 				foreach (var run in Gate0Profile.TpoSinglePrints(p1.tpo, SinglePrintMinRows, tick)) { add("SP_HI", run[0], 1); add("SP_LO", run[1], 1); }
 				foreach (var run in p1.profile.SinglePrintRuns(SinglePrintVolFrac, SinglePrintMinRows)) { add("SPV_HI", run[0], 1); add("SPV_LO", run[1], 1); }   // sensitivity arm
 			}
-			if (Fam(EGate0Family.DvSource) && m_cur != null)
+			if (fam(EGate0Family.DvSource) && m_cur != null)
 				foreach (var dv in m_dv) if (!dv.touched && dv.validFrom <= m_cur.day) { cpre = dv.baPre; add(dv.type, dv.price, Math.Max(1, SessionsSince(dv.validFrom) - 1 + 1)); }
 			cpre = p1 != null && p1.baPre;
-			if (p1 != null && Fam(EGate0Family.HvnLvn))
+			if (p1 != null && fam(EGate0Family.HvnLvn))
 			{
 				List<double[]> hv, lv; p1.profile.Nodes(KdeBandwidthTicks, KdeProminence, out hv, out lv);
 				foreach (var x in hv) addQ("HVN", Math.Round(x[0] / tick) * tick, 1, x[1]);
@@ -931,20 +1293,21 @@ namespace PowerLanguage.Function
 					foreach (var x in lv) addQ("LVN_HCV", Math.Round(x[0] / tick) * tick, 1, x[1]);
 				}
 			}
-			if (p1 != null && Fam(EGate0Family.Mixture) && p1.bars1m > 1)
+			if (p1 != null && fam(EGate0Family.Mixture) && p1.bars1m > 1)
 			{
 				var xs = new List<double>(); var ws = new List<double>(); foreach (var kv in p1.profile.rows) { xs.Add(kv.Key * tick); ws.Add(kv.Value); }
 				// shared _Gmm core (Phase 3 §3.1): 10 restarts, k-means++ init, step K up only when BIC improves by > 10, seed _Rng.Seed(27, day)
 				var g = _ProfileStats.ProfileMixture(xs.ToArray(), ws.ToArray(), GmmMaxK, _ProfileStats.MixtureSeed(p1.day), EGmmNeff.Bars, p1.bars1m, tick);
 				if (g.model != null) for (int k = 0; k < g.K; k++) { addQ("GMM_MU", g.mu[k], 1, g.pi[k]); addQ("GMM_EDGE", g.mu[k] - g.sd[k], 1, g.pi[k]); addQ("GMM_EDGE", g.mu[k] + g.sd[k], 1, g.pi[k]); }
 			}
-			if (p1 != null && Fam(EGate0Family.SigmaMixture))
+			if (p1 != null && fam(EGate0Family.SigmaMixture))
 			{
 				// G0-c: pre-splice when any of the newest SigmaCompositeSessions sessions with a finite sigma (the pool) is pre-splice
 				cpre = false; int got = 0;
 				for (int i = n - 1; i >= 0 && got < SigmaCompositeSessions; i--) { var s = m_hist[i]; if (double.IsNaN(s.SigmaPrice)) continue; got++; cpre |= s.baPre; }
 				sigmaComposite(addQ);
 			}
+			if (withFib && m_fib != null && FibVariant) fibCandidates(addQ);   // G0-F §4.1 / §4.2 / §5.5
 			return r;
 		}
 
@@ -1020,13 +1383,25 @@ namespace PowerLanguage.Function
 					if (baStudy.AddLevel(type, px, age, q, key)) BaLevels++;
 				}
 			}
+			// G0-F §5.6: report-only splits / CONF_NOFIB go to fibAux only, numbered after the main candidates
+			if (fibAux != null && m_fibAuxCands.Count > 0)
+			{
+				fibAux.SetSessionReference(refPx, sigma);
+				foreach (var kv in m_fibAuxCands)
+				{
+					no++;
+					string type = kv.Key; double px = Math.Round(kv.Value[0] / tick) * tick; int age = (int)kv.Value[1]; double q = kv.Value[2];
+					string key = type + "@" + px.ToString("R", CultureInfo.InvariantCulture) + "#" + no;
+					fibAux.AddLevel(type, px, age, q, key);
+				}
+			}
 		}
 
 		/// <summary>G0-c shadow: keep this session's candidates whose source holds pre-splice bars, typed "&lt;T&gt;~BA".</summary>
 		private void baCapture(Gate0Bar b)
 		{
 			m_baCands.Clear(); m_baCandDay = b.day;
-			var pre = new List<bool>(); var c = candidates(pre);
+			var pre = new List<bool>(); var c = candidates(pre, Fam, true);
 			for (int i = 0; i < c.Count; i++) if (pre[i]) m_baCands.Add(new KeyValuePair<string, double[]>(c[i].Key + BaSuffix, c[i].Value));
 		}
 
@@ -1057,26 +1432,10 @@ namespace PowerLanguage.Function
 			var kept = new List<LevelEvent>();
 			foreach (var e in study.Events) if (e.day < DevEnd && !InRollWindow(e.day)) kept.Add(e);
 			var a2l = _LevelStudy.Analyse(kept, study.config);
-			HolmFixed(a2l, AllTypes.Length);
+			HolmFixed(a2l, FibVariant ? G0fTypes.Length : AllTypes.Length);   // G0-F §5.6: m = 10 on Variants 14/15
 			var a2 = new Dictionary<string, LevelTypeResult>(StringComparer.Ordinal);
 			foreach (var r in a2l) { r.verdict = _LevelStudy.Verdict(r); a2[r.type] = r; if (journal != null) journal(_LevelStudy.Summary(r)); }
-			var ctlBy = new Dictionary<string, List<LevelEvent>>();
-			foreach (var e in kept)
-			{
-				if (!e.control) continue;
-				string k = e.type + "|" + e.day.Ticks + "|" + e.levelNo; List<LevelEvent> c;
-				if (!ctlBy.TryGetValue(k, out c)) ctlBy[k] = c = new List<LevelEvent>(); c.Add(e);
-			}
-			var diffs = new SortedDictionary<string, List<KeyValuePair<DateTime, double>>>(StringComparer.Ordinal);
-			foreach (var e in kept)
-			{
-				if (e.control) continue;
-				List<KeyValuePair<DateTime, double>> dl;
-				if (!diffs.TryGetValue(e.type, out dl)) diffs[e.type] = dl = new List<KeyValuePair<DateTime, double>>();
-				List<LevelEvent> ctl; ctlBy.TryGetValue(e.type + "|" + e.day.Ticks + "|" + e.levelNo, out ctl);
-				double d = PairedReaction(e, ctl);
-				if (!double.IsNaN(d)) dl.Add(new KeyValuePair<DateTime, double>(e.day, d));
-			}
+			var diffs = pairDiffs(kept);
 			foreach (var kv in diffs)
 			{
 				var r = new Gate0Result { type = kv.Key, verdictRun = VerdictRun };
@@ -1093,6 +1452,7 @@ namespace PowerLanguage.Function
 				var baKept = new List<LevelEvent>();
 				foreach (var e in baStudy.Events) if (e.day < DevEnd && !InRollWindow(e.day)) baKept.Add(e);   // G0-c: outside the Reset rows and Holm
 				BaResults = G0cScore(kept, baKept, VerdictRun); if (journal != null) { foreach (var g in BaResults) journal(g.Line()); journal(G0cDoneLine()); } }
+			if (fibAux != null) fibReport();   // G0-F §5.6: report-only, after every main row
 			return res;
 		}
 

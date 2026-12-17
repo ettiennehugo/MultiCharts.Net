@@ -26,6 +26,10 @@
   <!-- _ProfileMath is extracted from its study file (same as VpHelperTests/gen.sh). -->
   <Target Name="GenerateExtracted" BeforeTargets="BeforeBuild">
     <Exec Command="bash gen.sh" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <!-- G0-F PR-F2 T-F20: gen.sh writes Generated/Gate0Base.cs (the pre-G0-F engine from git) when the history has it -->
+    <PropertyGroup Condition="Exists('$(MSBuildProjectDirectory)/Generated/Gate0Base.cs')">
+      <DefineConstants>$(DefineConstants);G0BASE</DefineConstants>
+    </PropertyGroup>
     <ItemGroup>
       <Compile Include="Generated\*.cs" />
     </ItemGroup>
