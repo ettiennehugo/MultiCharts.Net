@@ -526,7 +526,7 @@ static class Program
 		Check((int)ELevelKind.Poc == 0 && (int)ELevelKind.FvgLower == 12 && (int)ELevelKind.BootstrapPocZoneHi == 19, "D0a existing ELevelKind ordinals unchanged");
 		Check((int)ELevelKind.DvpPoc == 20 && (int)ELevelKind.DvpVah == 21 && (int)ELevelKind.DvpVal == 22 && (int)ELevelKind.DvpHvn == 23
 			&& (int)ELevelKind.DvpLvn == 24 && (int)ELevelKind.DvpSigma == 25 && (int)ELevelKind.DvpFib == 26 && (int)ELevelKind.DvpConf == 27
-			&& Enum.GetValues(typeof(ELevelKind)).Length == 28, "D0a DVP kinds appended in order 20..27");
+			&& Enum.GetValues(typeof(ELevelKind)).Length == 31, "D0a DVP kinds appended in order 20..27 (G0-F appends FibRet/FibExt/FibConf 28..30)");
 		Check(LevelRef.Line(ELevelKind.DvpVah, 100, D0, D0, D0, 1, "DVP1:x").StudyType == "DvpVah" && LevelRef.Line(ELevelKind.DvpConf, 100, D0, D0, D0, 1, null).StudyType == "DvpConf", "D0a DVP StudyType strings for A2-33");
 	}
 

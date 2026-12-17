@@ -37,6 +37,7 @@ static partial class Program
 		FibAtr5Tests();
 		FibClusterTests();
 		FibConfigTests();
+		FibWitnessTests();
 	}
 
 	// ---- T-F05: ratios, presets, level formula, rounding ----
@@ -347,5 +348,28 @@ static partial class Program
 		Check(warn.Count == 1 && warn[0] == "FIB WARN mode=MtfOnly activeSlots=1 : fewer than 2 active Fib slots, no cluster can qualify", "rev 1.5.5 MtfOnly with < 2 active slots: one startup Warning, no throw");
 		var cs = new FibConfig { ratioSet = EFibRatioSet.Core }.CoreSettings(0.25, EPivotTieRule.LeftInclusive, new[] { "15m", "30m", "D" });
 		Check(cs.ratioMask == FibRatios.Mask(EFibRatioSet.Core, 0) && cs.SlotCount == 3 && cs.tieRule == EPivotTieRule.LeftInclusive && new FibCore(cs).SlotCount == 3, "FibConfig -> core settings");
+	}
+	// ---- G0-F PR-F3 §5.1.2: FibWitnessList (the strategy host's witness hook list) ----
+	static void FibWitnessTests()
+	{
+		var w = new FibWitnessList { tick = 0.25 };
+		Check(w.Add(EFibWitness.Vwap, 4000.13) && w.Price(0) == 4000.25 && w.Group(0) == EFibWitness.Vwap, "F3 witness rounded to the tick (§1.2)");
+		Check(!w.Add(EFibWitness.Vwap, double.NaN) && !w.Add(EFibWitness.PriorDay, 0) && !w.Add(EFibWitness.PriorDay, -1) && !w.Add(EFibWitness.Dvp, double.PositiveInfinity) && w.Count == 1,
+			"F3 NaN, 0 (not seen yet), <= 0 and infinite witnesses skipped");
+		Check(!w.Add(EFibWitness.FibTf1, 4000) && !w.Add(EFibWitness.FibTf4, 4000) && !w.Add((EFibWitness)99, 4000) && w.Count == 1, "F3 Fib groups and undefined groups are not witnesses");
+		for (int i = 0; i < 40; i++) w.Add(EFibWitness.VolumeProfile, 4100 + i);
+		Check(w.Count == 41 && w.GroupMask == ((1 << (int)EFibWitness.Vwap) | (1 << (int)EFibWitness.VolumeProfile)), "F3 list grows past its initial capacity; group mask");
+		Check(w.RemoveGroup(EFibWitness.VolumeProfile) == 40 && w.Count == 1 && w.Price(0) == 4000.25, "F3 RemoveGroup (futures base replaces the VP entries)");
+		var a = new FibWitnessList { tick = 0.25 }; var b = new FibWitnessList { tick = 0.25 };
+		a.Add(EFibWitness.PriorDay, 4010); a.Add(EFibWitness.Vwap, 4005.1);
+		Check(!a.SameAs(b), "F3 SameAs: different counts differ");
+		b.CopyFrom(a);
+		Check(a.SameAs(b) && b.Count == 2 && b.Price(1) == 4005.0, "F3 CopyFrom / SameAs on rounded entries");
+		b.Clear(); b.Add(EFibWitness.PriorDay, 4010); b.Add(EFibWitness.Vwap, 4005.05);
+		Check(a.SameAs(b), "F3 a witness move inside one tick is the same rounded set (no re-cluster)");
+		b.Clear(); b.Add(EFibWitness.Vwap, 4005.1); b.Add(EFibWitness.PriorDay, 4010);
+		Check(!a.SameAs(b), "F3 SameAs is order-sensitive (the hook adds in a fixed order)");
+		var raw = new FibWitnessList();
+		Check(raw.Add(EFibWitness.Dvp, 4000.13) && raw.Price(0) == 4000.13, "F3 tick 0 leaves prices unrounded");
 	}
 }

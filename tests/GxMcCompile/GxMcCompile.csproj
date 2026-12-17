@@ -45,6 +45,7 @@
     <Compile Include="..\..\_FvgDetector.Function.CS" Link="Linked\_FvgDetector.cs" />
     <Compile Include="..\..\_TickStream.Function.CS" Link="Linked\_TickStream.cs" />
     <Compile Include="..\..\_XmktLeg.Function.CS" Link="Linked\_XmktLeg.cs" />
+    <Compile Include="..\..\_FibLevels.Function.CS" Link="Linked\_FibLevels.cs" />
     <Compile Include="..\..\_GenericExit.Strategy.CS" Link="Linked\_GenericExit.cs" />
     <Compile Include="Generated\CustomSignal.cs" Link="Linked\_CustomSignal.cs" />
     <Compile Include="Generated\Host.cs" Link="Linked\Host.cs" />

@@ -368,7 +368,13 @@ static partial class Program
 		Check(ret > 0 && ret < body.IndexOf("requireRing(", StringComparison.Ordinal) && ret < body.IndexOf("new _DvpEngine(", StringComparison.Ordinal) && ret < body.IndexOf("_PriceActionEngine", StringComparison.Ordinal),
 			"DV-T22 disabled: startDvp returns before requireRing, the engine and any PA instance");
 		int lst = body.IndexOf("new List<LevelRef>()", StringComparison.Ordinal);
-		string noBody = System.Text.RegularExpressions.Regex.Replace(host.Replace(body, ""), @"//[^\n]*", "");
+		// G0-F PR-F3: startFib allocates its own LevelRef lists, also only after its enabled check (checked below), so its body is excluded here too.
+		int sf = host.IndexOf("private void startFib()", StringComparison.Ordinal);
+		string fibBody = sf >= 0 ? host.Substring(sf, host.IndexOf("private void stepFib()", sf, StringComparison.Ordinal) - sf) : "";
+		int fibRet = fibBody.IndexOf("if (!FibConfig.enabled) return;", StringComparison.Ordinal);
+		Check(fibBody.Length > 0 && fibRet > 0 && fibBody.IndexOf("new List<LevelRef>", StringComparison.Ordinal) > fibRet && fibBody.IndexOf("new FibCore(", StringComparison.Ordinal) > fibRet,
+			"G0-F F3 disabled: startFib returns before the core and any LevelRef list is allocated");
+		string noBody = System.Text.RegularExpressions.Regex.Replace(host.Replace(body, "").Replace(fibBody, ""), @"//[^\n]*", "");
 		Check(ret > 0 && lst > ret && !noBody.Contains("new List<LevelRef>") && noBody.Contains("private List<LevelRef> m_dvpRails, m_dvpRailPool;"),
 			"DV-T22/DV-13.1 disabled: the DVP rail lists are allocated only in startDvp after the enabled check (no field initialiser)");
 		Check(host.Contains("if (m_dvp != null) stepDvp();") && host.Contains("Dvp queried but DvpConfig.enabled is false") && host.Contains("startVpHelpers();   // Phase 3")

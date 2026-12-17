@@ -844,6 +844,412 @@ namespace PowerLanguage.Strategy
 		/// write its own summary first (_DvpEngineTest); call base.dvpFinish() to write the engine lines.</summary>
 		protected virtual void dvpFinish() { if (m_dvp != null) m_dvp.Finish(); }
 
+		// ---- G0-F PR-F3 (specs/g0-fib-mtf-spec.md §3.2, §5.1.2, §5.2, §6, §7.2, §8, §10.2, §10.3): Fib levels and MTF confluence host ----
+
+		/// <summary>G0-F (§7.2, §10.2): Fib / confluence engine configuration. enabled = false (nothing allocated, one null check per CalcBar).
+		/// A derived strategy copies its individual native [Input]s (FibStream1..3, FibPivot, ..., FibWitnessDvp) into it in code and sets
+		/// enabled = true. Never an [Input]. Validate runs in StartCalc (one Error line, then FibConfigException; no clamping).</summary>
+		protected FibConfig FibConfig { get; } = new FibConfig();
+
+		/// <summary>G0-F §2.3 (B-R51-1): true only when tradingDayKey is the Globex trading day; then a daily Fib bar is also released when a
+		/// Data1 bar of a later trading day arrives. False (the safe default) releases daily k only when daily k+1 exists. A derived strategy that
+		/// overrides tradingDayKey must not return true unless its key is the Globex trading day.</summary>
+		protected virtual bool FibGlobexDayKeyed { get { return false; } }
+
+		/// <summary>G0-F §5.1.2: non-Fib witness groups for the confluence, called on each Data1 closed bar only when Fib is enabled and FibConfMode
+		/// is not MtfOnly. Overrides call base first, then add their groups when the matching FibWitness* setting is on. Default body: the M-DVP
+		/// rails of every DVP stream (FibWitnessDvp, only when the DVP engine is enabled). NaN, &lt;= 0 and 0 ("not seen yet") are skipped by w.</summary>
+		protected virtual void fibWitnesses(FibWitnessList w)
+		{
+			if (!FibConfig.witnessDvp || m_dvp == null) return;
+			foreach (int ds in DvpConfig.streams)
+			{
+				IReadOnlyList<LevelRef> rails = dvpRails(ds);
+				for (int i = 0; i < rails.Count; i++) w.Add(EFibWitness.Dvp, rails[i].price);
+			}
+		}
+
+		/// <summary>G0-F §5.1.2 / §10.2: bits over EFibWitness of the non-Fib groups this base can add AND whose FibWitness* setting is on (read by
+		/// FibConfig.Validate: FibPlusFamily needs one). Overrides OR their groups into base's mask, matching their fibWitnesses override.</summary>
+		protected virtual int fibWitnessGroups() { return FibConfig.witnessDvp && DvpConfig.enabled ? 1 << (int)EFibWitness.Dvp : 0; }
+
+		private FibCore m_fib;                       // null unless FibConfig.enabled (§7: engines run only when used)
+		private FibHtfFeed m_fibFeed;
+		private FibAtr5 m_fibAtr5;
+		private FibClusterer m_fibClu;
+		private FibWitnessList m_fibWit, m_fibWitPrev;
+		private int[] m_fibDs;                       // per slot (0..2): data stream, 0 = off (direct FibStreamN -> FibTfN mapping, rev 1.5.4)
+		private bool[] m_fibDaily;
+		private string[] m_fibLabels;
+		private bool m_fibRollReset;
+		private string m_fibConfigLine, m_fibWarnLine;
+		private int m_fibCallBar = -1;
+		private EFibConfSkip m_fibSkip;
+		private double m_fibTol = double.NaN;
+		private TimeZoneInfo m_fibEt;
+		private long m_fibRevision;
+		private bool m_fibPubDirty;
+		private List<FibLevel>[] m_fibPub;          // published levels per slot (deferred one Data1 bar, T-F22)
+		private FibSwingInfo[][] m_fibPubRange;      // published anchor pairs per slot and range (FibSwingInfo is never edited after creation)
+		private bool[][] m_fibNear;                  // near-filter membership of m_fibPub (FibNearAtr, strategies only)
+		private List<LevelRef>[] m_fibLevelRefs; private List<LevelRef> m_fibLevelPool;
+		private List<LevelRef> m_fibConf, m_fibConfPool; private List<FibCluster> m_fibConfClusters;
+		private DateTime m_fibLsDay = DateTime.MinValue;
+		private int m_fibLsBar = -1;
+
+		/// <summary>G0-F §10.3: current (published, near-filtered) Fib levels of timeframe slot 1..3 (FibStreamN), all ranges. Kind FibRet /
+		/// FibExt, quality = the ratio value, tag FIB:&lt;tf&gt;:S&lt;strength&gt;:&lt;ratio&gt;:&lt;rangeId&gt;, createdTime = the τ-bar time on which the set was
+		/// created, sourceT0/T1 = the A/B extreme times. Empty when Fib is off, the slot is off, or the 5m ATR is not usable. Reused list.</summary>
+		protected IReadOnlyList<LevelRef> FibLevels(int slot)
+		{
+			if (m_fib == null || slot < 1 || slot > FibConst.StrategySlots) return Array.Empty<LevelRef>();
+			return m_fibLevelRefs[slot - 1];
+		}
+
+		/// <summary>G0-F §10.3: qualifying confluence clusters (§5.5 with FibConfMode / FibConfMinScore) as FibConf zone LevelRefs, quality = score.</summary>
+		protected IReadOnlyList<LevelRef> FibConfluence() { return m_fib == null ? (IReadOnlyList<LevelRef>)Array.Empty<LevelRef>() : m_fibConf; }
+
+		/// <summary>G0-F §10.3: cluster i of FibConfluence() (tfCount, famCount, score, nRanges, WitnessMask); null when out of range.</summary>
+		protected FibCluster FibClusterAt(int i) { return m_fib == null || i < 0 || i >= m_fibConfClusters.Count ? null : m_fibConfClusters[i]; }
+
+		/// <summary>G0-F §10.3: number of witness groups within tol of price over the last clustering's candidates, without clustering (0 when not ready).</summary>
+		protected int FibScoreAt(double price) { return m_fib == null || !(m_fibTol > 0) ? 0 : m_fibClu.ScoreAt(price, m_fibTol); }
+
+		/// <summary>G0-F §10.3: published anchor pair of doubling range 1..FibRanges in slot 1..3; false when that range is empty.</summary>
+		protected bool FibRange(int slot, int range, out FibSwingInfo s)
+		{
+			s = null;
+			if (m_fib == null || slot < 1 || slot > FibConst.StrategySlots || range < 1 || range > m_fib.Ranges) return false;
+			s = m_fibPubRange[slot - 1][range - 1];
+			return s != null;
+		}
+
+		/// <summary>G0-F §10.3: increments whenever a published set (levels, their near filter, or the confluence) changes.</summary>
+		protected long FibRevision { get { return m_fibRevision; } }
+
+		private static EGate0BarUnit fibData1Unit(EResolution t)
+		{
+			switch (t)
+			{
+				case EResolution.Tick: return EGate0BarUnit.Tick;
+				case EResolution.Second: return EGate0BarUnit.Second;
+				case EResolution.Minute: return EGate0BarUnit.Minute;
+				default: return EGate0BarUnit.Other;
+			}
+		}
+
+		private static EFibTfUnit fibTfUnit(EResolution t)
+		{
+			switch (t)
+			{
+				case EResolution.Minute: return EFibTfUnit.Minute;
+				case EResolution.Hour: return EFibTfUnit.Hour;
+				case EResolution.Day: return EFibTfUnit.Day;
+				default: return EFibTfUnit.Other;
+			}
+		}
+
+		/// <summary>Output only (FIB CONFIG tfs=..., tags): 15m, 30m, 1h, D.</summary>
+		internal static string FibTfLabel(EFibTfUnit unit, long size)
+		{
+			string n = size.ToString(CultureInfo.InvariantCulture);
+			switch (unit)
+			{
+				case EFibTfUnit.Minute: return n + "m";
+				case EFibTfUnit.Hour: return n + "h";
+				case EFibTfUnit.Day: return size == 1 ? "D" : n + "D";
+				default: return "?";
+			}
+		}
+
+		/// <summary>G0-F §3.2 (P-4, P-27): RTH when every session of stream ds (exchange time, M-INSTR profile) spans exactly the profile's RTH
+		/// window, Other when sessions exist but differ, Unknown when the profile or its sessions are not available. Label only.</summary>
+		private string fibSessionLabel(int ds)
+		{
+			InstrumentProfile p = InstrumentProfileOf(ds);
+			if (p == null || p.exchangeSessions == null || p.exchangeSessions.Length == 0 || p.exchangeRth == null) return "Unknown";
+			foreach (_MtfMath.Session s in p.exchangeSessions)
+				if (s.StartTime != p.exchangeRth.start || s.EndTime != p.exchangeRth.end) return "Other";
+			return "RTH";
+		}
+
+		/// <summary>G0-F start (§6, §7.2, §10.2): after startDvp (fibWitnessGroups reads DvpConfig.enabled) and buildProfiles (M-INSTR class and
+		/// tick). Disabled: returns before any allocation. Every refusal writes one Error line, then throws.</summary>
+		private void startFib()
+		{
+			m_fib = null; m_fibFeed = null; m_fibAtr5 = null; m_fibClu = null; m_fibWit = m_fibWitPrev = null;
+			m_fibConfigLine = m_fibWarnLine = null; m_fibCallBar = -1; m_fibSkip = EFibConfSkip.None; m_fibTol = double.NaN;
+			m_fibRevision = 0; m_fibPubDirty = false; m_fibLsDay = DateTime.MinValue; m_fibLsBar = -1;
+			if (!FibConfig.enabled) return;
+			string sym = Bars.Info.Name;
+			Action<string> err = msg => traceAlways(ETraceLevel.Error, sym, msg);
+			InstrumentProfile p = InstrumentProfileOf(1);
+			if (p == null) { err(FibInstrumentRules.NullProfileError); throw new InvalidOperationException(FibInstrumentRules.NullProfileError); }
+			string refuse = FibInstrumentRules.RefusalReason(p.assetClass);
+			if (refuse != null)
+				throw InstrumentError.Fail(err, p.Subject(FibInstrumentRules.Engine), refuse, "class=" + InstrumentText.ClassName(p.assetClass), FibInstrumentRules.Action);
+
+			var f = new FibHostFacts();
+			var r1 = Bars.Info.Resolution;
+			f.data1Regular = r1.ChartType == ChartType.Regular;
+			f.data1Unit = fibData1Unit(r1.Type);
+			f.data1Size = (long)r1.Size;
+			f.data1Label = (f.data1Regular ? "Regular " : "non-Regular ") + f.data1Unit.ToString() + " " + f.data1Size.ToString(CultureInfo.InvariantCulture);
+			f.htfStreams = HtfStreams ?? new int[0];
+			var facts = new List<FibStreamFacts>();
+			for (int ds = 2; ds <= MaxDataStream; ds++)
+			{
+				if (!IsExist(ds)) continue;
+				var r = BarsOfData(ds).Info.Resolution;
+				facts.Add(new FibStreamFacts(ds, r.ChartType == ChartType.Regular, fibTfUnit(r.Type), (long)r.Size));
+			}
+			f.streams = facts.ToArray();
+			f.nonFibGroups = fibWitnessGroups();
+			FibConfig.Check(f, err, w => m_fibWarnLine = w);   // Error + FibConfigException on any violation; the MtfOnly Warning is written on the first bar
+
+			int slots = FibConst.StrategySlots;
+			m_fibDs = new int[slots]; m_fibDaily = new bool[slots]; m_fibLabels = new string[slots];
+			bool h60 = false; string h60Align = "None", dailySession = "None";
+			for (int sl = 0; sl < slots; sl++)
+			{
+				int ds = FibConfig.Stream(sl);
+				m_fibDs[sl] = ds;
+				if (ds == 0) { m_fibLabels[sl] = "off"; continue; }
+				FibStreamFacts sf = facts.Find(q => q.ds == ds);
+				m_fibLabels[sl] = FibTfLabel(sf.unit, sf.size);
+				m_fibDaily[sl] = sf.unit == EFibTfUnit.Day;
+				if (m_fibDaily[sl] && dailySession == "None") dailySession = fibSessionLabel(ds);
+				if (!h60 && sf.DurationKey == 60) { h60 = true; h60Align = fibSessionLabel(ds); }
+			}
+			EPivotTieRule tie = FibInstrumentRules.TieRule(p.assetClass);
+			m_fibRollReset = FibInstrumentRules.RollReset(p.assetClass);
+			double tick = p.tick > 0 ? p.tick : tickSize();
+			FibCoreSettings cs = FibConfig.CoreSettings(tick, tie, m_fibLabels);
+			m_fib = new FibCore(cs) { journal = engineSink(ETraceLevel.Journal), info = engineSink(ETraceLevel.Info), debug = engineSink(ETraceLevel.Debug) };
+			m_fibFeed = new FibHtfFeed(slots);
+			m_fibAtr5 = new FibAtr5(m_fibRollReset);
+			m_fibClu = new FibClusterer();
+			m_fibWit = new FibWitnessList { tick = tick }; m_fibWitPrev = new FibWitnessList { tick = tick };
+			m_fibEt = findTz("Eastern Standard Time");   // the 5m ATR's RTH buckets are Eastern (§5.2, Gate0Bucket / IsRthTime)
+			if (m_fibPub == null)
+			{
+				m_fibPub = new List<FibLevel>[slots]; m_fibLevelRefs = new List<LevelRef>[slots]; m_fibNear = new bool[slots][];
+				for (int sl = 0; sl < slots; sl++) { m_fibPub[sl] = new List<FibLevel>(); m_fibLevelRefs[sl] = new List<LevelRef>(); m_fibNear[sl] = new bool[0]; }
+				m_fibLevelPool = new List<LevelRef>(); m_fibConf = new List<LevelRef>(); m_fibConfPool = new List<LevelRef>(); m_fibConfClusters = new List<FibCluster>();
+			}
+			m_fibPubRange = new FibSwingInfo[slots][];
+			for (int sl = 0; sl < slots; sl++)
+			{
+				m_fibPub[sl].Clear(); m_fibLevelPool.AddRange(m_fibLevelRefs[sl]); m_fibLevelRefs[sl].Clear(); m_fibNear[sl] = new bool[0];
+				m_fibPubRange[sl] = new FibSwingInfo[cs.ranges];
+			}
+			m_fibConfPool.AddRange(m_fibConf); m_fibConf.Clear(); m_fibConfClusters.Clear();
+
+			var strengths = new List<string>(); for (int j = 1; j <= cs.ranges; j++) strengths.Add(cs.Strength(j).ToString(CultureInfo.InvariantCulture));
+			int groups = 0; for (int sl = 0; sl < slots; sl++) if (m_fibDs[sl] != 0) groups |= 1 << sl;
+			if (FibConfig.mode != EFibConfMode.MtfOnly) groups |= f.nonFibGroups & ~FibConst.FibGroupMask;
+			var wn = new List<string>(); for (int g = 0; g <= (int)EFibWitness.Dvp; g++) if ((groups & (1 << g)) != 0) wn.Add(((EFibWitness)g).ToString());
+			m_fibConfigLine = "FIB CONFIG class=" + InstrumentText.ClassName(p.assetClass) + " root=" + p.root + " tick=" + FibConst.Num(tick) + " tie=" + tie.ToString()
+				+ " tfs=" + string.Join("|", m_fibLabels) + " pivot=" + cs.pivot + " ranges=" + cs.ranges + " strengths=" + string.Join("|", strengths)
+				+ " look=" + cs.lookMult + " minLegAtr=" + FibConst.Num(cs.minLegAtr) + " legPctl=" + FibConst.Num(cs.minLegPctl) + " legCalibN=" + cs.legCalibN
+				+ " ratios=" + FibRatios.MaskText(cs.ratioMask) + " mode=" + FibConfig.mode.ToString() + " tolAtr=" + FibConst.Num(FibConfig.tolAtr)
+				+ " atr5=Wilder" + FibAtr5.Length + "x" + FibAtr5.Minutes + "mRTH minScore=" + FibConfig.minScore + " nearAtr=" + FibConst.Num(FibConfig.nearAtr)
+				+ " witnesses=" + string.Join("|", wn) + " dailySession=" + dailySession + " h60Align=" + h60Align;
+		}
+
+		/// <summary>G0-F closed-bar step (§3.2, §5.2, §7.3), once per closed Data1 bar, after the DVP and PA steps (DVP rails current):
+		/// 1) publish the revision held from the previous call (usable strictly after createdTime, T-F22); 2) the 5m ATR as of the last closed
+		/// 5m bucket before this bar, and the FIB CONF skip transition; 3) roll reset (futures, rollOn(1)); 4) witnesses and clustering on the
+		/// published set; 5) feed every active slot's closed (intraday) or released (daily) bars through FibHtfFeed; 6) hold the new revision.</summary>
+		private void stepFib()
+		{
+			if (Bars.Status != EBarState.Close || Bars.CurrentBar == m_fibCallBar) return;
+			m_fibCallBar = Bars.CurrentBar;
+			if (m_fibConfigLine != null) { if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, m_fibConfigLine); m_fibConfigLine = null; }
+			if (m_fibWarnLine != null) { if (traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, m_fibWarnLine); m_fibWarnLine = null; }
+			DateTime t1 = Bars.Time[0];
+			if (m_fibFeed.BeginCall()) fibPublish();
+			double atr5 = m_fibAtr5.Value;
+			EFibConfSkip skip;
+			double tol = Function.FibConfluence.Tolerance(FibConfig.tolAtr, atr5, out skip);
+			string skipLine = Function.FibConfluence.SkipTransition(ref m_fibSkip, skip, atr5);
+			if (skipLine != null && traceOn(ETraceLevel.Debug)) trace(ETraceLevel.Debug, skipLine);
+			bool roll = m_fibRollReset && rollOn(1);
+			if (roll) m_fib.OnRoll(t1);
+			m_fibAtr5.Bar(ToZone(t1, m_fibEt), Bars.Open[0], Bars.High[0], Bars.Low[0], Bars.Close[0], Bars.Volume[0], roll);
+			fibConfluenceStep(tol, atr5, Bars.Close[0], t1);
+			for (int sl = 0; sl < m_fibDs.Length; sl++) if (m_fibDs[sl] != 0) fibFeedSlot(sl, t1);
+			m_fibFeed.Hold(m_fib.Revision);
+		}
+
+		/// <summary>§3.2 feed of one slot: intraday n = CurrentBar - HtfClosedIndex (M-MTF closed rule); daily n = the §2.3 release rule, each
+		/// daily bar stamped with this call's Data1 time (FIB DAILYSTAMP). Missed bars are replayed oldest first; bars older than MaxBarsBack
+		/// allows are counted as dropped (Info on the first feed, Warning on later gaps).</summary>
+		private void fibFeedSlot(int sl, DateTime t1)
+		{
+			int ds = m_fibDs[sl];
+			IInstrument b = BarsOfData(ds);
+			int cur = b.CurrentBar, n;
+			if (m_fibDaily[sl]) n = FibHtfFeed.DailyReleased(cur, FibGlobexDayKeyed, tradingDayKey(t1), tradingDayKey(b.Time[0]));
+			else { EBarState st = b.Status; n = FibHtfFeed.ClosedBarNumber(cur, st == EBarState.Close, st == EBarState.None, b.Time[0], t1); }
+			int maxBack = Math.Max(0, ExecInfo.MaxBarsBack - (cur - n));
+			FibFeedPlan plan = m_fibFeed.Plan(sl, n, maxBack);
+			if (plan.action == EFibFeedAction.Skip) return;
+			if (plan.dropped > 0)
+			{
+				bool first = m_fibFeed.LastFed(sl) == 0;
+				ETraceLevel lvl = first ? ETraceLevel.Info : ETraceLevel.Warning;
+				if (traceOn(lvl)) trace(lvl, "FIB FEED dropped tf=" + m_fibLabels[sl] + " ds=" + ds + " n=" + n + " dropped=" + plan.dropped + " maxBack=" + maxBack
+					+ (first ? " (history before MaxBarsBack is not read)" : " (closed bars missed beyond MaxBarsBack)"));
+			}
+			bool dbg = m_fibDaily[sl] && traceOn(ETraceLevel.Debug);
+			for (int k = plan.first; k <= plan.last; k++)
+			{
+				int ago = cur - k;
+				DateTime t = m_fibDaily[sl] ? t1 : b.Time[ago];
+				if (dbg) trace(ETraceLevel.Debug, "FIB DAILYSTAMP ds=" + ds + " n=" + k + " stamp=" + FibConst.Time(b.Time[ago]) + " seenClosedAt=" + FibConst.Time(t1));
+				m_fib.Add(sl, k, t, b.Open[ago], b.High[ago], b.Low[ago], b.Close[ago], b.Volume[ago]);
+				m_fibFeed.Fed(sl, k);
+			}
+		}
+
+		/// <summary>Deferred publish (T-F22): copies the core's sets as they were after the previous call's feed.</summary>
+		private void fibPublish()
+		{
+			for (int sl = 0; sl < m_fibPub.Length; sl++)
+			{
+				m_fibPub[sl].Clear();
+				m_fib.CollectLevels(sl, m_fibPub[sl]);
+				for (int j = 1; j <= m_fib.Ranges; j++) { FibSwingInfo s; m_fib.Range(sl, j, out s); m_fibPubRange[sl][j - 1] = s; }
+			}
+			m_fibPubDirty = true;
+			m_fibRevision++;
+		}
+
+		/// <summary>§5.2–§5.5 on the published set: near filter (FibNearAtr · ATR5 around the last close; nothing is near while ATR5 is NaN or 0),
+		/// witnesses (not in MtfOnly), clustering (seed ref = the last Data1 close) and the qualifying clusters. Re-clusters only when the
+		/// published set, its near membership, the rounded witness set or the tolerance changed (§7.3).</summary>
+		private void fibConfluenceStep(double tol, double atr5, double close, DateTime t1)
+		{
+			bool nearChanged = false;
+			for (int sl = 0; sl < m_fibPub.Length; sl++)
+			{
+				List<FibLevel> pub = m_fibPub[sl];
+				if (m_fibNear[sl].Length != pub.Count) { m_fibNear[sl] = new bool[pub.Count]; nearChanged = true; }
+				for (int i = 0; i < pub.Count; i++)
+				{
+					bool near = Function.FibConfluence.Near(pub[i].price, close, FibConfig.nearAtr, atr5);
+					if (near != m_fibNear[sl][i]) { m_fibNear[sl][i] = near; nearChanged = true; }
+				}
+			}
+			bool witChanged = false;
+			if (FibConfig.mode != EFibConfMode.MtfOnly)
+			{
+				m_fibWit.Clear();
+				fibWitnesses(m_fibWit);
+				if (!m_fibWit.SameAs(m_fibWitPrev)) { m_fibWitPrev.CopyFrom(m_fibWit); witChanged = true; }
+			}
+			bool tolChanged = !(tol == m_fibTol || (double.IsNaN(tol) && double.IsNaN(m_fibTol)));
+			if (!m_fibPubDirty && !nearChanged && !witChanged && !tolChanged) return;
+			bool levelsChanged = m_fibPubDirty || nearChanged;
+			m_fibPubDirty = false; m_fibTol = tol;
+			if (levelsChanged) fibBuildLevelRefs();
+
+			m_fibClu.Clear();
+			int prevConf = m_fibConf.Count; double prevSig = fibConfSignature();
+			m_fibConfPool.AddRange(m_fibConf); m_fibConf.Clear(); m_fibConfClusters.Clear();
+			if (tol > 0)
+			{
+				for (int sl = 0; sl < m_fibPub.Length; sl++)
+					for (int i = 0; i < m_fibPub[sl].Count; i++)
+						if (m_fibNear[sl][i]) m_fibClu.Add(m_fibPub[sl][i].price, (EFibWitness)sl, m_fibPub[sl][i].rangeId);
+				if (FibConfig.mode != EFibConfMode.MtfOnly)
+					for (int i = 0; i < m_fibWitPrev.Count; i++) m_fibClu.Add(m_fibWitPrev.Price(i), m_fibWitPrev.Group(i), -1);
+				int n = m_fibClu.Cluster(tol, close);
+				FibCluster top = null;
+				for (int c = 0; c < n; c++)
+				{
+					FibCluster cl = m_fibClu.At(c);
+					if (!Function.FibConfluence.Qualifies(cl, FibConfig.mode, FibConfig.minScore)) continue;
+					var copy = new FibCluster { price = cl.price, lo = cl.lo, hi = cl.hi, tfMask = cl.tfMask, famMask = cl.famMask, tfCount = cl.tfCount, famCount = cl.famCount,
+						score = cl.score, nRanges = cl.nRanges, size = cl.size, hasFib = cl.hasFib };
+					m_fibConfClusters.Add(copy);
+					LevelRef z = fibTakeRef(m_fibConfPool);
+					z.kind = ELevelKind.FibConf; z.price = cl.price; z.lo = cl.lo; z.hi = cl.hi; z.createdTime = t1; z.sourceT0 = t1; z.sourceT1 = t1; z.dataStream = 1;
+					z.tag = "FIBCONF:S" + cl.score + ":T" + cl.tfCount + ":F" + cl.famCount + ":R" + cl.nRanges; z.quality = cl.score;
+					z.crossesRoll = false; z.isRollWindow = IsRollWindow(tradingDayKey(t1));
+					m_fibConf.Add(z);
+					if (top == null || cl.score > top.score) top = cl;
+				}
+				if (traceOn(ETraceLevel.Debug))
+					trace(ETraceLevel.Debug, "FIB CONF n=" + m_fibConf.Count + " clusters=" + n + " candidates=" + m_fibClu.CandidateCount + " tol=" + FibConst.Num(tol)
+						+ (top == null ? " top: none" : " top: score=" + top.score + " tf=" + top.tfCount + " fam=" + top.famCount + " nRanges=" + top.nRanges + " px=" + FibConst.Num(top.price)));
+			}
+			if (levelsChanged || m_fibConf.Count != prevConf || fibConfSignature() != prevSig) m_fibRevision++;
+		}
+
+		private double fibConfSignature()
+		{
+			double s = 0;
+			for (int i = 0; i < m_fibConf.Count; i++) s = s * 31 + m_fibConf[i].price * 7 + m_fibConf[i].quality;
+			return s;
+		}
+
+		private static LevelRef fibTakeRef(List<LevelRef> pool)
+		{
+			if (pool.Count == 0) return new LevelRef();
+			LevelRef r = pool[pool.Count - 1]; pool.RemoveAt(pool.Count - 1); return r;
+		}
+
+		/// <summary>FibLevels(slot) LevelRefs from the published, near-filtered levels (pooled LevelRef objects).</summary>
+		private void fibBuildLevelRefs()
+		{
+			for (int sl = 0; sl < m_fibPub.Length; sl++)
+			{
+				List<LevelRef> outp = m_fibLevelRefs[sl];
+				m_fibLevelPool.AddRange(outp); outp.Clear();
+				List<FibLevel> pub = m_fibPub[sl];
+				for (int i = 0; i < pub.Count; i++)
+				{
+					if (!m_fibNear[sl][i]) continue;
+					FibLevel lv = pub[i];
+					LevelRef r = fibTakeRef(m_fibLevelPool);
+					r.kind = lv.kind == EFibRatioKind.Extension ? ELevelKind.FibExt : ELevelKind.FibRet;
+					r.price = r.lo = r.hi = lv.price; r.createdTime = lv.createdTime; r.sourceT0 = lv.aTime; r.sourceT1 = lv.bTime; r.dataStream = m_fibDs[sl];
+					r.tag = "FIB:" + m_fibLabels[sl] + ":S" + lv.strength.ToString(CultureInfo.InvariantCulture) + ":" + lv.ratio.ToString() + ":" + lv.rangeId.ToString(CultureInfo.InvariantCulture);
+					r.quality = FibRatios.Value(lv.ratio);
+					r.crossesRoll = false;   // §2.5: the core resets at every roll, so no swing spans a splice
+					r.isRollWindow = IsRollWindow(tradingDayKey(lv.createdTime));
+					outp.Add(r);
+				}
+			}
+		}
+
+		/// <summary>G0-F §10.3 A2-33 hook (LevelStudyConfig.enabled and Fib enabled): on the first closed Data1 bar of each new tradingDayKey, every
+		/// published FibRet / FibExt / FibConf level goes to levelStudyAdd(StudyType, price, 1, quality, tag), as M-DVP DV-12.1 does; roll-window
+		/// levels are not added (DV-12.2). Runs after stepLevelStudy, so levels are first evaluated on the next bar.</summary>
+		private void fibLevelStudyStep()
+		{
+			if (Bars.Status != EBarState.Close || Bars.CurrentBar == m_fibLsBar) return;
+			m_fibLsBar = Bars.CurrentBar;
+			if (m_levelStudyLastBar != Bars.CurrentBar) return;
+			DateTime day = tradingDayKey(Bars.Time[0]);
+			if (day == m_fibLsDay) return;
+			m_fibLsDay = day;
+			for (int sl = 1; sl <= FibConst.StrategySlots; sl++) fibLevelStudyAdd(FibLevels(sl));
+			fibLevelStudyAdd(FibConfluence());
+		}
+
+		private void fibLevelStudyAdd(IReadOnlyList<LevelRef> src)
+		{
+			for (int i = 0; i < src.Count; i++)
+			{
+				LevelRef r = src[i];
+				if (r == null || double.IsNaN(r.price) || double.IsInfinity(r.price) || r.crossesRoll || r.isRollWindow) continue;
+				levelStudyAdd(r.StudyType, r.price, 1, r.quality, r.tag);
+			}
+		}
+
 		/// <summary>Phase 3 S5: extra PRICEACTION instances (e.g. a Data2 swing structure), empty by default. Each entry needs enabled = true,
 		/// a dataStream and a non-empty unique role; label PA{ds}-{role}. Futures bases apply the Futures preset PER FIELD (ruling 1): each
 		/// preset-owned field (tieRule, volumeIncludesCurrent) the entry left at its Library default takes the Futures value, a field the entry
@@ -4112,6 +4518,7 @@ namespace PowerLanguage.Strategy
 			startMtf();
 			startVpHelpers();   // Phase 3 rings / roll window / FVG (off by default)
 			startDvp();         // M-DVP (DV-0.1): after startVpHelpers, which clears ring requests; off by default
+			startFib();         // G0-F PR-F3: after startDvp (DVP witness group) and buildProfiles (class, tick); off by default
 		}
 
 		private void startAvwap(bool needsPa)
@@ -4184,6 +4591,7 @@ namespace PowerLanguage.Strategy
 			}
 			if (m_paHosted != null) stepExtraPa();   // S5: after the main PA, before XMKT/AVWAP readers
 			if (m_dvp != null) dvpRailStep();   // M-DVP DV-11.2: after every PA step (lattice pivots current); no-op unless journalRails + Journal
+			if (m_fib != null) stepFib();   // G0-F PR-F3: after the DVP step (DVP rails current); closed Data1 bars only
 			if (m_tickStream != null) stepTick();
 			if (m_xmkt != null) stepXmkt();
 			if (m_daily != null) stepDaily();   // before AVWAP: GapOpen reads the previous day's ATR
@@ -4197,6 +4605,7 @@ namespace PowerLanguage.Strategy
 		private void stopEngines()
 		{
 			m_pa = null;
+			m_fib = null; m_fibFeed = null; m_fibAtr5 = null; m_fibClu = null;   // G0-F
 			m_dvp = null; m_dvpPa = null;
 			m_avwap = null;
 			m_avwapPa = null;
@@ -4452,6 +4861,7 @@ namespace PowerLanguage.Strategy
 			stepEngines();   // lazy engines (§0.1): no-op unless enabled
 			if (m_levelStudy != null) stepLevelStudy();
 			if (m_levelStudy != null && m_dvp != null) dvpLevelStudyStep();   // M-DVP DV-12 A2-33 hook: after BeginSession of the new session
+			if (m_levelStudy != null && m_fib != null) fibLevelStudyStep();   // G0-F §10.3 A2-33 hook (same rule as DV-12.1)
 			if (m_portOn) portfolioBar();   // M-PORT: position/equity keys; the derived strategy arms after base.CalcBar()
 
 			// skip log: write yesterday's skip summary on the first bar of a new trading day, not only when the next skip or RUN-END arrives
