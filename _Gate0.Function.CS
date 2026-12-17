@@ -530,6 +530,7 @@ namespace PowerLanguage.Function
 
 		private FibCore m_fib; private FibRthBucket m_fib60; private readonly int[] m_fibN = new int[FibConst.MaxSlots];
 		private DateTime m_fibLastRth;   // close time of the last RTH Data1 bar of m_cur (the daily bar's time, §3.1 N1)
+		private bool m_fibMidRoll;       // the current session had a roll after its first RTH bar: its daily τ-bar is not fed
 		private readonly long[,] m_fibId = new long[FibConst.MaxSlots, 4]; private readonly DateTime[,] m_fibDay = new DateTime[FibConst.MaxSlots, 4];
 		private FibClusterer m_fibCl, m_fibClW; private EFibConfSkip m_fibSkip;
 		private DateTime m_fibOpenEt = DateTime.MaxValue; private double m_fibOpenPx = double.NaN;
@@ -670,6 +671,14 @@ namespace PowerLanguage.Function
 		private void fibDaily(Gate0Session s)
 		{
 			if (m_fib == null || s == null || !s.HasRth) return;
+			if (m_fibMidRoll)
+			{
+				// Analyst N-F check on #222 (reading #4): a mid-session roll reset the daily slot after this session's RTH began,
+				// so the session bar would mix pre-roll prices into the new contract. It is not fed.
+				m_fibMidRoll = false;
+				if (info != null) info("FIB DAILY skip day=" + s.day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " reason=mid-session roll (daily bar not fed)");
+				return;
+			}
 			FibLastDailyStamp = m_fibLastRth;
 			fibFeed(FibSlotD, m_fibLastRth, s.day, s.rthO, s.rthH, s.rthL, s.rthC, s.profile.total);
 		}
@@ -943,7 +952,7 @@ namespace PowerLanguage.Function
 			if (m_fib != null)
 			{
 				// G0-F §3.1: on a roll the open 60m bucket closes first (as the PreBar flush above), then the engines reset (§2.5)
-				if (b.roll) { m_fib60.Flush(); m_fib.OnRoll(b.et); }
+				if (b.roll) { m_fib60.Flush(); m_fib.OnRoll(b.et); if (m_rthOn) m_fibMidRoll = true; }   // roll after the session's first RTH bar
 				m_fib60.Add(b.et, b.day, b.o, b.h, b.l, b.c, b.v);
 				if (rth) m_fibLastRth = b.et;
 			}

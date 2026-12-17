@@ -31,6 +31,7 @@ static partial class Program
 		public DateTime start = new DateTime(2023, 1, 2); public int sessions = 60, seed = 5; public double gap = 0;
 		public HashSet<int> halfDays = new HashSet<int>(), cutDays = new HashSet<int>(), rollAt = new HashSet<int>();
 		public HashSet<int> rollMidRth = new HashSet<int>();   // roll flagged on the 11:00 bar instead of the first bar
+		public HashSet<int> rollFirstRth = new HashSet<int>();   // roll flagged on the first RTH bar (09:31)
 		public readonly List<DateTime> days = new List<DateTime>();
 		public static double Tri(int i) { int k = ((i % 60) + 60) % 60; return 4000 + 100.0 * (1 - Math.Abs(k - 30) / 30.0); }
 		public List<Gate0Bar> Bars()
@@ -41,7 +42,7 @@ static partial class Program
 			{
 				if (day.DayOfWeek == DayOfWeek.Saturday || day.DayOfWeek == DayOfWeek.Sunday) { day = day.AddDays(1); continue; }
 				days.Add(day);
-				bool roll = rollAt.Contains(idx), rollMid = rollMidRth.Contains(idx); if (roll || rollMid) shift += gap;
+				bool roll = rollAt.Contains(idx), rollMid = rollMidRth.Contains(idx); if (roll || rollMid || rollFirstRth.Contains(idx)) shift += gap;
 				var end = day.AddHours(16); if (halfDays.Contains(idx)) end = day.AddHours(13); if (cutDays.Contains(idx)) end = day.AddHours(14).AddMinutes(7);
 				var t0 = day.AddHours(-6).AddMinutes(1); int total = (int)(day.AddHours(16) - t0).TotalMinutes + 1, m = 0; bool first = true;
 				for (var t = t0; t <= end; t = t.AddMinutes(1), m++)
@@ -51,7 +52,7 @@ static partial class Program
 					double f = (double)m / total, b = Tri(idx) + (Tri(idx + 1) - Tri(idx)) * f;
 					double w = 20 * Math.Sin(2 * Math.PI * rthN / 900.0) + 30 * Math.Sin(2 * Math.PI * rthN / 1800.0 + 1) + 40 * Math.Sin(2 * Math.PI * rthN / 3000.0 + 2) + 1.5 * (r.NextDouble() - 0.5);
 					double o = px, c = Math.Round((b + w + shift) * 4) / 4; px = c;
-					bool rf = roll ? first : rollMid && t == day.AddHours(11);
+					bool rf = roll ? first : rollMid ? t == day.AddHours(11) : rollFirstRth.Contains(idx) && t == day.AddHours(9).AddMinutes(31);
 					res.Add(new Gate0Bar(t, day, o, Math.Max(o, c) + 0.25, Math.Min(o, c) - 0.25, c, 50 + r.Next(200), rf)); first = false;
 				}
 				day = day.AddDays(1); idx++;
@@ -176,6 +177,36 @@ static partial class Program
 		Check(flushed, "T-F07 roll flush: the open 60m bucket closes on the roll bar before the engines reset");
 		Check(cleared && historyRestarted, "T-F09 roll reset: every range empty and leg histories restarted on the roll bar");
 		Check(warm > 0 && !spans, "T-F09 after the roll new swings form again and none spans the splice (A after the roll bar) (warm " + warm + ", spans " + spans + ")");
+
+		// ---- reading #4 (Analyst N-F check on #222): a mid-session roll skips that session's daily τ-bar ----
+		{
+			var fm = new FibFixture { sessions = 66, rollMidRth = new HashSet<int> { 60 }, rollFirstRth = new HashSet<int> { 63 }, gap = 30 };
+			var bm = fm.Bars(); var il = new List<string>(); var em = FibEngine(14, EGate0Mode.EventStudy, null, il); em.Configure();
+			var dailyAt = new Dictionary<DateTime, int>();   // daily bars fed, counted at the first bar of the following session
+			DateTime pd = DateTime.MinValue; int last = 0;
+			foreach (var b in bm)
+			{
+				em.Bar(b);
+				if (b.day != pd) { if (pd != DateTime.MinValue) dailyAt[pd] = em.FibBars(3) - last; last = em.FibBars(3); pd = b.day; }
+			}
+			var dm = fm.days;
+			Check(dailyAt[dm[59]] == 1 && dailyAt[dm[60]] == 0 && dailyAt[dm[61]] == 1 && dailyAt[dm[62]] == 1,
+				"reading #4 mid-session roll (11:00): the roll session's daily τ-bar is not fed, the sessions before and after feed normally (" + dailyAt[dm[59]] + "/" + dailyAt[dm[60]] + "/" + dailyAt[dm[61]] + "/" + dailyAt[dm[62]] + ")");
+			Check(dailyAt[dm[63]] == 1, "reading #4 roll on the first RTH bar (09:31): the session's daily τ-bar is fed normally");
+			var skips = il.Where(x => x.StartsWith("FIB DAILY skip ")).ToList();
+			Check(skips.Count == 1 && skips[0] == "FIB DAILY skip day=" + dm[60].ToString("yyyy-MM-dd") + " reason=mid-session roll (daily bar not fed)",
+				"reading #4 one FIB DAILY skip Info line for the mid-session roll session only (" + string.Join(" | ", skips) + ")");
+			var fe = new FibFixture { sessions = 66, rollAt = new HashSet<int> { 60 }, gap = 30 };
+			var be = fe.Bars(); var ie = new List<string>(); var ee = FibEngine(15, EGate0Mode.EventStudy, null, ie); ee.Configure();
+			DateTime pe = DateTime.MinValue; int le = 0; var dAt = new Dictionary<DateTime, int>();
+			foreach (var b in be)
+			{
+				ee.Bar(b);
+				if (b.day != pe) { if (pe != DateTime.MinValue) dAt[pe] = ee.FibBars(3) - le; le = ee.FibBars(3); pe = b.day; }
+			}
+			Check(dAt[fe.days[59]] == 1 && dAt[fe.days[60]] == 1 && !ie.Any(x => x.StartsWith("FIB DAILY skip")),
+				"reading #4 roll at the session start (before the first RTH bar): the roll session's daily τ-bar is fed normally, no skip line");
+		}
 	}
 
 	// ---- T-F08: as-of rule, daily D -> D+1 (across a weekend and a half-day), age, MaxAge, keys ----
