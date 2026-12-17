@@ -59,6 +59,7 @@ TOUCHED = [
     "_SineWave.Strategy.CS",
     "_StopsAndTargets.Strategy.CS",
     "_TradeManagerTest.Strategy.CS",
+    "_FibLevelsTest.Strategy.CS",   # G0-F PR-F4 (T-F23)
     "_TrendLine.Strategy.CS",
 ]
 
