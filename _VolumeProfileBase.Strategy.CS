@@ -1842,6 +1842,40 @@ namespace PowerLanguage.Strategy
 		public double CurrentVwap2Sigma { get { return m_vwap2 != null && m_vwap2.valid ? m_vwap2.sigma : double.NaN; } }
 		/// <summary>Slot 3 running standard deviation, or NaN when Disabled / not valid yet. Read-only.</summary>
 		public double CurrentVwap3Sigma { get { return m_vwap3 != null && m_vwap3.valid ? m_vwap3.sigma : double.NaN; } }
+
+		/// <summary>G0-F §5.1.2: Vwap witnesses (CurrentVwap1..3 and each ± CurrentVwapNSigma; a Disabled or not-yet-valid slot is NaN and skipped)
+		/// and VolumeProfile witnesses (poc / vah / val of the last completed Own profile, OwnCompletedProfiles(1)[0], P-25), each when its
+		/// FibWitness* setting is on. Values are those of the last closed bar this base has stepped (read before this bar's VP step).</summary>
+		protected override void fibWitnesses(FibWitnessList w)
+		{
+			base.fibWitnesses(w);
+			if (FibConfig.witnessVwap)
+			{
+				fibAddVwap(w, CurrentVwap1, CurrentVwap1Sigma);
+				fibAddVwap(w, CurrentVwap2, CurrentVwap2Sigma);
+				fibAddVwap(w, CurrentVwap3, CurrentVwap3Sigma);
+			}
+			if (FibConfig.witnessVp && m_ownCompleted.Count > 0)
+			{
+				VpExtra done = m_ownCompleted[m_ownCompleted.Count - 1];   // = OwnCompletedProfiles(1)[0], without the per-bar list
+				w.Add(EFibWitness.VolumeProfile, done.poc); w.Add(EFibWitness.VolumeProfile, done.vah); w.Add(EFibWitness.VolumeProfile, done.val);
+			}
+		}
+
+		private static void fibAddVwap(FibWitnessList w, double vwap, double sigma)
+		{
+			if (!w.Add(EFibWitness.Vwap, vwap) || double.IsNaN(sigma) || !(sigma > 0)) return;
+			w.Add(EFibWitness.Vwap, vwap + sigma); w.Add(EFibWitness.Vwap, vwap - sigma);
+		}
+
+		/// <summary>G0-F §5.1.2: this base adds Vwap and VolumeProfile (when their FibWitness* settings are on).</summary>
+		protected override int fibWitnessGroups()
+		{
+			int m = base.fibWitnessGroups();
+			if (FibConfig.witnessVwap) m |= 1 << (int)EFibWitness.Vwap;
+			if (FibConfig.witnessVp) m |= 1 << (int)EFibWitness.VolumeProfile;
+			return m;
+		}
 		/// <summary>True when slot 1 is not Disabled and has a valid value. Read-only.</summary>
 		public bool Vwap1Active { get { return m_vwap1 != null && m_vwap1.type != EVwapType.Disabled && m_vwap1.valid; } }
 		/// <summary>True when slot 2 is not Disabled and has a valid value. Read-only.</summary>

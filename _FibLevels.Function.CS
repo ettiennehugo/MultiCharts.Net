@@ -765,6 +765,52 @@ namespace PowerLanguage.Function
 				legCalibN = legCalibN, ratioMask = EffectiveRatioMask, tick = tick, tieRule = tie };
 		}
 	}
+	/// <summary>§5.1.2 strategy witness levels, filled by the host's fibWitnesses hook on each Data1 closed bar. Non-Fib groups only
+	/// (VolumeProfile, Vwap, PriorDay, Dvp); NaN, infinite, &lt;= 0 and "not seen yet" (0) prices are skipped. Prices are rounded to the
+	/// tick (§1.2) when tick &gt; 0. Arrays grow once and are reused (no per-bar allocation).</summary>
+	public sealed class FibWitnessList
+	{
+		private double[] m_price = new double[32]; private EFibWitness[] m_group = new EFibWitness[32];
+		public double tick;
+		public int Count { get; private set; }
+		public double Price(int i) { return m_price[i]; }
+		public EFibWitness Group(int i) { return m_group[i]; }
+		public void Clear() { Count = 0; }
+		/// <summary>Adds one witness level; false when skipped (a Fib group, or a price that is NaN, infinite or &lt;= 0).</summary>
+		public bool Add(EFibWitness group, double price)
+		{
+			if (FibClusterer.IsFib(group) || group < EFibWitness.FibTf1 || group > EFibWitness.Dvp) return false;
+			if (double.IsNaN(price) || double.IsInfinity(price) || !(price > 0)) return false;
+			if (Count == m_price.Length) { Array.Resize(ref m_price, Count * 2); Array.Resize(ref m_group, Count * 2); }
+			m_price[Count] = tick > 0 ? FibRatios.Round(price, tick) : price; m_group[Count] = group; Count++;
+			return true;
+		}
+		/// <summary>Drops every entry of one group (the futures base replaces the base VP entries with PriorRthProfile, §5.1.2).</summary>
+		public int RemoveGroup(EFibWitness group)
+		{
+			int k = 0;
+			for (int i = 0; i < Count; i++) if (m_group[i] != group) { m_price[k] = m_price[i]; m_group[k] = m_group[i]; k++; }
+			int removed = Count - k; Count = k; return removed;
+		}
+		/// <summary>Bits over EFibWitness of the groups present.</summary>
+		public int GroupMask { get { int m = 0; for (int i = 0; i < Count; i++) m |= 1 << (int)m_group[i]; return m; } }
+		/// <summary>Same rounded (group, price) entries in the same order (the host re-clusters only when the witness set changed, §7.3).</summary>
+		public bool SameAs(FibWitnessList o)
+		{
+			if (o == null || o.Count != Count) return false;
+			for (int i = 0; i < Count; i++) if (o.m_group[i] != m_group[i] || o.m_price[i] != m_price[i]) return false;
+			return true;
+		}
+		public void CopyFrom(FibWitnessList o)
+		{
+			Clear(); tick = o.tick;
+			for (int i = 0; i < o.Count; i++)
+			{
+				if (Count == m_price.Length) { Array.Resize(ref m_price, Count * 2); Array.Resize(ref m_group, Count * 2); }
+				m_price[Count] = o.m_price[i]; m_group[Count] = o.m_group[i]; Count++;
+			}
+		}
+	}
 	// </fib-core>
 
 	// <fib-feed>

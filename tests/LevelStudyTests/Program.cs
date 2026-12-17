@@ -86,6 +86,7 @@ static class Program
 		Check(_LevelStudy.Summary(real).StartsWith("A2-33 REAL: levels(60)"), "summary line");
 
 		DvpTypes();
+		FibKinds();
 		Console.WriteLine($"LevelStudyTests: {s_pass} passed, {s_fail} failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}
@@ -118,5 +119,37 @@ static class Program
 		Check(added == 5 * want.Length, "DVP: every type added once per session (" + added + ")");
 		Check(want.All(t => res.Any(r => r.type == t && r.levels == 5)) && !res.Any(r => r.type == "DvpFib"), "DVP: one A2-33 result per G0-d type, 5 levels each, no DvpFib");
 		Check(csv.Contains(",DvpConf,DVP:D1:") && csv.Contains(",DvpSigma,"), "DVP: CSV carries the DVP type and tag key");
+	}
+	// G0-F PR-F3 T-F15 (spec g0-fib-mtf §10.3): ELevelKind appends FibRet, FibExt, FibConf after DvpConf (DvpConf keeps 27); StudyType / StudyKey.
+	static void FibKinds()
+	{
+		Check((int)ELevelKind.DvpConf == 27 && (int)ELevelKind.FibRet == 28 && (int)ELevelKind.FibExt == 29 && (int)ELevelKind.FibConf == 30
+			&& Enum.GetValues(typeof(ELevelKind)).Length == 31, "T-F15 FibRet/FibExt/FibConf appended at 28..30; DvpConf keeps its ordinal");
+		Check((int)ELevelKind.Poc == 0 && (int)ELevelKind.BootstrapPocZoneHi == 19 && (int)ELevelKind.DvpPoc == 20, "T-F15 earlier ordinals unchanged");
+		var d = new DateTime(2024, 3, 4, 10, 0, 0);
+		var r = LevelRef.Line(ELevelKind.FibRet, 4012.25, d, d, d, 2, "FIB:15m:S20:R618:7", 0.618);
+		var x = LevelRef.Line(ELevelKind.FibExt, 4100.5, d, d, d, 3, "FIB:30m:S40:X1618:9", 1.618);
+		var z = LevelRef.Zone(ELevelKind.FibConf, 4012.25, 4011.75, 4012.5, d, d, d, 1, "FIBCONF:S3:T2:F1:R2", 3);
+		Check(r.StudyType == "FibRet" && x.StudyType == "FibExt" && z.StudyType == "FibConf", "T-F15 StudyType strings FibRet / FibExt / FibConf");
+		Check(r.StudyKey == "FIB:15m:S20:R618:7@4012.25" && z.StudyKey == "FIBCONF:S3:T2:F1:R2@4012.25" && new LevelRef { kind = ELevelKind.FibConf, price = 1 }.StudyKey == "FibConf@1",
+			"T-F15 StudyKey = tag@price (kind name when no tag)");
+		var ls = new _LevelStudy { config = new LevelStudyConfig { enabled = true, reactionBars = 3, sigmaBars = 10 }, tickSize = 0.25 };
+		Check(ls.Configure() == null, "T-F15 configure");
+		double px = 4000; int added = 0; var kinds = new[] { r, x, z };
+		for (int day = 0; day < 4; day++)
+		{
+			ls.BeginSession(D0.AddDays(day));
+			for (int i = 0; i < 12; i++)
+			{
+				double c = px + (i % 3 == 0 ? 1.0 : -0.5);
+				ls.Bar(px, Math.Max(px, c) + 0.25, Math.Min(px, c) - 0.25, c, 100);
+				px = c;
+				if (i == 0 && day > 0)
+					for (int k = 0; k < kinds.Length; k++)
+						if (ls.AddLevel(kinds[k].StudyType, px + (k - 1) * 1.25 + 0.5, 1, kinds[k].quality, kinds[k].tag + ":" + day)) added++;
+			}
+		}
+		List<LevelTypeResult> res = ls.Finish();
+		Check(added == 9 && new[] { "FibRet", "FibExt", "FibConf" }.All(t => res.Any(q => q.type == t && q.levels == 3)), "T-F15 the A2-33 harness takes FibRet / FibExt / FibConf as types (" + added + ")");
 	}
 }

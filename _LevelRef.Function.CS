@@ -15,7 +15,10 @@ namespace PowerLanguage.Function
 	public enum ELevelKind { Poc, Vah, Val, Hvn, Lvn, RangePoc, RangeVah, RangeVal, WeekPoc, WeekVah, WeekVal, FvgUpper, FvgLower,
 	                         GmmMu, GmmEdge, GmmVoid, SigmaMu, VtPrice, BootstrapPocZoneLo, BootstrapPocZoneHi,
 	                         // M-DVP (DV-10.3): appended so existing ordinals never change. Rails of the detrended volume profile.
-	                         DvpPoc, DvpVah, DvpVal, DvpHvn, DvpLvn, DvpSigma, DvpFib, DvpConf }
+	                         DvpPoc, DvpVah, DvpVal, DvpHvn, DvpLvn, DvpSigma, DvpFib, DvpConf,
+	                         // G0-F (spec g0-fib-mtf §10.3): appended so existing ordinals never change. Fibonacci retracement / extension levels and
+	                         // their multi-timeframe confluence zones (_CustomSignal FibLevels / FibConfluence).
+	                         FibRet, FibExt, FibConf }
 
 	public sealed class LevelRef
 	{

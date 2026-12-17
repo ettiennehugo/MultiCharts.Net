@@ -572,6 +572,41 @@ namespace PowerLanguage.Strategy
 			if (prior != null) priorPoc = prior.poc;
 		}
 
+		/// <summary>G0-F §2.3 (B-R51-1): tradingDayKey here is the Globex trading day (GlobexDate), so the later-trading-day daily release applies.</summary>
+		protected override bool FibGlobexDayKeyed { get { return true; } }
+
+		/// <summary>G0-F §5.1.2: the VolumeProfile entries of the base are replaced by PriorRthProfile() poc / vah / val when it is non-null; PriorDay =
+		/// Session.priorRthHigh / priorRthLow / priorRthClose, ibHigh / ibLow once ibComplete, ethHigh / ethLow when &gt; 0 (0 = not seen yet is
+		/// skipped by the list). Each group only when its FibWitness* setting is on.</summary>
+		protected override void fibWitnesses(FibWitnessList w)
+		{
+			base.fibWitnesses(w);
+			if (FibConfig.witnessVp)
+			{
+				VpExtra prior = PriorRthProfile();
+				if (prior != null)
+				{
+					w.RemoveGroup(EFibWitness.VolumeProfile);
+					w.Add(EFibWitness.VolumeProfile, prior.poc); w.Add(EFibWitness.VolumeProfile, prior.vah); w.Add(EFibWitness.VolumeProfile, prior.val);
+				}
+			}
+			SessionStats s = Session;
+			if (FibConfig.witnessPriorDay && s != null)
+			{
+				w.Add(EFibWitness.PriorDay, s.priorRthHigh); w.Add(EFibWitness.PriorDay, s.priorRthLow); w.Add(EFibWitness.PriorDay, s.priorRthClose);
+				if (s.ibComplete) { w.Add(EFibWitness.PriorDay, s.ibHigh); w.Add(EFibWitness.PriorDay, s.ibLow); }
+				w.Add(EFibWitness.PriorDay, s.ethHigh); w.Add(EFibWitness.PriorDay, s.ethLow);
+			}
+		}
+
+		/// <summary>G0-F §5.1.2: this base also adds PriorDay (when FibWitnessPriorDay is on).</summary>
+		protected override int fibWitnessGroups()
+		{
+			int m = base.fibWitnessGroups();
+			if (FibConfig.witnessPriorDay) m |= 1 << (int)EFibWitness.PriorDay;
+			return m;
+		}
+
 		// ---- VPF-4: roll-splice flag for datafeed continuous futures (Q3) ----
 
 		// VPF-4 settings (RollDetection, RollGapTicks, RollDates, RollBars) and the detector moved to _CustomSignal (Phase 3 S4);
