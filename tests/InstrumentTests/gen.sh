@@ -19,6 +19,10 @@ region() { awk -v tag="$2" '$0 ~ "^[ \t]*// <"tag">[ \t]*$" {on=1; next} $0 ~ "^
   echo "namespace PowerLanguage.Function {"
   region _InstrumentProfile.Function.CS instr-core
   echo "}"; } > "$here/Generated/InstrumentCore.cs"
+# G0-F PR-F1 (spec g0-fib-mtf §9.1): FibInstrumentRules (<fib-instr>) next to <instr-core>; EPivotTieRule comes from the linked _PriceActionEngine.
+{ echo "using System;"; echo "namespace PowerLanguage.Function {"
+  region _FibLevels.Function.CS fib-instr
+  echo "}"; } > "$here/Generated/FibInstr.cs"
 { echo "using System;"; echo "namespace Mirror {"
   echo "public enum MTPA_SymbolFields { eMTPA_SF_Root = 1 }"
   echo "public static class InstrumentMcFields {"

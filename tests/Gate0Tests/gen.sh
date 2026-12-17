@@ -10,3 +10,7 @@ mkdir -p "$here/Generated"
 { echo "using System; using System.Collections.Generic; using System.Globalization; using System.Text;"; echo "namespace PowerLanguage.Function {"
   awk '/\/\/ <dvp-core>/ {on=1; next} /\/\/ <\/dvp-core>/ {on=0} on' "$root/_DvpEngine.Function.CS"
   echo "}"; } > "$here/Generated/DvpCore.cs"
+# G0-F PR-F1: the MC-free <fib-core> region of _FibLevels.Function.CS (spec g0-fib-mtf §9.1); it hosts _PriceActionEngine (linked).
+{ echo "using System; using System.Collections.Generic; using System.Globalization; using System.Text;"; echo "namespace PowerLanguage.Function {"
+  awk '/\/\/ <fib-core>/ {on=1; next} /\/\/ <\/fib-core>/ {on=0} on' "$root/_FibLevels.Function.CS"
+  echo "}"; } > "$here/Generated/FibCore.cs"

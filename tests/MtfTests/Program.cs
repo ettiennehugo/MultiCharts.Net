@@ -6,7 +6,7 @@ using System.Threading;
 using PowerLanguage.Function;
 
 // Off-MC tests for _MtfMath (spec missing-functionality-specs.md rev 4 §3).
-static class Program
+static partial class Program
 {
 	static int s_fail, s_pass;
 	static void Check(bool ok, string what) { if (ok) s_pass++; else { s_fail++; Console.WriteLine("FAIL " + what); } }
@@ -302,6 +302,7 @@ static class Program
 		ProbeLog();
 		ClosedRule();
 		Sessions();
+		FibFeedTests();
 		Console.WriteLine($"MtfTests: {s_pass} passed, {s_fail} failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}

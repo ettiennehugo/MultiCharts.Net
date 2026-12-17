@@ -9,7 +9,7 @@ using S = PowerLanguage.Function._MtfMath.Session;
 // Off-MC tests for M-INSTR PR-M2 + PR-M3 (MI-T12 line formats, InstrumentStreams wiring) + PR-M4 (enforcement, Class:ROOT cost keys, floor src)
 // (specs/m-instr-spec.md rev 2.4 §10, §11.1): MI-T2..T9, T11, T13, T16 (core) plus synthetic Spot FX / crypto cases (their presets / class
 // constants keep their VERIFY markers). Fixtures: the 13 recorded PR-M0 dump runs (§4.4.2; the dump signal itself was removed in e1f5b11).
-static class Program
+static partial class Program
 {
 	static int s_fail, s_pass;
 	static void Check(bool ok, string what) { if (ok) s_pass++; else { s_fail++; Console.WriteLine("FAIL " + what); } }
@@ -1539,6 +1539,7 @@ static class Program
 		}
 		Check(Dumps().Count == 13, "13 PR-M0 fixtures");
 		Console.Write(Sr7PinTable());
+		FibInstrTests();
 		Console.WriteLine("InstrumentTests: " + s_pass + " passed, " + s_fail + " failed");
 		return s_fail == 0 ? 0 : 1;
 	}

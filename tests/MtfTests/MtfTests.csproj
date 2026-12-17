@@ -13,4 +13,11 @@
     <Compile Remove="Generated\**" />
     <Compile Include="..\..\_MtfMath.Function.CS" Link="Linked\_MtfMath.cs" />
   </ItemGroup>
+  <!-- G0-F PR-F1: <fib-feed> is extracted from _FibLevels.Function.CS by gen.sh. -->
+  <Target Name="GenerateExtracted" BeforeTargets="BeforeBuild">
+    <Exec Command="bash gen.sh" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <ItemGroup>
+      <Compile Include="Generated\*.cs" />
+    </ItemGroup>
+  </Target>
 </Project>
