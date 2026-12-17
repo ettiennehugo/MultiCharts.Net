@@ -4,7 +4,7 @@ using System.Linq;
 using PowerLanguage.Function;
 
 // Off-MC tests for _Gate0 (trading-idea-catalogue.md Gate 0).
-static class Program
+static partial class Program
 {
 	static int s_fail, s_pass;
 	static void Check(bool ok, string what) { if (ok) s_pass++; else { s_fail++; Console.WriteLine("FAIL " + what); } }
@@ -384,6 +384,7 @@ static class Program
 
 		G0cTests();
 
+		FibTests();
 		Console.WriteLine($"Gate0Tests: {s_pass} passed, {s_fail} failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}

@@ -72,7 +72,7 @@ FUNCTIONS = [
     "_AvwapManager.Function.CS", "_TodNormaliser.Function.CS", "_FvgDetector.Function.CS", "_TickStream.Function.CS",
     "_XmktLeg.Function.CS", "_BarLadder.Function.CS", "_VpHistogram.Function.CS", "_VpVwapEngine.Function.CS",
     "_RangeProfile.Function.CS", "_WeeklyProfiles.Function.CS", "_VpConfluenceEngine.Function.CS",
-    "_EntryGates.Function.CS",
+    "_EntryGates.Function.CS", "_FibLevels.Function.CS",
     "_VolumePercentile.Function.CS", "_SuperSmoother.Function.CS", "_ADR.Function.CS", "_VolumeWithSD.Function.CS",
     "_ATR.Function.CS", "_AverageSimple.Function.CS", "_AverageExponential.Function.CS",
     "_AdaptiveSuperSmoother.Function.CS", "_EfficiencyRatio.Function.CS",

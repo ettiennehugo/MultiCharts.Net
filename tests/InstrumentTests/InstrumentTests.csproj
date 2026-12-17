@@ -14,6 +14,9 @@
     <Compile Include="..\..\_MtfMath.Function.CS" Link="Linked\_MtfMath.cs" />
     <Compile Include="..\..\_CmeSessionClock.Function.CS" Link="Linked\_CmeSessionClock.cs" />
     <Compile Include="..\..\_RollDetector.Function.CS" Link="Linked\_RollDetector.cs" />
+    <!-- G0-F PR-F1: <fib-instr> returns EPivotTieRule (from _PriceActionEngine; McShim supplies the IInstrument type its adapter names). -->
+    <Compile Include="..\..\_PriceActionEngine.Function.CS" Link="Linked\_PriceActionEngine.cs" />
+    <Compile Include="..\PriceActionTests\McShim.cs" Link="Linked\McShim.cs" />
   </ItemGroup>
   <Target Name="GenerateExtracted" BeforeTargets="BeforeBuild">
     <Exec Command="bash gen.sh" WorkingDirectory="$(MSBuildProjectDirectory)" />
