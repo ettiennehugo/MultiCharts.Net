@@ -1,14 +1,14 @@
 ---
-title: "M-PORT add legs: let the portfolio risk manager approve same-direction adds within the risk caps (DRAFT spec, proposed rev 2.8)"
-date: 2026-11-10 (ET); draft r9 2026-11-11 (ET)
-status: "DRAFT, docs only, no code. Requested by Ettienne Hugo 2026-11-10 22:16 ET: \"Yes, spec the Portfolio risk manager change as a separate PR.\" Owner answers 2026-11-10 22:35 ET applied (AddPolicy as an Input; R re-based after an add; adds blocked under a throttle with a Warning). 2026-11-11 short-side check (Ettienne 09:36 ET: \"Please review the strategies thoroughly and make sure that where shorts are involved, we have clarity around handling the short scenario's.\"): short adds stated explicitly in §2.2/§3/§3a and T-P37; no rule changed. Draft r3: cluster cap applies to adds, owner-approved 2026-11-11 10:13 ET (§3 check 3, Q7 closed); `ClusterCapPct` [Input] overriding the profile cluster cap, owner-approved 2026-11-11 10:14 ET (§7). Draft r4: Q2/Q5/Q6/Q8 answered 2026-11-11 10:28 ET (per-position 1% at the new stop, `ScaleWithInitial`, `maxAddsPerPosition` 2, add fill-check Warning); Q10 closed. Draft r6: the r5 per-instrument cap (`MaxInstrumentRiskPct`) was dropped by the owner 2026-11-11 10:52 ET; `ClusterCapPct` covers it (§7). Draft r7: Q12 owner-approved 2026-11-11 11:09 ET (heat cap auto-raised to a higher `ClusterCapPct`); Q13 open (total cap). Draft r8: Q13 owner-approved 2026-11-11 13:29 ET: the effective total risk cap is also raised to a higher `ClusterCapPct` (config field + Info line replace the 'binds first' Warning; T-P39). Draft r9: Check 7A native results recorded 2026-11-11 (§9.2; A1–A7 pass, A0 pass on a scratch MM except the enum sweep, A8 proxy pass on ES; Q9 partly closed); no rule changed. Not approved for implementation as a whole. Everything not quoted from the owner is PROPOSED."
-code_refs: "line refs are against origin/main @ 47ffda2 (2026-11-10, merge of PR #116, Check 7 findings)"
-related: "specs/m-port-spec.md rev 2.7 (§5.2, §5.4 4c, §6, §9); specs/live-check-sheet.md Check 7 (L1–L9); PR #117 specs/strategies/00-programme-overview.md §7.7 (strategy-side add inputs)"
+title: "M-PORT add legs: let the portfolio risk manager approve same-direction adds within the risk caps (DRAFT spec, proposed rev 2.10)"
+date: 2026-11-10 (ET); draft r9 2026-11-11 (ET); draft r10 2026-12-17 (ET)
+status: "DRAFT, docs only, no code. Requested by Ettienne Hugo 2026-11-10 22:16 ET: \"Yes, spec the Portfolio risk manager change as a separate PR.\" Owner answers 2026-11-10 22:35 ET applied (AddPolicy as an Input; R re-based after an add; adds blocked under a throttle with a Warning). 2026-11-11 short-side check (Ettienne 09:36 ET: \"Please review the strategies thoroughly and make sure that where shorts are involved, we have clarity around handling the short scenario's.\"): short adds stated explicitly in §2.2/§3/§3a and T-P54; no rule changed. Draft r3: cluster cap applies to adds, owner-approved 2026-11-11 10:13 ET (§3 check 3, Q7 closed); `ClusterCapPct` [Input] overriding the profile cluster cap, owner-approved 2026-11-11 10:14 ET (§7). Draft r4: Q2/Q5/Q6/Q8 answered 2026-11-11 10:28 ET (per-position 1% at the new stop, `ScaleWithInitial`, `maxAddsPerPosition` 2, add fill-check Warning); Q10 closed. Draft r6: the r5 per-instrument cap (`MaxInstrumentRiskPct`) was dropped by the owner 2026-11-11 10:52 ET; `ClusterCapPct` covers it (§7). Draft r7: Q12 owner-approved 2026-11-11 11:09 ET (heat cap auto-raised to a higher `ClusterCapPct`); Q13 open (total cap). Draft r8: Q13 owner-approved 2026-11-11 13:29 ET: the effective total risk cap is also raised to a higher `ClusterCapPct` (config field + Info line replace the 'binds first' Warning; T-P56). Draft r9: Check 7A native results recorded 2026-11-11 (§9.2; A1–A7 pass, A0 pass on a scratch MM except the enum sweep, A8 proxy pass on ES; Q9 partly closed); no rule changed. Not approved for implementation as a whole. Everything not quoted from the owner is PROPOSED. Draft r10 (2026-12-17 ET): refreshed against origin/main @ 7053f76, retargeted to proposed rev 2.10, updated 7-arg portfolioArm / portfolioArmAdd and _PortfolioRiskManager [Input] count, added MinOfProposed + #159 three-cap add-leg sizing & book-allocation rule (owner-approved 2026-12-17). Ready for Ettienne's build approval (A0 / AddPolicy sweep / A8 remain post-build native checks)."
+code_refs: "line refs are against origin/main @ 7053f76 (2026-12-17, post rev 2.9 / #159 / #160 / #200)"
+related: "specs/m-port-spec.md rev 2.9 (§5.2, §5.3a–c, §5.4 4c, §6, §9); specs/live-check-sheet.md Check 7 (L1–L9) & Check 7A (A0–A8); specs/strategies/00-programme-overview.md §7.7–§7.8 (strategy-side add inputs & #159 three-cap sizer)"
 ---
 
 > **Percent inputs are fractions (0–1), per PR #200.** The proposed `ClusterCapPct` input and `TotalRiskCapPct` are fractions (for example `ClusterCapPct` 0.0075 = 0.75%, `TotalRiskCapPct` 0.1 = 10%). The native check A0 record (`TotalRiskCapPct = 7` kept in a saved `.pws`) describes a run made before PR #200 and is left as recorded; 7 then = 0.07 now.
 
-# M-PORT add legs (DRAFT r9, proposed rev 2.8)
+# M-PORT add legs (DRAFT r10, proposed rev 2.10 — ready for build approval)
 
 ## 0. Why, and scope
 
@@ -20,6 +20,7 @@ related: "specs/m-port-spec.md rev 2.7 (§5.2, §5.4 4c, §6, §9); specs/live-c
   - **Per-instrument cap dropped (2026-11-11 10:52 ET):** Ettienne 2026-11-11 10:52 ET: *"Ignore the 8% per instrument, that should rather be on the cluster cap as a configurable input, I think we already have that."* The r5 `MaxInstrumentRiskPct` Input (owner request 10:30 ET) and everything added for it were reverted; the configurable cluster cap `ClusterCapPct` (§7) is the way to set e.g. 8%.
   - Cluster-cap override: **Owner-approved 2026-11-11 10:14 ET** (Ettienne chose: *"Yes, add ClusterCapPct as an Input that overrides the profile"*). → §7 `ClusterCapPct`.
   - Answer 4 (the cluster cap, Q7) was explained to him; **Owner-approved 2026-11-11 10:13 ET** (Ettienne chose the option *"Apply the cluster cap to adds"*). → §3 check 3.
+  - **`MinOfProposed` add-leg sizing & book allocation (Owner-approved 2026-12-17 ET, `t967u`):** each add leg is capped by `min(proposed add, remaining book risk size, remaining book capital allocation)` and counts against book capital allocation (§4).
 - **Owner decisions this builds on.**
   - 2026-11-10 22:06 ET (strategy specs, PR #117): *"you can allow adding to positions, for strategies where that make sense make it a clear Input parameter and allow adding."*
   - 2026-11-10 22:16 ET: *"Yes, spec the Portfolio risk manager change as a separate PR."*
@@ -37,39 +38,39 @@ related: "specs/m-port-spec.md rev 2.7 (§5.2, §5.4 4c, §6, §9); specs/live-c
 ## 1. Current refusal path (as coded)
 
 1. **Publisher (`_CustomSignal`).**
-   - `portfolioBar()` (`_CustomSignal` L1754–1797) runs inside `base.CalcBar()` at L2445. It publishes:
-     - `pm.state`: `Long`/`Short` while in a position, else `Flat`, or `Halted` (L1782, L1790);
-     - `pm.pos`: the signed position (L1789).
-   - It then clears `pm.side` and `pm.riskNew` unless the strategy armed on this bar (L1796: `m_portArmBar != Bars.CurrentBar`).
-   - The derived strategy arms **after** `base.CalcBar()`. `portfolioArm(side, entry, stop, qtyCode, widenedStop)` (L1738–1749) writes:
-     - `pm.R$`, `pm.R$w`, `pm.qtyCode`, `pm.riskNew` (via `_PortArm.Write`);
+   - `portfolioBar()` (`_CustomSignal` L3886–3936) runs inside `base.CalcBar()` at L4878. It publishes:
+     - `pm.state`: `Long`/`Short` while in a position, else `Flat`, or `Halted` (L3914, L3922);
+     - `pm.pos`: the signed position (L3921).
+   - It then clears `pm.side` and `pm.riskNew` unless the strategy armed on this bar (L3928: `m_portArmBar != Bars.CurrentBar`).
+   - The derived strategy arms **after** `base.CalcBar()` (typically via `proposeSize(...)`, L6444–6474, which calls `portfolioArm(...)` at L6471). `portfolioArm(side, entry, stop, qtyCode, widenedStop, unitCost, allocPct)` (L3849–3860) writes:
+     - `pm.R$`, `pm.R$w`, `pm.qtyCode`, `pm.riskNew`, `pm.unitCost`, `pm.allocPct` (via `_PortArm.Write`, `_PortMM` L590–598);
      - `pm.side` = ±1.
-     It sets `pm.state = Armed` **only when flat** (L1748). An arm while in a position therefore leaves `pm.state` = `Long`/`Short`.
-2. **MM view (`_PortfolioRiskManager.view`, L121–159).** It reads `pm.state`, `pm.side`, `pm.pos` (falling back to `PositionSide` as a sign, L128), `pm.R$`, `pm.R$w`, `pm.qtyCode` and `pm.riskOpen`.
-3. **MM candidate filter (`_PortMM.Decide`, L803–830).**
-   - `isReversal(s)` (L739–742) is `position != 0 && side ∈ {±1} && side != sign(position)`.
-   - L813: `if (why == null && s.state != EPortState.Armed && !rev) why = s.state.ToString();`. An add arrives with state `Long`/`Short`, so it is refused here with reason `"Long"`/`"Short"`.
-   - L814: `if (why == null && s.position != 0 && !rev) why = "in position"; // same-direction add stays refused`. This catches the rarer case of state `Armed` with a position (pinned by T-P22, `tests/PortMMTests/Program.cs` L515–517).
-   - Neither reason is an "entry attempt" (L819), so the refusal is **silent**: no journal line, only `d[i].reason` in `Status`.
-4. **Deny-all.** Every `PortDecision` starts with `allowEntries = false` and `entryContracts = −1` (L427, L761). `_PortfolioRiskManager.CalcBar` writes both every step (L108–111). An in-position strategy therefore has its entries denied, its `EntryContracts` at −1, and its exits untouched.
+     It sets `pm.state = Armed` **only when flat** (L3859). An arm while in a position therefore leaves `pm.state` = `Long`/`Short`.
+2. **MM view (`_PortfolioRiskManager.view`, L147–166).** It reads `pm.state`, `pm.side`, `pm.pos` (falling back to `PositionSide` as a sign, L154), `pm.R$`, `pm.R$w`, `pm.qtyCode`, `pm.riskOpen`, `pm.unitCost` and `pm.allocPct`.
+3. **MM candidate filter (`_PortMM.Decide`, L1345–1371).**
+   - `isReversal(s)` (L1275–1278) is `position != 0 && side ∈ {±1} && side != sign(position)`.
+   - L1354: `if (why == null && s.state != EPortState.Armed && !rev) why = s.state.ToString();`. An add arrives with state `Long`/`Short`, so it is refused here with reason `"Long"`/`"Short"`.
+   - L1355: `if (why == null && s.position != 0 && !rev) why = "in position"; // same-direction add stays refused`. This catches the rarer case of state `Armed` with a position (pinned by T-P22, `tests/PortMMTests/Program.cs` L1217–1220).
+   - Neither reason is an "entry attempt" (L1360), so the refusal is **silent**: no journal line, only `d[i].reason` in `Status`.
+4. **Deny-all.** Every `PortDecision` starts with `allowEntries = false` and `entryContracts = −1` (`_PortMM` L516–517, L1297). `_PortfolioRiskManager.CalcBar` writes both every step (L134–137). An in-position strategy therefore has its entries denied, its `EntryContracts` at −1, and its exits untouched.
 5. **Spec text that says the same.**
-   - m-port-spec §5.2 L172 ("same-direction adds stay out: in position").
+   - m-port-spec §5.2 L178 ("same-direction adds stay out: \"in position\"").
    - §5.4 4c ("a same-direction add while in position stays refused").
-   - §5.2 L207 ("Positions already open are not resized in v1").
-   - §6 L246 (`EntryContracts > 0` applies to every entry, including scale-ins).
+   - §5.2 L220 ("Positions already open are not resized in v1").
+   - §6 L298 (`EntryContracts > 0` applies to every entry, including scale-ins).
    - §5.4 R-stream limits ("adds after the open do not update the risk at open").
 
-**Publisher hazard found while reading (pre-existing, latent).** `portfolioArm` overwrites `m_portRDollar` and `m_portStop` even when in a position (L1745). An add arm that never fills would still move the published active stop (`pm.riskOpen`) and the `pm.openR` unit on the next bar. Today only reversals arm in position, and after a reversal fills the overwrite is correct. Adds need the separate path in §2.2.
+**Publisher hazard found while reading (pre-existing, latent).** `portfolioArm` overwrites `m_portRDollar` and `m_portStop` even when in a position (L3856). An add arm that never fills would still move the published active stop (`pm.riskOpen`) and the `pm.openR` unit on the next bar. Today only reversals arm in position, and after a reversal fills the overwrite is correct. Adds need the separate path in §2.2.
 
 ## 2. How an add is identified
 
 ### 2.1 MM rule
 A view `s` is an **add candidate** when **all** of these hold:
 1. `s.position != 0` and `s.side == Math.Sign(s.position)`: same direction. This is the exact complement of `isReversal` among in-position arms.
-2. `s.state ∈ {Long, Short}` matching `sign(position)`, or `Armed`. Accept both so the L814 case is covered; `Halted` and `Exiting` never qualify.
+2. `s.state ∈ {Long, Short}` matching `sign(position)`, or `Armed`. Accept both so the L1355 case is covered; `Halted` and `Exiting` never qualify.
 3. `pm.add ≥ 1`: the publisher declares this pending entry an add leg, and gives its ordinal (§2.2). A same-direction arm **without** `pm.add` keeps today's refusal (`"Long"`/`"Short"`/`"in position"`, silent). An old publisher or a strategy bug therefore cannot pyramid by accident.
 4. `pm.armStamp == pm.stamp`: the add was armed on the publisher's current bar, so it is not a leftover (§2.2). It is not stale (`staleBars`), and every pre-loop rule applies (ver, currency, paused/killed).
-5. The `AddPolicy` `[Input]` (§7) is `AllowWithinCap`. With `Refuse`, points 1–4 are not evaluated and L813/L814 run exactly as today.
+5. The `AddPolicy` `[Input]` (§7) is `AllowWithinCap`. With `Refuse`, points 1–4 are not evaluated and L1354/L1355 run exactly as today.
 
 ### 2.2 Publisher keys and a separate arm call (PROPOSED)
 These are additive optional keys, so **`pm.ver` stays 1**: the same rule as `pm.R$w` and `pm.regimeP`, and readers pull by name. Same-build deploy, as for rev 2.
@@ -82,8 +83,10 @@ These are additive optional keys, so **`pm.ver` stays 1**: the same rule as `pm.
 | `pm.bpv` | double | StartCalc | `Bars.Info.BigPointValue`, so the pure `_PortMM` can price the risk after the add without an `IStrategy` |
 | `pm.armStamp` | DateTime | with every arm (initial, reversal, add) | `Bars.Time[0]` at the arm. The MM requires `armStamp == stamp` for an add (an "ARM stamp" in the spirit of `_TestPortArm`'s `ARM#i STAMP` journal) |
 
-- **New publisher call `portfolioArmAdd(int side, double entry, double addStop, int qtyAdd, int addIndex, double widenedAddStop = NaN)`.**
-  - It writes `pm.side`, `pm.add`, `pm.addStop`, `pm.armStamp`. It also writes `pm.R$` / `pm.R$w` / `pm.qtyCode` / `pm.riskNew` **for the add leg**: `R$` = |entry − addStop| × BPV per contract, `qtyCode` = `qtyAdd`.
+- **New publisher call `portfolioArmAdd(int side, double entry, double addStop, int qtyAdd, int addIndex, double widenedAddStop = double.NaN, double unitCost = double.NaN, double allocPct = double.NaN)`.**
+  - Mirrors the current 7-argument `portfolioArm(side, entry, stop, qtyCode, widenedStop, unitCost, allocPct)` (`_CustomSignal` L3849–3860) plus `addIndex`.
+  - It writes `pm.side`, `pm.add`, `pm.addStop`, `pm.armStamp`. Via `_PortArm.Write` (`_PortMM` L590–598), it also writes `pm.R$` / `pm.R$w` / `pm.qtyCode` / `pm.riskNew` **for the add leg**: `R$` = |entry − addStop| × BPV per contract, `qtyCode` = `qtyAdd`.
+  - **`pm.unitCost` and `pm.allocPct` preservation:** if `unitCost` is finite and `> 0`, it is written to `pm.unitCost`; if omitted (`NaN`), the publisher preserves the current valid `m_sizerArmUnit` / published `pm.unitCost` (never clobbering a live position's `pm.unitCost` with `NaN`). Under `MinOfProposed`, the MM uses the position's frozen `Commitment.unitCost` first and falls back to `pm.unitCost` (§4). If `allocPct` is in `(0, 1]`, it is written to `pm.allocPct`; if omitted (`NaN`), the publisher preserves `m_sizerAllocPct` when the `#159` sizer is active, else `portDefaultAllocPct()` (same default as `portfolioArm`, L3857).
   - It does **not** touch `m_portRDollar` or `m_portStop`. The open position's `pm.openR` unit stays the initial 1R, and `pm.riskOpen` keeps the current active stop until the add fills.
   - When the position grows in the add's direction, the strategy calls `portfolioStop(addStop)` (its §7.7 stop move), as today.
 - `portfolioArm` while in a position, same direction, logs one `PORT Warning … same-direction arm without portfolioArmAdd - treated as not an add` per strategy, and the MM refuses it as today.
@@ -95,7 +98,7 @@ These are additive optional keys, so **`pm.ver` stays 1**: the same rule as `pm.
 
 - **Risk after the add** (pure helper `_PortAdd.RiskAfter`, unit-tested). Inputs: `pos` (signed), `avgPx`, the add's entry `e` (pending order price; market order = last close), `nAdd`, `addStop`, `bpv`.
   - `avgNew = (avgPx × |pos| + e × nAdd) / (|pos| + nAdd)`.
-  - `riskAfter = _PortArm.RiskOpen(sign × (|pos| + nAdd), avgNew, e, addStop, bpv)`. That is the **same formula** the publisher uses for `pm.riskOpen` (`_PortMM` L473–478): |price − stop| × BPV × |pos|, priced at the add's entry `e`. It is 0 when `addStop` is at or beyond the new break-even `avgNew`, and never negative. So the post-add number the MM tests is what `pm.riskOpen` will publish right after the fill.
+  - `riskAfter = _PortArm.RiskOpen(sign × (|pos| + nAdd), avgNew, e, addStop, bpv)`. That is the **same formula** the publisher uses for `pm.riskOpen` (`_PortMM` L563–568): |price − stop| × BPV × |pos|, priced at the add's entry `e`. It is 0 when `addStop` is at or beyond the new break-even `avgNew`, and never negative. So the post-add number the MM tests is what `pm.riskOpen` will publish right after the fill.
   - Widened: when the publisher sends `widenedAddStop` (cost floor), use it as `addStop` for every cap (P1 rule: caps use the widened risk).
 - **Released risk.** `rel = s.riskOpen` (the position's `pm.riskOpen` now). Then `Δ = riskAfter − rel`, which may be ≤ 0 when the tightened stop (raised for a long, lowered for a short) more than pays for the add.
 - **Checks, in order** (gates as §5.2, then the caps; skip only, never resize):
@@ -111,7 +114,7 @@ These are additive optional keys, so **`pm.ver` stays 1**: the same rule as `pm.
 
 Ettienne: *"the stop in general would move for the second entry so the risk calculation should be adjusted."* After an add, 1R becomes the risk of the **adjusted** position: all contracts, at the stop the add set. A stop-out after adds is then measured against that new 1R, so it is about −1R, not −2R or worse, in the kill (§5.4 4), session (4a) and weekly (4b) counts.
 
-- **When.** On the **add fill**, detected by the MM in `updateKills` (`_PortMM` L942–970) at the first evaluation where |`pm.pos`| has grown in the same sign while an approved add (`pm.add` ≥ 1) was pending.
+- **When.** On the **add fill**, detected by the MM in `updateKills` (`_PortMM` L1534–1562) at the first evaluation where |`pm.pos`| has grown in the same sign while an approved add (`pm.add` ≥ 1) was pending.
   - Fills inside one evaluation are seen once: the existing sampling limit, rev 2.4.
   - If the position both grows and shrinks between two samples, the MM sees only the net change. A net growth counts as an add fill; a net shrink counts as a partial exit.
   - The re-base never happens on the arm, the approval, or a fill that is not an add.
@@ -154,14 +157,31 @@ Ettienne: *"the stop in general would move for the second entry so the risk calc
   - The **strategy** owns the method: `AddMode`, `MaxAdds`, `AddContracts`, `AddMinR` and `AddStopMode` are its `[Input]`s, and it never arms add k > `MaxAdds`.
   - The **MM** enforces a book-level backstop, `maxAddsPerPosition` (config, default 2 for Starter and ScaledBook, **Owner-approved 2026-11-11 10:28 ET** (Ettienne 2026-11-11 10:28 ET: *"1. 1% of the account based off the new stop-level.  2. Yes   3. Yes   4. Yes"*), answer 3; range 0–4). It counts add **fills** per position from the view: |pos| grows in the same sign between two evaluations while `pm.add ≥ 1` was approved. The count resets when the position goes flat or flips. Partial exits do **not** reset it, so a position can never take more than `maxAddsPerPosition` add fills.
   - Add k > backstop ⇒ skip `"max adds"`. If `pm.add` disagrees with the MM's own count, the MM count wins and one Warning per position is logged.
-- **Add size** (`addSizing`, typed enum `EAddSizing`; default `ScaleWithInitial` **Owner-approved 2026-11-11 10:28 ET** (Ettienne 2026-11-11 10:28 ET: *"1. 1% of the account based off the new stop-level.  2. Yes   3. Yes   4. Yes"*), answer 2):
-  - `ScaleWithInitial` (default under RiskParity / VolTarget): `nAdd = floor(nInitial × qtyAdd / qtyCodeInitial)`. Here `nInitial` is the contracts the MM approved for the initial entry, remembered per position, and `qtyCodeInitial` is the publisher's code qty at that arm. Example: initial `qtyCode` 2 → n 20, `AddContracts` 1 ⇒ nAdd 10. `nAdd < minContracts` ⇒ skip `"size < minContracts"`.
-  - `CodeQty`: `nAdd = qtyAdd` as published.
-  - Under `CodeSize` sizing, the strategy's own qty applies (`EntryContracts = −1`), whatever `addSizing` says.
+- **Add size by sizing mode:**
+  - **`MinOfProposed` (default once migration is complete; Owner-approved 2026-12-17 ET, `t967u`):** each add leg is capped by the minimum of three quantities and counts against book capital allocation:
+    `nAdd = min(qtyAdd, nBookRem, nAllocAdd)`
+    where:
+    1. **`qtyAdd`** = the strategy's proposed add quantity (`pm.qtyCode`, from `AddContracts` or the `#159` three-cap sizer proposal; `qtyAdd ≤ 0` ⇒ skip `"no qtyCode"`).
+    2. **`nBookRem`** (remaining book risk size): let `rAdd = |e − addStopEff| × bpv` (using `widenedAddStop` when published, else `addStop`, so `nBookRem` is never looser than §3) and `riskExistingAtAddStop = _PortArm.RiskOpen(pos, avgPx, e, addStopEff, bpv)`. The remaining book risk headroom in dollars is the tightest of the four risk ceilings after releasing the position's old open risk `rel = s.riskOpen`:
+       `remRiskDollar = min(maxTradeRisk × book, heatCap × book − (heat − rel), clusterCap × book − (clHeat[c] − rel), totalRiskCap × book − (total − rel)) − riskExistingAtAddStop`.
+       If `rAdd > 0`, `nBookRem = floor(max(0, remRiskDollar) / rAdd + 1e-9)` (if `addStopEff` is at/beyond the post-add break-even so `riskAfter == 0`, `nBookRem = int.MaxValue` and §3 checks still govern). Because throttles `m < 1` already block adds with `ADD-BLOCKED` (§6), `m == 1` here.
+    3. **`nAllocAdd`** (remaining book capital allocation, consistent with rev 2.9 §5.3b): let `unit` be the position's frozen `Commitment.unitCost` (`_PortMM` L1175), falling back to `_PortArm.UnitCostOrNaN(s.unitCost)` if the position had none (if neither is valid ⇒ skip `"no unitCost"`).
+       - Remaining book-wide capital: `nRem = _PortMath.AllocSize(book, committed, unit) = floor(max(0, book − committed) / unit + 1e-9)`. Unlike a reversal, an add does **not** release `ownCommit` because the existing position stays open. If `nRem < config.minContracts` ⇒ skip `"book allocation"` (`AllocationSkipLine`, including underwater `committed > book` where remaining = `$0`).
+       - Remaining per-strategy allocation ceiling (when `pm.allocPct` is finite in `(0, 1]`): `nCeilRem = floor(max(0, allocPct × book − ownCommit) / unit + 1e-9)` (else `int.MaxValue`). If `nCeilRem < config.minContracts` ⇒ skip `"allocation ceiling"`.
+       - `nAllocAdd = min(nCeilRem, nRem)`.
+    4. `nAdd = min(qtyAdd, min(nBookRem, nAllocAdd))`. If `nAdd < config.minContracts` ⇒ skip `"size < minContracts"` (reduce or deny, never raise, never force to 1, never write 0).
+    5. **Counts against book allocation:** on the approval step, `committed += nAdd × unit` immediately (same-step FCFS reservation, matching initial entries at `_PortMM` L1479). On fill, `updateCommitments` (`_PortMM` L1166–1194) automatically counts `|posNew| × frozen unitCost` in `Committed`; partial exits release `|Δpos| × unitCost` and full exits/flips release all.
+    6. `addSizing` (`ScaleWithInitial` / `CodeQty`) is **ignored under `MinOfProposed`**: the strategy proposes `qtyAdd` at `#159` scale and the MM caps it directly via `min(qtyAdd, nBookRem, nAllocAdd)`.
+  - **`RiskParity` / `VolTarget`** (`addSizing`, typed enum `EAddSizing`; default `ScaleWithInitial` **Owner-approved 2026-11-11 10:28 ET**, answer 2):
+    - `ScaleWithInitial` (default under `RiskParity` / `VolTarget`): `nAdd = floor(nInitial × qtyAdd / qtyCodeInitial)`. Here `nInitial` is the contracts the MM approved for the initial entry (remembered per position), and `qtyCodeInitial` is the `pm.qtyCode` published on the initial entry's arm bar.
+      - **Clarification under the `#159` three-cap sizer:** for legacy fixed-qty strategies, `qtyCodeInitial` is the coded contract count (e.g. `qtyCode` 2 → `nInitial` 20, `AddContracts` 1 ⇒ `nAdd` 10). For `#159` three-cap strategies (`proposeSize`, `_CustomSignal` L6444), `qtyCodeInitial` is the sizer's proposed `q = min(qA, qR, qV)` at initial entry; therefore `qtyAdd` must be in the same units as `qtyCodeInitial` (e.g. `q/2` to add half the initial size) — passing a raw small `AddContracts = 1` against `qtyCodeInitial = 20` would scale by `1/20`. `#159`-sized strategies should use `MinOfProposed` (the default) or `CodeQty` if explicitly configured for fixed-contract adds.
+      - `nAdd < minContracts` ⇒ skip `"size < minContracts"`.
+    - `CodeQty`: `nAdd = qtyAdd` as published.
+  - **`CodeSize`**: the strategy's own qty applies (`EntryContracts = −1`), whatever `addSizing` says; §3 risk caps still check `nAdd = qtyAdd`.
 - **`EntryContracts` semantics for an add leg** (Check 7 L2 verified the base semantics):
   - **−1**: CodeSize. The add fills the strategy's coded add qty (`AddContracts`). The MM writes −1, as for every CodeSize entry.
   - **0**: never written. It blocks every entry (L2).
-  - **> 0**: RiskParity / VolTarget. The MM writes `nAdd` on the step it approves the add. Because `EntryContracts > 0` applies to **every** entry order of the strategy (m-port-spec §6), a strategy may have **one** pending entry order per bar when it publishes an add (its initial entry is already filled). That is a publisher rule for `portfolioArmAdd`. **Native check A2 (2026-11-11):** confirmed: with `EntryContracts = 4` on the add step the add filled 4 and the initial stayed 1, and a second entry sent on the same step also filled 4 (Check 7A).
+  - **> 0**: `MinOfProposed` / `RiskParity` / `VolTarget`. The MM writes `nAdd` on the step it approves the add. Because `EntryContracts > 0` applies to **every** entry order of the strategy (m-port-spec §6), a strategy may have **one** pending entry order per bar when it publishes an add (its initial entry is already filled). That is a publisher rule for `portfolioArmAdd`. **Native check A2 (2026-11-11):** confirmed: with `EntryContracts = 4` on the add step the add filled 4 and the initial stayed 1, and a second entry sent on the same step also filled 4 (Check 7A).
   - On the following steps, deny-all writes −1 again. Any resting add order is re-sent each bar (m-port-spec §6), so it is re-approved or denied each step. **Native check A3 (2026-11-11):** a resting add stop fills with the `EntryContracts` of the step that sent the filling order (2 on send 1, 3 on a later send), so re-arming every bar is required and sufficient.
 - **MC Position Limits.** The PT strategy's Strategy Properties → Position Limits must allow ≥ 1 + `maxAddsPerPosition` entries in the same direction. Otherwise MC drops the add after the MM approved it. **Native check A1 (2026-11-11), installed PT wording with N = 3:** checkbox *"Allow up to 3 entry orders in the same direction as the currently held position:"* with radio *"when the order is generated by a different entry order"* or *"regardless of the entry that generated the order"*. Unchecked: no add fills. Checked + "different entry order": an add with its own order name (`<ID>LA1`) fills; re-sending the initial entry's order name does not. "regardless of the entry …": the same-name add fills too. Per-leg names (overview §7.7) therefore work with "different entry order"; set N ≥ 1 + `maxAddsPerPosition`. The existing `fillCheckEvals` Warning is extended to adds (§6) so this is visible.
 
@@ -201,7 +221,7 @@ Ettienne: *"the stop in general would move for the second entry so the risk calc
 - **Why Warning, against the skip-logging rule.**
   - m-port-spec §5.4 says every skipped entry is logged at **Info**. This line is an explicit owner exception (22:35 ET), like the existing Warning exceptions (bad `BigPointValue`, `fillCheckEvals`).
   - Every other add skip stays Info (caps, max adds, identity). Initial-entry throttle skips stay Info.
-- **How often it fires.** It uses the same per-strategy dedupe as `skip()` (`m_skipLogged`, `_PortMM` L745–752), with the key `ADD-BLOCKED|<reason>|<mult>|<leg>`. So it is written:
+- **How often it fires.** It uses the same per-strategy dedupe as `skip()` (`m_skipLogged`, `_PortMM` L1281–1288), with the key `ADD-BLOCKED|<reason>|<mult>|<leg>`. So it is written:
   - once when a pending add is first blocked;
   - again only when the reason, the multiplier or the leg changes, or after the block clears (an allowed or withdrawn add) and a new add is blocked.
   - A strategy re-sending the same add every bar under the same throttle gives **one** line, not one per bar. The number of lines is bounded by the number of distinct add attempts.
@@ -210,7 +230,7 @@ Ettienne: *"the stop in general would move for the second entry so the risk calc
 **Journal lines** (Info unless stated, through the existing deduped `skip()`, re-logged when the reason changes or clears):
 - Allowed: `PORT Info: add <id>#<i> leg <k>/<max> <long|short> allowed: pos <pos> n <nAdd> avg <avgPx> -> <avgNew> stop <old> -> <addStop> riskOpen $<rel> after $<riskAfter> delta $<Δ> heat $<heat> cap $<heatCap> cluster $<cl> cap $<clCap> total $<total> cap $<totalCap>`.
 - Skips: `PORT Info: skip <id>#<i> <reason>: leg <k>/<max> n <nAdd> riskOpen $<rel> after $<riskAfter> <cap name> $<sum> cap $<cap>`. Reasons:
-  - `add per-position budget`, `heat cap`, `cluster cap`, `total risk cap`, `max adds`;
+  - `add per-position budget`, `heat cap`, `cluster cap`, `total risk cap`, `max adds`, `book allocation`, `allocation ceiling`, `no unitCost`, `no qtyCode`;
   - `size < minContracts` (throttle blocks are the `ADD-BLOCKED` Warning above, not an Info skip);
   - `add: no addStop`, `add: no avgPx`, `add: stale arm` (`armStamp != stamp`).
 - Fill: `PORT Info: add filled <id>#<i> leg <k> pos <old> -> <new>`. Unfilled (**Owner-approved 2026-11-11 10:28 ET** (Ettienne 2026-11-11 10:28 ET: *"1. 1% of the account based off the new stop-level.  2. Yes   3. Yes   4. Yes"*), answer 4): the `fillCheckEvals` Warning gains an add form:
@@ -227,10 +247,10 @@ Ettienne: *"the stop in general would move for the second entry so the risk calc
 **`AddPolicy` is an `[Input]` on the risk manager (**Owner-approved 2026-11-10 22:35 ET**: *"An Input on the risk manager."*).**
 
 - **What the MM reads today.**
-  - `_PortfolioRiskManager` has exactly one `[Input]`, `TotalRiskCapPct` (`_PortfolioRiskManager.Strategy.CS` L24–28; m-port-spec §0, "an explicit exception Ettienne asked for").
-  - Every other setting comes from `PortMmConfig`: the profile defaults (`Profile` / `Config` protected virtuals), then the optional `ConfigPath` JSON (`StartCalc` L44–64).
-  - The Input is folded in **after** config resolution: `cfg = cfg.Copy(); cfg.totalRiskCap = _PortRiskCap.Fraction(TotalRiskCapPct, …)` (L59).
-- **`AddPolicy` follows the same pattern**, as the second MM `[Input]` exception (owner-approved). m-port-spec §0 must say "two `[Input]`s" in rev 2.8.
+  - `_PortfolioRiskManager` has **two** `[Input]`s: `TotalRiskCapPct` (`_PortfolioRiskManager.Strategy.CS` L28) and `TieBreakSeed` (L32, added in rev 2.9 for `MinOfProposed` same-step tie breaking).
+  - Every other setting comes from `PortMmConfig`: the profile defaults (`Profile` / `Config` protected virtuals), then the optional `ConfigPath` JSON (`StartCalc` L61–82).
+  - The Inputs are folded in **after** config resolution: `cfg = cfg.Copy(); cfg.totalRiskCap = _PortRiskCap.Fraction(TotalRiskCapPct, …)` (L76) and `cfg.tieBreakSeed = TieBreakSeed` (L77).
+- **`AddPolicy` follows the same pattern**, as the **third** MM `[Input]` (owner-approved; with `ClusterCapPct` below becoming the **fourth**).
 
 ```csharp
 public enum EAddPolicy { Refuse, AllowWithinCap }          // top-level in _PortMM.Function.CS, next to EPortProfile
@@ -262,7 +282,7 @@ public enum EAddPolicy { Refuse, AllowWithinCap }          // top-level in _Port
 // ctor: ClusterCapPct = 0;
 // StartCalc, after Resolve, next to totalRiskCap and addPolicy:
 //   string src = "profile";
-//   string heatSrc = "profile", totalSrc = "input";   // cfg.totalRiskCap already set from TotalRiskCapPct (L59)
+//   string heatSrc = "profile", totalSrc = "input";   // cfg.totalRiskCap already set from TotalRiskCapPct (L76)
 //   if (ClusterCapPct > 0 && ClusterCapPct <= 1) {
 //     cfg.clusterCap = ClusterCapPct; src = "input";
 //     if (cfg.clusterCap > cfg.heatCap) { cfg.heatCap = cfg.clusterCap; heatSrc = "raised-to-clusterCap"; Info (below); }
@@ -272,19 +292,19 @@ public enum EAddPolicy { Refuse, AllowWithinCap }          // top-level in _Port
 ```
 
 - **Sentinel:** `0` (the default) = use the cluster cap resolved from the profile (Starter 0.75%, ScaledBook 2%), a subclass `Config`, or the `ConfigPath` JSON `clusterCap` key, exactly as today. `> 0` = that fraction of book, e.g. `0.0075` = 0.75%.
-- **Precedence:** when `ClusterCapPct > 0`, it overrides **any** JSON `clusterCap` and any subclass `Config` value (same "folded in after config resolution" pattern as `TotalRiskCapPct`, L59). The JSON key is still parsed and validated, but the Input wins.
+- **Precedence:** when `ClusterCapPct > 0`, it overrides **any** JSON `clusterCap` and any subclass `Config` value (same "folded in after config resolution" pattern as `TotalRiskCapPct`, L76). The JSON key is still parsed and validated, but the Input wins.
 - **Range:** valid when 0 < `ClusterCapPct` ≤ 1. A negative value or one above 1 logs `PORT Warning: ClusterCapPct(<x>) out of range (0 < pct <= 1): using the profile value <c>` and keeps the profile value (source=profile) (**PROPOSED** handling, unchanged).
-- **A cluster cap above the heat cap raises the heat cap** (**Owner-approved 2026-11-11 11:09 ET** (Ettienne chose: *"Raise the overall open-risk cap automatically to match a higher cluster cap"*); replaces the r6 PROPOSED warn-and-fall-back rule, Q12). When `ClusterCapPct` > the effective `heatCap` (profile, subclass or JSON value), the effective `heatCap` for that run is set **equal to the cluster cap**, so the `Validate()` rule `clusterCap ≤ heatCap` still holds and the cluster cap can bind. It is logged in the config line (`heatCap=<x> source=raised-to-clusterCap`) plus one Info line: `PORT Info: heatCap raised from <old> to <new> to match ClusterCapPct(<pct>)`. Otherwise (cluster cap ≤ heat) the profile/JSON `heatCap` is unchanged (`source=profile`). Example: Starter (heat 1.5%) with `ClusterCapPct = 8` ⇒ cluster 8%, heat 8%.
-- **A cluster cap above the total cap raises the total cap too** (**Owner-approved 2026-11-11 13:29 ET** (Ettienne: *"Yes, raise the TotalRiskCapPct as well."*); replaces the r7 "the total risk cap will bind first" Warning, Q13). The raise runs **after** `TotalRiskCapPct` is folded in (L59). When `ClusterCapPct` > the effective total risk cap, the effective `totalRiskCap` for that run is set **equal to the cluster cap**, logged in the config line (`totalRiskCap=<x> source=raised-to-clusterCap`) plus one Info line: `PORT Info: TotalRiskCapPct raised from <old> to <new> to match ClusterCapPct(<pct>)`. Otherwise it stays as set (`source=input`). Only the effective cap changes: the `TotalRiskCapPct` [Input] value itself is **not rewritten** (the Format dialog, RUN line Input dump and saved `.pws` keep the user's value). Example: `ClusterCapPct = 12` with `TotalRiskCapPct = 10` ⇒ cluster, heat and total caps all 12%.
-- **Applies to new entries and adds:** the override replaces `cfg.clusterCap`, which feeds the existing new-entry cluster check (`clusterCapD`, `_PortMM` L843/L889, including P2 (c): a lone entry in an empty cluster is still not checked) and the add check in §3 check 3. No separate add cap.
+- **A cluster cap above the heat cap raises the heat cap** (**Owner-approved 2026-11-11 11:09 ET** (Ettienne chose: *"Raise the overall open-risk cap automatically to match a higher cluster cap"*); replaces the r6 PROPOSED warn-and-fall-back rule, Q12). When `ClusterCapPct` > the effective `heatCap` (profile, subclass or JSON value), the effective `heatCap` for that run is set **equal to the cluster cap**, so the `Validate()` rule `clusterCap ≤ heatCap` still holds and the cluster cap can bind. It is logged in the config line (`heatCap=<x> source=raised-to-clusterCap`) plus one Info line: `PORT Info: heatCap raised from <old> to <new> to match ClusterCapPct(<pct>)`. Otherwise (cluster cap ≤ heat) the profile/JSON `heatCap` is unchanged (`source=profile`). Example: Starter (heat 1.5% = 0.015) with `ClusterCapPct = 0.08` ⇒ cluster 0.08 (8%), heat 0.08 (8%).
+- **A cluster cap above the total cap raises the total cap too** (**Owner-approved 2026-11-11 13:29 ET** (Ettienne: *"Yes, raise the TotalRiskCapPct as well."*); replaces the r7 "the total risk cap will bind first" Warning, Q13). The raise runs **after** `TotalRiskCapPct` is folded in (L76). When `ClusterCapPct` > the effective total risk cap, the effective `totalRiskCap` for that run is set **equal to the cluster cap**, logged in the config line (`totalRiskCap=<x> source=raised-to-clusterCap`) plus one Info line: `PORT Info: TotalRiskCapPct raised from <old> to <new> to match ClusterCapPct(<pct>)`. Otherwise it stays as set (`source=input`). Only the effective cap changes: the `TotalRiskCapPct` [Input] value itself is **not rewritten** (the Format dialog, RUN line Input dump and saved `.pws` keep the user's value). Example: `ClusterCapPct = 0.12` with `TotalRiskCapPct = 0.10` ⇒ cluster, heat and total caps all 0.12 (12%).
+- **Applies to new entries and adds:** the override replaces `cfg.clusterCap`, which feeds the existing new-entry cluster check (`clusterCapD`, `_PortMM` L1397/L1471–1472, including P2 (c): a lone entry in an empty cluster is still not checked) and the add check in §3 check 3. No separate add cap.
 - **Config-time log:** one Info line at `StartCalc`, every run: `PORT config clusterCap=<fraction> source=<input|profile>` (`profile` covers profile defaults, subclass `Config` and JSON). The existing config dump (`clusterCap(<x>)` in the RUN/CFG text) shows the effective value.
 - **Default ⇒ no behaviour change:** with `ClusterCapPct = 0` the effective cap equals today's, so every decision is unchanged. G0 and DVP D9a are chart runs where M-PORT is inert, so their hashes are unchanged. The one new Info line is the only PT journal difference (§8).
-- m-port-spec §0 must then say "three `[Input]`s" (`TotalRiskCapPct`, `AddPolicy`, `ClusterCapPct`) in rev 2.8.
+- m-port-spec §0 must then say **four `[Input]`s** (`TotalRiskCapPct`, `TieBreakSeed`, `AddPolicy`, `ClusterCapPct`) in rev 2.10.
 
 - **Saved portfolios.** Adding an Input to a compiled signal may reset or re-order its saved inputs in existing `.pws` portfolios. **Native check A0 (2026-11-11, scratch MM):** a `.pws` saved with `TotalRiskCapPct = 7` kept 7 after two Inputs (`AddPolicy`, `ClusterCapPct`) were added and the signal recompiled. After the real update, still re-check that `TotalRiskCapPct` kept its value in Ettienne's saved portfolios.
 
 ```csharp
-public enum EAddSizing { ScaleWithInitial, CodeQty }       // default ScaleWithInitial (ignored under CodeSize)
+public enum EAddSizing { ScaleWithInitial, CodeQty }       // default ScaleWithInitial (ignored under MinOfProposed and CodeSize)
 // PortMmConfig
 public EAddPolicy addPolicy = EAddPolicy.Refuse;           // set from the AddPolicy [Input] only (not JSON)
 public int maxAddsPerPosition = 2;                         // 0..4; 0 with AllowWithinCap = adds refused, journalled as "max adds"
@@ -300,7 +320,7 @@ public EAddSizing addSizing = EAddSizing.ScaleWithInitial;
 ## 8. Backward compatibility and regression gates
 
 - **Default `Refuse` ⇒ no behaviour change.**
-  - The candidate filter keeps L813/L814 verbatim on the `Refuse` branch.
+  - The candidate filter keeps L1354/L1355 verbatim on the `Refuse` branch.
   - No new journal line, Status text or RUN text.
   - The R stream is unchanged for trades without an add fill: one segment, so R(rebased) = R(original) and every existing kill / session / weekly line is byte-identical.
   - The new `ClusterCapPct` Input defaults to 0 (= profile value), so caps and decisions are unchanged; its `PORT config clusterCap=… source=profile` Info line is the one new PT journal line, even under `Refuse`.
@@ -313,55 +333,55 @@ public EAddSizing addSizing = EAddSizing.ScaleWithInitial;
   - The `m_portStop` hazard (§1) stays as it is for `portfolioArm`. Only `portfolioArmAdd` avoids it.
 - **Regression gates (all must pass before merge):**
   1. **G0** (`_TestGate0` canary) and the **DVP D9a** summary: the documented ES baselines (m-instr-spec rev 2.5.2 / 2.5.13). Native re-run on the MiniPC must give **unchanged hashes**. These are chart runs where M-PORT is inert, so this proves the publisher edits (new keys, `portfolioArmAdd`) did not touch the chart path.
-  2. **PortMMTests:** every existing test passes unchanged, including T-P22's "same-direction add refused" checks (L515–519), which must keep their exact reasons. The count rises only by the new tests (§9.1).
+  2. **PortMMTests:** every existing test passes unchanged, including T-P22's "same-direction add refused" checks (L1217–1220), which must keep their exact reasons. The count rises only by the new tests (§9.1).
   3. **PT replay with `Refuse`:** the Check 7 L7 portfolio (`@ES` 1m + `@NQ` 5m, Check7 L7.pws, ≤ 2024) and one real-strategy portfolio, run before and after. The `PORT` journal lines, Status texts and trade lists must be identical (diff = empty).
   4. Every other suite under `tests/` is unchanged (no shared code is edited beyond `_PortMM`, `_PortfolioRiskManager` and the `_CustomSignal` publish block).
   5. No csproj change in the spec PR. The implementation PR adds no new file, so no csproj edit is expected there either: `_PortAdd` lives in `_PortMM.Function.CS`.
 
 ## 9. Tests
 
-### 9.1 Off-MC (`tests/PortMMTests`, new T-P28 … T-P40, PROPOSED)
+### 9.1 Off-MC (`tests/PortMMTests`, new T-P45 … T-P58, PROPOSED — numbered after rev 2.9's T-P44)
 Book 1M, Starter unless stated, ES BPV 50.
-- **T-P28 policy off:**
+- **T-P45 policy off:**
   - `Refuse` with a same-direction arm with `pm.add` = 1 ⇒ refused `"Long"` / `"in position"`, silent, `entryContracts` −1. Identical decisions to a run without the new keys.
   - `AllowWithinCap` with `pm.add` = 0 ⇒ refused as before.
-- **T-P29 allowed add:** long 10 @ 5000, stop 4995, price 5010 ⇒ `riskOpen` = 15 × 50 × 10 = 7 500.
+- **T-P46 allowed add:** long 10 @ 5000, stop 4995, price 5010 ⇒ `riskOpen` = 15 × 50 × 10 = 7 500.
   - Add 5 @ 5010 with `addStop` 5002 ⇒ avgNew 5003.33 (stop below it), riskAfter = 8 × 50 × 15 = 6 000. Allowed; heat falls by 1 500 (Δ = −1 500).
   - With `addStop` 5004 (at or beyond the new break-even 5003.33) ⇒ riskAfter 0, allowed.
   - The journal line is as §6. `entryContracts` = 5 under `CodeQty`.
-- **T-P30 per-position budget:**
+- **T-P47 per-position budget:**
   - riskAfter 10 000 ⇒ allowed (boundary, `>` not `≥`).
   - 10 001 ⇒ `"add per-position budget"`, n never cut.
   - The add leg alone under 1% but the position over it ⇒ denied.
   - **New stop, not the original (owner 10:28 ET):** book 1M (cap 10 000), long 2 @ 5000, initial stop 4970, price 5040, add 1 @ 5040 with `addStop` 5000 ⇒ riskAfter = (5040 − 5000) × 50 × 3 = 6 000 ⇒ **allowed**. Measured to the original stop 4970 it would be 10 500 and refused, so the test asserts the MM uses the new stop. Same add with `addStop` 4973 ⇒ 67 × 150 = 10 050 ⇒ `"add per-position budget"`. Short mirror: short 2 @ 5000, stop 5030, add @ 4960 with `addStop` 5000 ⇒ 6 000 ⇒ allowed.
-- **T-P31 caps with release:**
+- **T-P48 caps with release:**
   - Heat: the position's `rel` is released, then riskAfter counted. Another strategy's open risk still counts.
   - Cluster: always checked (own position occupies it). An ES add with NQ open, EQIDX over 7 500 ⇒ `"cluster cap"`.
   - **Cluster cap refuses an add on its own (owner-approved 10:13 ET):** Starter profile (cluster cap 0.75% = 7 500 on a 1M book; per-position 1% and heat/total caps set high enough not to bind), ES alone, no NQ open; an add whose riskAfter puts EQIDX at 7 501 ⇒ skipped with reason `"cluster cap"`, the add is denied on that step (deny-all: `allowEntries = false`, `EntryContracts` stays −1; 0 is never written, §4), `nAdd` unchanged (never resized), the position and its stop unchanged, one `PORT Info: skip … cluster cap …` line with `cluster $7501 cap $7500`. At exactly 7 500 ⇒ allowed (the check is `>`).
   - Total cap with a lowered `TotalRiskCapPct`.
-- **T-P32 `maxAddsPerPosition`:**
+- **T-P49 `maxAddsPerPosition`:**
   - Fills counted from |pos| growth. The third add with max 2 (owner-approved default for Starter) ⇒ `"max adds"`.
   - Partial exit keeps the count. Flat / flip resets it.
   - `pm.add` mismatch ⇒ MM count wins + one Warning.
   - 0 ⇒ every add `"max adds"`.
-- **T-P33 sizing:**
+- **T-P50 sizing:**
   - `ScaleWithInitial` (owner-approved default): initial qtyCode 2 → n 20, add qtyCode 1 ⇒ nAdd 10.
   - nAdd < minContracts ⇒ skip.
   - CodeSize ⇒ −1.
   - Never 0 written.
-- **T-P34 gates:**
+- **T-P51 gates:**
   - Daily stop, kill, session stop, weekly observe deny with their usual reasons.
   - Throttle multiplier < 1 ⇒ add blocked, never scaled down, with the exact `ADD-BLOCKED` Warning text. Cover: ddSteps stage 1 (`reason=ddStep mult=0.5`), weekly halve (`weeklyHalve`), both together (`ddStep+weeklyHalve mult=0.25`), daily stop, session stop, weekly observe. Under CodeSize too.
   - The same blocked add re-sent for 10 evaluations ⇒ exactly **one** Warning. A change of mult (0.5 → 0.25) or of leg ⇒ one more. Clear then block again ⇒ one more.
   - An initial entry under the same throttle keeps its existing Info skip text (no Warning).
   - `maxPositions` full ⇒ the add is still allowed (not a new position).
-- **T-P35 identity:**
+- **T-P52 identity:**
   - Stale arm (`armStamp != stamp`) ⇒ `"add: stale arm"`.
   - NaN `addStop` ⇒ `"add: no addStop"`.
   - NaN `avgPx` ⇒ `"add: no avgPx"`.
   - An opposite side with `pm.add` = 1 ⇒ treated as a reversal (4c), `pm.add` ignored.
   - `Halted` ⇒ never an add.
-- **T-P36 config:**
+- **T-P53 config:**
   - `addSizing` JSON names parse case-insensitively; `"addSizing": 1` (int) is rejected with a Warning.
   - `"addPolicy"` in JSON ⇒ the "JSON value ignored" Warning; the effective policy = the Input value.
   - The `AddPolicy` Input sets `cfg.addPolicy` after Resolve (also over a subclass Config and after a `config=fallback`).
@@ -369,7 +389,7 @@ Book 1M, Starter unless stated, ES BPV 50.
   - `maxAddsPerPosition` 5 ⇒ Validate fails ⇒ `ForProfile` fallback (`config=fallback`).
   - RUN line unchanged under `Refuse`; `adds(...)` appended otherwise.
   - Publisher pure helpers: `_PortAdd.RiskAfter` long/short, at/after break-even, bad BPV ⇒ NaN ⇒ refused.
-- **T-P37 R re-base** (book 1M, ES BPV 50):
+- **T-P54 R re-base** (book 1M, ES BPV 50):
   - Long 2 @ 5000, stop 4995 ⇒ R0 = 500. At price 5005 (+1R0 open, `pnl` +500), add 1 fills with `stopNew` 5001 ⇒ R1 = (5005 − 5001) × 50 × 3 = 600.
   - Stop-out at 5001: segment-1 P&L = (5001 − 5005) × 50 × 3 = −600 ⇒ trade R = +1.0 + (−1.0) = **0.0**.
   - R(original): total P&L = (5001 − 5000) × 2 × 50 + (5001 − 5005) × 1 × 50 = 100 − 200 = −100 ⇒ −100 / 500 = **−0.2**.
@@ -380,13 +400,19 @@ Book 1M, Starter unless stated, ES BPV 50.
   - Reversal ⇒ no re-base; the trade closes summing its segments.
   - A trade without adds ⇒ identical R and identical lines to rev 2.7.
   - **Short mirror:** short 2 @ 5000, stop 5005 ⇒ R0 = 500. At 4995 (+1R0 open), add 1 fills with `stopNew` 4999 (the add's lower high + 1 tick, stop lowered) ⇒ R1 = max(0, −1 × (4995 − 4999)) × 50 × 3 = 600. Stop-out at 4999 ⇒ segment-1 P&L = −600 ⇒ trade R = **0.0**; R(original) = (100 − 200) / 500 = **−0.2**. A short `stopNew` ≤ `px` ⇒ `R1 ≤ 0` ⇒ no re-base + Warning.
-- **T-P38 partial exits with re-base:**
+- **T-P55 partial exits with re-base:**
   - T1 one contract at +1R0 before the add ⇒ its P&L stays in segment 0.
   - A T1 after the add ⇒ in segment 1, at R1 (not shrunk).
   - A partial exit never starts a segment or closes the trade.
   - A net-shrink sample is not an add fill; a net-grow sample with an approved add is.
-- **T-P40 add fill-check Warning (owner 10:28 ET):** `fillCheckEvals` 3. (a) Approved market add, position does not grow for 3 evaluations ⇒ one `PORT Warning: … add leg 1/2 … approved (qty n) but position did not grow after 3 MM evaluations …`; a 4th and 5th evaluation ⇒ no repeat. (b) Resting long add buy-stop above a price that never reaches it, 10 evaluations ⇒ no Warning. (c) Price closes through the stop on 3 evaluations without a fill ⇒ one Warning. (d) Leg 2 of the same position, and leg 1 of a new position after flat, can each warn once. (e) `fillCheckEvals` 0 ⇒ never. (f) The add fills on evaluation 2 ⇒ no Warning, count reset.
-- **T-P39 `ClusterCapPct` override (owner-approved 10:14 ET):** Starter profile (cluster cap 0.75%), book 1M.
+- **T-P57 add fill-check Warning (owner 10:28 ET):** `fillCheckEvals` 3. (a) Approved market add, position does not grow for 3 evaluations ⇒ one `PORT Warning: … add leg 1/2 … approved (qty n) but position did not grow after 3 MM evaluations …`; a 4th and 5th evaluation ⇒ no repeat. (b) Resting long add buy-stop above a price that never reaches it, 10 evaluations ⇒ no Warning. (c) Price closes through the stop on 3 evaluations without a fill ⇒ one Warning. (d) Leg 2 of the same position, and leg 1 of a new position after flat, can each warn once. (e) `fillCheckEvals` 0 ⇒ never. (f) The add fills on evaluation 2 ⇒ no Warning, count reset.
+- **T-P58 `MinOfProposed` add-leg sizing & book allocation (Owner-approved 2026-12-17):** book 1M, ES BPV 50, `unitCost` 15 000, `allocPct` 0.50 (ceiling 33 contracts).
+  - Initial long 10 fills (`committed` = $150 000). Add proposed `qtyAdd` = 10, `nBookRem` = 8, `nAllocAdd` = 23 ⇒ `nAdd = min(10, 8, 23) = 8`, `EntryContracts = 8`, same-step `committed` rises by 8 × 15 000 = $120 000 to $270 000 (a second strategy on the same step sees $730 000 remaining).
+  - On add fill (`pos` 10 → 18), `Committed` = 18 × 15 000 = $270 000; partial exit (18 → 14) releases 4 × 15 000; flat releases all.
+  - Allocation ceiling binds: initial long 30 (`ownCommit` = $450 000, ceiling $500 000 ⇒ `nCeilRem` = 3), `qtyAdd` = 10, `nBookRem` = 10 ⇒ `nAdd = 3`. With initial long 33 (`nCeilRem` = 0) ⇒ skip `"allocation ceiling"`.
+  - Book-wide allocation binds: another strategy holds $820 000 (`committed` = $970 000, remaining $30 000 ⇒ `nRem` = 2), `qtyAdd` = 5, `nBookRem` = 5 ⇒ `nAdd = 2`. Underwater (`committed > book`, remaining $0) ⇒ skip `"book allocation"`.
+  - Missing `unitCost` (neither frozen nor published) ⇒ skip `"no unitCost"`. `addSizing = ScaleWithInitial` is ignored under `MinOfProposed`.
+- **T-P56 `ClusterCapPct` override (owner-approved 10:14 ET):** Starter profile (cluster cap 0.75%), book 1M.
   - `ClusterCapPct = 0` ⇒ effective cap 0.0075, `source=profile`; decisions identical to today.
   - JSON `"clusterCap": 0.01` and `ClusterCapPct = 0` ⇒ 0.01, `source=profile`.
   - JSON `"clusterCap": 0.01` and `ClusterCapPct = 0.015` ⇒ 0.015, `source=input` (Input overrides JSON).
@@ -394,7 +420,7 @@ Book 1M, Starter unless stated, ES BPV 50.
   - `ClusterCapPct = −1` or `= 1.5` ⇒ the out-of-range Warning, effective cap = profile value, `source=profile`; heat unchanged.
   - **Heat auto-raise (owner-approved 11:09 ET):** Starter (heat 1.5%), `ClusterCapPct = 0.08` ⇒ clusterCap 0.08, heatCap 0.08, config line `heatCap=0.08 source=raised-to-clusterCap` and one `heatCap raised from 0.015 to 0.08` Info line; `Validate()` passes. A new entry that the old 1.5% heat would refuse but that fits 8% is allowed; an add taking EQIDX to 80 001 ⇒ `"cluster cap"`.
   - `ClusterCapPct = 0.01` (≤ heat 1.5%) ⇒ heatCap stays 0.015, `source=profile`, no raise line. JSON `heatCap` 0.10 with `ClusterCapPct = 0.08` ⇒ heat stays 0.10 (no raise).
-  - **Both raises (owner-approved 11:09 and 13:29 ET):** Starter (heat 1.5%), `TotalRiskCapPct = 0.1`, `ClusterCapPct = 0.12` ⇒ clusterCap 0.12, heatCap 0.12, totalRiskCap 0.12; config line `clusterCap=0.12 source=input heatCap=0.12 source=raised-to-clusterCap totalRiskCap=0.12 source=raised-to-clusterCap`; exactly two Info lines (`heatCap raised from 0.015 to 0.12 …`, `TotalRiskCapPct raised from 0.1 to 0.12 to match ClusterCapPct(12)`); no Warning. The `TotalRiskCapPct` property still reads 10. A new entry taking total open risk to 11% (and the cluster within 12%) ⇒ allowed; to 12.0001% ⇒ refused (`"cluster cap"` or `"total risk cap"`, whichever is breached first in order).
+  - **Both raises (owner-approved 11:09 and 13:29 ET):** Starter (heat 1.5%), `TotalRiskCapPct = 0.1`, `ClusterCapPct = 0.12` ⇒ clusterCap 0.12, heatCap 0.12, totalRiskCap 0.12; config line `clusterCap=0.12 source=input heatCap=0.12 source=raised-to-clusterCap totalRiskCap=0.12 source=raised-to-clusterCap`; exactly two Info lines (`heatCap raised from 0.015 to 0.12 …`, `TotalRiskCapPct raised from 0.1 to 0.12 to match ClusterCapPct(0.12)`); no Warning. The `TotalRiskCapPct` property still reads 0.1. A new entry taking total open risk to 11% (and the cluster within 12%) ⇒ allowed; to 12.0001% ⇒ refused (`"cluster cap"` or `"total risk cap"`, whichever is breached first in order).
   - `ClusterCapPct = 0.08` with `TotalRiskCapPct = 0.1` ⇒ heat raised to 0.08, totalRiskCap stays 0.10 (`source=input`), only the heat Info line.
   - `ClusterCapPct = 0` ⇒ no raise of either cap, config line `source=profile` / `source=input`.
   - The `PORT config clusterCap=<x> source=<input|profile>` line is written once per run in every case.
@@ -456,17 +482,17 @@ Results are recorded in `specs/live-check-sheet.md` (new Check 7A) and m-port-sp
    - add fill tracking in `checkFills`;
    - the journal lines.
 2. `_PortfolioRiskManager`:
-   - `[Input] public EAddPolicy AddPolicy` (default `Refuse`), copied into `cfg.addPolicy` in `StartCalc` next to `totalRiskCap` (L59);
+   - `[Input] public EAddPolicy AddPolicy` (default `Refuse`) and `[Input] public double ClusterCapPct` (default `0`), copied/applied into `cfg` in `StartCalc` next to `totalRiskCap` / `tieBreakSeed` (L76–77);
    - `view` reads `pm.add`, `pm.addStop`, `pm.avgPx`, `pm.px`, `pm.bpv`, `pm.armStamp` into new `PortStratView` fields.
 3. `_CustomSignal`:
    - `portfolioArmAdd`;
-   - `pm.add` reset with `pm.side` (L1796), `pm.avgPx`, `pm.px`, `pm.bpv`, `pm.armStamp`;
+   - `pm.add` reset with `pm.side` (L3928), `pm.avgPx`, `pm.px`, `pm.bpv`, `pm.armStamp` (preserving `pm.unitCost` / `pm.allocPct`);
    - the `pm.openR` re-base on an add fill (§3a);
    - the warning for a same-direction `portfolioArm`.
    - No `[Input]`.
 4. Tests §9.1. Then the regression gates §8 (G0, D9a, PortMMTests, `Refuse` PT replay). Then Check 7A §9.2.
 5. Specs:
-   - m-port-spec rev 2.8: §0 (two `[Input]`s), §3 keys, §5.2 pseudo-code, §5.4 4d "Add legs", the R-stream re-base and the Warning exception in the skip-logging rule, §6, §9 A0–A8, §11.
+   - m-port-spec rev 2.10: §0 (four `[Input]`s: `TotalRiskCapPct`, `TieBreakSeed`, `AddPolicy`, `ClusterCapPct`), §3 keys, §5.2 pseudo-code, §5.3b add-leg allocation, §5.4 4d "Add legs", the R-stream re-base and the Warning exception in the skip-logging rule, §6, §9 A0–A8, §11.
    - Overview §7.7 on PR #117:
      - lift "PT runs use `AddMode = None`" once A0–A8 pass and the owner approves;
      - align its chart-side "R stays the initial position's R" with §3a.
@@ -483,7 +509,7 @@ Results are recorded in `specs/live-check-sheet.md` (new Check 7A) and m-port-sp
 - ~~**Q2** Per-position budget = `maxTradeRisk` (1%, the same number as the chart rule), or a separate `addPositionRiskCap` ≤ 1%? PROPOSED: reuse `maxTradeRisk`. The 22:35 answer 2 settles how the post-add risk is measured (at the moved stop, §3), not this cap level.~~ **Owner-approved 2026-11-11 10:28 ET** (Ettienne 2026-11-11 10:28 ET: *"1. 1% of the account based off the new stop-level.  2. Yes   3. Yes   4. Yes"*): 1% of the account (`maxTradeRisk`), measured on the whole post-add position to the **new** stop level (§3 check 1).
 - ~~**Q5** Add sizing under RiskParity: `ScaleWithInitial` (keeps the strategy's add ratio at book scale), or `CodeQty`? PROPOSED: `ScaleWithInitial`.~~ **Owner-approved 2026-11-11 10:28 ET** (Ettienne 2026-11-11 10:28 ET: *"1. 1% of the account based off the new stop-level.  2. Yes   3. Yes   4. Yes"*): `ScaleWithInitial`.
 - ~~**Q6** `maxAddsPerPosition` default 2, matching YV-11's `MaxAdds` 2 and the overview's 2 + 2 × 1 = 4? Any lower Starter value?~~ **Owner-approved 2026-11-11 10:28 ET** (Ettienne 2026-11-11 10:28 ET: *"1. 1% of the account based off the new stop-level.  2. Yes   3. Yes   4. Yes"*): default 2 for Starter (and ScaledBook).
-- ~~**Q8** Should `fillCheckEvals` also warn on an approved add that never fills? VERIFY that it cannot false-alarm on a resting add stop that does not trigger; the "likely" wording is kept.~~ **Owner-approved 2026-11-11 10:28 ET** (Ettienne 2026-11-11 10:28 ET: *"1. 1% of the account based off the new stop-level.  2. Yes   3. Yes   4. Yes"*): yes; line, counting and dedupe in §6, test T-P40.
+- ~~**Q8** Should `fillCheckEvals` also warn on an approved add that never fills? VERIFY that it cannot false-alarm on a resting add stop that does not trigger; the "likely" wording is kept.~~ **Owner-approved 2026-11-11 10:28 ET** (Ettienne 2026-11-11 10:28 ET: *"1. 1% of the account based off the new stop-level.  2. Yes   3. Yes   4. Yes"*): yes; line, counting and dedupe in §6, test T-P57.
 - ~~**Q12 `ClusterCapPct` above the heat cap (owner 10:52 ET follow-up):** should a `ClusterCapPct` above `heatCap` be **accepted** (and, if so, should heat be raised to match, or clamped/warned), or should `heatCap` get its own Input so heat is raised alongside? PROPOSED today: Warning + fall back to the profile cluster cap (§7). Note `TotalRiskCapPct` must also be ≥ the cluster cap.~~ **Owner-approved 2026-11-11 11:09 ET** (Ettienne chose: *"Raise the overall open-risk cap automatically to match a higher cluster cap"*): the effective heat cap is raised to the cluster cap for the run (§7).
 - ~~**Q13 Total cap with a large cluster cap:** should `TotalRiskCapPct` also auto-raise when `ClusterCapPct` exceeds it, or stay as set (today: unchanged, with a Warning that the total cap binds first)? Not decided.~~ **Closed.** **Owner-approved 2026-11-11 13:29 ET** (Ettienne: *"Yes, raise the TotalRiskCapPct as well."*): the effective total risk cap is raised to match (§7).
 - **Q9 (native checks, not owner questions).** Check 7A ran 2026-11-11 (§9.2):
@@ -493,3 +519,8 @@ Results are recorded in `specs/live-check-sheet.md` (new Check 7A) and m-port-sp
   - whether the optimizer can sweep the `AddPolicy` enum (A0): **still open**, not tried.
   - A0 `PORT config` line and A8 (R re-base / `ADD-BLOCKED`): **still open** until re-run on the implementation build (the A8 proxy passed on `@ES`).
 - ~~**Q10** PR #117 overview §7.7 says "R for reporting stays the initial position's R" on charts. Should the chart side re-base too, so chart and Portfolio Trader R agree? PROPOSED: yes, as a separate edit on PR #117.~~ **Closed 2026-11-11**: already owner-approved 2026-11-10 22:35 ET (answer 2) and applied in PR #117 overview rev 1.6 §7.7 (chart-side R re-base).
+
+## 12. Revision history
+
+- **r1–r9 (2026-11-10 – 2026-11-11 ET):** initial draft against `origin/main` @ `47ffda2` (proposed rev 2.8); applied owner decisions for `AddPolicy` `[Input]`, R re-base by segments, `ADD-BLOCKED` Warning under throttles, short-side explicit rules, cluster cap on adds, `ClusterCapPct` `[Input]` with heat/total auto-raise, per-position 1% at new stop, `ScaleWithInitial`, `maxAddsPerPosition = 2`, add fill-check Warning, and Check 7A native results (A0–A8).
+- **r10 (2026-12-17 ET, proposed rev 2.10):** refreshed against `origin/main` @ `7053f76` (post rev 2.9 / `#159` / `#160` / `#200`). Updated all code/spec line references; updated `portfolioArm` to the 7-arg signature and aligned `portfolioArmAdd` to preserve `pm.unitCost` and `pm.allocPct`; updated `_PortfolioRiskManager` `[Input]` count (two today → four with `AddPolicy` and `ClusterCapPct`); retargeted from rev 2.8 to **rev 2.10**; added full `MinOfProposed` + `#159` three-cap add-leg sizing and book-allocation rule (owner-approved 2026-12-17: `nAdd = min(qtyAdd, nBookRem, nAllocAdd)`, counting against book allocation) and clarified `qtyCodeInitial`; fixed pre-`#200` `ClusterCapPct` / `TotalRiskCapPct` examples to 0–1 fractions; renumbered new unit tests to T-P45…T-P58 (adding T-P58 for `MinOfProposed` adds). **Status: ready for Ettienne's build approval** (post-build native re-checks A0, `AddPolicy` optimizer sweep, and A8 remain required after implementation).
