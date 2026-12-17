@@ -2131,6 +2131,71 @@ static class Program
 				Check(File.Exists(Path.Combine(s_root, f)) && Src(f).Contains("requireCostFloor(1)") && !Src(f).Contains("optionalCostFloor"), "NCF " + f + " still reads the floor through the throwing requireCostFloor(1)");
 		}
 
+		// Journal run-id collision: TradeJournal sets an existing MCJournal_/MCEvents_ file aside at construction, so a new run whose
+		// 8-hex id repeats an earlier run's starts a fresh file with its own header instead of appending to the old run's rows.
+		{
+			string jcDir = Path.Combine(Path.GetTempPath(), "journal-collision-" + Guid.NewGuid().ToString("N"));
+			Directory.CreateDirectory(jcDir);
+			DateTime now = new DateTime(2026, 12, 16, 16, 18, 36);
+			// the Write rule of TradeJournal: header in front of the first line when the file does not exist, then append
+			Action<string, string, string> write = (path, header, line) =>
+				File.AppendAllText(path, (File.Exists(path) ? "" : header + "\n") + line + "\n");
+			try
+			{
+				// 1. no existing file: nothing moved, nothing created
+				string j = Path.Combine(jcDir, "MCJournal_0e0e556b.csv");
+				Check(Cs.setAsideExistingJournal(j, now) == null && !File.Exists(j) && Directory.GetFiles(jcDir).Length == 0,
+					"journal collision: no existing file -> nothing moved aside");
+				write(j, "H1", "new1");
+				Check(File.ReadAllLines(j).SequenceEqual(new[] { "H1", "new1" }), "journal collision: fresh file starts with its header");
+
+				// 2. existing file from an earlier run: moved aside intact, new run gets a fresh header
+				string old = Path.Combine(jcDir, "MCJournal_aaaaaaaa.csv");
+				File.WriteAllText(old, "OLDH\nold1\nold2\n");
+				string aside = Cs.setAsideExistingJournal(old, now);
+				string want = Path.Combine(jcDir, "MCJournal_aaaaaaaa.prev-20261216-161836.csv");
+				Check(aside == want && !File.Exists(old) && File.ReadAllText(want) == "OLDH\nold1\nold2\n",
+					"journal collision: existing file moved aside to <name>.prev-yyyyMMdd-HHmmss.csv with its content intact (" + aside + ")");
+				write(old, "NEWH", "n1");
+				Check(File.ReadAllLines(old).SequenceEqual(new[] { "NEWH", "n1" }), "journal collision: the new run's file starts with its own header");
+
+				// 3. several writes in one run append, with one header
+				write(old, "NEWH", "n2"); write(old, "NEWH", "n3");
+				Check(File.ReadAllLines(old).SequenceEqual(new[] { "NEWH", "n1", "n2", "n3" }) && File.ReadAllText(want) == "OLDH\nold1\nold2\n",
+					"journal collision: writes within a run append with one header and leave the aside file alone");
+
+				// 4. events file: same rule
+				string ev = Path.Combine(jcDir, "MCEvents_aaaaaaaa.csv");
+				File.WriteAllText(ev, "EVH\nev1\n");
+				string evAside = Cs.setAsideExistingJournal(ev, now);
+				write(ev, "EVH2", "e1");
+				Check(evAside == Path.Combine(jcDir, "MCEvents_aaaaaaaa.prev-20261216-161836.csv") && File.ReadAllText(evAside) == "EVH\nev1\n"
+					&& File.ReadAllLines(ev).SequenceEqual(new[] { "EVH2", "e1" }), "journal collision: MCEvents_ file set aside the same way, fresh header");
+
+				// 5. .prev name clash: -1, -2, ... so no aside file is overwritten
+				File.WriteAllText(old, "OLD2\n");
+				string a1 = Cs.setAsideExistingJournal(old, now);
+				File.WriteAllText(old, "OLD3\n");
+				string a2 = Cs.setAsideExistingJournal(old, now);
+				Check(a1 == Path.Combine(jcDir, "MCJournal_aaaaaaaa.prev-20261216-161836-1.csv") && File.ReadAllText(a1) == "OLD2\n"
+					&& a2 == Path.Combine(jcDir, "MCJournal_aaaaaaaa.prev-20261216-161836-2.csv") && File.ReadAllText(a2) == "OLD3\n"
+					&& File.ReadAllText(want) == "OLDH\nold1\nold2\n" && !File.Exists(old),
+					"journal collision: a taken .prev name gets -1, -2 and earlier aside files are kept");
+
+				// wiring: the shared TradeJournal constructor (MCJournal_ and MCEvents_) sets the file aside and logs one line
+				string jcSrc = Src("_CustomSignal.Strategy.CS");
+				int ctor = jcSrc.IndexOf("public TradeJournal(string runId, string prefix, string header, IOutput output)", StringComparison.Ordinal);
+				int ctorEnd = jcSrc.IndexOf("public string Path_", StringComparison.Ordinal);
+				string body = ctor >= 0 && ctorEnd > ctor ? jcSrc.Substring(ctor, ctorEnd - ctor) : "";
+				Check(body.Contains("string aside = setAsideExistingJournal(m_path, DateTime.Now);") && body.Contains("if (aside != null)")
+					&& body.Contains("could not be moved aside"), "journal collision: TradeJournal constructor sets an existing file aside and logs it");
+				Check(jcSrc.Contains("m_journal = new TradeJournal(RunId, \"MCJournal_\", header, Output);") && jcSrc.Contains("m_eventFile = new TradeJournal(RunId, \"MCEvents_\", hdr.ToString(), Output);"),
+					"journal collision: MCJournal_ and MCEvents_ both go through that constructor");
+				Check(jcSrc.Contains("if (!m_runIdIssued) m_runId = Guid.NewGuid().ToString(\"N\").Substring(0, 8);"), "journal collision: the 8-hex run id is unchanged");
+			}
+			finally { try { Directory.Delete(jcDir, true); } catch { } }
+		}
+
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;
 	}

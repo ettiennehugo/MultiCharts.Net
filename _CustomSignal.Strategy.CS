@@ -184,6 +184,18 @@ namespace PowerLanguage.Strategy
 				{
 					m_path = Path.Combine(Path.GetTempPath(), name);
 				}
+				// Run-id collision: an 8-hex id can repeat an earlier run's, whose file is still here. Keep that file aside so this
+				// run starts a fresh file with its own header instead of appending to the old run's rows.
+				try
+				{
+					string aside = setAsideExistingJournal(m_path, DateTime.Now);
+					if (aside != null)
+						try { if (m_output != null) m_output.WriteLine($"Journal file {m_path} already existed (run id reused by an earlier run); moved it to {aside}"); } catch { }
+				}
+				catch (Exception ex)
+				{
+					try { if (m_output != null) m_output.WriteLine($"Journal file {m_path} already exists and could not be moved aside: {ex.Message}; this run appends to it"); } catch { }
+				}
 			}
 
 			public string Path_ { get { return m_path; } }
@@ -6127,6 +6139,22 @@ namespace PowerLanguage.Strategy
 		{
 			return useRoundLots ? _PortLots.Floor(qty) : qty;
 		}
+
+		// <rb-pure> journal run-id collision
+		/// <summary>Moves an existing journal/events file <paramref name="path"/> aside to &lt;name&gt;.prev-&lt;yyyyMMdd-HHmmss&gt;.csv (invariant
+		/// culture; -1, -2, ... appended before .csv when that name is taken) and returns the aside path; returns null when the file does not
+		/// exist. The 8-hex run id is random, so a new run can repeat an earlier run's id and would otherwise append to its file.</summary>
+		public static string setAsideExistingJournal(string path, DateTime now)
+		{
+			if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) return null;
+			string stem = path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ? path.Substring(0, path.Length - 4) : path;
+			string baseName = stem + ".prev-" + now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+			string aside = baseName + ".csv";
+			for (int n = 1; System.IO.File.Exists(aside); n++) aside = baseName + "-" + n.ToString(CultureInfo.InvariantCulture) + ".csv";
+			System.IO.File.Move(path, aside);
+			return aside;
+		}
+		// </rb-pure>
 
 		// <rb-pure> SS-OVF
 		/// <summary>SS-OVF: whole units that cash buys at a price, truncated toward zero. Returns 0 and the reason in <paramref name="problem"/> when the quotient cannot be a valid
