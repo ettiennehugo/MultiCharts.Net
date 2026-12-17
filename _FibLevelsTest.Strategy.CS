@@ -43,7 +43,7 @@ namespace PowerLanguage.Strategy
 	//   FIB FEED dropped tf=.. ds=.. n=.. dropped=.. maxBack=..                           (host, Info first feed / Warning later gaps)
 	//   FIBT SETUP streams=.. data1=.. data2=.. data3=.. data4=.. barZone=..               (this file, Info, first bar)
 	//   FIBT STATE t=.. et=.. rev=.. close=.. atr5=.. ranges=[s1r1:id/dir/a/b s1r2:.. ...]  (this file, Journal, when FibRevision changed)
-	//   FIBT LVL s=.. tf=.. S=.. id=.. ratio=.. kind=Ret|Ext px=.. created=.. aT=.. bT=..   (this file, Journal, same bars)
+	//   FIBT LVL s=.. kind=FibRet|FibExt px=.. ratio=.. created=.. aT=.. bT=.. ds=.. tag=..   (this file, Journal, same bars)
 	//   FIBT CONF i=.. px=.. lo=.. hi=.. score=.. tf=.. fam=.. nRanges=.. mask=..          (this file, Journal, same bars)
 	//   FIBT TIMING fib=on|off elapsedMs=.. bars=..                                        (this file, Info, last bar; N-F8)
 	//   Times: t = the Data1 bar time as the chart stamps it; et = the same time converted to US Eastern (ToZone), the time the

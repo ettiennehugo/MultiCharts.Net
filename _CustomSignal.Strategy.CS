@@ -881,6 +881,7 @@ namespace PowerLanguage.Strategy
 		private int[] m_fibDs;                       // per slot (0..2): data stream, 0 = off (direct FibStreamN -> FibTfN mapping, rev 1.5.4)
 		private bool[] m_fibDaily;
 		private string[] m_fibLabels;
+		private bool[] m_fibH60;                     // per slot: a 60-minute stream (Minute 60 or Hour 1), for the h60Align label
 		private bool m_fibRollReset;
 		private string m_fibConfigLine, m_fibWarnLine;
 		private int m_fibCallBar = -1;
@@ -965,15 +966,26 @@ namespace PowerLanguage.Strategy
 			}
 		}
 
+		/// <summary>The " dailySession=... h60Align=..." suffix of FIB CONFIG, read on the first calculated bar, after profilesFirstBar has
+		/// filled the session fields (at StartCalc the profiles have no sessions yet, so every label read Unknown).</summary>
+		private string fibSessionLabels()
+		{
+			string h60Align = "None", dailySession = "None";
+			for (int sl = 0; sl < m_fibDs.Length; sl++)
+			{
+				int ds = m_fibDs[sl];
+				if (ds == 0) continue;
+				if (m_fibDaily[sl] && dailySession == "None") dailySession = fibSessionLabel(ds);
+				if (m_fibH60[sl] && h60Align == "None") h60Align = fibSessionLabel(ds);
+			}
+			return " dailySession=" + dailySession + " h60Align=" + h60Align;
+		}
+
 		/// <summary>G0-F §3.2 (P-4, P-27): RTH when every session of stream ds (exchange time, M-INSTR profile) spans exactly the profile's RTH
 		/// window, Other when sessions exist but differ, Unknown when the profile or its sessions are not available. Label only.</summary>
 		private string fibSessionLabel(int ds)
 		{
-			InstrumentProfile p = InstrumentProfileOf(ds);
-			if (p == null || p.exchangeSessions == null || p.exchangeSessions.Length == 0 || p.exchangeRth == null) return "Unknown";
-			foreach (_MtfMath.Session s in p.exchangeSessions)
-				if (s.StartTime != p.exchangeRth.start || s.EndTime != p.exchangeRth.end) return "Other";
-			return "RTH";
+			return FibInstrumentRules.SessionLabel(InstrumentProfileOf(ds));
 		}
 
 		/// <summary>G0-F start (§6, §7.2, §10.2): after startDvp (fibWitnessGroups reads DvpConfig.enabled) and buildProfiles (M-INSTR class and
@@ -1011,8 +1023,7 @@ namespace PowerLanguage.Strategy
 			FibConfig.Check(f, err, w => m_fibWarnLine = w);   // Error + FibConfigException on any violation; the MtfOnly Warning is written on the first bar
 
 			int slots = FibConst.StrategySlots;
-			m_fibDs = new int[slots]; m_fibDaily = new bool[slots]; m_fibLabels = new string[slots];
-			bool h60 = false; string h60Align = "None", dailySession = "None";
+			m_fibDs = new int[slots]; m_fibDaily = new bool[slots]; m_fibLabels = new string[slots]; m_fibH60 = new bool[slots];
 			for (int sl = 0; sl < slots; sl++)
 			{
 				int ds = FibConfig.Stream(sl);
@@ -1021,8 +1032,7 @@ namespace PowerLanguage.Strategy
 				FibStreamFacts sf = facts.Find(q => q.ds == ds);
 				m_fibLabels[sl] = FibTfLabel(sf.unit, sf.size);
 				m_fibDaily[sl] = sf.unit == EFibTfUnit.Day;
-				if (m_fibDaily[sl] && dailySession == "None") dailySession = fibSessionLabel(ds);
-				if (!h60 && sf.DurationKey == 60) { h60 = true; h60Align = fibSessionLabel(ds); }
+				m_fibH60[sl] = sf.DurationKey == 60;
 			}
 			EPivotTieRule tie = FibInstrumentRules.TieRule(p.assetClass);
 			m_fibRollReset = FibInstrumentRules.RollReset(p.assetClass);
@@ -1057,7 +1067,7 @@ namespace PowerLanguage.Strategy
 				+ " look=" + cs.lookMult + " minLegAtr=" + FibConst.Num(cs.minLegAtr) + " legPctl=" + FibConst.Num(cs.minLegPctl) + " legCalibN=" + cs.legCalibN
 				+ " ratios=" + FibRatios.MaskText(cs.ratioMask) + " mode=" + FibConfig.mode.ToString() + " tolAtr=" + FibConst.Num(FibConfig.tolAtr)
 				+ " atr5=Wilder" + FibAtr5.Length + "x" + FibAtr5.Minutes + "mRTH minScore=" + FibConfig.minScore + " nearAtr=" + FibConst.Num(FibConfig.nearAtr)
-				+ " witnesses=" + string.Join("|", wn) + " dailySession=" + dailySession + " h60Align=" + h60Align;
+				+ " witnesses=" + string.Join("|", wn);   // dailySession / h60Align are appended on the first bar (fibSessionLabels): sessions exist only then
 		}
 
 		/// <summary>G0-F closed-bar step (§3.2, §5.2, §7.3), once per closed Data1 bar, after the DVP and PA steps (DVP rails current):
@@ -1068,7 +1078,7 @@ namespace PowerLanguage.Strategy
 		{
 			if (Bars.Status != EBarState.Close || Bars.CurrentBar == m_fibCallBar) return;
 			m_fibCallBar = Bars.CurrentBar;
-			if (m_fibConfigLine != null) { if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, m_fibConfigLine); m_fibConfigLine = null; }
+			if (m_fibConfigLine != null) { if (traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, m_fibConfigLine + fibSessionLabels()); m_fibConfigLine = null; }
 			if (m_fibWarnLine != null) { if (traceOn(ETraceLevel.Warning)) trace(ETraceLevel.Warning, m_fibWarnLine); m_fibWarnLine = null; }
 			DateTime t1 = Bars.Time[0];
 			if (m_fibFeed.BeginCall()) fibPublish();

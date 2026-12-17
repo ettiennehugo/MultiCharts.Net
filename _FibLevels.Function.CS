@@ -913,6 +913,17 @@ namespace PowerLanguage.Function
 		}
 		/// <summary>Roll reset of the hosted engines and the strategy 5m ATR: futures only.</summary>
 		public static bool RollReset(EAssetClass c) { return c == EAssetClass.Future; }
+
+		/// <summary>§3.2 (P-4, P-27) FIB CONFIG session label of one stream, from its profile's sessions in exchange time: RTH when every session
+		/// spans exactly the profile's RTH window, Other when sessions exist but differ, Unknown when the profile or its sessions are not
+		/// available (e.g. a StartCalc profile, before the first bar fills the sessions). Label only.</summary>
+		public static string SessionLabel(InstrumentProfile p)
+		{
+			if (p == null || p.exchangeSessions == null || p.exchangeSessions.Length == 0 || p.exchangeRth == null) return "Unknown";
+			foreach (_MtfMath.Session x in p.exchangeSessions)
+				if (x.StartTime != p.exchangeRth.start || x.EndTime != p.exchangeRth.end) return "Other";
+			return "RTH";
+		}
 	}
 	// </fib-instr>
 }
