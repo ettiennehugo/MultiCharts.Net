@@ -23,3 +23,8 @@ mkdir -p "$here/Generated"
   echo "public static class LegacyExit {"
   awk '/\/\/ <legacy-exit-core>/ {on=1; next} /\/\/ <\/legacy-exit-core>/ {on=0} on' "$root/_ExitHalfRiskHalfRoll.Strategy.CS" | sed 's/private static/internal static/; s/private enum/internal enum/'
   echo "} }"; } > "$here/Generated/LegacyExit.cs"
+# D10-4 (D-10 spec §12.8 item 4): the MC-free <rb-pure> rules of the DeltaDiv pair for the DDR-H host-CVD cases (SESX samePeriod / cvdUsable,
+# the LELX divergence helpers), extracted from the real study files.
+rbpure() { awk '/\/\/ <rb-pure>/ {on=1; next} /\/\/ <\/rb-pure>/ {on=0} on' "$root/$1"; }
+{ echo "using System; using System.Globalization;"; echo "namespace Extracted { public static class DdrSeRules {"; rbpure _DeltaDivRevFuturesSESX.Strategy.CS; echo "} }"; } > "$here/Generated/DdrSeRules.cs"
+{ echo "using System; using System.Globalization;"; echo "namespace Extracted { public static class LelxRbRules {"; rbpure _DeltaDivRevFuturesLELX.Strategy.CS; echo "} }"; } > "$here/Generated/LelxRbRules.cs"

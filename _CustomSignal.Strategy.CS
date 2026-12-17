@@ -7117,7 +7117,32 @@ namespace PowerLanguage.Strategy
 
 		/// <summary>T-C2: the GX floor when the host left ExitMarket.FloorTicks at 0. Goes through requireCostFloor, so an unknown floor
 		/// fails loudly instead of running GX with no floor (it returned 0 before T-C2).</summary>
-		protected int gxFloorTicks() { return requireCostFloor(1); }
+		protected virtual int gxFloorTicks() { return requireCostFloor(1); }
+
+		private bool m_noCostRowWarned;
+
+		/// <summary>Ettienne 2026-12-16 (voice call; D-10 spec rev 1.10): for the D-10 order-flow roots only, a symbol with no M-INSTR cost row
+		/// at all (floor(Unknown src=no-cost), e.g. PLTR) gets no cost floor: one Warning per run, return 0, and the stop distance stays
+		/// unchanged (no widening). A known floor is returned unchanged. Every other unknown floor, including a symbol that has a cost row
+		/// but no known floor (no-preset, cost-class-mismatch) and no profile or an invalid config, still goes through requireCostFloor
+		/// (Error + throw unknown-field:cost). requireCostFloor itself is unchanged.</summary>
+		protected int optionalCostFloor(int ds)
+		{
+			InstrumentProfile p = InstrumentProfileOf(ds);
+			if (p != null && p.cost.known && p.costFloorTicks > 0) return p.costFloorTicks;
+			// no-cost only: an invalid config also leaves cost unknown with no mismatch key, but its floorSource is config-invalid
+			if (p != null && p.floorSource == FloorSource.NoCost)
+			{
+				if (!m_noCostRowWarned)
+				{
+					m_noCostRowWarned = true;
+					string sym = !string.IsNullOrEmpty(p.name) ? p.name : Bars.Info.Name;
+					traceAlways(ETraceLevel.Warning, sym, GetType().Name + " Warning: " + sym + " has no cost row; no cost floor applies, the stop distance is unchanged");
+				}
+				return 0;
+			}
+			return requireCostFloor(ds);
+		}
 
 		/// <summary>T-C2 (sandbox-roll-floor-migration §2, m-instr §9.1 rule 5): the one host check for every floor-using study. Returns
 		/// the M-INSTR cost floor of stream ds in ticks; with no known floor it logs an Error and throws unknown-field:cost

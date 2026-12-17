@@ -66,7 +66,7 @@ namespace PowerLanguage.Strategy
 	// Entry order: buy limit named PPBLE
 	// Exit orders: embedded GX (GxOrderPrefix PPBLE): the built-in fill-bar stop from exitPlan, then GX's working stop, single target and flat-by from exitBar
 	// Fill assumption: MultiCharts backtest fills on a later bar; no Bar Magnifier for the acceptance runs
-	// Costs: the M-INSTR cost floor widens the stop (ES 14 / MES 20 / NQ 19 / MNQ 35 ticks); no fallback floor: an unknown floor logs an Error and throws unknown-field:cost (#216)
+	// Costs: the M-INSTR cost floor widens the stop (ES 14 / MES 20 / NQ 19 / MNQ 35 ticks); a symbol with no cost row logs one Warning at startup and no cost floor applies, so the stop distance is unchanged (Ettienne 2026-12-16); any other unknown floor logs an Error and throws unknown-field:cost (#216)
 	//
 	// ## 12. Trade management
 	// While open: GX only (no break-even, no trail in v1, D-10 §2.7); the strategy sends no stop or target of its own
@@ -395,6 +395,7 @@ namespace PowerLanguage.Strategy
 		private int m_lastBar;
 		private bool m_cfgDone;
 		private int m_floorTicks;
+		private bool m_floorResolved;   // Ettienne 2026-12-16: the floor is resolved once at startup (optionalCostFloor)
 		private bool m_streamBad, m_streamErrDone;
 		private DateTime m_day, m_cutoffLogDay;
 		private bool m_dayDone;
@@ -446,7 +447,8 @@ namespace PowerLanguage.Strategy
 			base.StartCalc();   // Tick Count guard and INSTR build: loud, not caught
 			m_lastBar = -1;
 			m_cfgDone = false;
-			m_floorTicks = 0;
+			m_floorTicks = 0; m_floorResolved = false;
+			ensureFloor();   // Ettienne 2026-12-16: resolve the cost floor at startup, so a symbol with no cost row logs its one Warning there
 			m_streamBad = DevProfileDataStream != 1; m_streamErrDone = false;
 			m_day = DateTime.MinValue; m_cutoffLogDay = DateTime.MinValue;
 			m_dayDone = false;
@@ -473,6 +475,9 @@ namespace PowerLanguage.Strategy
 			if (StrategyInfo.MarketPosition != 0) return;
 			decide();
 		}
+
+		/// <summary>Embedded GX uses the same non-throwing floor as the strategy (Ettienne 2026-12-16): 0 = no cost row, no widening.</summary>
+		protected override int gxFloorTicks() { return optionalCostFloor(1); }
 
 		protected override void StopCalc() { base.StopCalc(); }
 
@@ -574,11 +579,12 @@ namespace PowerLanguage.Strategy
 			armExit(entry, structural, q);
 		}
 
-		/// <summary>D-10 §2.6 item 2 + T-C2 (#216, Ettienne 2026-12-15: Error plus exception everywhere): the M-INSTR cost floor through the shared
-		/// requireCostFloor(1), which logs the Error and throws unknown-field:cost when the floor is unknown (was one Error and no trades). No fallback floor.</summary>
+		/// <summary>D-10 §2.6 item 2 (rev 1.10, Ettienne 2026-12-16): the M-INSTR cost floor through the shared optionalCostFloor(1). A symbol with no
+		/// cost row at all logs one startup Warning and gets no floor (stop unchanged); a known floor is used as before; a symbol that has a cost row but
+		/// an unknown floor, or no profile, still goes through requireCostFloor (Error + throw unknown-field:cost, #216). No fallback floor.</summary>
 		private void ensureFloor()
 		{
-			if (m_floorTicks <= 0) m_floorTicks = requireCostFloor(1);
+			if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }
 		}
 
 		/// <summary>No entry order on or after the flat-by cutoff minus NoEntryMinutesBeforeFlat (as _PS_10 entryCutoff).</summary>
@@ -593,7 +599,7 @@ namespace PowerLanguage.Strategy
 
 		private double riskNow(double entry, double structural)
 		{
-			if (double.IsNaN(entry) || double.IsNaN(structural) || m_floorTicks <= 0) return double.NaN;
+			if (double.IsNaN(entry) || double.IsNaN(structural) || !m_floorResolved) return double.NaN;
 			return riskPerContract(entry, widenStop(BUY, entry, structural, m_floorTicks, tickSize()), Bars.Info.BigPointValue);
 		}
 

@@ -240,8 +240,9 @@ static class Program
 		// RB-14: every DeltaDiv order is UserSpecified
 		string ddr1 = Src("_DeltaDivRevFuturesLELX.Strategy.CS");
 		Check(!ddr1.Contains("Contracts.Default") && !ddr2.Contains("Contracts.Default"), "RB-14 no Contracts.Default in either DeltaDiv file");
-		Check(Regex.Matches(ddr1, @"Contracts\.UserSpecified").Count == 4 && Regex.Matches(ddr2, @"Contracts\.UserSpecified").Count == 5, "RB-14 4 + 5 UserSpecified orders (RB-40 added DdrFlat to both)");
-		Check(!Regex.IsMatch(ddr1 + ddr2, @"m_lx(Stop|Tgt)\.Send\([^,()]+\);"), "RB-14 every DeltaDiv exit Send passes a qty");
+		Check(Regex.Matches(ddr1, @"Contracts\.UserSpecified").Count == 1 && Regex.Matches(ddr2, @"Contracts\.UserSpecified").Count == 5, "RB-14 / D10-4 LELX has 1 UserSpecified order (the DDRLE entry; GX owns the exits) and LELX2 keeps its 5 (RB-40 added DdrFlat)");
+		Check(!Regex.IsMatch(ddr1, @"m_lx(Stop|Tgt|Flat)\b") && !ddr1.Contains("OrderCreator.Stop") && !ddr1.Contains("OrderCreator.Limit"), "RB-14 / D10-4 LELX has no m_lxStop / m_lxTgt / m_lxFlat and no OrderCreator.Stop / Limit");
+		Check(!Regex.IsMatch(ddr2, @"m_lx(Stop|Tgt)\.Send\([^,()]+\);"), "RB-14 every DeltaDiv LELX2 exit Send passes a qty");
 
 		// RB-15: daily bar by date, no lookahead (synthetic Data2, newest first: Mon 01-08 forming (16:00 stamp), Fri, Thu, Wed, Tue,
 		// [Mon 01-01 holiday], Fri 12-29, Thu 12-28)
@@ -542,16 +543,17 @@ static class Program
 
 		string lelx = Src("_DeltaDivRevFuturesLELX.Strategy.CS");
 		string lelx2 = Src("_DeltaDivRevFuturesLELX2.Strategy.CS");
-		Check(lelx.Contains("inFlatWindow()") && lelx.Contains("m_lxFlat") && lelx.Contains("\"DdrFlat\""), "RB-40 LELX has DdrFlat and uses the flat window");
+		Check(!lelx.Contains("inFlatWindow()") && !lelx.Contains("m_lxFlat") && !lelx.Contains("\"DdrFlat\"") && !lelx.Contains("FlatMinutesBeforeClose"), "RB-40 / D10-4 LELX has no DdrFlat flat window of its own any more (GX flat-by)");
+		string armLx = Body(lelx, "private void armExit(") ?? "";
+		Check(armLx.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && armLx.Contains("GxConfig.FlatByHHMM = flatByExchangeHhmm(-1);") && (Body(lelx, "private bool entryCutoff()") ?? "").Contains("gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat)"),
+			"RB-40 / D10-4 LELX flattens through GX FlatBy at the exchange-zone flat-by (flatByExchangeHhmm(-1)) and blocks entries NoEntryMinutesBeforeFlat before the cutoff");
 		Check(lelx2.Contains("inFlatWindow()") && lelx2.Contains("m_lxFlat") && lelx2.Contains("\"DdrFlat\""), "RB-40 LELX2 has DdrFlat and uses the flat window");
-		Check(lelx.Contains("minutesUntilRthValueEndEt(") && lelx.Contains("RthValueEndEt(") && !lelx.Contains("MinutesUntilClose(MarketSession.Rth)") && !lelx.Contains("minutesUntilGlobexCloseEt("),
-			"RB-40 LELX measures the flat window from RthValueEnd, not RthEnd or the Globex close");
 		Check(lelx2.Contains("minutesUntilRthValueEndEt(") && lelx2.Contains("RthValueEndEt(") && !lelx2.Contains("MinutesUntilClose(MarketSession.Rth)") && !lelx2.Contains("minutesUntilGlobexCloseEt("),
 			"RB-40 LELX2 measures the flat window from RthValueEnd, not RthEnd or the Globex close");
 		Check(lelx2.Contains("resetSessionEntries(") && lelx2.Contains("sessionEntryAllowed(") && lelx2.Contains("m_entriesThisSession++"),
 			"RB-39 LELX2 increments the per-session counter on Send and resets on a new Globex day");
-		Check(lelx.Contains("sameGlobexSession(GlobexDate(Bars.Time[swingAgo]), GlobexDate(Bars.Time[prevAgo]))"),
-			"RB-41 LELX rejects divergence when the previous swing is in an earlier Globex session");
+		Check(lelx.Contains("_DeltaDivRevFuturesSESX.samePeriod(fpS == null, fpP == null, fpS != null ? fpS.ResetKey : DateTime.MinValue, fpP != null ? fpP.ResetKey : DateTime.MinValue)") && !lelx.Contains("LelxRules.sameGlobexSession(") && !lelx.Contains("GlobexDate(Bars.Time[swingAgo])"),
+			"RB-41 / D10-4 LELX compares two swings only inside one CVD period (samePeriod over the Footprint ResetKey), not by Globex date");
 		Check(lelx2.Contains("sameGlobexSession(GlobexDate(m_price.Time[0]), GlobexDate(m_price.Time[1]))"),
 			"RB-41 LELX2 does not difference cumulative delta across a Globex reset");
 
@@ -779,7 +781,7 @@ static class Program
 		foreach (string f in new[] { "_EpisodicPivotLE.Strategy.CS", "_EpisodicPivotLELX.Strategy.CS", "_EpisodicPivotHighVolumeLE.Strategy.CS", "_EpisodicPivotHighVolumeLELX.Strategy.CS",
 			"_ParabolicShortSESX.Strategy.CS", "_QullamaggieBase.Strategy.CS", "_TimeRangeSignal.Strategy.CS", "_DeltaDivRevFuturesLELX2.Strategy.CS" })
 			Check(Src(f).Contains("logSkip(") || Src(f).Contains("noteSkip(") || Src(f).Contains("logMissingData("), "skip-log-2 " + f + " wires logSkip/noteSkip/logMissingData");
-		Check(Src("_DeltaDivRevFuturesLELX.Strategy.CS").Contains("logMissingData(\"Data2 cumulative delta\")"), "skip-log-2 DeltaDiv LELX missing Data2 goes through logMissingData");
+		{ string lxD = Src("_DeltaDivRevFuturesLELX.Strategy.CS"); Check(!lxD.Contains("BarsOfData(2)") && !lxD.Contains("DeltaType") && !File.ReadAllText(Path.Combine(s_root, "_DeltaDivRevFuturesLELX.Strategy.CS")).Contains("Data2 cumulative delta") && lxD.Contains("logMissingData(\"Data2 daily\")"), "skip-log-2 / D10-4 DeltaDiv LELX has no Data2 delta chart (no BarsOfData(2), no DeltaType) and a missing Data2 daily goes through logMissingData"); }
 
 		// ================= Batch 3 (RB-47..RB-62) =================
 		// RB-48 (Ettienne 2026-12-03): min stop is max(|close-MA|, MinStopAtrMult×ATR); risk-only sizing, no equity cap
@@ -1234,7 +1236,7 @@ static class Program
 			hosts.Add(Tuple.Create("_BreakoutBase.Strategy.CS", 2, oldBo));
 			foreach (string f in ep) hosts.Add(Tuple.Create(f + ".Strategy.CS", 2, oldEp));
 			hosts.Add(Tuple.Create("_ParabolicShortSESX.Strategy.CS", 3, oldEp));
-			hosts.Add(Tuple.Create("_DeltaDivRevFuturesLELX.Strategy.CS", 3, new[] { "RiskPercent", "MaximumEquityPerPosPercent" }));
+			hosts.Add(Tuple.Create("_DeltaDivRevFuturesLELX.Strategy.CS", 2, new[] { "RiskPercent", "MaximumEquityPerPosPercent" }));
 			hosts.Add(Tuple.Create("_DeltaDivRevFuturesLELX2.Strategy.CS", 3, new[] { "MaximumEquityPerPosPercent", "RiskBasedEntryPercent" }));
 			hosts.Add(Tuple.Create("sandbox/_A2_09_NoiseBandLong.Strategy.CS", 3, new string[0]));
 			hosts.Add(Tuple.Create("sandbox/_A2_54_UpGapPullback.Strategy.CS", 2, new string[0]));
@@ -1685,27 +1687,38 @@ static class Program
 				Check(Regex.IsMatch(rawD, @"// Input: [^\n]*\b" + m.Groups[1].Value + @"\b"), "D10 2.1 DDR SE header §17 documents " + m.Groups[1].Value);
 			Check(!Regex.IsMatch(sD, @"\[Input\] public (?!int |double |bool |ESizingMode |EExitControl |EFlowTickSource |_OrderFlow\.FlowQuality |_OrderFlow\.ResetMode |EDdrTarget )"), "D10 2.11 DDR SE: every input is a native type or a typed enum");
 			Check(Regex.Matches(sD, @"\[Input\]").Count == 26, "D10 2.11 / 6.5 DDR SE declares the 15 shared, 4 order-flow and 7 own inputs");
-			Check(!File.ReadAllText(Path.Combine(s_root, "_DeltaDivRevFuturesLELX.Strategy.CS")).Contains("D10-2"), "D10 6 / D4: the D10-2 PR did not touch the DeltaDiv LELX (D4 is the separate follow-up below)");
 		}
 
 		// -------- D4 follow-up (D-10 spec §8 (a), §10 D4): _DeltaDivRevFuturesLELX on the cost floor and the shared skip logging --------
 		{
 			const string fL = "_DeltaDivRevFuturesLELX.Strategy.CS";
 			string sL = Src(fL), rawL = File.ReadAllText(Path.Combine(s_root, fL));
-			string enL = Body(sL, "private void enterLong(") ?? "";
-			int lWrong = enL.IndexOf("stopBeyondEntry(true, close, structural)"), lFloor = enL.IndexOf("ensureFloor()"), lWiden = enL.IndexOf("widenStop(true, close, structural, m_floorTicks, tick)"),
-				lSize = enL.IndexOf("proposeSize(+1, close, structural, stopPrice)"), lHurdle = enL.IndexOf("LelxRules.MinProfit("), lArm = enL.IndexOf("m_stopPrice = stopPrice;");
-			Check(lWrong >= 0 && lFloor > lWrong && lWiden > lFloor && lSize > lWiden && lHurdle > lSize && lArm > lHurdle,
-				"D4 LELX enterLong order: wrong-side stop, cost floor, widened stop, proposeSize on (structural, widened), hurdle, arm");
+			string enL = Body(sL, "private void decide()") ?? "";
+			string axL = Body(sL, "private void armExit(") ?? "";
+			// D10-4 (D-10 §12.8 item 2; the spec's L1694-1698 are tests/RootStrategyTests/Program.cs lines at 19a9970): enterLong became decide(); the hurdle and m_stopPrice are gone (P-1)
+			int lWrong = enL.IndexOf("stopBeyondEntry(true, entry, structural)"), lFloor = lWrong < 0 ? -1 : enL.IndexOf("ensureFloor();", lWrong), lWiden = enL.IndexOf("widenStop(true, entry, structural, m_floorTicks, tick)"),
+				lSize = enL.IndexOf("proposeSize(+1, entry, structural, widened)"), lSend = enL.IndexOf("m_le.Send(q);"), lArmX = enL.IndexOf("armExit(");
+			int xPlan = axL.IndexOf("exitPlan(BUY,"), xJournal = axL.IndexOf("journalArm(");
+			Check(lWrong >= 0 && lFloor > lWrong && lWiden > lFloor && lSize > lWiden && lSend > lSize && lArmX > lSend && xPlan >= 0 && xJournal > xPlan,
+				"D4 / D10-4 LELX decide order: wrong-side stop, cost floor, widened stop, proposeSize on (structural, widened), entry send, armExit -> exitPlan(BUY, ..) -> journalArm");
 			Check(enL.Contains("logSkip(\"stop wrong side\"") && enL.IndexOf("logSkip(\"stop wrong side\"") < lFloor && !enL.Contains("close <= stopPrice"), "D4 LELX wrong-side stop is a rate-limited Info skip before the floor and the sizer (as #208), not an unthrottled trace");
-			Check(!Regex.IsMatch(sL, @"proposeSize\(\+1, close, stopPrice\)") && !enL.Contains("double stopPrice = swingLow - StopBufferTicks * tick;"), "D4 LELX no longer sizes or sends the unwidened structural stop");
-			Check(enL.Contains("m_stopPrice = stopPrice;") && enL.Contains("m_lxStop.Send(stopPrice, qty);"), "D4 LELX sends the widened stop it sized on");
+			Check(!Regex.IsMatch(sL, @"proposeSize\(\+1, (close|entry), (stopPrice|structural)\)") && !enL.Contains("double stopPrice = swingLow - StopBufferTicks * tick;"), "D4 LELX no longer sizes or sends the unwidened structural stop");
+			// D10-4 (tests/RootStrategyTests L1702 at 19a9970, per D-10 §12.8 item 2): no stop / target / flat sends of its own; GX takes the structural stop (EntryProvided) and widens it to the same floor
+			Check(!Regex.IsMatch(enL, @"m_lx(Stop|Tgt|Flat)") && !sL.Contains("OrderCreator.Stop") && !sL.Contains("OrderCreator.Limit") && axL.Contains("GxConfig.InitialStop = EInitialStop.EntryProvided;") && axL.Contains("exitPlan(BUY, entry, structural, q,"),
+				"D10-4 LELX sends no stop or target of its own: armExit sets GxConfig.InitialStop = EntryProvided and calls exitPlan(BUY, entry, structural, q, ..)");
 			string flL = Body(sL, "private void ensureFloor()") ?? "";
-			Check(flL.Contains("if (m_floorTicks <= 0) m_floorTicks = requireCostFloor(1);") && !sL.Contains("\"no-cost-floor\"") && !sL.Contains("m_floorBad"), "D4 LELX ensureFloor: the shared requireCostFloor(1), which logs the Error and throws unknown-field:cost (#216; was one Error and no trades)");
+			Check(flL.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && !sL.Contains("\"no-cost-floor\"") && !sL.Contains("m_floorBad") && Regex.Matches(sL, @"ensureFloor\(\);").Count == 3, "D4 / D10-4 LELX ensureFloor: the non-throwing optionalCostFloor(1) (Ettienne 2026-12-16), resolved at startup and read again at both call sites (gates and after the point-value check)");
 			Check(Body(sL, "override void StartCalc()") != null && (Body(sL, "override void StartCalc()") ?? "").Contains("m_floorTicks = 0;"), "D4 LELX StartCalc resets the floor state (m_floorBad removed by #216)");
 			Check(!sL.Contains("trace(ETraceLevel.Info, $\"skip size") && !sL.Contains("trace(ETraceLevel.Info, $\"skip target"), "D4 LELX skip lines go through logSkip (rate-limited), not per-bar Info traces");
-			foreach (string key in new[] { "stop wrong side", "point value missing", "no target clears hurdle", "higher low not stall", "cvd across reset", "delta unavailable", "no divergence", "cvd not rising", "close below swing", "chase", "close not bullish", "not RTH", "entry window (flat-by)", "session entry limit", "position open", "order pending" })
-				Check(sL.Contains("logSkip(\"" + key + "\""), "D4 LELX skip key '" + key + "'");
+			// D10-4 (tests/RootStrategyTests L1707-1708 at 19a9970, per D-10 §12.8 item 2): delta unavailable, position open and order pending are removed (§12.5); the noteSkip keys are counted, not logged
+			foreach (string key in new[] { "stop wrong side", "point value missing", "no target clears hurdle", "higher low not stall", "cvd across reset", "no divergence", "cvd not rising", "close below swing", "chase", "close not bullish", "not RTH", "session entry limit", "flow quality", "warm-up", "roll day" })
+				Check(sL.Contains("logSkip(\"" + key + "\""), "D4 / D10-4 LELX skip key '" + key + "'");
+			Check(sL.Contains("\"profile stream not data1\", _POCPullbackLELX.skipDetail("), "D10-4 LELX skip key 'profile stream not data1' (Error once, then Info)");
+			foreach (string key in new[] { "flow recalc pending", "entry window (flat-by)" })
+				Check(sL.Contains("noteSkip(\"" + key + "\")") && !sL.Contains("logSkip(\"" + key + "\""), "D10-4 LELX '" + key + "' is a noteSkip count (no line, §12.5 / K-L10)");
+			Check(sL.Contains("logMissingData(\"Data2 daily\")"), "D10-4 LELX missing Data2 daily goes through logMissingData ('data series missing')");
+			foreach (string key in new[] { "delta unavailable", "position open", "order pending" })
+				Check(!sL.Contains("\"" + key + "\""), "D10-4 LELX key removed: '" + key + "'");
 			string badSkip = sL.Split('\n').FirstOrDefault(l => l.Contains("logSkip(\"") && !l.Contains("skip(") && !l.Contains("skipDetail("));
 			Check(badSkip == null, "D4 LELX every host skip detail ends with risk$/ct(..) rule(..): " + badSkip);
 			Check(new[] { "capByNotional(", "riskBasedPositionSize(", "equityBasedPositionSize(", "MaximumEquityPerPosPercent", "MaxContracts", "Math.Max(1,", "RiskPercent" }.All(x => !sL.Contains(x)) && !Regex.IsMatch(sL, @"qty\s*=\s*1;"), "D4 LELX has no notional cap or percent-of-equity sizing helpers and no sizing cap of its own");
@@ -1715,12 +1728,16 @@ static class Program
 				"D4 LELX long: the stop is the lower of the structural stop and entry - floor (a wider structural stop is kept)");
 			Check(Math.Abs(Ppb.riskPerContract(5003.0, Ppb.widenStop(true, 5003.0, 4999.75, 14, 0.25), 50.0) - 175.0) < 1e-9 && Ppb.stopBeyondEntry(true, 5000.0, 4999.75) && !Ppb.stopBeyondEntry(true, 5000.0, 5000.0) && !Ppb.stopBeyondEntry(true, 5000.0, 5000.25),
 				"D4 LELX long: risk per contract on the widened stop (ES 3.50 x 50 = 175.00); a stop at or above the entry is the wrong side");
-			// K7: the journal plan is armed at the entry send, as exitPlan arms it for the sibling D-10 strategies
-			string armL = "if (journalOn()) journalArm(\"LEDDR\", close, stopPrice, target.orderPrice);";
-			int iArm = enL.IndexOf(armL, StringComparison.Ordinal), iSend = enL.IndexOf("m_le.Send(qty);", StringComparison.Ordinal);
-			Check(iArm >= 0 && iSend > iArm && iSend - iArm < 120 && Regex.Matches(sL, @"journalArm\(").Count == 1, "K7 LELX arms the journal (journalArm LEDDR, planned entry = close, initial stop, target) right before the entry send, once");
-			Check(enL.Contains("m_stopPrice = stopPrice;") && enL.Contains("double stopPrice = _POCPullbackLELX.widenStop(true, close, structural, m_floorTicks, tick);") && enL.IndexOf("double stopPrice = _POCPullbackLELX.widenStop", StringComparison.Ordinal) < iArm,
-				"K7 LELX journal initialStop is the widened stop that is sent (stopPrice), not the structural stop");
+			// K7 / D10-4 (tests/RootStrategyTests L1719-1723 at 19a9970, per D-10 §12.8 item 2): the entry send comes first, then armExit -> exitPlan(.., DDRLE), then exactly one journalArm for the entry
+			// name with the widened stop and the planned target (exitPlan arms it with no target; a later journalArm for the same name replaces it)
+			int iSend = enL.IndexOf("m_le.Send(q);", StringComparison.Ordinal), iArmX = enL.IndexOf("armExit(entry, structural, widened, q, targetPts);", StringComparison.Ordinal);
+			Check(iSend >= 0 && iArmX > iSend && axL.Contains("exitPlan(BUY, entry, structural, q, market(structural), ID);") && axL.Contains("if (journalOn()) journalArm(ID, entry, widened, plannedTarget);")
+				&& axL.IndexOf("journalArm(ID, entry, widened,") > axL.IndexOf("exitPlan(BUY,") && Regex.Matches(sL, @"journalArm\(").Count == 1 && !sL.Contains("journalArm(\"LEDDR\"") && sL.Contains("private const string ID = \"DDRLE\";"),
+				"K7 / D10-4 LELX: m_le.Send(q) first, then armExit -> exitPlan(BUY, .., DDRLE) -> exactly one journalArm(DDRLE, entry, widened, plannedTarget); no journalArm(\"LEDDR\"");
+			Check(axL.Contains("ExitSession.RoundAway(entry, entry + TargetR * (entry - widened), tickSize())") && axL.Contains("TargetMode == EDdrTarget.Structural ? entry + targetPts"),
+				"K7 / D10-4 LELX journal target: RMultiple = entry + TargetR x (entry - widened) rounded away from the entry to the next tick (GX §4.2); Structural = the chosen level");
+			Check(enL.Contains("double widened = _POCPullbackLELX.widenStop(true, entry, structural, m_floorTicks, tick);") && enL.IndexOf("double widened = _POCPullbackLELX.widenStop", StringComparison.Ordinal) < iArmX,
+				"K7 LELX journal initialStop is the widened stop (widened), not the structural stop");
 			Check(Src("_CustomSignal.Strategy.CS").Contains("m_journalArms[entryOrderName] = new JournalArm { tag = entryOrderName, plannedEntry = plannedEntry, initialStop = initialStop, target = target, context = ctx };")
 				&& Src("_CustomSignal.Strategy.CS").Contains("double riskPerUnit = armed ? Math.Abs(entryPrice - arm.initialStop) : double.NaN;"),
 				"K7 the journal keeps plannedEntry / initialStop / target from journalArm and measures riskTicks from the armed initialStop");
@@ -1731,6 +1748,143 @@ static class Program
 			// armed fields, structural stop already wider than the floor: initialStop stays the structural stop
 			double wStop = Ppb.widenStop(true, jEntry, 4990.0, 14, 0.25);
 			Check(wStop == 4990.0 && Math.Abs((jEntry - wStop) / 0.25 - 52) < 1e-9, "K7 LELX journal: a structural stop wider than the floor is the initialStop (riskTicks 52)");
+		}
+
+		// -------- D-10 D10-4 (specs/d10-orderflow-strategies-spec.md §12): _DeltaDivRevFuturesLELX on GX exits and the host CVD --------
+		{
+			double tk = 0.25;
+			// §12.8 item 1: LE rule helpers in LELX's <rb-pure> region (LelxSession)
+			Check(LelxSess.swingLowAt(new[] { 12.0, 11.5, 11.0, 10.0, 10.5, 11.0, 12.0 }, 3), "D10-4 swing low: Low[k] <= every Low[0..2k]");
+			Check(LelxSess.swingLowAt(new[] { 10.0, 11.5, 11.0, 10.0, 10.5, 11.0, 12.0 }, 3), "D10-4 swing low: an equal low in the window still confirms (only a strict undercut rejects, as before)");
+			Check(!LelxSess.swingLowAt(new[] { 9.75, 11.5, 11.0, 10.0, 10.5, 11.0, 12.0 }, 3) && !LelxSess.swingLowAt(new[] { 12.0, 11.5, 11.0, 10.0, 10.5, 11.0, 9.5 }, 3), "D10-4 swing low: a lower low on either side rejects");
+			Check(!LelxSess.swingLowAt(new[] { 1.0, 2.0, 3.0 }, 3) && !LelxSess.swingLowAt(new[] { 0.0, 0.0, 0.0 }, 1) && !LelxSess.swingLowAt(new[] { 1.0, double.NaN, 1.0 }, 1) && !LelxSess.swingLowAt(null, 1) && !LelxSess.swingLowAt(new[] { 2.0, 1.0, 2.0 }, 0),
+				"D10-4 swing low: short window, non-positive / NaN low, k < 1 reject");
+			Check(LelxSess.stallOrLowerLow(4999.75, 5000.0, 1, tk) && LelxSess.stallOrLowerLow(5000.0, 5000.0, 1, tk) && LelxSess.stallOrLowerLow(5000.25, 5000.0, 1, tk) && !LelxSess.stallOrLowerLow(5000.5, 5000.0, 1, tk)
+				&& !LelxSess.stallOrLowerLow(5000.25, 5000.0, 0, tk), "D10-4 step 1 stall: lower, equal or within EqualLowTicks above the previous low (boundary inclusive); a clearly higher low is no setup");
+			Check(LelxSess.bullishDivergence(620, 500, 120) && !LelxSess.bullishDivergence(619.5, 500, 120) && LelxSess.bullishDivergence(500, 500, 0) && !LelxSess.bullishDivergence(499, 500, 0) && LelxSess.bullishDivergence(-380, -500, 120),
+				"D10-4 step 5 bullish divergence: cS >= cP + minRise (cS = cP + minRise passes; DeltaRiseMult 0 gives cS >= cP)");
+			Check(LelxSess.cvdRising(390, 380) && !LelxSess.cvdRising(380, 380) && !LelxSess.cvdRising(370, 380), "D10-4 step 6 momentum: c0 > cS (c0 = cS fails)");
+			Check(LelxSess.noChaseLong(5002.0, 5000.0, 8, tk) == 0 && LelxSess.noChaseLong(5000.0, 5000.0, 8, tk) == 0 && LelxSess.noChaseLong(5002.25, 5000.0, 8, tk) == 2 && LelxSess.noChaseLong(4999.75, 5000.0, 8, tk) == 1,
+				"D10-4 step 7 no chase: close - low = MaxEntryDistanceTicks x tick passes; above it is 'chase' (2); below the low is 'close below swing' (1)");
+			Check(LelxSess.bullishClose(5001.0, 5000.0) && !LelxSess.bullishClose(5000.0, 5000.0) && !LelxSess.bullishClose(4999.75, 5000.0), "D10-4 step 8 bullish close: close > open");
+			Check(Near(LelxSess.ddrLeStructuralStop(4999.75, 1, tk), 4999.5) && Near(LelxSess.ddrLeStructuralStop(4999.75, 0, tk), 4999.75), "D10-4 12.3 structural stop = swing low - StopBufferTicks x tick");
+			// mirror checks against DdrSeRules
+			Random mr = new Random(20261215);
+			bool mirror = true; string mirrorBad = null;
+			for (int n = 0; n < 4000 && mirror; n++)
+			{
+				double a = Math.Round(mr.NextDouble() * 2000 - 1000), b = Math.Round(mr.NextDouble() * 2000 - 1000), m = Math.Round(mr.NextDouble() * 200);
+				double l = 5000 + mr.Next(-8, 9) * tk, p = 5000 + mr.Next(-8, 9) * tk, c = 5000 + mr.Next(-12, 13) * tk, o = 5000 + mr.Next(-4, 5) * tk;
+				int e = mr.Next(0, 4), mx = mr.Next(1, 10), bf = mr.Next(0, 4);
+				if (LelxSess.bullishDivergence(a, b, m) != DdrSe.bearishDivergence(-a, -b, m)) { mirror = false; mirrorBad = "divergence " + a + "/" + b + "/" + m; }
+				else if (LelxSess.stallOrLowerLow(l, p, e, tk) != DdrSe.stallOrHigherHigh(-l, -p, e, tk)) { mirror = false; mirrorBad = "stall " + l + "/" + p + "/" + e; }
+				else if (LelxSess.cvdRising(a, b) != DdrSe.cvdFalling(-a, -b)) { mirror = false; mirrorBad = "momentum " + a + "/" + b; }
+				else if ((LelxSess.noChaseLong(c, l, mx, tk) == 0) != DdrSe.noChase(-c, -l, mx, tk)) { mirror = false; mirrorBad = "chase " + c + "/" + l + "/" + mx; }
+				else if (LelxSess.bullishClose(c, o) != DdrSe.bearishClose(-c, -o)) { mirror = false; mirrorBad = "close " + c + "/" + o; }
+				else if (!Near(LelxSess.ddrLeStructuralStop(l, bf, tk), -DdrSe.ddrStructuralStop(-l, bf, tk))) { mirror = false; mirrorBad = "stop " + l + "/" + bf; }
+				double[] lows = new double[7], highs = new double[7];
+				for (int i = 0; i < 7; i++) { lows[i] = 10 + mr.Next(0, 6) * tk; highs[i] = 100 - lows[i]; }
+				if (mirror && LelxSess.swingLowAt(lows, 3) != DdrSe.swingHighAt(highs, 3)) { mirror = false; mirrorBad = "swing " + string.Join(",", lows); }
+			}
+			Check(mirror, "D10-4 mirror: bullishDivergence(a, b, m) == bearishDivergence(-a, -b, m), stallOrLowerLow(l, p) == stallOrHigherHigh(-l, -p), cvdRising == cvdFalling(-), noChaseLong == noChase(-), bullishClose == bearishClose(-), stop, swing (100 - low) " + mirrorBad);
+			// §12.3.1 structuralTargetLong: nearest level above the entry at least TargetR x R away
+			var lv = new List<double> { 4990.0, 5003.0, 5006.0, 5004.0, 5010.0, double.NaN, -1.0, double.PositiveInfinity, 0.0 };
+			Check(Near(LelxSess.structuralTargetLong(5000.0, 2.0, 2.0, lv), 5004.0), "D10-4 12.3.1 Structural: the nearest qualifying level above the entry (5004 at exactly 2 R; 5003 is inside the hurdle, 4990 below the entry)");
+			Check(Near(LelxSess.structuralTargetLong(5000.0, 2.0, 1.0, lv), 5003.0) && double.IsNaN(LelxSess.structuralTargetLong(5000.0, 2.0, 6.0, lv)) && double.IsNaN(LelxSess.structuralTargetLong(5000.0, 0.0, 2.0, lv)) && double.IsNaN(LelxSess.structuralTargetLong(5000.0, 2.0, 2.0, null))
+				&& double.IsNaN(LelxSess.structuralTargetLong(5000.0, 2.0, 2.0, new List<double> { 4995.0, 4999.0 })), "D10-4 12.3.1 Structural: a lower hurdle takes the nearer level; none qualifies / no risk / no levels / only levels below -> NaN ('no target clears hurdle')");
+			// mirror of SESX structuralTarget by reflection about 6000 (distances kept, side swapped)
+			var lvS = lv.Where(x => x > 0 && !double.IsInfinity(x)).Select(x => 12000.0 - x).ToList();
+			Check(Near(12000.0 - DdrSe.structuralTarget(7000.0, 2.0, 2.0, lvS), LelxSess.structuralTargetLong(5000.0, 2.0, 2.0, lv)), "D10-4 12.3.1 structuralTargetLong mirrors SESX structuralTarget");
+			// §12.6 out-of-range inputs name the input; the defaults pass
+			Check(LelxSess.ddrLeInputProblem(3, 1, 1.0, 8, 1, 2.0, 0, 20) == null && LelxSess.ddrLeInputProblem(1, 0, 0.0, 1, 0, 0.01, 0, 5) == null, "D10-4 12.6 the defaults and the range minimums pass");
+			var bads = new[] {
+				Tuple.Create(LelxSess.ddrLeInputProblem(0, 1, 1.0, 8, 1, 2.0, 0, 20), "PivotStrength(0)"),
+				Tuple.Create(LelxSess.ddrLeInputProblem(3, -1, 1.0, 8, 1, 2.0, 0, 20), "EqualLowTicks(-1)"),
+				Tuple.Create(LelxSess.ddrLeInputProblem(3, 1, -0.5, 8, 1, 2.0, 0, 20), "DeltaRiseMult(-0.5)"),
+				Tuple.Create(LelxSess.ddrLeInputProblem(3, 1, double.NaN, 8, 1, 2.0, 0, 20), "DeltaRiseMult("),
+				Tuple.Create(LelxSess.ddrLeInputProblem(3, 1, 1.0, 0, 1, 2.0, 0, 20), "MaxEntryDistanceTicks(0)"),
+				Tuple.Create(LelxSess.ddrLeInputProblem(3, 1, 1.0, 8, -1, 2.0, 0, 20), "StopBufferTicks(-1)"),
+				Tuple.Create(LelxSess.ddrLeInputProblem(3, 1, 1.0, 8, 1, 0.0, 0, 20), "TargetR(0)"),
+				Tuple.Create(LelxSess.ddrLeInputProblem(3, 1, 1.0, 8, 1, 2.0, -1, 20), "MaxEntriesPerSession(-1)"),
+				Tuple.Create(LelxSess.ddrLeInputProblem(3, 1, 1.0, 8, 1, 2.0, 0, 4), "CalibSessions(4)") };
+			foreach (var bd in bads) Check(bd.Item1 != null && bd.Item1.StartsWith(bd.Item2, StringComparison.Ordinal) && bd.Item1.Contains(" must be "), "D10-4 12.6 out of range names the input: " + bd.Item2 + " -> " + bd.Item1);
+
+			// §12.8 item 3: new source pins
+			const string fX = "_DeltaDivRevFuturesLELX.Strategy.CS";
+			string sX = Src(fX), rawX = File.ReadAllText(Path.Combine(s_root, fX));
+			Check(Regex.IsMatch(sX, @"\[IOGMode\(IOGMode\.Disabled\)\]\s*public class _DeltaDivRevFuturesLELX : _VolumeProfileFuturesBase"), "D10-4 12.2 LELX: [IOGMode(IOGMode.Disabled)] on _VolumeProfileFuturesBase");
+			string crX = Body(sX, "override void Create()") ?? "";
+			Check(crX.Contains("OrderFlowEnabled = true;") && crX.Contains("RollDetection = ERollDetection.Table;") && crX.Contains("RollTableFromProfile = true;") && crX.IndexOf("createGxOrders();") > crX.IndexOf("GxOrderPrefix = ID;")
+				&& crX.Contains("m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, ID, EOrderAction.Buy));") && !sX.Contains("UsesConfluenceZones"),
+				"D10-4 12.2 LELX Create: RollDetection Table (P-11), GX orders with prefix DDRLE, the DDRLE Buy entry (P-7), OrderFlowEnabled; no confluence zones (P-1)");
+			string scX = Body(sX, "override void StartCalc()") ?? "";
+			int bX = scX.IndexOf("base.StartCalc()");
+			Func<string, bool> beforeBase = x => { int i = scX.IndexOf(x); return i >= 0 && i < bX; };
+			Check(bX > 0 && beforeBase("LelxRules.ddrLeInputProblem(") && scX.Contains("throw new ArgumentException(msg);") && scX.Contains("traceAlways(ETraceLevel.Error, null, msg);") && beforeBase("sizerNeeds(") && beforeBase("FlowTickSource = FlowSource;") && beforeBase("FlowCfg.ResetMode = CvdReset;")
+				&& beforeBase("if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;") && beforeBase("DevelopingSource = EDevelopingSource.Own;") && scX.IndexOf("m_absDelta = new _OrderFlow.SessionPercentile(CalibSessions);") > bX && !sX.Contains("validateInputs"),
+				"D10-4 12.2 LELX StartCalc: input check (Error + throw), sizerNeeds, FlowTickSource and FlowCfg.ResetMode, Own RTH for Structural, roll Off off futures, all before base.StartCalc; state reset after");
+			string cbX = Body(sX, "override void CalcBar()") ?? "";
+			int cClose = cbX.IndexOf("if (Bars.Status != EBarState.Close) return;"), cGuard = cbX.IndexOf("if (Bars.CurrentBar == m_lastBar) return;"), cExit = cbX.IndexOf("exitBar();"), cSwing = cbX.IndexOf("advanceSwing();"), cDecide = cbX.IndexOf("if (pos == 0 && m_candBar == Bars.CurrentBar) decide();"), cFeed = cbX.IndexOf("feedCalibrator();");
+			Check(cClose >= 0 && cGuard > cClose && cExit > cGuard && cSwing > cExit && cDecide > cSwing && cFeed > cDecide && cbX.Contains("if (m_armed && pos == 0 && m_prevPosition == 0) { exitDisarm(); m_armed = false; }"),
+				"D10-4 12.2 LELX CalcBar: closed bars, bar guard, exitBar, safety net, swing state, decide when flat, calibrator last");
+			string axX = Body(sX, "private void armExit(") ?? "";
+			foreach (string g in new[] { "GxConfig.InitialStop = EInitialStop.EntryProvided;", "GxConfig.TargetMode = ETargetMode.SingleTarget;", "GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple; GxConfig.FinalTargetValue = TargetR;",
+				"GxConfig.FinalTargetUnit = ETriggerUnit.Points; GxConfig.FinalTargetValue = targetPts;", "GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;", "GxConfig.BreakEven = EBreakEven.Off;", "GxConfig.TrailMode = ETrailMode.None;",
+				"GxConfig.SessionExit = ESessionExit.FlatBy;", "GxConfig.FlatByHHMM = flatByExchangeHhmm(-1);", "GxConfig.MaxHoldDays = 0;", "GxConfig.RollExit = ERollExit.FlattenBeforeSplice;", "GxConfig.ExitControl = ExitControl;",
+				"GxConfig.ControlExitBarsM1 = ControlExitBarsM1; GxConfig.ControlExitBarsM5 = ControlExitBarsM5; GxConfig.ControlExitBarsM15 = ControlExitBarsM15;", "GxConfig.ControlExitBarsH1 = ControlExitBarsH1; GxConfig.ControlExitBarsD1 = ControlExitBarsD1;" })
+				Check(axX.Contains(g), "D10-4 12.3 LELX GX config: " + g);
+			Check(Regex.Matches(sX, @"EOrderAction\.").Count == 1 && sX.Contains("EOrderAction.Buy") && !sX.Contains("EOrderAction.SellShort") && !Regex.IsMatch(sX, @"EOrderAction\.Sell\b") && sX.Contains("private const bool BUY = true;"), "D10-4 12.0 LELX is long only: one Buy entry, no Sell or SellShort order of its own");
+			Check(!sX.Contains("Enum.Parse") && !sX.Contains("GetProperty(\"") && !sX.Contains("GetField(\"") && !sX.Contains("StreamWriter") && !sX.Contains("ATCenterProxy"), "D10-4 LELX typed API only (no Enum.Parse, no reflection by name), per-line logs (no StreamWriter)");
+			Check(!Regex.IsMatch(sX, @"^\s*(public |private |protected |internal )?static (?!readonly\b|class\b)[\w<>\[\],\.]+ \w+\s*(=[^>=]|;)", RegexOptions.Multiline), "D10-4 LELX has no static mutable field");
+			string badX = sX.Split('\n').FirstOrDefault(l => l.Contains("logSkip(") && !l.Contains("skipDetail(") && !l.Contains("skip("));
+			Check(badX == null, "D10-4 12.5 every LELX logSkip line ends with risk$/ct(..) rule(..) (skipDetail): " + badX);
+			var keysX = Regex.Matches(sX, @"(?:logSkip\((?:[^""\n]*?, )?|noteSkip\()""([^""]+)""").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().ToList();
+			Check(keysX.Count >= 18 && keysX.All(k => !Regex.IsMatch(k, @"\d") || k == "profile stream not data1"), "D10-4 2.9 LELX skip keys have no digit except 'profile stream not data1' (" + string.Join(" | ", keysX) + ")");
+			// §12.6 inputs: 15 shared + 4 order-flow + 7 own, each documented in header §17, native or typed
+			Check(Regex.Matches(sX, @"\[Input\]").Count == 26, "D10-4 12.6 LELX declares the 15 shared, 4 order-flow and 7 own inputs");
+			foreach (Match m in Regex.Matches(sX, @"\[Input\] public [\w\.]+ (\w+) \{"))
+				Check(Regex.IsMatch(rawX, @"// Input: [^\n]*\b" + m.Groups[1].Value + @"\b"), "D10-4 12.6 LELX header §17 documents " + m.Groups[1].Value);
+			Check(!Regex.IsMatch(sX, @"\[Input\] public (?!int |double |bool |ESizingMode |EExitControl |EFlowTickSource |_OrderFlow\.FlowQuality |_OrderFlow\.ResetMode |EDdrTarget )"), "D10-4 12.6 LELX: every input is a native type or a typed enum");
+			foreach (string gone in new[] { "ProfitFactor", "MinDeltaRise", "AllowOutsideRth", "AllowAsia", "OneTradePerGlobexDay", "FlatMinutesBeforeClose", "TargetScanCount", "ProfileLookback", "HvnStrengthFloor", "TargetAtTouch" })
+				Check(!Regex.IsMatch(sX, @"\b" + gone + @"\b"), "D10-4 12.6 LELX input removed: " + gone);
+			string ctX = Body(sX, "public _DeltaDivRevFuturesLELX(object _ctx)") ?? "";
+			Check(ctX.Contains("NoEntryMinutesBeforeFlat = 25;") && ctX.Contains("MaxEntriesPerSession = 0;") && ctX.Contains("TargetR = 2.0;") && ctX.Contains("ExitControl = EExitControl.None;")
+				&& ctX.Contains("ControlExitBarsM1 = 30; ControlExitBarsM5 = 12; ControlExitBarsM15 = 8; ControlExitBarsH1 = 6; ControlExitBarsD1 = 5;") && ctX.Contains("FlowSource = EFlowTickSource.DataLoader;")
+				&& ctX.Contains("MinFlowQuality = _OrderFlow.FlowQuality.Medium;") && ctX.Contains("CvdReset = _OrderFlow.ResetMode.Session;") && ctX.Contains("CalibSessions = 20;")
+				&& ctX.Contains("PivotStrength = 3; EqualLowTicks = 1; DeltaRiseMult = 1.0; MaxEntryDistanceTicks = 8; StopBufferTicks = 1;") && ctX.Contains("RequireBullishClose = true;") && ctX.Contains("TargetMode = EDdrTarget.RMultiple;")
+				&& ctX.Contains("AdvDataStream = DEFAULT_ADV_DATA_STREAM;") && sX.Contains("public const int DEFAULT_ADV_DATA_STREAM = 2;") && !crX.Contains("TargetR =") && !crX.Contains("PivotStrength ="),
+				"D10-4 12.2 / 12.6 LELX defaults set in the constructor (not Create): 25 / 0 / 2.0 R / None / 30-12-8-6-5 / DataLoader / Medium / Session / 20 / 3-1-1.0-8-1 / true / RMultiple / Data2");
+			// §12.4.3 decide steps 1-10 in order
+			string dX = Body(sX, "private void decide()") ?? "";
+			string[] orderX = { "LelxRules.stallOrLowerLow(", "_DeltaDivRevFuturesSESX.samePeriod(", "CumDelta(k)", "m_absDelta.Ready", "LelxRules.bullishDivergence(", "LelxRules.cvdRising(", "LelxRules.noChaseLong(", "LelxRules.bullishClose(",
+				"if (!IsRth())", "if (!IsExist(2)) { logMissingData(\"Data2 daily\"); return; }", "ensureFloor();", "sessionEntryAllowed(entries, MaxEntriesPerSession)", "if (rollOn(1))", "if (entryCutoff()) return;",
+				"LelxRules.ddrLeStructuralStop(", "stopBeyondEntry(true, entry, structural)", "\"point value missing\"", "ensureFloor();", "widenStop(true, entry, structural, m_floorTicks, tick)", "riskPerContract(entry, widened, pointValue)",
+				"structuralLevel(entry, entry - widened, risk, out level)", "targetPts = level - entry;", "if (RecalcPending) { noteSkip(\"flow recalc pending\"); return; }", "proposeSize(+1, entry, structural, widened)", "if (q < 1) return;", "m_le.Send(q);", "armExit(entry, structural, widened, q, targetPts);", "m_armed = true;" };
+			int prevX = -1; string brokeX = null;
+			foreach (string o in orderX) { int i = dX.IndexOf(o, prevX + 1, StringComparison.Ordinal); if (i < 0) { brokeX = o; break; } prevX = i; }
+			Check(brokeX == null, "D10-4 12.4.3 LELX decide runs steps 1-10 in the spec order (first missing or out of order: " + brokeX + ")");
+			Check(dX.Contains("_DeltaDivRevFuturesSESX.minDeltaFall(DeltaRiseMult, m_absDelta.Percentile(0.5))") && dX.Contains("CumDelta(prevAgo)") && dX.Contains("CumDelta(0)") && dX.Contains("Footprint(k), fpP = Footprint(prevAgo)"),
+				"D10-4 12.4 LELX reads the host CVD from Data1 (Footprint / CumDelta) with the self-calibrated threshold (P-2)");
+			Check(!sX.Contains("BarsOfData(2)") && !sX.Contains("DeltaType") && !rawX.Contains("Data2 cumulative delta") && !rawX.Contains("Data2 is not setup as a cumulative delta chart"), "D10-4 12.4.5 LELX has no Data2 delta chart read and no Data2-delta Error (P-5)");
+			string fcX = Body(sX, "private void feedCalibrator()") ?? "";
+			Check(fcX.Contains("if (!IsRth() || rollOn(1)) return;") && fcX.Contains("BarDelta(0)") && fcX.Contains("d.Quality > MinFlowQuality") && fcX.Contains("m_absDelta.Add(tradingDayKey(Bars.Time[0]), Math.Abs(d.Value));"), "D10-4 12.4.3 calibrator: |BarDelta(0)| of closed RTH non-roll bars at or better than MinFlowQuality");
+			string slX = Body(sX, "private bool structuralLevel(") ?? "";
+			Check(slX.Contains("if (m_streamBad)") && slX.Contains("PriorRthProfile()") && slX.Contains("priorProfileProblem(") && slX.Contains("levels.Add(prior.poc); levels.Add(prior.vah);") && slX.Contains("prior.hvns") && slX.Contains("levels.Add(dev.poc); levels.Add(dev.vah);") && !slX.Contains(".val")
+				&& slX.Contains("LelxRules.structuralTargetLong(entry, riskDistance, TargetR, levels)") && slX.Contains("\"no target clears hurdle\""), "D10-4 12.3.1 Structural levels: usable prior POC / VAH / HVN peaks and today's RTH POC / VAH, above the entry");
+			Check(!Regex.IsMatch(dX, "\"no target clears hurdle\"") && !sX.Contains("GetConfluenceTargets(") && !sX.Contains("trySelectTarget") && !sX.Contains("ExitCandidate") && !sX.Contains("LelxRules.MinProfit("),
+				"D10-4 12.3.1 / P-10 the confluence scanner and the ProfitFactor hurdle are gone; 'no target clears hurdle' fires only in the Structural choice");
+			foreach (string gone in new[] { "maintainProtection", "resendProtection", "clearTicket", "inFlatWindow", "sessionAllowsEntry", "blockedByDayLimit", "deltaStreamReady", "m_stopPrice", "m_targetPrice", "m_armBar", "m_seenLong", "m_data2Missing", "m_entryGlobexDate", "m_unconnectedWarned" })
+				Check(!sX.Contains(gone), "D10-4 12.2 LELX member removed: " + gone);
+			string ecX = Body(sX, "private bool entryCutoff()") ?? "";
+			Check(ecX.Contains("if (!gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat)) return false;") && ecX.Contains("\"entry blocked: \" + gxEntryCutoffNote(-1, NoEntryMinutesBeforeFlat)") && ecX.Contains("noteSkip(\"entry window (flat-by)\");"),
+				"D10-4 12.3 entry cutoff: gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat), a once-a-day Journal note, and noteSkip('entry window (flat-by)')");
+			string cfX = Body(sX, "private void writeCfg()") ?? "";
+			Check(cfX.Contains("\"CFG \" + ID + \" _DeltaDivRevFuturesLELX side(\"") && cfX.Contains("flow(on src=\" + FlowSource.ToString()") && cfX.Contains("\" gx(target=\"") && cfX.Contains("DeltaRiseMult=") && cfX.Contains("RequireBullishClose=") && cfX.Contains("EqualLowTicks="),
+				"D10-4 12.5 one CFG DDRLE line with flow(..), gx(..) and every input");
+			Check(rawX.Contains("// Rules version: D-10 spec rev 1.7 §12") && rawX.Contains("superseded by D-10 spec rev 1.7 §12") && Regex.Matches(rawX, @"// ## \d+\. ").Count == 22 && rawX.Contains("// Long only:")
+				&& rawX.Contains("// Catalogue ID: none (owner variant of OF-05)") && rawX.Contains("Data2: daily, same symbol") && !sX.Contains("/// <summary>\n\t/// Delta divergence reversal long"),
+				"D10-4 12.6 LELX 22-section research header (rules version rev 1.7 §12, long-only statement, Data2 daily, old design marked superseded)");
+			Check(rawX.Contains("// <lelx-rules>") && rawX.Contains("// </lelx-rules>") && rawX.Contains("public static class LelxRules") && Regex.Matches(rawX, @"// <rb-pure>").Count == 1, "D10-4 12.0 LelxRules stays (LELX2 and VpHelperTests use it); the LE helpers sit in its one <rb-pure> region");
 		}
 
 
@@ -1932,6 +2086,49 @@ static class Program
 			// all seven D-10 files are implemented now
 			foreach (string f in d10All)
 				Check(!File.ReadAllText(Path.Combine(s_root, f)).Contains("Entry: none (placeholder)") && !Src(f).Contains("StartCalc - Entry: none (placeholder)"), "RB-46 / D-10 " + f + " implemented (no placeholder left)");
+		}
+
+
+		// -------- Ettienne 2026-12-16 (voice call): D-10 roots, a symbol with no cost row logs one startup Warning and no cost floor applies --------
+		{
+			string ncfCs = Src("_CustomSignal.Strategy.CS");
+			string opt = Body(ncfCs, "protected int optionalCostFloor(int ds)") ?? "";
+			Check(opt.Contains("if (p != null && p.cost.known && p.costFloorTicks > 0) return p.costFloorTicks;"), "NCF optionalCostFloor: a symbol with a cost row and a known floor returns that floor unchanged");
+			Check(opt.Contains("if (p != null && p.floorSource == FloorSource.NoCost)") && opt.Contains("return 0;") && !opt.Contains("costMismatchKey"),
+				"NCF optionalCostFloor: only a symbol with no cost row at all (floorSource no-cost) returns 0 = no floor (spec rev 1.10)");
+			// a row present but floor unknown must still throw: the Warning path is exactly the no-cost source, so no-preset and cost-class-mismatch
+			// (row present) and config-invalid fall through to requireCostFloor
+			Check(!opt.Contains("FloorSource.NoPreset") && !opt.Contains("FloorSource.CostClassMismatch") && !opt.Contains("FloorSource.ConfigInvalid")
+				&& !opt.Contains("!p.cost.known") && opt.IndexOf("p.floorSource == FloorSource.NoCost", StringComparison.Ordinal) < opt.IndexOf("return requireCostFloor(ds);", StringComparison.Ordinal),
+				"NCF optionalCostFloor: a symbol that has a cost row but an unknown floor (no-preset, cost-class-mismatch, config-invalid) still goes to requireCostFloor (Error + throw)");
+			Check(opt.Contains("if (!m_noCostRowWarned)") && opt.Contains("m_noCostRowWarned = true;") && opt.Contains("traceAlways(ETraceLevel.Warning, sym,")
+				&& opt.Contains("\" Warning: \" + sym + \" has no cost row; no cost floor applies, the stop distance is unchanged\"") && !opt.Contains("ETraceLevel.Error") && !opt.Contains("throw"),
+				"NCF optionalCostFloor: one Warning per run naming the symbol, no Error and no throw on the no-cost-row path");
+			Check(opt.TrimEnd().TrimEnd('}').TrimEnd().EndsWith("return requireCostFloor(ds);", StringComparison.Ordinal), "NCF optionalCostFloor: every other unknown floor (no profile, invalid config, other-class row, cost row without preset) still goes through requireCostFloor");
+			string req = Body(ncfCs, "protected int requireCostFloor(int ds)") ?? "";
+			Check(req.Contains("if (p != null) return p.RequireCostFloor(\"COST\", err);") && req.Contains("throw new InvalidOperationException(text);") && !req.Contains("optionalCostFloor") && !req.Contains("Warning"),
+				"NCF requireCostFloor itself is unchanged (Error + throw unknown-field:cost)");
+			Check(ncfCs.Contains("protected virtual int gxFloorTicks() { return requireCostFloor(1); }"), "NCF the default embedded-GX floor stays requireCostFloor (throwing) for every non-D-10 host");
+			string[] d10 = { "_POCPullbackLELX", "_POCPullbackSESX", "_AbsorptionRevFuturesLELX", "_AbsorptionRevFuturesSESX", "_StackedImblContLELX", "_StackedImblContSESX", "_DeltaDivRevFuturesLELX", "_DeltaDivRevFuturesSESX" };
+			foreach (string r in d10)
+			{
+				string f = r + ".Strategy.CS", s = Src(f), raw = File.ReadAllText(Path.Combine(s_root, f));
+				string fl = Body(s, "private void ensureFloor()") ?? "";
+				Check(fl.Contains("optionalCostFloor(1)") && !s.Contains("requireCostFloor("), "NCF " + r + " ensureFloor uses the non-throwing optionalCostFloor(1), never requireCostFloor");
+				string sc = Body(s, "override void StartCalc()") ?? "";
+				int b = sc.IndexOf("base.StartCalc()", StringComparison.Ordinal), e = sc.IndexOf("ensureFloor();", StringComparison.Ordinal);
+				Check(b >= 0 && e > b && sc.Contains("m_floorResolved = false;"), "NCF " + r + " resolves the cost floor eagerly at startup (ensureFloor after base.StartCalc), so the Warning is written there once per run");
+				Check(s.Contains("protected override int gxFloorTicks() { return optionalCostFloor(1); }"), "NCF " + r + " embedded GX reads the same non-throwing floor");
+				Check(!s.Contains("m_floorTicks <= 0) return double.NaN"), "NCF " + r + " riskNow treats floor 0 as no floor, not as unknown");
+				Check(raw.Contains("a symbol with no cost row logs one Warning at startup and no cost floor applies, so the stop distance is unchanged (Ettienne 2026-12-16)") && !raw.Contains("an unknown floor logs an Error and throws unknown-field:cost (#216)"),
+					"NCF " + r + " header Costs line: Warning, no floor, stop unchanged");
+			}
+			// floor 0 = no widening: the widened stop is the structural stop on both sides
+			Check(Ppb.widenStop(true, 100.0, 99.5, 0, 0.25) == 99.5 && Ppb.widenStop(false, 100.0, 100.5, 0, 0.25) == 100.5, "NCF widenStop with floor 0 leaves the structural stop unchanged (long and short)");
+			// non-D-10 callers keep the throwing requireCostFloor
+			foreach (string f in new[] { "sandbox/_PS_02_BalanceBreakClose.Strategy.CS", "sandbox/_PS_01_BalanceBreakPullback.Strategy.CS", "sandbox/_OF_01_StackedImbalanceRetest.Strategy.CS",
+				"sandbox/_AV_01_SwingHighAVWAP.Strategy.CS", "sandbox/_AV_02_ImpulseOriginAVWAP.Strategy.CS", "sandbox/_VW_01_TrendDayFirst.Strategy.CS", "_GenericExit.Strategy.CS" })
+				Check(File.Exists(Path.Combine(s_root, f)) && Src(f).Contains("requireCostFloor(1)") && !Src(f).Contains("optionalCostFloor"), "NCF " + f + " still reads the floor through the throwing requireCostFloor(1)");
 		}
 
 		Console.WriteLine($"RootStrategyTests: {s_pass} passed, {s_fail} failed");
