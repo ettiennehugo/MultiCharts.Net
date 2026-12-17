@@ -581,6 +581,7 @@
     <Compile Include="_TestPortThrottleMM.Strategy.CS" />
     <Compile Include="_DvpDegreeReport.Function.CS" />
     <Compile Include="_DvpEngineTest.Strategy.CS" />
+    <Compile Include="_FibLevelsTest.Strategy.CS" />
     <Compile Include="_RootDump.Strategy.CS" />
     <Compile Include="_InstrumentProfile.Function.CS" />
     <Compile Include="_EntryGates.Function.CS" />

@@ -926,6 +926,9 @@ namespace PowerLanguage.Strategy
 
 		/// <summary>G0-F §10.3: increments whenever a published set (levels, their near filter, or the confluence) changes.</summary>
 		protected long FibRevision { get { return m_fibRevision; } }
+		/// <summary>G0-F PR-F4 (read-only, for _FibLevelsTest): the strategy 5m Wilder ATR14 the tolerance uses (§5.2), as of the last closed
+		/// RTH 5m bucket before the current Data1 bar; NaN while the engine is off or fewer than 14 buckets closed.</summary>
+		protected double FibAtr5Value { get { return m_fibAtr5 == null ? double.NaN : m_fibAtr5.Value; } }
 
 		private static EGate0BarUnit fibData1Unit(EResolution t)
 		{
