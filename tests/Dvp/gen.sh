@@ -14,3 +14,5 @@ ext() { # $1 region, $2 source file, $3 output
 ext dvp-core _DvpEngine.Function.CS DvpCore.cs
 ext dvp-pa _DvpEngine.Function.CS DvpPa.cs
 ext profile-math _ProfileMath.Function.CS ProfileMath.cs
+# G0-F PR-F2: the linked _Gate0 hosts the Fib core (families 14/15), so its MC-free <fib-core> region is extracted too.
+ext fib-core _FibLevels.Function.CS FibCore.cs

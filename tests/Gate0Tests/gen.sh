@@ -14,3 +14,15 @@ mkdir -p "$here/Generated"
 { echo "using System; using System.Collections.Generic; using System.Globalization; using System.Text;"; echo "namespace PowerLanguage.Function {"
   awk '/\/\/ <fib-core>/ {on=1; next} /\/\/ <\/fib-core>/ {on=0} on' "$root/_FibLevels.Function.CS"
   echo "}"; } > "$here/Generated/FibCore.cs"
+# G0-F PR-F2 T-F20: the pre-G0-F engine (main before PR-F2) as namespace G0Base, so FibGate0Tests compares Variants 0..13 and every
+# canary with it in one process (byte-identity; _LevelStudy seeds controls with string hashes, so cross-process hashes would differ).
+# Needs the git history; without it the file is not written and T-F20 fails with "baseline unavailable".
+# Update G0BASE_SHA only when a later PR changes Variants 0..13 or the canaries on purpose.
+G0BASE_SHA=831167d53f09d0f757008f3a7c35852f105c2956
+rm -f "$here/Generated/Gate0Base.cs"
+if git -C "$root" cat-file -e "$G0BASE_SHA:_Gate0.Function.CS" 2>/dev/null; then
+  { echo "using PowerLanguage.Function;"
+    git -C "$root" show "$G0BASE_SHA:_Gate0.Function.CS" | sed 's/^namespace PowerLanguage\.Function/namespace G0Base/'
+    echo "namespace G0Base { static class Gate0BaseInfo { public const string Sha = \"$G0BASE_SHA\"; } }"; } > "$here/Generated/Gate0Base.cs.tmp"
+  mv "$here/Generated/Gate0Base.cs.tmp" "$here/Generated/Gate0Base.cs"
+fi

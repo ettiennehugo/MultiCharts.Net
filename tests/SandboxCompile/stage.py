@@ -19,7 +19,7 @@ functions = [
     "_PortMM.Function.CS", "_SignalJournal.Function.CS", "_MtfMath.Function.CS", "_BarRing.Function.CS",
     "_LevelRef.Function.CS", "_LevelStudy.Function.CS", "_Holidays.Function.CS", "_CmeHolidays.Function.CS",
     "_CmeSessionClock.Function.CS", "_Gmm.Function.CS", "_ProfileMath.Function.CS", "_OrderFlow.Function.CS",
-    "_Rng.Function.CS", "_ProfileStats.Function.CS", "_Gate0.Function.CS", "_NyseHolidays.Function.CS",
+    "_Rng.Function.CS", "_ProfileStats.Function.CS", "_Gate0.Function.CS", "_FibLevels.Function.CS", "_NyseHolidays.Function.CS",
     "_InstrumentProfile.Function.CS", "_RollDetector.Function.CS", "_PriceActionEngine.Function.CS",
     "_DvpEngine.Function.CS", "_DailyContext.Function.CS", "_RegimeEngine.Function.CS", "_EventCalendar.Function.CS",
     "_AvwapManager.Function.CS", "_TodNormaliser.Function.CS", "_FvgDetector.Function.CS", "_TickStream.Function.CS",

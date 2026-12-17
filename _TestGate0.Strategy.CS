@@ -28,6 +28,10 @@ namespace PowerLanguage.Strategy
 	//     the _CustomSignal / _VolumeProfileBase / _VolumeProfileFuturesBase chain and their helper functions
 	//   New with this strategy:
 	//     _Gate0.Function.CS          (the pure Gate-0 engine: level families, KDE/GMM, DV sources, bootstrap, verdicts, canaries)
+	//   G0-F (Variant 14 / 15; spec g0-fib-mtf, prereg gate0-prereg-fib-mtf): _Gate0 does not compile without the Fib core, so
+	//   for every Variant import, before _Gate0.Function.CS:
+	//     _FibLevels.Function.CS      (the Fib core: doubling ranges, the RTH-anchored 60m bucket, the confluence clusterer; it
+	//                                  needs _PriceActionEngine.Function.CS and _InstrumentProfile.Function.CS, already in the chain)
 	//     _TestGate0.Strategy.CS      (this file)
 	//
 	// CHART AND DATA SETUP
@@ -103,6 +107,26 @@ namespace PowerLanguage.Strategy
 	//                             mu +- sigma edges; quality = weight pi
 	//   13 Sigma mixture (A2-32)  [SIG_MU, SIG_EDGE] GMM of the last 20 sessions in z = (p - sVWAP) / sigma_session
 	//                             (Parkinson on 5m RTH bars, >= 60 bars), translated with the prior VWAP and EWMA(10) sigma
+	//   14 Fib (G0-F)             [FIB_236, FIB_382, FIB_500, FIB_618, FIB_786, FIB_X1272, FIB_X1618] retracements and extensions
+	//                             of the Keller doubling ranges (pivot strengths 20 / 40 / 80, lookback 8 x strength, minimum leg
+	//                             1.5 x ATR of that timeframe) on four timeframes: RTH 15m, RTH 30m, RTH 60m anchored at 09:30
+	//                             (09:30-10:30 ... 14:30-15:30, then 15:30-16:00) and the RTH daily bar. Pooled across timeframes
+	//                             and ranges; the same tick price and type registers once (higher timeframe, then larger
+	//                             strength). Age = sessions since the swing set was created (a daily set confirmed at session D's
+	//                             close first registers at the open of D+1, age 1); quality = leg size / ATR of that timeframe.
+	//                             Report-only (G0F REPORT lines, outside Holm): per timeframe FIB_<ratio>@15m/@30m/@60m/@D and
+	//                             per range FIB_<ratio>@S20/@S40/@S80.
+	//   15 MtfConfluence (G0-F)   [CONF_MTF, CONF_FIBFAM, CONF_MTF_FAM] clusters of the Variant-14 levels (all four timeframes,
+	//                             all ranges) with a witness list built from families 1-8 and 11 (volume profile, VWAP/AVWAP,
+	//                             prior day IB/ON/high/low/close) whatever the Variant; tolerance 0.30 x ATR14(5m) at the RTH open,
+	//                             mode Any, minimum score 2 (distinct timeframes + distinct witness groups), age 1, quality = score.
+	//                             CONF_MTF = 2+ timeframes and no witness, CONF_FIBFAM = 1 timeframe + a witness, CONF_MTF_FAM =
+	//                             2+ timeframes + a witness. Report-only: CONF_NOFIB (witness-only clusters of 2+ groups).
+	//      14 / 15: Holm m = 10 over the G0-F types (replaces 36 for that run); Variant 0 never includes them; RollArm
+	//      BackAdjusted is refused ("not available for Variant 14/15 (G0-F v1)"). They need the instrument profile
+	//      (InstrumentConfig on): without it StartCalc writes "FIB: instrument profile unavailable ..." and stops; Index /
+	//      Crypto / Unsupported charts stop with "use a futures, stock or FX chart". Futures use the LeftInclusive pivot tie
+	//      rule and reset at the roll; stocks and spot FX use Strict.
 	//   Roll honesty (A2-39, Reset): all multi-session sources restart at the roll; events on the session BEFORE a roll,
 	//   the roll session and the session after it are dropped before scoring.
 	//
@@ -162,6 +186,10 @@ namespace PowerLanguage.Strategy
 	//
 	// WHERE THE RESULTS SHOW UP AND HOW TO READ THEM
 	//   At StartCalc (level-study modes) a "G0 PRE-REGISTERED:" line records the DV rotation types and HVN/LVN bandwidth arms.
+	//   Variant 14 / 15 add, right after it, "G0F PRE-REGISTERED (spec g0-fib-mtf rev 1.5, ...)" (every G0-F constant and
+	//   Holm m = 10) and the Info line "FIB CONFIG class=... tie=... tfs=15m,30m,60m,D ..."; then FIB WARMUP / FIB CALIB (Info),
+	//   one "FIB RANGE tf=... r=... id=..." Journal line per new swing set, FIB EMPTY / FIB CONF (Debug). At the end, after the
+	//   G0 rows: "G0F REPORT type(...) levels() touched() pairs() edgeR() t() p() ci95[]" per report-only type (no Holm, no verdict).
 	//   With the trace level at Journal, the PowerLanguage Output window / the _CustomSignal log file receive, once at
 	//   the first bar of 2025 (or the last bar on the chart, whichever comes first):
 	//     A2-33 <Summary>   the _LevelStudy result per type (touch edge, reaction edge, Holm, half-life, terciles, KM)
@@ -263,9 +291,24 @@ namespace PowerLanguage.Strategy
 			string resErr = Gate0Data1.Check(res.ChartType == ChartType.Regular, gate0Unit(res.Type), (long)res.Size, res.Type + " " + res.ChartType);   // educator review G2 (typed)
 			if (resErr != null) throw new ArgumentException("_TestGate0: " + resErr);
 			InstrumentProfile p1 = InstrumentProfileOf(1);
+			// G0-F §6: the Fib core (Variant 14/15 in the level-study modes) needs the profile for the asset class and tick
+			EPivotTieRule? fibTie = null;
+			if (Mode != EGate0Mode.Canary && (Variant == (int)EGate0Family.Fib || Variant == (int)EGate0Family.MtfConfluence))
+			{
+				if (p1 == null)
+				{
+					traceAlways(ETraceLevel.Error, Bars.Info.Name, FibInstrumentRules.NullProfileError);
+					throw new InvalidOperationException(FibInstrumentRules.NullProfileError);
+				}
+				if (!FibInstrumentRules.Supported(p1.assetClass))
+					throw InstrumentError.Fail(msg => traceAlways(ETraceLevel.Error, p1.name, msg), p1.Subject(FibInstrumentRules.Engine), InstrumentReason.Class,
+						FibInstrumentRules.RefusalReason(p1.assetClass), FibInstrumentRules.Action);
+				fibTie = FibInstrumentRules.TieRule(p1.assetClass);
+			}
 			m_g0 = new Gate0Engine { mode = Mode, variant = Variant, tick = tickSize(), root = p1 != null ? p1.root : _MtfMath.SymbolRoot(Bars.Info.Name),
 				rollArm = RollArm, spliceFromHost = RollArm == EGate0RollArm.BackAdjusted,
 				journal = engineSink(ETraceLevel.Journal), warn = engineSink(ETraceLevel.Warning), debug = engineSink(ETraceLevel.Debug),
+				info = engineSink(ETraceLevel.Info), fibTie = fibTie, fibClass = p1 != null ? p1.assetClass.ToString() : "",
 				error = msg => traceAlways(ETraceLevel.Error, Bars.Info.Name, msg) };
 			m_tradeKeys = new HashSet<string>(); m_gross = m_net = 0; m_trades.Clear();
 			string err = m_g0.Configure();
