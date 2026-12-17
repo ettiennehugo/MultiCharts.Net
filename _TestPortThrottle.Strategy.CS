@@ -26,7 +26,7 @@ namespace PowerLanguage.Strategy
 	/// SETUP: Portfolio Trader, 2 strategies with ONLY this signal: index 0 = @ES 5 min, index 1 = @CL 5 min (different pm.day keys),
 	///   several weeks of data (one Sunday-evening session inside), Strategy Properties size 1, Exposure / Max % capital at risk 100%.
 	///   Money management signal = _TestPortThrottleMM, which reads %USERPROFILE%\Documents\_TestPortThrottle\mm.json (missing = code
-	///   defaults, Starter profile, RiskParity). Read the PowerLanguage .NET Editor Output (PORT ... lines from the MM, THR from here).
+	///   defaults, Starter profile, MinOfProposed). Read the PowerLanguage .NET Editor Output (PORT ... lines from the MM, THR from here).
 	///
 	/// RUNS -> CHECKS
 	///   Run 1 (RiskParity, mode normal)  mm.json: { "sizing": "RiskParity", "weeklyHalveR": -1, "weeklyObserveR": -2 }
@@ -37,7 +37,7 @@ namespace PowerLanguage.Strategy
 	///   Run 2 (CodeSize, mode normal)     mm.json: { "sizing": "CodeSize", "weeklyHalveR": -1, "weeklyObserveR": -2 }
 	///          (c) once week R &lt;= -1 (halve) or ddSteps stage 1: "skip ... throttle under CodeSize", no order sent.
 	///              To hit ddSteps quickly add  "ddSteps": [ { "dd": 0.002, "mult": 0.5 }, { "dd": 0.004, "mult": 0.25 }, { "dd": 0.5, "mult": 0.0 } ].
-	///   Run 3 (RiskParity, mode reverse)  signal.json: { "mode": "reverse" }, mm.json as run 1 (or {} for defaults)
+	///   Run 3 (RiskParity, mode reverse)  signal.json: { "mode": "reverse" }, mm.json as run 1
 	///          (d) a THR "REVERSE long-&gt;short" followed by a closed trade whose R counts (session-stop count increases / weekly R moves).
 	/// </summary>
 	public class _TestPortThrottle : _CustomSignal

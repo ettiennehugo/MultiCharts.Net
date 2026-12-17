@@ -6,8 +6,8 @@
 
   "_liveIds": "optional array of pm.id counted as live for the uncorr/uncorr03 advisory; omit = every publishing strategy",
 
-  "_sizing": "CodeSize (EntryContracts = -1, the strategy's own CS-4 size) | RiskParity (equal $ risk per entry) | VolTarget (equal share of book vol x IDM) | MinOfProposed (rev 2.9: n = min(pm.qtyCode, RiskParity book size, book allocation by pm.unitCost); not the default)",
-  "sizing": "RiskParity",
+  "_sizing": "CodeSize (EntryContracts = -1, the strategy's own CS-4 size) | RiskParity (equal $ risk per entry) | VolTarget (equal share of book vol x IDM) | MinOfProposed (rev 2.9: n = min(pm.qtyCode, RiskParity book size, book allocation by pm.unitCost); the default since the migration completed, Ettienne 2026-12-17)",
+  "sizing": "MinOfProposed",
 
   "_bookVolTarget": "VolTarget only: annualised book volatility target, (0, 5)",
   "bookVolTarget": 0.12,
