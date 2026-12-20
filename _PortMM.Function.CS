@@ -238,7 +238,7 @@ namespace PowerLanguage.Function
 
 		public override string ToString()
 		{
-			var dd = new List<string>(); if (ddSteps != null) foreach (var s in ddSteps) dd.Add($"{s.dd:0.###}->{s.mult:0.###}");
+			var dd = new List<string>(); if (ddSteps != null) foreach (var s in ddSteps) dd.Add($"{s.dd.ToString("0.########", CultureInfo.InvariantCulture)}->{s.mult.ToString("0.########", CultureInfo.InvariantCulture)}");
 			return $"profile({profile}) sizing({sizing}) riskPerTrade({riskPerTrade}) maxTradeRisk({maxTradeRisk}) volTarget({bookVolTarget}) heatCap({heatCap}) clusterCap({clusterCap}) rhoMerge({rhoMerge}) rhoWin({rhoWin}) " +
 				$"maxPositions({maxPositions}) dd({string.Join(" ", dd)}) dailyStop({dailyLossStop}) dailyFlatten({dailyLossFlatten}) kill({stratKillR}R/{stratKillTrades}) session({stratDailyLosses} losses, scratch {scratchR}R) weekly(halve {weeklyHalveR}R x{weeklyHalveMult}, observe {weeklyObserveR}R) stale({staleBars}) minContracts({minContracts}) fillCheck({fillCheckEvals}) totalRiskCap({totalRiskCap}) tieBreakSeed({tieBreakSeed})" + (addPolicy != EAddPolicy.Refuse ? $" adds({addPolicy} max {maxAddsPerPosition} size {addSizing})" : "");
 		}
@@ -1243,6 +1243,7 @@ namespace PowerLanguage.Function
 			public int segs; public double segR, segStartPnl, tradeR, origR0; public double pnlAtOpen;
 			public readonly List<string> segList = new List<string>();
 			public double lastStop = double.NaN;
+			public double pendOldStop = double.NaN;   // the position's stop before the approved add (as shown by "add ... allowed")
 			// fill check
 			public bool fcActive; public int fcEvals; public int fcLeg; public DateTime fcLastStamp = DateTime.MinValue;
 		}
@@ -1265,6 +1266,8 @@ namespace PowerLanguage.Function
 		private bool isAddPending(PortStratView s) { return addsOn && isAddDeclared(s) && s.armStamp == s.stamp; }
 
 		private static string sideTxt(int side) { return side > 0 ? "long" : "short"; }
+		/// <summary>Stop price for journal lines: "n/a" when unknown, never "NaN".</summary>
+		private static string stopTxt(double x) { return double.IsNaN(x) || double.IsInfinity(x) ? "n/a" : nTxt(x); }
 		private static string nTxt(double x) { return double.IsNaN(x) ? "NaN" : x.ToString("0.##", CultureInfo.InvariantCulture); }
 
 		/// <summary>Result of one add evaluation, for logging.</summary>
@@ -1310,6 +1313,8 @@ namespace PowerLanguage.Function
 			if (!double.IsNaN(s.rDollarW) && !double.IsInfinity(s.rDollarW) && s.rDollarW >= s.rDollar && s.bpv > 0 && !double.IsNaN(s.addStop))
 				stopEff = e - sign * s.rDollarW / s.bpv;
 			a.stopEff = stopEff;
+			double oldStopNow = double.NaN;   // current whole-position stop, from riskOpen (NaN = unknown, shown as n/a)
+			if (rel > 0 && s.bpv > 0 && !double.IsNaN(s.px) && !double.IsInfinity(s.px)) oldStopNow = s.px - sign * rel / (s.bpv * Math.Abs((double)s.position));
 			m_addStatus[s.index] = $" add {s.add}/{config.maxAddsPerPosition}";
 
 			// identity (§2.1 point 4, §2.2, §3)
@@ -1419,14 +1424,13 @@ namespace PowerLanguage.Function
 			double heatBefore = heat, clBefore = clH, totBefore = total;
 			heat = heat - rel + riskAfter; clHeat[c] = clH - rel + riskAfter; total = total - rel + riskAfter;
 			if (mop) committed += nAdd * unit;
-			double oldStop = double.NaN;
-			if (rel > 0 && s.bpv > 0 && !double.IsNaN(s.px) && !double.IsInfinity(s.px)) oldStop = s.px - sign * rel / (s.bpv * Math.Abs((double)s.position));
-			string line = $"PORT Info: add {s.id}#{s.index} leg {s.add}/{config.maxAddsPerPosition} {sideTxt(sign)} allowed: pos {s.position} n {nAdd} avg {nTxt(s.avgPx)} -> {a.avgNew:0.##} stop {(double.IsNaN(oldStop) ? "n/a" : nTxt(oldStop))} -> {nTxt(stopEff)} riskOpen ${rel:0.00} after ${riskAfter:0.00} delta ${riskAfter - rel:0.00} heat ${heat:0.00} cap ${config.heatCap * book:0.00} cluster ${clHeat[c]:0.00} cap ${config.clusterCap * book:0.00} total ${total:0.00} cap ${capDollar:0.00}";
+			double oldStop = oldStopNow;
+			string line = $"PORT Info: add {s.id}#{s.index} leg {s.add}/{config.maxAddsPerPosition} {sideTxt(sign)} allowed: pos {s.position} n {nAdd} avg {nTxt(s.avgPx)} -> {a.avgNew:0.##} stop {stopTxt(oldStop)} -> {nTxt(stopEff)} riskOpen ${rel:0.00} after ${riskAfter:0.00} delta ${riskAfter - rel:0.00} heat ${heat:0.00} cap ${config.heatCap * book:0.00} cluster ${clHeat[c]:0.00} cap ${config.clusterCap * book:0.00} total ${total:0.00} cap ${capDollar:0.00}";
 			if (mop && nAdd < qtyAdd) line += $" bind({a.bind}) proposed {qtyAdd} nBookRem {a.nBookRem} nAllocAdd {a.nAllocAdd}";
 			string lastA;
 			if (!m_allowLogged.TryGetValue(s.index, out lastA) || lastA != line) { m_allowLogged[s.index] = line; journal?.Invoke(line); }
 			di.allowEntries = true; di.allowLong = sign > 0; di.allowShort = sign < 0; di.entryContracts = q; di.reason = "allowed";
-			t.pendingApproved = true; t.pendLeg = s.add; t.pendStop = stopEff; t.pendN = nAdd; t.pendE = e;
+			t.pendingApproved = true; t.pendLeg = s.add; t.pendStop = stopEff; t.pendN = nAdd; t.pendE = e; t.pendOldStop = oldStopNow;
 			if (config.fillCheckEvals > 0)
 			{
 				if (!t.fcActive || t.fcLeg != s.add) { t.fcActive = true; t.fcEvals = 0; t.fcLeg = s.add; t.fcLastStamp = s.stamp; }
@@ -1489,7 +1493,7 @@ namespace PowerLanguage.Function
 					t.segs++;
 					t.segR = r1; t.segStartPnl = s.pnl;
 					double orig = t.origR0 > 0 ? (s.pnl - t.pnlAtOpen) / t.origR0 : double.NaN;
-					journal?.Invoke($"PORT Info: R rebase {s.id}#{s.index} leg {t.pendLeg} at {s.stamp:yyyy-MM-dd HH:mm}: pos {prev} -> {pos} avg {nTxt(s.avgPx)} stop {nTxt(t.lastStop)} -> {nTxt(t.pendStop)} px {nTxt(s.px)} 1R ${prevR:0.00} -> ${r1:0.00} segR(prev) {segR:0.00} tradeR(rebased) {t.tradeR:0.00} tradeR(original) {orig:0.00}");
+					journal?.Invoke($"PORT Info: R rebase {s.id}#{s.index} leg {t.pendLeg} at {s.stamp:yyyy-MM-dd HH:mm}: pos {prev} -> {pos} avg {nTxt(s.avgPx)} stop {stopTxt(t.segs == 1 ? t.pendOldStop : t.lastStop)} -> {stopTxt(t.pendStop)} px {nTxt(s.px)} 1R ${prevR:0.00} -> ${r1:0.00} segR(prev) {segR:0.00} tradeR(rebased) {t.tradeR:0.00} tradeR(original) {orig:0.00}");
 				}
 				t.lastStop = t.pendStop;
 			}
