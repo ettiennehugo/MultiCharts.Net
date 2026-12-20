@@ -3877,7 +3877,7 @@ namespace PowerLanguage.Strategy
 			m_portAddPos = pos;
 			if (!m_portAddPend || prev == 0 || pos == 0 || Math.Sign(prev) != Math.Sign(pos) || Math.Abs(pos) <= Math.Abs(prev)) return;
 			m_portAddPend = false;
-			double r1 = _PortAdd.RebasedR(pos, Bars.Close[0], m_portAddStopPend, bpv);
+			double r1 = _PortAdd.RebasedR(pos, Bars.Close[0], m_portAddStopEffPend, bpv);   // widened add stop when one was passed
 			if (!(r1 > 0) || double.IsInfinity(r1)) return;
 			m_portRDollar = r1 / Math.Abs((double)pos);
 			pd[_PortKeys.RDollar] = m_portRDollar;
@@ -3887,6 +3887,7 @@ namespace PowerLanguage.Strategy
 		private int m_portAddPos;                 // publisher position at the previous portfolioBar
 		private bool m_portAddPend;               // an add was armed (portfolioArmAdd) since the previous portfolioBar
 		private double m_portAddStopPend = double.NaN;
+		private double m_portAddStopEffPend = double.NaN;   // the add stop used for the re-base: widenedAddStop when valid, else addStop
 
 		/// <summary>
 		/// M-PORT add legs (specs/m-port-add-legs-spec.md rev 2.10): declare a pending same-direction add of the open position
@@ -3908,7 +3909,13 @@ namespace PowerLanguage.Strategy
 			double uc = _PortArm.UnitCostOrNaN(unitCost);
 			if (double.IsNaN(uc)) { object cur = pd.ContainsKey(_PortKeys.UnitCost) ? pd[_PortKeys.UnitCost] : null; uc = cur is double ? (double)cur : m_sizerArmUnit; }
 			double ap = _PortArm.AllocPctOrNaN(allocPct);
-			if (double.IsNaN(ap)) { object cur = pd.ContainsKey(_PortKeys.AllocPct) ? pd[_PortKeys.AllocPct] : null; ap = cur is double && !double.IsNaN((double)cur) ? (double)cur : portDefaultAllocPct(); }
+			if (double.IsNaN(ap))
+			{
+				object cur = pd.ContainsKey(_PortKeys.AllocPct) ? pd[_PortKeys.AllocPct] : null;
+				if (cur is double && !double.IsNaN((double)cur)) ap = (double)cur;
+				else if (m_sizerOn && !double.IsNaN(m_sizerAllocPct)) ap = m_sizerAllocPct;   // #159 sizer active: keep its AllocationPct
+				else ap = portDefaultAllocPct();
+			}
 			_PortArm.Write((k, v) => pd[k] = v, rd, _PortArm.RDollarW(entry, addStop, widenedAddStop, bpv), qtyAdd, uc, ap);
 			pd[_PortKeys.Side] = side > 0 ? 1 : -1;
 			pd[_PortKeys.Add] = addIndex;
@@ -3917,6 +3924,7 @@ namespace PowerLanguage.Strategy
 			pd[_PortKeys.ArmStamp] = Bars.Time[0];
 			m_portArmBar = Bars.CurrentBar;
 			m_portAddPend = true; m_portAddStopPend = addStop;
+			m_portAddStopEffPend = _PortArm.ActiveStop(entry, addStop, widenedAddStop, bpv);
 		}
 
 		/// <summary>M-PORT rev 2.9: the default AllocationPct for Data1 (typed Bars.Info.Category; a failing read gives NaN, never throws).</summary>
@@ -3972,6 +3980,7 @@ namespace PowerLanguage.Strategy
 			if (m_event != null && EventConfig.publish) publishEvent(pd);   // M-EVENT optional keys (EV-7.1)
 
 			EPortState st = PortfolioHalted ? EPortState.Halted : pos > 0 ? EPortState.Long : pos < 0 ? EPortState.Short : EPortState.Flat;
+			portAddFillStep(pd, pos, bpv);   // §3a: re-base the 1R unit before pm.openR is computed on the fill bar
 			double riskOpen = 0, openR = double.NaN;
 			if (pos != 0 && !double.IsNaN(m_portStop) && bpv > 0)
 				riskOpen = _PortArm.RiskOpen(pos, StrategyInfo.AvgEntryPrice, Bars.Close[0], m_portStop, bpv);
@@ -3985,7 +3994,6 @@ namespace PowerLanguage.Strategy
 			pd[_PortKeys.Score] = PortfolioScore;
 			pd[_PortKeys.Stamp] = Bars.Time[0];
 			pd[_PortKeys.Day] = day;
-			portAddFillStep(pd, pos, bpv);
 			if (m_portArmBar != Bars.CurrentBar) { pd[_PortKeys.RiskNew] = 0.0; pd[_PortKeys.Side] = 0; pd[_PortKeys.Add] = 0; pd[_PortKeys.AddEntry] = double.NaN; m_portAddPend = false; }   // re-armed below by the strategy this bar
 			pd[_PortKeys.AvgPx] = pos != 0 ? StrategyInfo.AvgEntryPrice : double.NaN;
 			pd[_PortKeys.Px] = Bars.Close[0];

@@ -1237,7 +1237,7 @@ namespace PowerLanguage.Function
 			public int nInitial;              // contracts the MM approved for the initial entry
 			public int qtyCodeInitial;        // pm.qtyCode on the initial entry's arm
 			public bool pendingApproved;      // an approved add is pending (not yet filled)
-			public int pendLeg; public double pendStop = double.NaN; public int pendN; public double pendE = double.NaN; public bool pendMarket;
+			public int pendLeg; public double pendStop = double.NaN; public int pendN; public double pendE = double.NaN;
 			public bool mismatchWarned;
 			// R segments
 			public int segs; public double segR, segStartPnl, tradeR, origR0; public double pnlAtOpen;
@@ -1420,8 +1420,8 @@ namespace PowerLanguage.Function
 			heat = heat - rel + riskAfter; clHeat[c] = clH - rel + riskAfter; total = total - rel + riskAfter;
 			if (mop) committed += nAdd * unit;
 			double oldStop = double.NaN;
-			if (rel > 0 && s.bpv > 0 && !double.IsNaN(s.px)) oldStop = s.px - sign * rel / (s.bpv * Math.Abs((double)s.position));
-			string line = $"PORT Info: add {s.id}#{s.index} leg {s.add}/{config.maxAddsPerPosition} {sideTxt(sign)} allowed: pos {s.position} n {nAdd} avg {nTxt(s.avgPx)} -> {a.avgNew:0.##} stop {nTxt(oldStop)} -> {nTxt(stopEff)} riskOpen ${rel:0.00} after ${riskAfter:0.00} delta ${riskAfter - rel:0.00} heat ${heat:0.00} cap ${config.heatCap * book:0.00} cluster ${clHeat[c]:0.00} cap ${config.clusterCap * book:0.00} total ${total:0.00} cap ${capDollar:0.00}";
+			if (rel > 0 && s.bpv > 0 && !double.IsNaN(s.px) && !double.IsInfinity(s.px)) oldStop = s.px - sign * rel / (s.bpv * Math.Abs((double)s.position));
+			string line = $"PORT Info: add {s.id}#{s.index} leg {s.add}/{config.maxAddsPerPosition} {sideTxt(sign)} allowed: pos {s.position} n {nAdd} avg {nTxt(s.avgPx)} -> {a.avgNew:0.##} stop {(double.IsNaN(oldStop) ? "n/a" : nTxt(oldStop))} -> {nTxt(stopEff)} riskOpen ${rel:0.00} after ${riskAfter:0.00} delta ${riskAfter - rel:0.00} heat ${heat:0.00} cap ${config.heatCap * book:0.00} cluster ${clHeat[c]:0.00} cap ${config.clusterCap * book:0.00} total ${total:0.00} cap ${capDollar:0.00}";
 			if (mop && nAdd < qtyAdd) line += $" bind({a.bind}) proposed {qtyAdd} nBookRem {a.nBookRem} nAllocAdd {a.nAllocAdd}";
 			string lastA;
 			if (!m_allowLogged.TryGetValue(s.index, out lastA) || lastA != line) { m_allowLogged[s.index] = line; journal?.Invoke(line); }

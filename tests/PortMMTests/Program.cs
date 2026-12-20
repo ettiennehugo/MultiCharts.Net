@@ -1478,6 +1478,7 @@ static partial class Program
 		NativeCheckTests();
 		Sizer();
 		AddLegsTests();
+		AddLegsPolishTests();
 		Console.WriteLine($"PortMMTests: {s_pass} passed, {s_fail} failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}
