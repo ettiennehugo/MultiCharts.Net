@@ -3821,6 +3821,10 @@ namespace PowerLanguage.Strategy
 			MyPortfolioData[_PortKeys.URet] = m_portURet;
 			MyPortfolioData[_PortKeys.RiskNew] = 0.0;
 			_PortArm.Init((k, v) => MyPortfolioData[k] = v);   // rev 2: pm.R$w = NaN until armed
+			MyPortfolioData[_PortKeys.Add] = 0; MyPortfolioData[_PortKeys.AddStop] = double.NaN; MyPortfolioData[_PortKeys.AddEntry] = double.NaN;   // add legs (rev 2.10)
+			MyPortfolioData[_PortKeys.Bpv] = Bars.Info.BigPointValue;
+			MyPortfolioData[_PortKeys.AvgPx] = double.NaN; MyPortfolioData[_PortKeys.Px] = double.NaN; MyPortfolioData[_PortKeys.ArmStamp] = DateTime.MinValue;
+			m_portAddWarned = false; m_portAddPos = 0; m_portAddPend = false;
 			MyPortfolioData[_PortKeys.State] = (int)EPortState.Flat;
 			m_portOnLogPending = true;   // PR-M4: "PORT publish on" is written on the first CalcBar (calc thread: bar date + zone known)
 		}
@@ -3856,7 +3860,63 @@ namespace PowerLanguage.Strategy
 			m_portRDollar = rd; m_portStop = _PortArm.ActiveStop(entry, stop, widenedStop, bpv); m_portArmBar = Bars.CurrentBar;
 			_PortArm.Write((k, v) => MyPortfolioData[k] = v, rd, _PortArm.RDollarW(entry, stop, widenedStop, bpv), qtyCode, unitCost, double.IsNaN(allocPct) ? portDefaultAllocPct() : allocPct);
 			MyPortfolioData[_PortKeys.Side] = side > 0 ? 1 : -1;
+			MyPortfolioData[_PortKeys.ArmStamp] = Bars.Time[0];
 			if (StrategyInfo.MarketPosition == 0) MyPortfolioData[_PortKeys.State] = (int)EPortState.Armed;
+			else if ((side > 0 ? 1 : -1) == Math.Sign(StrategyInfo.MarketPosition) && !m_portAddWarned)
+			{   // add legs rev 2.10: a same-direction arm in a position is not an add (the MM refuses it as today)
+				m_portAddWarned = true;
+				if (traceOn(ETraceLevel.Journal)) trace(ETraceLevel.Journal, $"PORT Warning: {Name}@{Bars.Info.Name} same-direction arm without portfolioArmAdd - treated as not an add");
+			}
+		}
+
+		/// <summary>§3a publisher side: on an add fill (position grew in the same sign after portfolioArmAdd) pm.openR's unit becomes
+		/// R1 / |posNew|, R1 = max(0, side x (close - addStop)) x BPV x |posNew|. Skipped (unit kept) when R1 is not positive.</summary>
+		private void portAddFillStep(IPortfolioData pd, int pos, double bpv)
+		{
+			int prev = m_portAddPos;
+			m_portAddPos = pos;
+			if (!m_portAddPend || prev == 0 || pos == 0 || Math.Sign(prev) != Math.Sign(pos) || Math.Abs(pos) <= Math.Abs(prev)) return;
+			m_portAddPend = false;
+			double r1 = _PortAdd.RebasedR(pos, Bars.Close[0], m_portAddStopPend, bpv);
+			if (!(r1 > 0) || double.IsInfinity(r1)) return;
+			m_portRDollar = r1 / Math.Abs((double)pos);
+			pd[_PortKeys.RDollar] = m_portRDollar;
+		}
+
+		private bool m_portAddWarned;
+		private int m_portAddPos;                 // publisher position at the previous portfolioBar
+		private bool m_portAddPend;               // an add was armed (portfolioArmAdd) since the previous portfolioBar
+		private double m_portAddStopPend = double.NaN;
+
+		/// <summary>
+		/// M-PORT add legs (specs/m-port-add-legs-spec.md rev 2.10): declare a pending same-direction add of the open position
+		/// (call next to the add entry Send, and re-arm it every bar while the add order rests). side +1/-1, entry = the resting add
+		/// entry price (a buy-stop / sell-stop; for a market add, the last close), addStop = the whole-position stop after the add fills,
+		/// qtyAdd = the proposed add contracts, addIndex = the add ordinal (1 = first add). widenedAddStop (optional) = the add stop after a
+		/// cost floor, published as the add leg's pm.R$w. unitCost / allocPct as for portfolioArm; when omitted the current values are kept.
+		/// Publishes pm.side, pm.add, pm.addStop, pm.addEntry, pm.armStamp and the add leg's pm.R$ / pm.R$w / pm.qtyCode / pm.riskNew.
+		/// Does NOT touch the open position's pm.R$ unit (m_portRDollar) or its active stop (m_portStop). No-op outside Portfolio Trader.
+		/// </summary>
+		protected void portfolioArmAdd(int side, double entry, double addStop, int qtyAdd, int addIndex, double widenedAddStop = double.NaN, double unitCost = double.NaN, double allocPct = double.NaN)
+		{
+			if (!m_portOn) return;
+			double bpv = Bars.Info.BigPointValue;
+			double rd = Math.Abs(entry - addStop) * bpv;
+			if (addIndex < 1) return;
+			warnWidenedCloser(entry, addStop, widenedAddStop);
+			IPortfolioData pd = MyPortfolioData;
+			double uc = _PortArm.UnitCostOrNaN(unitCost);
+			if (double.IsNaN(uc)) { object cur = pd.ContainsKey(_PortKeys.UnitCost) ? pd[_PortKeys.UnitCost] : null; uc = cur is double ? (double)cur : m_sizerArmUnit; }
+			double ap = _PortArm.AllocPctOrNaN(allocPct);
+			if (double.IsNaN(ap)) { object cur = pd.ContainsKey(_PortKeys.AllocPct) ? pd[_PortKeys.AllocPct] : null; ap = cur is double && !double.IsNaN((double)cur) ? (double)cur : portDefaultAllocPct(); }
+			_PortArm.Write((k, v) => pd[k] = v, rd, _PortArm.RDollarW(entry, addStop, widenedAddStop, bpv), qtyAdd, uc, ap);
+			pd[_PortKeys.Side] = side > 0 ? 1 : -1;
+			pd[_PortKeys.Add] = addIndex;
+			pd[_PortKeys.AddStop] = addStop;   // the structural whole-position stop; a widened stop travels as the add leg's pm.R$w
+			pd[_PortKeys.AddEntry] = entry;
+			pd[_PortKeys.ArmStamp] = Bars.Time[0];
+			m_portArmBar = Bars.CurrentBar;
+			m_portAddPend = true; m_portAddStopPend = addStop;
 		}
 
 		/// <summary>M-PORT rev 2.9: the default AllocationPct for Data1 (typed Bars.Info.Category; a failing read gives NaN, never throws).</summary>
@@ -3925,7 +3985,11 @@ namespace PowerLanguage.Strategy
 			pd[_PortKeys.Score] = PortfolioScore;
 			pd[_PortKeys.Stamp] = Bars.Time[0];
 			pd[_PortKeys.Day] = day;
-			if (m_portArmBar != Bars.CurrentBar) { pd[_PortKeys.RiskNew] = 0.0; pd[_PortKeys.Side] = 0; }   // re-armed below by the strategy this bar
+			portAddFillStep(pd, pos, bpv);
+			if (m_portArmBar != Bars.CurrentBar) { pd[_PortKeys.RiskNew] = 0.0; pd[_PortKeys.Side] = 0; pd[_PortKeys.Add] = 0; pd[_PortKeys.AddEntry] = double.NaN; m_portAddPend = false; }   // re-armed below by the strategy this bar
+			pd[_PortKeys.AvgPx] = pos != 0 ? StrategyInfo.AvgEntryPrice : double.NaN;
+			pd[_PortKeys.Px] = Bars.Close[0];
+			pd[_PortKeys.Bpv] = bpv;
 			if (pos == 0 && m_portArmBar != Bars.CurrentBar) m_portStop = double.NaN;
 			if (m_gxPlanLive && pos == 0 && m_portArmBar != Bars.CurrentBar) gxClearPlan();
 

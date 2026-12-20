@@ -55,6 +55,21 @@ namespace PowerLanguage.Function
 		public const string Book = "pm.book";
 		public const string Mult = "pm.mult", Heat = "pm.heat", Dd = "pm.dd", Rho = "pm.rho";
 		public const string Profile = "pm.profile", Uncorr = "pm.uncorr", Uncorr03 = "pm.uncorr03";
+		// ---- add legs (specs/m-port-add-legs-spec.md rev 2.10 §2.2): additive optional keys, pm.ver stays 1 ----
+		/// <summary>int, every bar: 0 = no add pending (reset with pm.side); k >= 1 = the pending entry is the k-th add of the open position.</summary>
+		public const string Add = "pm.add";
+		/// <summary>double, with pm.add: the whole-position stop after the add fills. NaN = the MM refuses ("add: no addStop").</summary>
+		public const string AddStop = "pm.addStop";
+		/// <summary>double, with pm.add: the add entry price e (resting stop price, or the last close for a market add). NaN or <= 0 = refused ("add: no addEntry").</summary>
+		public const string AddEntry = "pm.addEntry";
+		/// <summary>double, every bar: StrategyInfo.AvgEntryPrice while in a position (NaN when flat).</summary>
+		public const string AvgPx = "pm.avgPx";
+		/// <summary>double, StartCalc: Bars.Info.BigPointValue.</summary>
+		public const string Bpv = "pm.bpv";
+		/// <summary>DateTime, with every arm (initial, reversal, add): Bars.Time[0] at the arm.</summary>
+		public const string ArmStamp = "pm.armStamp";
+		/// <summary>double, every bar: Bars.Close[0]; the fill-sample price of the §3a R re-base (not the add entry price).</summary>
+		public const string Px = "pm.px";
 	}
 
 	/// <summary>M6f. Portfolio cluster seed. A profile cluster wins (6E is FX_EUR). No profile, or a profile with no cluster, keeps the root groups. Not an [Input].</summary>
@@ -81,6 +96,12 @@ namespace PowerLanguage.Function
 	public enum EPortSizing { CodeSize = 0, RiskParity = 1, VolTarget = 2, MinOfProposed = 3 }
 	/// <summary>Risk profile (spec §5.1/§5.1a): Starter is the default until uncorr ≥ 3 and uncorr03 ≥ 3; switched manually only.</summary>
 	public enum EPortProfile { Starter = 0, ScaledBook = 1 }
+	/// <summary>Add legs (add-legs spec §7): Refuse (default) = same-direction adds refused as before; AllowWithinCap = an add is approved
+	/// only if the position's risk after the add fits every cap. Under RiskParity/VolTarget/CodeSize a failing cap skips the add; under
+	/// MinOfProposed the add is first sized down to fit (min(proposed, nBookRem, nAllocAdd)).</summary>
+	public enum EAddPolicy { Refuse = 0, AllowWithinCap = 1 }
+	/// <summary>Add sizing under RiskParity / VolTarget (add-legs spec §4). Ignored under MinOfProposed and CodeSize.</summary>
+	public enum EAddSizing { ScaleWithInitial = 0, CodeQty = 1 }
 
 	/// <summary>Immutable ring of (day, value) daily returns; Append returns a new instance (copy-on-write, safe to share).</summary>
 	public sealed class _PortReturns
@@ -155,6 +176,12 @@ namespace PowerLanguage.Function
 		/// <summary>M-PORT rev 2.9 §5.3b item 6: seed of the same-step tie-break under MinOfProposed. Set by the _PortfolioRiskManager
 		/// TieBreakSeed [Input] (default 1); not a JSON field. Any integer.</summary>
 		public int tieBreakSeed = 1;
+		/// <summary>Add legs §7: set only from the _PortfolioRiskManager AddPolicy [Input]; not a JSON key.</summary>
+		public EAddPolicy addPolicy = EAddPolicy.Refuse;
+		/// <summary>Add legs §4: book-level backstop on add fills per position, 0..4 (0 with AllowWithinCap = every add skipped "max adds").</summary>
+		public int maxAddsPerPosition = 2;
+		/// <summary>Add legs §4: add sizing under RiskParity / VolTarget (JSON "addSizing").</summary>
+		public EAddSizing addSizing = EAddSizing.ScaleWithInitial;
 
 		/// <summary>Spec §5.1 defaults of a profile (a fresh instance).</summary>
 		public static PortMmConfig ForProfile(EPortProfile p)
@@ -196,6 +223,7 @@ namespace PowerLanguage.Function
 			if (fillCheckEvals < 0) e.Add($"fillCheckEvals={fillCheckEvals}");
 			if (!(idmCap >= 1)) e.Add($"idmCap={idmCap}");
 			if (!(totalRiskCap > 0 && totalRiskCap <= 1)) e.Add($"totalRiskCap={totalRiskCap} (0 < cap <= 1)");
+			if (maxAddsPerPosition < 0 || maxAddsPerPosition > 4) e.Add($"maxAddsPerPosition={maxAddsPerPosition} (0..4)");
 			return e.Count == 0 ? null : "PortMmConfig invalid: " + string.Join(", ", e);
 		}
 
@@ -212,7 +240,7 @@ namespace PowerLanguage.Function
 		{
 			var dd = new List<string>(); if (ddSteps != null) foreach (var s in ddSteps) dd.Add($"{s.dd:0.###}->{s.mult:0.###}");
 			return $"profile({profile}) sizing({sizing}) riskPerTrade({riskPerTrade}) maxTradeRisk({maxTradeRisk}) volTarget({bookVolTarget}) heatCap({heatCap}) clusterCap({clusterCap}) rhoMerge({rhoMerge}) rhoWin({rhoWin}) " +
-				$"maxPositions({maxPositions}) dd({string.Join(" ", dd)}) dailyStop({dailyLossStop}) dailyFlatten({dailyLossFlatten}) kill({stratKillR}R/{stratKillTrades}) session({stratDailyLosses} losses, scratch {scratchR}R) weekly(halve {weeklyHalveR}R x{weeklyHalveMult}, observe {weeklyObserveR}R) stale({staleBars}) minContracts({minContracts}) fillCheck({fillCheckEvals}) totalRiskCap({totalRiskCap}) tieBreakSeed({tieBreakSeed})";
+				$"maxPositions({maxPositions}) dd({string.Join(" ", dd)}) dailyStop({dailyLossStop}) dailyFlatten({dailyLossFlatten}) kill({stratKillR}R/{stratKillTrades}) session({stratDailyLosses} losses, scratch {scratchR}R) weekly(halve {weeklyHalveR}R x{weeklyHalveMult}, observe {weeklyObserveR}R) stale({staleBars}) minContracts({minContracts}) fillCheck({fillCheckEvals}) totalRiskCap({totalRiskCap}) tieBreakSeed({tieBreakSeed})" + (addPolicy != EAddPolicy.Refuse ? $" adds({addPolicy} max {maxAddsPerPosition} size {addSizing})" : "");
 		}
 	}
 
@@ -330,6 +358,17 @@ namespace PowerLanguage.Function
 							break;
 						}
 					case "fillcheckevals": integer(warnings, p, 0, 1000, ref c.fillCheckEvals); break;
+					case "maxaddsperposition": integer(warnings, p, 0, 4, ref c.maxAddsPerPosition); break;
+					case "addsizing":
+						{
+							EAddSizing az;   // project enum, parsed by name like EPortSizing above
+							if (v.Type == JTokenType.String && Enum.TryParse((string)v, true, out az) && Enum.IsDefined(typeof(EAddSizing), az)) c.addSizing = az;
+							else bad(warnings, p, "ScaleWithInitial | CodeQty");
+							break;
+						}
+					case "addpolicy":
+						warnings.Add("PortMmConfig: addPolicy is the AddPolicy [Input] on the risk manager; JSON value ignored");
+						break;
 					case "idmcap": { double x; if (tryNum(v, out x) && x >= 1 && x <= 10) c.idmCap = x; else bad(warnings, p, "a number in [1, 10]"); break; }
 					default:
 						if (!n.StartsWith("_") && !n.StartsWith("$")) warnings.Add($"PortMmConfig: unknown field '{p.Name}' ignored");   // "_comment"-style keys are allowed
@@ -468,6 +507,14 @@ namespace PowerLanguage.Function
 			o = get(_PortKeys.Stamp);
 			if (o is DateTime) v.stamp = (DateTime)o;   // the publisher's own bar time: tie bar label, stale check, fill check (own bars)
 			else v.stale = true;
+			// add legs (rev 2.10 §2.2): optional keys, absent = defaults
+			o = get(_PortKeys.Add); v.add = o is int ? (int)o : 0;
+			v.addStop = Num(get, _PortKeys.AddStop);
+			v.addEntry = Num(get, _PortKeys.AddEntry);
+			v.avgPx = Num(get, _PortKeys.AvgPx);
+			v.bpv = Num(get, _PortKeys.Bpv);
+			v.px = Num(get, _PortKeys.Px);
+			o = get(_PortKeys.ArmStamp); v.armStamp = o is DateTime ? (DateTime)o : DateTime.MinValue;
 			return true;
 		}
 
@@ -508,6 +555,14 @@ namespace PowerLanguage.Function
 		public DateTime day = DateTime.MinValue;   // pm.day: the strategy's own trading day (4a/4b); MinValue ⇒ the book day
 		public double score = double.NaN;
 		public _PortReturns ret, uRet;
+		// add legs (rev 2.10 §2.2)
+		public int add;                                   // pm.add
+		public double addStop = double.NaN;               // pm.addStop
+		public double addEntry = double.NaN;              // pm.addEntry
+		public double avgPx = double.NaN;                 // pm.avgPx
+		public double bpv = double.NaN;                   // pm.bpv
+		public DateTime armStamp = DateTime.MinValue;     // pm.armStamp
+		public double px = double.NaN;                    // pm.px
 	}
 
 	public sealed class PortDecision
@@ -1031,6 +1086,36 @@ namespace PowerLanguage.Function
 		}
 	}
 
+	/// <summary>Add legs (specs/m-port-add-legs-spec.md rev 2.10 §3): pure helpers for the risk of a position after an add.</summary>
+	public static class _PortAdd
+	{
+		/// <summary>Average entry after adding nAdd contracts at e to pos contracts at avgPx.</summary>
+		public static double AvgNew(int pos, double avgPx, double e, int nAdd)
+		{
+			double p = Math.Abs((double)pos);
+			return (avgPx * p + e * nAdd) / (p + nAdd);
+		}
+
+		/// <summary>§3 riskAfter(n): the whole post-add position priced at the add entry e to the whole-position stop the add sets
+		/// (same formula as pm.riskOpen: 0 when the stop is at/beyond the new break-even, never negative). NaN when BPV is bad or inputs are missing.</summary>
+		public static double RiskAfter(int pos, double avgPx, double e, int nAdd, double addStop, double bpv)
+		{
+			if (pos == 0 || nAdd < 0) return double.NaN;
+			if (!(bpv > 0) || double.IsInfinity(bpv)) return double.NaN;
+			if (double.IsNaN(avgPx) || double.IsInfinity(avgPx) || double.IsNaN(e) || double.IsNaN(addStop) || double.IsInfinity(addStop)) return double.NaN;
+			int sign = Math.Sign(pos);
+			return _PortArm.RiskOpen(sign * (Math.Abs(pos) + nAdd), AvgNew(pos, avgPx, e, nAdd), e, addStop, bpv);
+		}
+
+		/// <summary>§3a new 1R after an add fill: max(0, side x (px - stopNew)) x bpv x |posNew|; NaN on bad inputs.</summary>
+		public static double RebasedR(int posNew, double px, double stopNew, double bpv)
+		{
+			if (posNew == 0 || !(bpv > 0) || double.IsInfinity(bpv) || double.IsNaN(px) || double.IsNaN(stopNew)) return double.NaN;
+			int side = Math.Sign(posNew);
+			return Math.Max(0, side * (px - stopNew)) * bpv * Math.Abs((double)posNew);
+		}
+	}
+
 	/// <summary>M-PORT allocator state + per-calc decision (spec §5.2, §5.4). One instance per MM run.</summary>
 	internal sealed class _PortMM
 	{
@@ -1144,6 +1229,304 @@ namespace PowerLanguage.Function
 			return l;
 		}
 
+		// ================= add legs (specs/m-port-add-legs-spec.md rev 2.10) =================
+		private sealed class AddTrack
+		{
+			public int fills;                 // add fills of the open position
+			public int serial;                // position serial (increments on open / flip)
+			public int nInitial;              // contracts the MM approved for the initial entry
+			public int qtyCodeInitial;        // pm.qtyCode on the initial entry's arm
+			public bool pendingApproved;      // an approved add is pending (not yet filled)
+			public int pendLeg; public double pendStop = double.NaN; public int pendN; public double pendE = double.NaN; public bool pendMarket;
+			public bool mismatchWarned;
+			// R segments
+			public int segs; public double segR, segStartPnl, tradeR, origR0; public double pnlAtOpen;
+			public readonly List<string> segList = new List<string>();
+			public double lastStop = double.NaN;
+			// fill check
+			public bool fcActive; public int fcEvals; public int fcLeg; public DateTime fcLastStamp = DateTime.MinValue;
+		}
+		private readonly Dictionary<int, AddTrack> m_add = new Dictionary<int, AddTrack>();
+		private HashSet<string> m_addFillWarned;
+		private readonly Dictionary<int, int> m_approvedInitialN = new Dictionary<int, int>();
+		private readonly Dictionary<int, int> m_approvedInitialQty = new Dictionary<int, int>();
+		private readonly Dictionary<int, string> m_addStatus = new Dictionary<int, string>();
+		private bool addsOn { get { return config.addPolicy == EAddPolicy.AllowWithinCap; } }
+		private AddTrack addTrack(int index) { AddTrack t; if (!m_add.TryGetValue(index, out t)) { t = new AddTrack(); m_add[index] = t; } return t; }
+
+		/// <summary>§2.1 points 1-4 (policy not included): same-direction arm in a position declared as an add leg on the current bar.</summary>
+		private static bool isAddDeclared(PortStratView s)
+		{
+			if (s.position == 0 || (s.side != 1 && s.side != -1) || s.side != Math.Sign(s.position) || s.add < 1) return false;
+			bool st = (s.state == EPortState.Long && s.position > 0) || (s.state == EPortState.Short && s.position < 0) || s.state == EPortState.Armed;
+			return st;
+		}
+		/// <summary>§4a: an add candidate for trackArming = §2.1 points 1-4.</summary>
+		private bool isAddPending(PortStratView s) { return addsOn && isAddDeclared(s) && s.armStamp == s.stamp; }
+
+		private static string sideTxt(int side) { return side > 0 ? "long" : "short"; }
+		private static string nTxt(double x) { return double.IsNaN(x) ? "NaN" : x.ToString("0.##", CultureInfo.InvariantCulture); }
+
+		/// <summary>Result of one add evaluation, for logging.</summary>
+		private sealed class AddEval
+		{
+			public int nAdd, nBookRem = -1, nAllocAdd = -1; public double rel, riskAfter = double.NaN, avgNew = double.NaN, stopEff = double.NaN;
+			public string bind = "";
+		}
+
+		private string addSkipDetail(PortStratView s, AddTrack t, AddEval a, string capName, double sum, double cap, bool mop)
+		{
+			string d = $"leg {s.add}/{config.maxAddsPerPosition} n {a.nAdd} riskOpen ${a.rel:0.00} after ${a.riskAfter:0.00}";
+			if (capName != null) d += $" {capName} ${sum:0.00} cap ${cap:0.00}";
+			if (mop) d += $" proposed {s.qtyCode} nBookRem {(a.nBookRem < 0 ? "-" : a.nBookRem.ToString(CultureInfo.InvariantCulture))} nAllocAdd {(a.nAllocAdd < 0 ? "-" : a.nAllocAdd.ToString(CultureInfo.InvariantCulture))}";
+			return d;
+		}
+
+		/// <summary>§3: does riskAfter(n) pass all four caps? failCap = first failing cap in §3 order (null when it fits).</summary>
+		private bool addFits(double riskAfter, double rel, double book, double heat, double clH, double total, double capDollar, out string failCap, out double sum, out double cap)
+		{
+			failCap = null; sum = double.NaN; cap = double.NaN;
+			if (double.IsNaN(riskAfter)) { failCap = "add per-position budget"; return false; }
+			if (riskAfter > config.maxTradeRisk * book + 1e-9) { failCap = "add per-position budget"; sum = riskAfter; cap = config.maxTradeRisk * book; return false; }
+			if (heat - rel + riskAfter > config.heatCap * book + 1e-9) { failCap = "heat cap"; sum = heat - rel + riskAfter; cap = config.heatCap * book; return false; }
+			if (clH - rel + riskAfter > config.clusterCap * book + 1e-9) { failCap = "cluster cap"; sum = clH - rel + riskAfter; cap = config.clusterCap * book; return false; }
+			if (_PortRiskCap.Breaks(total - rel, riskAfter, capDollar)) { failCap = "total risk cap"; sum = total - rel + riskAfter; cap = capDollar; return false; }
+			return true;
+		}
+
+		/// <summary>Evaluate one add candidate (§2.1-§6) and write its decision.</summary>
+		private void decideAdd(PortStratView s, PortDecision di, bool mop, double book, double mult, int ddStage,
+			ref double committed, ref double heat, Dictionary<int, double> clHeat, ref double total, int c, double capDollar)
+		{
+			AddTrack t = addTrack(s.index);
+			bool codeSize = config.sizing == EPortSizing.CodeSize;
+			int qtyAdd = s.qtyCode;
+			double rel = s.riskOpen > 0 ? s.riskOpen : 0;
+			var a = new AddEval { rel = rel, nAdd = qtyAdd };
+			double e = s.addEntry;
+			int sign = Math.Sign(s.position);
+			// widened stop (cost floor) published as pm.R$w for the add leg: stop = e -/+ R$w / bpv
+			double stopEff = s.addStop;
+			if (!double.IsNaN(s.rDollarW) && !double.IsInfinity(s.rDollarW) && s.rDollarW >= s.rDollar && s.bpv > 0 && !double.IsNaN(s.addStop))
+				stopEff = e - sign * s.rDollarW / s.bpv;
+			a.stopEff = stopEff;
+			m_addStatus[s.index] = $" add {s.add}/{config.maxAddsPerPosition}";
+
+			// identity (§2.1 point 4, §2.2, §3)
+			if (s.armStamp != s.stamp) { skip(di, s, "add: stale arm", addSkipDetail(s, t, a, null, 0, 0, mop)); return; }
+			if (double.IsNaN(s.addStop) || double.IsInfinity(s.addStop)) { skip(di, s, "add: no addStop", addSkipDetail(s, t, a, null, 0, 0, mop)); return; }
+			if (!(e > 0) || double.IsInfinity(e)) { skip(di, s, "add: no addEntry", addSkipDetail(s, t, a, null, 0, 0, mop)); return; }
+			if (double.IsNaN(s.avgPx) || double.IsInfinity(s.avgPx)) { skip(di, s, "add: no avgPx", addSkipDetail(s, t, a, null, 0, 0, mop)); return; }
+			if (!(s.bpv > 0) || double.IsInfinity(s.bpv)) { skip(di, s, "add: bad bpv", addSkipDetail(s, t, a, null, 0, 0, mop)); return; }
+
+			// gates (§6): throttles block, never scale
+			string tw; double sm = throttle(s, out tw);
+			double m = mult * sm;
+			if (m < 1)
+			{
+				string reason;
+				if (m_dayStopped) reason = "dailyStop";
+				else if (mult <= 0) reason = "ddStop";
+				else if (sm <= 0) reason = tw == "session stop" ? "sessionStop" : "weeklyObserve";
+				else if (mult < 1 && sm < 1) reason = "ddStep+weeklyHalve";
+				else if (mult < 1) reason = "ddStep";
+				else reason = "weeklyHalve";
+				KillTracker tk = tracker(s.index);
+				di.reason = "ADD-BLOCKED " + reason;
+				string key = $"ADD-BLOCKED|{reason}|{m:0.###}|{s.add}";
+				m_skippedNow.Add(s.index);
+				string last;
+				if (!(m_skipLogged.TryGetValue(s.index, out last) && last == key))
+				{
+					m_skipLogged[s.index] = key;
+					journal?.Invoke($"PORT Warning: ADD-BLOCKED reason={reason} mult={m:0.###} strat={s.id}#{s.index} side={sideTxt(sign)} leg={s.add}/{config.maxAddsPerPosition} dd={Drawdown * 100:0.0}% ddStage={ddStage} weekR={tk.weekR:0.0} pos={s.position} n={qtyAdd}");
+				}
+				t.fcActive = false;
+				return;
+			}
+
+			// max adds (§4)
+			if (s.add != t.fills + 1 && !t.mismatchWarned)
+			{
+				t.mismatchWarned = true;
+				journal?.Invoke($"PORT Warning: {s.id}#{s.index} pm.add {s.add} disagrees with the MM add count {t.fills} - the MM count wins (warned once per position)");
+			}
+			if (t.fills + 1 > config.maxAddsPerPosition) { skip(di, s, "max adds", addSkipDetail(s, t, a, "maxAdds", t.fills, config.maxAddsPerPosition, mop)); t.fcActive = false; return; }
+
+			// sizing (§4)
+			double clH; clHeat.TryGetValue(c, out clH);
+			int nAdd; int q;   // q = EntryContracts written
+			double unit = double.NaN;
+			if (qtyAdd <= 0) { skip(di, s, "no qtyCode", addSkipDetail(s, t, a, null, 0, 0, mop)); t.fcActive = false; return; }
+			if (mop)
+			{
+				if (qtyAdd < config.minContracts) { skip(di, s, "size < minContracts", addSkipDetail(s, t, a, null, 0, 0, mop)); t.fcActive = false; return; }
+				Commitment cm; double frozen = m_commit.TryGetValue(s.index, out cm) ? _PortArm.UnitCostOrNaN(cm.unitCost) : double.NaN;
+				unit = !double.IsNaN(frozen) ? frozen : _PortArm.UnitCostOrNaN(s.unitCost);
+				if (double.IsNaN(unit)) { skip(di, s, "no unitCost", addSkipDetail(s, t, a, null, 0, 0, mop)); t.fcActive = false; return; }
+				// nBookRem: downward scan (§4 point 2)
+				int nb = 0;
+				for (int nn = qtyAdd; nn >= 1; nn--)
+				{
+					string fc; double sm2, cp;
+					if (addFits(_PortAdd.RiskAfter(s.position, s.avgPx, e, nn, stopEff, s.bpv), rel, book, heat, clH, total, capDollar, out fc, out sm2, out cp)) { nb = nn; break; }
+				}
+				a.nBookRem = nb;
+				if (nb < config.minContracts)
+				{
+					int chk = Math.Max(1, config.minContracts);
+					double ra = _PortAdd.RiskAfter(s.position, s.avgPx, e, chk, stopEff, s.bpv);
+					string fc; double sm2, cp;
+					addFits(ra, rel, book, heat, clH, total, capDollar, out fc, out sm2, out cp);
+					a.nAdd = chk; a.riskAfter = ra;
+					skip(di, s, fc ?? "add per-position budget", addSkipDetail(s, t, a, fc, sm2, cp, true));
+					t.fcActive = false; return;
+				}
+				double ownCommit = commitmentOf(s.index);
+				int nRem = _PortMath.AllocSize(book, committed, unit);
+				double pct = _PortArm.AllocPctOrNaN(s.allocPct);
+				int nCeil;
+				if (double.IsNaN(pct)) nCeil = int.MaxValue;
+				else { double qq = Math.Floor(Math.Max(0, pct * book - ownCommit) / unit + 1e-9); nCeil = qq >= int.MaxValue ? int.MaxValue : (int)qq; }
+				a.nAllocAdd = Math.Min(nCeil, nRem);
+				if (nRem < config.minContracts) { skipLine(di, s, "book allocation", AllocationSkipLine(s.id, s.index, book, committed, unit)); t.fcActive = false; return; }
+				if (nCeil < config.minContracts) { skipLine(di, s, "allocation ceiling", CeilingSkipLine(s.id, s.index, pct, book, unit)); t.fcActive = false; return; }
+				nAdd = Math.Min(qtyAdd, Math.Min(nb, a.nAllocAdd));
+				a.bind = nAdd == qtyAdd ? "Proposal" : nAdd == nb ? "BookRisk" : (nCeil < nRem ? "AllocationCeiling" : "BookAllocation");
+				q = nAdd;
+			}
+			else if (codeSize) { nAdd = qtyAdd; q = -1; }
+			else if (config.addSizing == EAddSizing.CodeQty) { nAdd = qtyAdd; q = qtyAdd; }
+			else
+			{
+				if (t.qtyCodeInitial <= 0 || t.nInitial <= 0) { nAdd = qtyAdd; }
+				else nAdd = (int)Math.Floor((double)t.nInitial * qtyAdd / t.qtyCodeInitial + 1e-9);
+				q = nAdd;
+			}
+			a.nAdd = nAdd;
+			if (!mop && nAdd < config.minContracts) { skip(di, s, "size < minContracts", addSkipDetail(s, t, a, null, 0, 0, false)); t.fcActive = false; return; }
+
+			// caps on the resulting nAdd (§3)
+			double riskAfter = _PortAdd.RiskAfter(s.position, s.avgPx, e, nAdd, stopEff, s.bpv);
+			a.riskAfter = riskAfter; a.avgNew = _PortAdd.AvgNew(s.position, s.avgPx, e, nAdd);
+			{
+				string fc; double sm2, cp;
+				if (!addFits(riskAfter, rel, book, heat, clH, total, capDollar, out fc, out sm2, out cp))
+				{ skip(di, s, fc, addSkipDetail(s, t, a, fc, sm2, cp, mop)); t.fcActive = false; return; }
+			}
+
+			// allowed
+			double heatBefore = heat, clBefore = clH, totBefore = total;
+			heat = heat - rel + riskAfter; clHeat[c] = clH - rel + riskAfter; total = total - rel + riskAfter;
+			if (mop) committed += nAdd * unit;
+			double oldStop = double.NaN;
+			if (rel > 0 && s.bpv > 0 && !double.IsNaN(s.px)) oldStop = s.px - sign * rel / (s.bpv * Math.Abs((double)s.position));
+			string line = $"PORT Info: add {s.id}#{s.index} leg {s.add}/{config.maxAddsPerPosition} {sideTxt(sign)} allowed: pos {s.position} n {nAdd} avg {nTxt(s.avgPx)} -> {a.avgNew:0.##} stop {nTxt(oldStop)} -> {nTxt(stopEff)} riskOpen ${rel:0.00} after ${riskAfter:0.00} delta ${riskAfter - rel:0.00} heat ${heat:0.00} cap ${config.heatCap * book:0.00} cluster ${clHeat[c]:0.00} cap ${config.clusterCap * book:0.00} total ${total:0.00} cap ${capDollar:0.00}";
+			if (mop && nAdd < qtyAdd) line += $" bind({a.bind}) proposed {qtyAdd} nBookRem {a.nBookRem} nAllocAdd {a.nAllocAdd}";
+			string lastA;
+			if (!m_allowLogged.TryGetValue(s.index, out lastA) || lastA != line) { m_allowLogged[s.index] = line; journal?.Invoke(line); }
+			di.allowEntries = true; di.allowLong = sign > 0; di.allowShort = sign < 0; di.entryContracts = q; di.reason = "allowed";
+			t.pendingApproved = true; t.pendLeg = s.add; t.pendStop = stopEff; t.pendN = nAdd; t.pendE = e;
+			if (config.fillCheckEvals > 0)
+			{
+				if (!t.fcActive || t.fcLeg != s.add) { t.fcActive = true; t.fcEvals = 0; t.fcLeg = s.add; t.fcLastStamp = s.stamp; }
+			}
+		}
+
+
+		/// <summary>§3a / §4 / §6: per strategy, called from updateKills BEFORE k.lastPos is updated. prev = k.lastPos.</summary>
+		private void addPositionStep(PortStratView s, int prev)
+		{
+			if (!addsOn) return;
+			AddTrack t = addTrack(s.index);
+			int pos = s.position;
+			bool flip = prev != 0 && pos != 0 && Math.Sign(prev) != Math.Sign(pos);
+			// trade close: journal trade R when the trade had a re-base (the R value itself is computed in closeTradeR)
+			if (prev != 0 && (pos == 0 || flip))
+			{
+				if (t.segs > 0)
+				{
+					double segPnl = s.pnl - t.segStartPnl;
+					double tr = t.tradeR + (t.segR > 0 ? segPnl / t.segR : 0);
+					double orig = t.origR0 > 0 ? (s.pnl - t.pnlAtOpen) / t.origR0 : double.NaN;
+					var segs = new List<string>(t.segList);
+					segs.Add($"{(t.segR > 0 ? segPnl / t.segR : 0):0.00} @ ${t.segR:0.00}");
+					journal?.Invoke($"PORT Info: trade R {s.id}#{s.index} closed at {s.stamp:yyyy-MM-dd HH:mm}: R(rebased) {tr:0.00} R(original 1R) {orig:0.00} segments {t.segs + 1} [{string.Join(", ", segs)}]");
+				}
+				t.fills = 0; t.mismatchWarned = false; t.pendingApproved = false; t.fcActive = false;
+			}
+			if (pos != 0 && (prev == 0 || flip))
+			{
+				t.serial++;
+				t.fills = 0; t.mismatchWarned = false; t.pendingApproved = false; t.fcActive = false;
+				t.segs = 0; t.tradeR = 0; t.segList.Clear();
+				t.pnlAtOpen = s.pnl;
+				t.segStartPnl = s.pnl;
+				KillTracker k = tracker(s.index);
+				t.origR0 = s.rDollar > 0 ? s.rDollar * Math.Abs((double)pos) : double.NaN;
+				t.segR = t.origR0;
+				int ni; t.nInitial = m_approvedInitialN.TryGetValue(s.index, out ni) ? ni : Math.Abs(pos);
+				int qi; t.qtyCodeInitial = m_approvedInitialQty.TryGetValue(s.index, out qi) ? qi : 0;
+			}
+			else if (prev != 0 && pos != 0 && !flip && Math.Abs(pos) > Math.Abs(prev) && t.pendingApproved)
+			{
+				// add fill
+				t.fills++;
+				t.pendingApproved = false; t.fcActive = false;
+				journal?.Invoke($"PORT Info: add filled {s.id}#{s.index} leg {t.pendLeg} pos {prev} -> {pos}");
+				double r1 = _PortAdd.RebasedR(pos, s.px, t.pendStop, s.bpv);
+				if (!(r1 > 0) || double.IsInfinity(r1))
+				{
+					journal?.Invoke($"PORT Warning: R rebase skipped {s.id}#{s.index} leg {t.pendLeg}: 1R ${r1:0.00} not positive (px {nTxt(s.px)} stop {nTxt(t.pendStop)}) - segment keeps 1R ${t.segR:0.00}");
+				}
+				else
+				{
+					double segPnl = s.pnl - t.segStartPnl;
+					double segR = t.segR > 0 ? segPnl / t.segR : 0;
+					t.tradeR += segR;
+					t.segList.Add($"{segR:0.00} @ ${t.segR:0.00}");
+					double prevR = t.segR;
+					t.segs++;
+					t.segR = r1; t.segStartPnl = s.pnl;
+					double orig = t.origR0 > 0 ? (s.pnl - t.pnlAtOpen) / t.origR0 : double.NaN;
+					journal?.Invoke($"PORT Info: R rebase {s.id}#{s.index} leg {t.pendLeg} at {s.stamp:yyyy-MM-dd HH:mm}: pos {prev} -> {pos} avg {nTxt(s.avgPx)} stop {nTxt(t.lastStop)} -> {nTxt(t.pendStop)} px {nTxt(s.px)} 1R ${prevR:0.00} -> ${r1:0.00} segR(prev) {segR:0.00} tradeR(rebased) {t.tradeR:0.00} tradeR(original) {orig:0.00}");
+				}
+				t.lastStop = t.pendStop;
+			}
+			// fill check (§6): count own bars while an approved add stays pending and should have filled
+			if (config.fillCheckEvals > 0 && t.fcActive && pos != 0 && prev != 0 && !flip && Math.Abs(pos) <= Math.Abs(prev))
+			{
+				bool stillPending = isAddDeclared(s);
+				if (!stillPending) { t.fcActive = false; }
+				else
+				{
+					bool ownBars = s.stamp != DateTime.MinValue;
+					bool count = true;
+					if (ownBars) { if (s.stamp <= t.fcLastStamp) count = false; else t.fcLastStamp = s.stamp; }
+					bool through = double.IsNaN(s.px) || double.IsNaN(t.pendE) || (pos > 0 ? s.px >= t.pendE : s.px <= t.pendE);
+					if (count && through && ++t.fcEvals >= config.fillCheckEvals)
+					{
+						if (m_addFillWarned == null) m_addFillWarned = new HashSet<string>();
+						if (m_addFillWarned.Add(s.index + "|" + t.serial + "|" + t.fcLeg))
+							journal?.Invoke($"PORT Warning: {s.id}#{s.index} add leg {t.fcLeg}/{config.maxAddsPerPosition} {sideTxt(Math.Sign(pos))} approved (qty {t.pendN}) but position did not grow after {t.fcEvals} {(ownBars ? "of its own bars" : "MM evaluations")} - check Strategy Properties Position Limits (same-direction entries) and PT 'Max % Capital at Risk per Position' >= 1%");
+					}
+				}
+			}
+			if (pos == 0) { t.pendingApproved = false; t.fcActive = false; }
+		}
+
+		/// <summary>§3a: the trade's R for the kill / session / weekly counts. Without a re-base this is rr (unchanged).</summary>
+		private double closeTradeR(PortStratView s, double rr, out double orig, out bool rebased)
+		{
+			orig = rr; rebased = false;
+			if (!addsOn) return rr;
+			AddTrack t = addTrack(s.index);
+			if (t.segs == 0) return rr;
+			rebased = true;
+			double segPnl = s.pnl - t.segStartPnl;
+			return t.tradeR + (t.segR > 0 ? segPnl / t.segR : 0);
+		}
+
 		/// <summary>All modes: remember publishers, the strategies that ever armed, and the step each current pending entry first appeared.</summary>
 		private void trackArming(IList<PortStratView> v)
 		{
@@ -1151,7 +1534,7 @@ namespace PowerLanguage.Function
 			{
 				if (!s.publishes) { m_armSince.Remove(s.index); if (!m_publisherIds.ContainsKey(s.index)) m_nonPublisherIds[s.index] = s.id; continue; }
 				m_publisherIds[s.index] = s.id; m_nonPublisherIds.Remove(s.index);
-				bool pending = s.state == EPortState.Armed || isReversal(s);
+				bool pending = s.state == EPortState.Armed || isReversal(s) || isAddPending(s);   // §4a: resting adds keep armSince (AllowWithinCap only)
 				if (!pending) { m_armSince.Remove(s.index); continue; }
 				m_everArmed.Add(s.index);
 				if (!m_armSince.ContainsKey(s.index)) m_armSince[s.index] = m_step;
@@ -1351,8 +1734,9 @@ namespace PowerLanguage.Function
 				if (why == null && (!currencyOk || !s.currencyOk)) why = "currency not USD";
 				if (why == null && (s.paused || tracker(s.index).killed)) why = "paused/killed";
 				bool rev = isReversal(s);   // rev 2.5: opposite entry while in position = reversal (close + open), not "in position"
-				if (why == null && s.state != EPortState.Armed && !rev) why = s.state.ToString();
-				if (why == null && s.position != 0 && !rev) why = "in position";   // same-direction add stays refused
+				bool add = addsOn && isAddDeclared(s) && why == null;   // add-legs §2.1: declared add under AllowWithinCap (Refuse: never evaluated)
+				if (why == null && s.state != EPortState.Armed && !rev && !add) why = s.state.ToString();
+				if (why == null && s.position != 0 && !rev && !add) why = "in position";   // same-direction add stays refused
 				if (why == null && (s.side != 1 && s.side != -1)) why = "no side";
 				if (why == null && !(s.rDollar > 0)) why = "no R$";   // CodeSize too: unmeasurable risk cannot pass heat/cluster/total caps
 				if (why != null)
@@ -1398,6 +1782,11 @@ namespace PowerLanguage.Function
 			foreach (int i in cand)
 			{
 				var s = v[i];
+				if (addsOn && isAddDeclared(s) && !isReversal(s))
+				{
+					decideAdd(s, d[i], mop, book, mult, m_ddStage, ref committed, ref heat, clHeat, ref total, m_clusterId[i], capDollar);
+					continue;
+				}
 				double rw1 = _PortRiskCap.Rw(s.rDollar, s.rDollarW);   // widened $/contract; NaN/inf/closer-than-structural ⇒ structural
 				if (!double.IsNaN(s.rDollarW) && !double.IsInfinity(s.rDollarW) && s.rDollarW < s.rDollar && m_rwWarned.Add(s.index))
 					journal?.Invoke($"PORT Warning: {s.id}#{s.index} pm.R$w {s.rDollarW} < pm.R$ {s.rDollar} (bad publisher) - using pm.R$ (warned once)");
@@ -1481,6 +1870,7 @@ namespace PowerLanguage.Function
 					if (!m_allowLogged.TryGetValue(s.index, out last) || last != line) { m_allowLogged[s.index] = line; journal?.Invoke(line); }
 				}
 				d[i].allowEntries = true; d[i].allowLong = s.side > 0; d[i].allowShort = s.side < 0; d[i].entryContracts = q; d[i].reason = "allowed";
+				if (addsOn) { m_approvedInitialN[s.index] = nq; m_approvedInitialQty[s.index] = s.qtyCode; }   // §4 ScaleWithInitial remembers the initial entry
 				if (!rv) open++;   // a reversal replaces its position, it does not add one
 			}
 			Heat = book > 0 ? heat / book : double.NaN;
@@ -1492,6 +1882,7 @@ namespace PowerLanguage.Function
 			{
 				var s = v[i];
 				d[i].status = StatusLine(s.state, d[i].allowEntries ? d[i].entryContracts.ToString() : "-", mult, m_clusterId[i], d[i].reason, configFallback);
+				string addSt; if (addsOn && m_addStatus.TryGetValue(s.index, out addSt) && isAddDeclared(s)) d[i].status += addSt;
 			}
 			m_lastBook = book;
 			return d;
@@ -1547,9 +1938,15 @@ namespace PowerLanguage.Function
 				DateTime wk = IsoWeek(sd);
 				if (wk != k.week) { k.week = wk; k.weekR = 0; }               // 4b halve and observe both clear on a new ISO week
 				bool flip = k.lastPos != 0 && s.position != 0 && Math.Sign(k.lastPos) != Math.Sign(s.position);   // reversal = close + open
+				int addPrev = k.lastPos;
 				if (k.lastPos != 0 && (s.position == 0 || flip))
 				{
-					if (k.riskAtOpen > 0) closed(s, k, (s.pnl - k.pnlAtOpen) / k.riskAtOpen);
+					if (k.riskAtOpen > 0)
+					{
+						double rr0 = (s.pnl - k.pnlAtOpen) / k.riskAtOpen, origR; bool reb;
+						double rr = closeTradeR(s, rr0, out origR, out reb);
+						closed(s, k, rr, reb ? $" (original {origR:0.00})" : "");
+					}
 					else journal?.Invoke($"PORT kill-R missing {s.id}#{s.index}: trade opened without pm.R$, not recorded");
 				}
 				if (s.position != 0 && (k.lastPos == 0 || flip))
@@ -1557,23 +1954,24 @@ namespace PowerLanguage.Function
 					k.pnlAtOpen = s.pnl;
 					k.riskAtOpen = s.rDollar > 0 ? s.rDollar * Math.Abs((double)s.position) : double.NaN;
 				}
+				addPositionStep(s, addPrev);
 				k.lastPos = s.position;
 			}
 		}
 
 		private HashSet<int> m_noDayWarned;   // lazy: strategies warned once for missing pm.day
 
-		private void closed(PortStratView s, KillTracker k, double rr)
+		private void closed(PortStratView s, KillTracker k, double rr, string origTxt = "")
 		{
 			if (double.IsNaN(rr) || double.IsInfinity(rr)) return;
 			k.r.Enqueue(rr); while (k.r.Count > config.stratKillTrades) k.r.Dequeue();
 			double sum = 0; foreach (var x in k.r) sum += x;
-			if (!k.killed && sum <= config.stratKillR) { k.killed = true; k.reason = $"cumulative {sum:0.0}R over last {k.r.Count} trades <= {config.stratKillR}R"; journal?.Invoke($"PORT kill {s.id}#{s.index}: {k.reason}"); }
+			if (!k.killed && sum <= config.stratKillR) { k.killed = true; k.reason = $"cumulative {sum:0.0}R over last {k.r.Count} trades <= {config.stratKillR}R"; journal?.Invoke($"PORT kill {s.id}#{s.index}: {k.reason}{origTxt}"); }
 			if (rr < -config.scratchR) k.sessLosses++;   // |R| <= scratchR is a scratch
 			double before = k.weekR; k.weekR += rr;
-			if (k.sessLosses == config.stratDailyLosses && rr < -config.scratchR) journal?.Invoke($"PORT session stop {s.id}#{s.index}: {k.sessLosses} losses on {k.sessDay:yyyy-MM-dd}, entries denied for the session");
-			if (before > config.weeklyObserveR && k.weekR <= config.weeklyObserveR) journal?.Invoke($"PORT weekly observe {s.id}#{s.index}: week R {k.weekR:0.00} <= {config.weeklyObserveR}R, observe only until next ISO week");
-			else if (before > config.weeklyHalveR && k.weekR <= config.weeklyHalveR) journal?.Invoke($"PORT weekly halve {s.id}#{s.index}: week R {k.weekR:0.00} <= {config.weeklyHalveR}R, size x{config.weeklyHalveMult} until next ISO week");
+			if (k.sessLosses == config.stratDailyLosses && rr < -config.scratchR) journal?.Invoke($"PORT session stop {s.id}#{s.index}: {k.sessLosses} losses on {k.sessDay:yyyy-MM-dd}, entries denied for the session{origTxt}");
+			if (before > config.weeklyObserveR && k.weekR <= config.weeklyObserveR) journal?.Invoke($"PORT weekly observe {s.id}#{s.index}: week R {k.weekR:0.00} <= {config.weeklyObserveR}R, observe only until next ISO week{origTxt}");
+			else if (before > config.weeklyHalveR && k.weekR <= config.weeklyHalveR) journal?.Invoke($"PORT weekly halve {s.id}#{s.index}: week R {k.weekR:0.00} <= {config.weeklyHalveR}R, size x{config.weeklyHalveMult} until next ISO week{origTxt}");
 		}
 
 		/// <summary>Monday of the ISO week of a trading day; a Sunday (evening ETH) key belongs to the following Monday's week.</summary>

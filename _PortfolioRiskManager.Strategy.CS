@@ -31,7 +31,17 @@ namespace PowerLanguage.Strategy
 		/// (deterministic _Rng, never System.Random). Default 1; a rerun with the same seed gives the same order. Unused by other sizing modes.</summary>
 		[Input] public int TieBreakSeed { get; set; }
 
-		public _PortfolioRiskManager(object _ctx) : base(_ctx) { TotalRiskCapPct = _PortRiskCap.DefaultPct; TieBreakSeed = 1; }
+		/// <summary>Add legs (specs/m-port-add-legs-spec.md rev 2.10): Refuse (default) = behaviour before rev 2.10, same-direction adds refused;
+		/// AllowWithinCap = an add is approved only if the position's risk after the add fits every cap. Under RiskParity/VolTarget/CodeSize
+		/// a failing cap skips the add; under MinOfProposed the add is first sized down to fit (min(proposed, nBookRem, nAllocAdd)).</summary>
+		[Input] public EAddPolicy AddPolicy { get; set; }
+
+		/// <summary>Cluster risk cap as a fraction of book (0 to 1). 0 (default) = use the profile / Config / JSON clusterCap; &gt; 0 overrides it.
+		/// A value above the heat cap raises the heat cap to match; above the total risk cap it raises the total cap to match.
+		/// Applies to new entries and to add legs alike.</summary>
+		[Input] public double ClusterCapPct { get; set; }
+
+		public _PortfolioRiskManager(object _ctx) : base(_ctx) { TotalRiskCapPct = _PortRiskCap.DefaultPct; TieBreakSeed = 1; AddPolicy = EAddPolicy.Refuse; ClusterCapPct = 0; }
 
 		/// <summary>Risk profile (spec §5.1a). Starter here; _PortfolioRiskManager_ScaledBook overrides. Switching is manual only.</summary>
 		protected virtual EPortProfile Profile { get { return EPortProfile.Starter; } }
@@ -76,6 +86,26 @@ namespace PowerLanguage.Strategy
 			cfg = cfg.Copy(); cfg.totalRiskCap = _PortRiskCap.Fraction(TotalRiskCapPct, out capWarn);
 			cfg.tieBreakSeed = TieBreakSeed;
 			if (capWarn != null) Output.WriteLine("PORT Warning: " + capWarn);
+			cfg.addPolicy = AddPolicy;   // add legs rev 2.10: set only from the Input
+			// ClusterCapPct override (add legs §7)
+			string clSrc = "profile", heatSrc = "profile", totalSrc = "input";
+			if (ClusterCapPct > 0 && ClusterCapPct <= 1)
+			{
+				cfg.clusterCap = ClusterCapPct; clSrc = "input";
+				if (cfg.clusterCap > cfg.heatCap)
+				{
+					double old = cfg.heatCap; cfg.heatCap = cfg.clusterCap; heatSrc = "raised-to-clusterCap";
+					Output.WriteLine($"PORT Info: heatCap raised from {old} to {cfg.heatCap} to match ClusterCapPct({ClusterCapPct})");
+				}
+				if (cfg.clusterCap > cfg.totalRiskCap)
+				{
+					double old = cfg.totalRiskCap; cfg.totalRiskCap = cfg.clusterCap; totalSrc = "raised-to-clusterCap";
+					Output.WriteLine($"PORT Info: TotalRiskCapPct raised from {old} to {cfg.totalRiskCap} to match ClusterCapPct({ClusterCapPct})");
+				}
+			}
+			else if (ClusterCapPct != 0)
+				Output.WriteLine($"PORT Warning: ClusterCapPct({ClusterCapPct}) out of range (0 < pct <= 1): using the profile value {cfg.clusterCap}");
+			Output.WriteLine($"PORT config clusterCap={cfg.clusterCap} source={clSrc} heatCap={cfg.heatCap} source={heatSrc} totalRiskCap={cfg.totalRiskCap} source={totalSrc}");
 			m_mm = new _PortMM { config = cfg, configFallback = fb };
 			m_mm.journal = s => Output.WriteLine(s);
 			m_runLogged = m_currencyLogged = false; m_logged.Clear();
