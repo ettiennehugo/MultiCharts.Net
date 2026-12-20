@@ -1480,6 +1480,7 @@ static partial class Program
 		AddLegsTests();
 		AddLegsPolishTests();
 		AddLegsReview2Tests();
+		JsonZeroFloatTests();
 		Console.WriteLine($"PortMMTests: {s_pass} passed, {s_fail} failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}

@@ -290,7 +290,17 @@ namespace PowerLanguage.Function
 			JObject o;
 			try
 			{
-				JToken t = JToken.Parse(json ?? "");
+				JToken t;
+				// Floats are read as decimal: Newtonsoft's boxed double for a 0.0 literal evaluates 1.0 / value, which throws
+				// DivideByZeroException when the MultiCharts host unmasks FPU divide-by-zero exceptions. tryNum converts decimal -> double.
+				using (var sr = new StringReader(json ?? ""))
+				using (var jr = new JsonTextReader(sr))
+				{
+					jr.FloatParseHandling = FloatParseHandling.Decimal;
+					t = JToken.ReadFrom(jr);
+					while (jr.Read())   // trailing whitespace and comments are fine (as JToken.Parse); anything else is extra content
+						if (jr.TokenType != Newtonsoft.Json.JsonToken.Comment) throw new JsonReaderException("Additional text encountered after finished reading JSON content: " + jr.Value + ". Path '', line " + jr.LineNumber + ", position " + jr.LinePosition + ".");
+				}
 				o = t as JObject;
 				if (o == null) { warnings.Add($"PortMmConfig: {source} rejected (not a JSON object)"); return defaults; }
 			}
