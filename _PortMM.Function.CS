@@ -77,7 +77,7 @@ namespace PowerLanguage.Function
 
 	public enum EPortState { Flat = 0, Armed = 1, Long = 2, Short = 3, Exiting = 4, Halted = 5 }
 	/// <summary>MM sizing mode (spec §5.3). MinOfProposed (rev 2.9 §5.3a/§5.3b) = min(pm.qtyCode, RiskParity book size, book allocation);
-	/// value 3, existing values not renumbered. RiskParity stays the default until the migration is complete (§5.3c).</summary>
+	/// value 3, existing values not renumbered. MinOfProposed is the default for both profiles since the migration completed (Ettienne 2026-12-17); RiskParity stays selectable.</summary>
 	public enum EPortSizing { CodeSize = 0, RiskParity = 1, VolTarget = 2, MinOfProposed = 3 }
 	/// <summary>Risk profile (spec §5.1/§5.1a): Starter is the default until uncorr ≥ 3 and uncorr03 ≥ 3; switched manually only.</summary>
 	public enum EPortProfile { Starter = 0, ScaledBook = 1 }
@@ -114,7 +114,7 @@ namespace PowerLanguage.Function
 	{
 		/// <summary>Base set of defaults (journalled). new PortMmConfig() = Starter; ForProfile(ScaledBook) = rev 1 numbers.</summary>
 		public EPortProfile profile = EPortProfile.Starter;
-		public EPortSizing sizing = EPortSizing.RiskParity;
+		public EPortSizing sizing = EPortSizing.MinOfProposed;
 		public double bookVolTarget = 0.12;
 		/// <summary>Book fraction per new entry at m = 1 on the structural stop. Starter 0.01 (rev 2.9, Decided by Ettienne 2026-11-29 20:51 CT;
 		/// was 0.005); ForProfile(ScaledBook) pins 0.005 explicitly (§5.3c item 5).</summary>

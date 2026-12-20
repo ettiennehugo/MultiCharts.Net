@@ -16,14 +16,16 @@ static class Program
 
 	static _PortMM MM(Action<PortMmConfig> f = null, List<string> j = null)
 	{
-		var c = PortMmConfig.ForProfile(EPortProfile.ScaledBook); if (f != null) f(c);   // rev 1 tests repinned to ScaledBook (spec §8)
+		// rev 1 tests repinned to ScaledBook (spec §8); pinned to RiskParity since MinOfProposed became the default, so they keep testing RiskParity
+		var c = PortMmConfig.ForProfile(EPortProfile.ScaledBook); c.sizing = EPortSizing.RiskParity; if (f != null) f(c);
 		var m = new _PortMM { config = c }; if (j != null) m.journal = s => j.Add(s);
 		string e = m.Configure(); if (e != null) throw new Exception(e); return m;
 	}
 
 	static _PortMM MP(EPortProfile p, Action<PortMmConfig> f = null, List<string> j = null)
 	{
-		var c = PortMmConfig.ForProfile(p); if (f != null) f(c);
+		// pinned to RiskParity (the default until the migration completed) so profile tests keep testing RiskParity
+		var c = PortMmConfig.ForProfile(p); c.sizing = EPortSizing.RiskParity; if (f != null) f(c);
 		var m = new _PortMM { config = c }; if (j != null) m.journal = s => j.Add(s);
 		string e = m.Configure(); if (e != null) throw new Exception(e); return m;
 	}
@@ -136,24 +138,27 @@ static class Program
 	static void NativeCheckTests()
 	{
 		// #160 (a): a configured ConfigPath whose file is missing / unreadable / unparseable -> ONE Warning naming the resolved path, config=fallback;
-		// only an intentionally empty ConfigPath is config=ok and silent. The limits after a fallback are the code Config (RiskParity), unchanged.
+		// only an intentionally empty ConfigPath is config=ok and silent. The limits after a fallback are the code Config (MinOfProposed, the default since the migration completed), unchanged.
 		{
 			var w = new List<string>(); var inf = new List<string>(); bool fb;
 			var code = PortMmConfig.ForProfile(EPortProfile.Starter);
 			string rel = "pr160-missing-" + Guid.NewGuid().ToString("N") + "/mm-minofproposed.json", full = System.IO.Path.GetFullPath(rel);
 			var rc = PortMmConfigLoader.Resolve(code, EPortProfile.Starter, rel, w, inf, out fb);
-			Check(fb && rc.sizing == EPortSizing.RiskParity && w.Count == 1 && w[0] == $"PortMmConfig: ConfigPath file not found '{full}' (ConfigPath '{rel}'), using code Config (config=fallback)",
-				$"#160 (a): relative ConfigPath missing -> one Warning naming the resolved absolute path, config=fallback, RiskParity ({string.Join(" | ", w)})");
+			Check(fb && rc.sizing == EPortSizing.MinOfProposed && w.Count == 1 && w[0] == $"PortMmConfig: ConfigPath file not found '{full}' (ConfigPath '{rel}'), using code Config (config=fallback)",
+				$"#160 (a): relative ConfigPath missing -> one Warning naming the resolved absolute path, config=fallback, MinOfProposed ({string.Join(" | ", w)})");
 			string bad = System.IO.Path.GetTempFileName(); System.IO.File.WriteAllText(bad, "{ \"sizing\": \"MinOfProposed\", ");
 			w.Clear(); rc = PortMmConfigLoader.Resolve(code, EPortProfile.Starter, bad, w, inf, out fb); System.IO.File.Delete(bad);
-			Check(fb && rc.sizing == EPortSizing.RiskParity && w.Count(x => x.Contains(bad) && x.EndsWith("(config=fallback)")) == 1, $"#160 (a): unparseable JSON -> Warning naming the path, config=fallback, RiskParity ({string.Join(" | ", w)})");
+			Check(fb && rc.sizing == EPortSizing.MinOfProposed && w.Count(x => x.Contains(bad) && x.EndsWith("(config=fallback)")) == 1, $"#160 (a): unparseable JSON -> Warning naming the path, config=fallback, MinOfProposed ({string.Join(" | ", w)})");
 			string ok = System.IO.Path.GetTempFileName(); System.IO.File.WriteAllText(ok, "{ \"sizing\": \"MinOfProposed\" }");
 			w.Clear(); rc = PortMmConfigLoader.Resolve(code, EPortProfile.Starter, ok, w, inf, out fb); System.IO.File.Delete(ok);
 			Check(!fb && rc.sizing == EPortSizing.MinOfProposed && w.Count == 0, "#160 (a): a file that loads -> config=ok, no Warning");
+			string rpo = System.IO.Path.GetTempFileName(); System.IO.File.WriteAllText(rpo, "{ \"sizing\": \"RiskParity\" }");
+			w.Clear(); rc = PortMmConfigLoader.Resolve(code, EPortProfile.Starter, rpo, w, inf, out fb); System.IO.File.Delete(rpo);
+			Check(!fb && rc.sizing == EPortSizing.RiskParity && w.Count == 0, "explicit JSON sizing RiskParity still selects RiskParity after MinOfProposed became the default");
 			foreach (string empty in new[] { null, "", "  " })
 			{
 				w.Clear(); rc = PortMmConfigLoader.Resolve(code, EPortProfile.Starter, empty, w, inf, out fb);
-				Check(!fb && w.Count == 0 && rc.sizing == EPortSizing.RiskParity, $"#160 (a): intentionally empty ConfigPath ('{empty}') -> config=ok, silent");
+				Check(!fb && w.Count == 0 && rc.sizing == EPortSizing.MinOfProposed, $"#160 (a): intentionally empty ConfigPath ('{empty}') -> config=ok, silent");
 			}
 			Check(System.Text.RegularExpressions.Regex.IsMatch(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "../../../../../_PortfolioRiskManager.Strategy.CS")), @"protected static string MyDocumentsPath\(params string\[\] parts\)"), "#160 (a): MyDocumentsPath helper for ConfigPath overrides");
 		}
@@ -215,12 +220,12 @@ static class Program
 		const double B0 = 100000;
 		// config, enum, keys
 		Check((int)EPortSizing.MinOfProposed == 3 && (int)EPortSizing.CodeSize == 0 && (int)EPortSizing.RiskParity == 1 && (int)EPortSizing.VolTarget == 2, "rev 2.9: EPortSizing.MinOfProposed = 3, no renumbering");
-		Check(new PortMmConfig().sizing == EPortSizing.RiskParity && PortMmConfig.ForProfile(EPortProfile.ScaledBook).sizing == EPortSizing.RiskParity, "rev 2.9 §5.3c item 1: RiskParity stays the default");
+		Check(new PortMmConfig().sizing == EPortSizing.MinOfProposed && PortMmConfig.ForProfile(EPortProfile.ScaledBook).sizing == EPortSizing.MinOfProposed, "migration complete (Ettienne 2026-12-17): MinOfProposed is the default for both profiles (rev 2.9 §5.3c item 1 until then: RiskParity)");
 		{
 			var w = new List<string>(); var pc = PortMmConfigLoader.Parse("{ \"sizing\": \"MinOfProposed\" }", new PortMmConfig(), w);
 			Check(pc.sizing == EPortSizing.MinOfProposed && w.Count == 0, "rev 2.9: JSON sizing MinOfProposed parses");
 			w.Clear(); pc = PortMmConfigLoader.Parse("{ \"sizing\": \"MinOfProposal\" }", new PortMmConfig(), w);
-			Check(pc.sizing == EPortSizing.RiskParity && w.Count == 1 && w[0].Contains("MinOfProposed"), "rev 2.9: a bad sizing name warns and lists MinOfProposed");
+			Check(pc.sizing == EPortSizing.MinOfProposed && w.Count == 1 && w[0].Contains("MinOfProposed"), "rev 2.9: a bad sizing name warns and lists MinOfProposed (field keeps the default, now MinOfProposed)");
 			Check(new PortMmConfig().tieBreakSeed == 1 && new PortMmConfig().ToString().Contains("tieBreakSeed(1)"), "rev 2.9: tieBreakSeed default 1, on the RUN line");
 		}
 		{
@@ -749,7 +754,7 @@ static class Program
 		// config
 		Check(new PortMmConfig().Validate() == null, "defaults valid");
 		var c0 = PortMmConfig.ForProfile(EPortProfile.ScaledBook);
-		Check(c0.sizing == EPortSizing.RiskParity && c0.heatCap == 0.04 && c0.clusterCap == 0.02 && c0.dailyLossStop == 0.02 && c0.dailyLossFlatten == 0.03 &&
+		Check(c0.sizing == EPortSizing.MinOfProposed && c0.heatCap == 0.04 && c0.clusterCap == 0.02 && c0.dailyLossStop == 0.02 && c0.dailyLossFlatten == 0.03 &&
 			c0.ddSteps.Select(s => s.dd).SequenceEqual(new[] { 0.05, 0.10, 0.15 }), "spec defaults (4% heat, 2% cluster, dd 5/10/15, -2%/-3%)");
 		var bad = new PortMmConfig { clusterCap = 0.05, dailyLossFlatten = 0.01, minContracts = 0 }.Validate();
 		Check(bad != null && bad.Contains("clusterCap") && bad.Contains("dailyLossFlatten") && bad.Contains("minContracts"), "Validate names every bad value");
@@ -770,7 +775,8 @@ static class Program
 		Check(_PortMath.Clusters(new[] { "EQ", "X", "EQ" }, null, 0.9)[0] == _PortMath.Clusters(new[] { "EQ", "X", "EQ" }, null, 0.9)[2], "same seed always merges");
 		var z = new double[2, 2]; Check(Near(_PortMath.Idm(new[] { 0, 1 }, z, new[] { 0, 1 }, 2.5), Math.Sqrt(2)) && Near(_PortMath.Idm(new[] { 0, 1 }, new double[,] { { 1, double.NaN }, { double.NaN, 1 } }, new[] { 0, 0 }, 2.5), 1), "IDM equal weights");
 		Check(_PortMath.DdStage(c0.ddSteps, 0.049) == 0 && _PortMath.DdStage(c0.ddSteps, 0.05) == 1 && _PortMath.DdStage(c0.ddSteps, 0.12) == 2 && _PortMath.DdStage(c0.ddSteps, 0.2) == 3, "dd stages");
-		Check(_PortMath.Size(c0, 1, 100000, 500, 2, double.NaN, 1, 1) == 1 && _PortMath.Size(c0, 1, 1000000, 500, 2, double.NaN, 1, 1) == 10, "risk parity floor(mult x 0.5% x book / R$)");
+		var crp = PortMmConfig.ForProfile(EPortProfile.ScaledBook); crp.sizing = EPortSizing.RiskParity;   // explicit RiskParity: c0 now defaults to MinOfProposed
+		Check(_PortMath.Size(crp, 1, 100000, 500, 2, double.NaN, 1, 1) == 1 && _PortMath.Size(crp, 1, 1000000, 500, 2, double.NaN, 1, 1) == 10, "risk parity floor(mult x 0.5% x book / R$)");
 		var cv = PortMmConfig.ForProfile(EPortProfile.ScaledBook); cv.sizing = EPortSizing.VolTarget; 
 		Check(_PortMath.Size(cv, 1, 1000000, 500, 2, 1000, 2, 1.4) == (int)Math.Floor(0.1 / Math.Sqrt(252) * 1000000 * 1.4 / 2000), "vol target size");
 		Check(_PortMath.Size(new PortMmConfig { sizing = EPortSizing.CodeSize }, 1, 1, 1, 1, 1, 1, 1) == -1, "code size = -1");
@@ -862,11 +868,11 @@ static class Program
 			var w = new List<string>();
 			var pc = PortMmConfigLoader.Parse("{ \"heatCap\": 0.03, \"Sizing\": \"codesize\", \"_note\": \"x\" }", def, w);
 			Check(pc != def && Near(pc.heatCap, 0.03) && pc.sizing == EPortSizing.CodeSize && Near(pc.clusterCap, 0.02) && w.Count == 0, "partial JSON overrides only present fields (case-insensitive, _comments ok)");
-			Check(Near(def.heatCap, 0.04) && def.sizing == EPortSizing.RiskParity, "defaults object not mutated");
+			Check(Near(def.heatCap, 0.04) && def.sizing == EPortSizing.MinOfProposed, "defaults object not mutated");
 			w.Clear(); pc = PortMmConfigLoader.Parse("{ \"heatCap\": 0.03, \"bogus\": 1 }", def, w);
 			Check(Near(pc.heatCap, 0.03) && w.Count == 1 && w[0].Contains("unknown field 'bogus'"), "unknown field -> warning");
 			w.Clear(); pc = PortMmConfigLoader.Parse("{ \"heatCap\": -1, \"maxPositions\": 2.5, \"sizing\": \"Kelly\", \"riskPerTrade\": \"x\", \"riskPertrade2\": 0 }", def, w);
-			Check(Near(pc.heatCap, 0.04) && pc.maxPositions == 6 && pc.sizing == EPortSizing.RiskParity && w.Count(x => x.Contains("bad value")) == 4, "bad values -> warning, field keeps default");
+			Check(Near(pc.heatCap, 0.04) && pc.maxPositions == 6 && pc.sizing == EPortSizing.MinOfProposed && w.Count(x => x.Contains("bad value")) == 4, "bad values -> warning, field keeps default");
 			w.Clear(); pc = PortMmConfigLoader.Parse("{ \"ddSteps\": [ {\"dd\":0.1,\"mult\":0.5}, {\"dd\":0.05,\"mult\":0.25} ] }", def, w);
 			Check(pc.ddSteps.Length == 3 && Near(pc.ddSteps[0].dd, 0.05) && w.Count == 1 && w[0].Contains("ddSteps"), "ddSteps must ascend");
 			w.Clear(); pc = PortMmConfigLoader.Parse("{ \"ddSteps\": [ {\"dd\":0.04,\"mult\":0.6}, {\"dd\":0.2,\"mult\":0} ] }", def, w);
