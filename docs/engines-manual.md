@@ -253,7 +253,7 @@ These bodies mirror `_VolumeProfileFuturesBase` lines 357–513. Since PR #46 `_
 - [ ] **Portfolio Trader.**
   - `PortfolioPublish` is true only in PT.
   - `sizeForRisk` arms M-PORT for Data1. Otherwise call `portfolioArm(side, entry, stop, qty, widenedStop)` after `base.CalcBar()`, next to `Send`. Arming makes a valid `widenedStop` the active stop (M-PORT rev 2.7, PR-E); call `portfolioStop(stop)` only when you trail or move the stop later.
-  - Import `_PortMM.Function.CS` → `_PortfolioRiskManager.Strategy.CS` → `_PortfolioRiskManager_ScaledBook.Strategy.CS`, then apply `_PortfolioRiskManager` (Starter) or `_PortfolioRiskManager_ScaledBook` as the PT Money Management signal. It sizes via `EntryContracts`, skips (never shrinks) entries that do not fit, and never blocks exits.
+  - Import `_PortMM.Function.CS` → `_PortfolioRiskManager.Strategy.CS` → `_PortfolioRiskManager_ScaledBook.Strategy.CS`, then apply `_PortfolioRiskManager` (Starter) or `_PortfolioRiskManager_ScaledBook` as the PT Money Management signal. It sizes via `EntryContracts` and never blocks exits. Under the default `MinOfProposed` it resizes an entry down to fit the book size and the book allocation, and skips it only when that size is below `minContracts`; the heat, cluster, total-risk and per-trade-budget caps still skip rather than shrink. `RiskParity`, `VolTarget` and `CodeSize` skip (never shrink) an entry that does not fit.
   - MM [Inputs]: `TotalRiskCapPct` (default 0.1, a fraction of book, 0.1 = 10%, (0, 1]), `TieBreakSeed` (default 1), `AddPolicy` (`Refuse` default, or `AllowWithinCap` for add legs) and `ClusterCapPct` (default 0 = profile cluster cap). Since PR #226 the default sizing is `MinOfProposed`. See §4.16.1.
   - Set PT's *Max % Capital at Risk per Position* to at least 1%, or PT drops approved orders silently. See §4.16.1.
   - `equityAvailable` in PT uses `Portfolio.MaxRiskEquityPerPosPercent`. The *Percent parameters are fractions (0.01 = 1%).
@@ -6778,7 +6778,7 @@ protected override void CalcBar()
 
 **When to use it.** Only in Portfolio Trader with one or more `_CustomSignal` strategies. On a chart the publisher is off and the MM does nothing (it returns unless `Environment.ApplicationCode == Portfolio`).
 
-**Status.** Coded and unit-tested (`tests/PortMMTests`). **No production signal in the repo calls `sizeForRisk` or `portfolioArm` yet.** The only callers are `_CustomSignal` itself (`sizeForRisk` arms for Data1) and the test signal `_TestPortThrottle` (on main since #75); examples 37 and 40 in §3 show the calls but are not files in the repo. A strategy that never arms publishes no side, so the MM leaves its entries denied (reason `no side`, not logged).
+**Status.** Coded and unit-tested (`tests/PortMMTests`). **Callers on main ee56b35:** 20 strategies in the repo root and 130 in `sandbox/` call `proposeSize`, which arms the MM through `portfolioArm` (`_CustomSignal` L6543); the test signal `_TestPortThrottle` calls `portfolioArm` directly. Examples 37 and 40 in §3 show the calls but are not files in the repo. A strategy that never arms publishes no side, so the MM leaves its entries denied (reason `no side`, not logged).
 
 #### 4.16.1 Setting it up in Portfolio Trader
 
@@ -6798,7 +6798,7 @@ protected override void CalcBar()
 
 #### 4.16.2 Profiles: Starter versus ScaledBook
 
-`new PortMmConfig()` is the Starter profile. `PortMmConfig.ForProfile(EPortProfile.ScaledBook)` changes five fields:
+`new PortMmConfig()` is the Starter profile. `PortMmConfig.ForProfile(EPortProfile.ScaledBook)` changes six fields:
 
 | Field | Starter (`_PortfolioRiskManager`, default) | ScaledBook (`_PortfolioRiskManager_ScaledBook`) |
 |---|---|---|
@@ -6807,6 +6807,7 @@ protected override void CalcBar()
 | `maxPositions` | 2 | 6 |
 | `ddSteps` | 3% → ×0.5, 6% → ×0.25, 10% → ×0 | 5% → ×0.5, 10% → ×0.25, 15% → ×0 |
 | `bookVolTarget` | 0.12 | 0.10 |
+| `riskPerTrade` | 0.01 | 0.005 (pinned explicitly, rev 2.9: the Starter raise to 0.01 does not move ScaledBook) |
 
 Everything else is identical. `_PortfolioRiskManager_ScaledBook` only overrides `Profile`.
 
@@ -6826,7 +6827,7 @@ Everything else is identical. `_PortfolioRiskManager_ScaledBook` only overrides 
 
 All loader messages are printed as `PORT Warning: PortMmConfig: …` / `PORT Info: PortMmConfig: …` at StartCalc. Floats in the file are read as `decimal` (`FloatParseHandling.Decimal`, PR #227 `5744c1e`), so a `0.0` literal such as `"mult": 0.0` in `ddSteps` loads correctly under MultiCharts, which unmasks floating-point divide-by-zero exceptions.
 
-Samples: `samples/PortMmConfig.example.json` (Starter, every field with a `_comment`) and `samples/PortMmConfig.scaled-book.json` (identical except `profile` ScaledBook, `bookVolTarget` 0.10, `heatCap` 0.04, `clusterCap` 0.02, `maxPositions` 6, `ddSteps` 5/10/15%). Neither sets `liveIds`.
+Samples: `samples/PortMmConfig.example.json` (Starter, every field with a `_comment`) and `samples/PortMmConfig.scaled-book.json` (identical except `profile` ScaledBook, `bookVolTarget` 0.10, `heatCap` 0.04, `clusterCap` 0.02, `maxPositions` 6, `ddSteps` 5/10/15%, `riskPerTrade` 0.005). Neither sets `liveIds`.
 
 **Every field, with its Starter default.** "JSON range" is what the loader accepts for that key; "Validate" is checked on the merged result.
 
@@ -6881,7 +6882,7 @@ The JSON ranges and the Validate rules mostly agree; where they differ (for exam
 
 **API in your strategy.**
 - `protected int sizeForRisk(IInstrument bars, double entry, double stop, double riskFraction, SizingLimits limits, double widenedStop = double.NaN)` sizes on the **structural** stop and, for Data1 in PT, calls `portfolioArm` for you with that quantity and `widenedStop`. See §5.13 for the never-cut rule and its traces.
-- `protected void portfolioArm(int side, double entry, double stop, int qtyCode, double widenedStop = double.NaN)` announces a planned entry. It writes `pm.R$`, `pm.R$w`, `pm.qtyCode`, `pm.riskNew` and `pm.side`. It sets `pm.state = Armed` **only when flat**; in a position the state stays `Long`/`Short`, which is how the MM recognises a reversal. A valid `widenedStop` also becomes the **active stop** for `pm.riskOpen` (rev 2.7, PR-E). A `widenedStop` closer to the entry than `stop` is ignored (`pm.R$w` = NaN, the structural stop stays active) and traced once per instance at Warning. No-op outside PT.
+- `protected void portfolioArm(int side, double entry, double stop, int qtyCode, double widenedStop = double.NaN, double unitCost = double.NaN, double allocPct = double.NaN)` (`_CustomSignal.Strategy.CS` L3853) announces a planned entry. `unitCost` and `allocPct` (rev 2.9) feed the book allocation under `MinOfProposed` (§4.16.8). It writes `pm.R$`, `pm.R$w`, `pm.qtyCode`, `pm.riskNew` and `pm.side`. It sets `pm.state = Armed` **only when flat**; in a position the state stays `Long`/`Short`, which is how the MM recognises a reversal. A valid `widenedStop` also becomes the **active stop** for `pm.riskOpen` (rev 2.7, PR-E). A `widenedStop` closer to the entry than `stop` is ignored (`pm.R$w` = NaN, the structural stop stays active) and traced once per instance at Warning. No-op outside PT.
 - `protected void portfolioArmAdd(int side, double entry, double addStop, int qtyAdd, int addIndex, double widenedAddStop = double.NaN, double unitCost = double.NaN, double allocPct = double.NaN)` declares a pending same-direction add leg (add legs, PR #227; §4.16.8). No-op outside PT.
 - `protected void portfolioStop(double stop)` replaces the active stop used for `pm.riskOpen` while the position is open (it starts as the stop `portfolioArm` armed); it publishes nothing by itself.
 - **Call order.** `base.CalcBar()` republishes the position keys, sets `pm.state` to `Flat`/`Long`/`Short`/`Halted` and clears `pm.side` and `pm.riskNew` unless the strategy already armed on this bar. So arm **after** `base.CalcBar()`, on every bar the entry is still pending.
@@ -6987,7 +6988,7 @@ All lines below are printed to the PowerLanguage .NET Editor Output. `{…}` are
 **Default sizing.** `PortMmConfig.sizing` defaults to `MinOfProposed` for both profiles since PR #226 (`d5670fa`), after Ettienne confirmed the sizer migration complete on 2026-12-17. `_TrendLine` (its own risk scripting) and legacy `SignalObject` signals stay excluded from the shared sizer. The MM takes n = min(the signal's proposed size `pm.qtyCode` from the shared three-cap sizer, the RiskParity book size, the book-allocation size). It may reduce or deny a proposal, never raise it. Under `MinOfProposed`, entries that arm on the same step are ordered first come, first served by arm time, with same-step ties broken at random from `TieBreakSeed`; book allocation is first come, first served and total committed capital never exceeds 100% of book equity. `RiskParity`, `VolTarget` and `CodeSize` can still be selected in the JSON `sizing` key.
 
 **Add legs.** Before PR #227 the MM refused every same-direction entry while a strategy held a position. Now:
-- **Declare the add.** The strategy calls `portfolioArmAdd(...)` (not `portfolioArm`) for a same-direction add. It publishes `pm.add` (the add ordinal), `pm.addStop` (the whole-position stop after the add), `pm.addEntry`, `pm.avgPx` and `pm.armStamp`. A same-direction `portfolioArm` while in a position logs one `PORT Warning … same-direction arm without portfolioArmAdd - treated as not an add` and stays refused.
+- **Declare the add.** The strategy calls `portfolioArmAdd(...)` (not `portfolioArm`) for a same-direction add. It publishes `pm.side`, `pm.add` (the add ordinal), `pm.addStop` (the whole-position stop after the add), `pm.addEntry`, `pm.armStamp` and the add leg's `pm.R$` / `pm.R$w` / `pm.qtyCode` / `pm.riskNew`. `pm.avgPx`, `pm.px` and `pm.bpv` are written every bar by `portfolioBar`, not by `portfolioArmAdd`. A same-direction `portfolioArm` while in a position logs one `PORT Warning … same-direction arm without portfolioArmAdd - treated as not an add` and stays refused.
 - **`EAddPolicy`.** With the default `AddPolicy = Refuse` nothing changes. With `AllowWithinCap`, a declared add armed on the current bar is evaluated.
 - **Caps.** The add is checked on the whole position after the add, at the stop the add sets: the per-position 1% budget (`maxTradeRisk`), heat, cluster (always checked for an add) and total risk cap. The position's current open risk is released first. `maxAddsPerPosition` (default 2) limits the number of adds.
 - **`MinOfProposed` add sizing.** The add is sized down to min(proposed add, `nBookRem`, remaining book allocation) and counts against book allocation. It is skipped only when that is below `minContracts`, naming the binding cap. Under RiskParity / VolTarget (`addSizing`) and CodeSize an add that does not fit is skipped, never resized.
@@ -8218,7 +8219,7 @@ protected override void CalcBar()
 
 **Updated 2026-12-20 (main ee56b35):** default sizing is `MinOfProposed` (PR #226), and add legs are coded (PR #227) with two new MM [Inputs], `AddPolicy` and `ClusterCapPct` (§4.16.1, §4.16.8).
 
-**Status on main 81f82b5 (merge of PR-E #78).** ◐ Coded and unit-tested on main: publisher and MM (PRs #14, #17, #22), rev 2 widened risk `pm.R$w` and the never-cut rule (spec rev 2 #59, PR-B0 #60/#66, PR-B #70), `TotalRiskCapPct` (#67), session/weekly throttles, reversals and the CodeSize skip (PR-C #72), Starter/ScaledBook profiles and the advisory (PR-D #73); the test signal `_TestPortThrottle` came with #75; rev 2.7 (roundLots never overrides a cap, arming on the widened stop, `config=fallback`, Analyst review fixes) is PR-E #78, merged as 81f82b5. Live checks: Check 7 (P5b L1–L9), Check 10 (PR-C), Check 11 (PR-D) and Check 12 (PR-E) in `specs/live-check-sheet.md`. **No production signal calls `sizeForRisk` or `portfolioArm` yet**; only `_CustomSignal` itself and the test signals do.
+**Status on main 81f82b5 (merge of PR-E #78).** ◐ Coded and unit-tested on main: publisher and MM (PRs #14, #17, #22), rev 2 widened risk `pm.R$w` and the never-cut rule (spec rev 2 #59, PR-B0 #60/#66, PR-B #70), `TotalRiskCapPct` (#67), session/weekly throttles, reversals and the CodeSize skip (PR-C #72), Starter/ScaledBook profiles and the advisory (PR-D #73); the test signal `_TestPortThrottle` came with #75; rev 2.7 (roundLots never overrides a cap, arming on the widened stop, `config=fallback`, Analyst review fixes) is PR-E #78, merged as 81f82b5. Live checks: Check 7 (P5b L1–L9), Check 10 (PR-C), Check 11 (PR-D) and Check 12 (PR-E) in `specs/live-check-sheet.md`. **Callers on main ee56b35:** 20 strategies in the repo root and 130 in `sandbox/` call `proposeSize`, which arms the MM through `portfolioArm` (`_CustomSignal` L6543); the test signal `_TestPortThrottle` calls `portfolioArm` directly.
 
 **Why it exists.** Several strategies in Portfolio Trader share one risk budget; publishing each strategy's state lets one money manager size the whole book. The full guide (setup, every config field, gates, exact log lines) is §4.16.
 
@@ -8229,17 +8230,21 @@ protected override void CalcBar()
 **Key signatures.**
 
 ```csharp
-protected virtual bool PortfolioPublish { get; }   // _CustomSignal · _CustomSignal:1514
-protected virtual string PortfolioFamily { get; }   // _CustomSignal · _CustomSignal:1516
-protected virtual bool PortfolioHalted { get; }   // _CustomSignal · _CustomSignal:1531
-protected void portfolioArm(int side, double entry, double stop, int qtyCode, double widenedStop = double.NaN)   // _CustomSignal · _CustomSignal:1585
-protected void portfolioStop(double stop)   // _CustomSignal · _CustomSignal:1599
-protected int sizeForRisk(IInstrument bars, double entry, double stop, double riskFraction, SizingLimits limits, double widenedStop = double.NaN)   // _CustomSignal · _CustomSignal:2828
-[Input] public double TotalRiskCapPct { get; set; }   // _PortfolioRiskManager · _PortfolioRiskManager:26
-protected virtual EPortProfile Profile { get; }   // _PortfolioRiskManager · _PortfolioRiskManager:31
-protected virtual PortMmConfig Config { get; }   // _PortfolioRiskManager · _PortfolioRiskManager:34
-protected virtual string ConfigPath { get; }   // _PortfolioRiskManager · _PortfolioRiskManager:42
-public static PortMmConfig ForProfile(EPortProfile p)   // PortMmConfig · _PortMM:118
+protected virtual bool PortfolioPublish { get; }   // _CustomSignal · _CustomSignal:3726
+protected virtual string PortfolioFamily { get; }   // _CustomSignal · _CustomSignal:3728
+protected virtual bool PortfolioHalted { get; }   // _CustomSignal · _CustomSignal:3743
+protected void portfolioArm(int side, double entry, double stop, int qtyCode, double widenedStop = double.NaN, double unitCost = double.NaN, double allocPct = double.NaN)   // _CustomSignal · _CustomSignal:3853
+protected void portfolioArmAdd(int side, double entry, double addStop, int qtyAdd, int addIndex, double widenedAddStop = double.NaN, double unitCost = double.NaN, double allocPct = double.NaN)   // _CustomSignal · _CustomSignal:3901
+protected void portfolioStop(double stop)   // _CustomSignal · _CustomSignal:3939
+protected int sizeForRisk(IInstrument bars, double entry, double stop, double riskFraction, SizingLimits limits, double widenedStop = double.NaN)   // _CustomSignal · _CustomSignal:6287
+[Input] public double TotalRiskCapPct { get; set; }   // _PortfolioRiskManager · _PortfolioRiskManager:28
+[Input] public int TieBreakSeed { get; set; }   // _PortfolioRiskManager · _PortfolioRiskManager:32
+[Input] public EAddPolicy AddPolicy { get; set; }   // _PortfolioRiskManager · _PortfolioRiskManager:37
+[Input] public double ClusterCapPct { get; set; }   // _PortfolioRiskManager · _PortfolioRiskManager:42
+protected virtual EPortProfile Profile { get; }   // _PortfolioRiskManager · _PortfolioRiskManager:47
+protected virtual PortMmConfig Config { get; }   // _PortfolioRiskManager · _PortfolioRiskManager:50
+protected virtual string ConfigPath { get; }   // _PortfolioRiskManager · _PortfolioRiskManager:61
+public static PortMmConfig ForProfile(EPortProfile p)   // PortMmConfig · _PortMM:187
 ```
 
 **Snippet** (compiled as `_Sn23`, base `_VolumeProfileFuturesBase`; unchanged from v4.1, still valid because `widenedStop` is optional).
@@ -8268,7 +8273,7 @@ protected override void CalcBar()
 
 - Publishing is on only in Portfolio Trader; chart runs publish nothing and the MM does nothing outside PT.
 - Arm after `base.CalcBar()` and on every bar the entry is pending: the base clears `pm.side`/`pm.riskNew` on bars where you did not arm.
-- The MM never resizes to fit: a heat, cluster, total-cap or per-trade-budget shortfall skips the entry (`PORT Info: skip … {reason}: {detail}`). Only `sizeForRisk`'s `maxQty` and notional caps and `roundLots` reduce size (the explicit never-cut exceptions); `roundLots` floors to 100s (below 100 the odd lot is kept) only when no cap bound (Ettienne 2026-11-01) and never overrides a cap (Warning `sizeForRisk - roundLots ignored on …`, rev 2.7).
+- Under the default `MinOfProposed`, the MM sizes an entry to min(proposed `pm.qtyCode`, book size, book allocation) and may reduce it to fit the book size or the allocation; it skips only when that size is below `minContracts` (or the allocation itself is below it). A heat, cluster, total-cap or per-trade-budget shortfall still skips the entry (`PORT Info: skip … {reason}: {detail}`): those caps never resize. Under `RiskParity`, `VolTarget` and `CodeSize` the MM never resizes to fit at all: an entry that does not fit is skipped. On the strategy side, `sizeForRisk`'s `maxQty` and notional caps and `roundLots` can reduce size (the explicit never-cut exceptions); `roundLots` floors to 100s (below 100 the odd lot is kept) only when no cap bound (Ettienne 2026-11-01) and never overrides a cap (Warning `sizeForRisk - roundLots ignored on …`, rev 2.7).
 - Arming (`portfolioArm`, or `sizeForRisk` for Data1) makes a valid widened stop the active stop, so `pm.riskOpen` is right from the fill; `portfolioStop` is only for trailing or breakeven (rev 2.7).
 - A same-direction add is refused (`in position`) unless it is declared with `portfolioArmAdd` and `AddPolicy = AllowWithinCap` (§4.16.8); a reversal is allowed only if it passes every gate (§4.16.5).
 - Under `sizing = CodeSize` any multiplier below 1 (dd stage, weekly halve) skips the entry (`throttle under CodeSize`); the MM cannot scale code size.
