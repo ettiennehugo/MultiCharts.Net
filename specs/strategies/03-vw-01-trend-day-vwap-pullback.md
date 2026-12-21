@@ -1,5 +1,9 @@
 # VW-01 · Trend-day first VWAP pullback — implementation spec
 
+> **Percent inputs are fractions (0–1), per PR #200.** Percent input defaults in §8 are fractions, as in PS-02 §8.
+
+**Rev 1.8 (draft), Monday 21 Dec 2026 (CT)** — aligned with `origin/main` @ `47e07d0` (after #226, #227, #229 and #230) so Coder can review the spec against the code, in the style of PS-02 spec 01 rev 1.10 / 1.11. `sandbox/_VW_01_TrendDayFirst.Strategy.CS` on `main` is the 2026-11-15 catalogue port with later shared fixes, **not** the full-spec rebuild that Ettienne confirmed on 2026-11-22 (`specs/batch1-full-spec-plan.md`, decision 3; only PS-02 has been rebuilt, #172). This revision keeps the approved target rules (§§1–13) and records what the code does today in the new **Current code** section after §2, in the §6 sizing rewrite, the §8 code-input table and the §14 code-gap items. Changes: target file name corrected to `_VW_01_TrendDayFirst`; §2 data layout; cost floor `optionalCostFloor(1)` (#230) and the superseded 1%-equity skip (§5, §5a); §6 rewritten for the #159 shared three-cap sizer, `AdvDataStream` and the M-PORT `MinOfProposed` default (#226) and add legs (#227); §8 code inputs (9 `[Input]`s); §9 logging as coded; §12 checklist status; §14 new items on the code gaps and the resolved no-cost-row rule (Ettienne 2026-12-20). Docs only.
+
 **Rev 1.7 (draft), 11 Nov 2026 (EST)** — owner short-side answers applied (Ettienne 2026-11-11 09:52 ET: *"1. Yes, flag it and don't trade it.  2. Yes, and big-winner rule applies to it.  3. Accept them for now and we can clarify them using testing - note that in the signals that testing needs to confirm the short side trades. 4. Get their own values.  5. Yes, trail the whole position, log an info message.  6. Make it an input setting using an enum  7. Yes keep it the same - we might have to change it later on for the short side so make a note of that."*): own-mirror short accepted pending test confirmation (§5a note, §10, §12); Long/Short input pairs (§8.2); T1 already passed at fill ⇒ skip T1, trail all, Info line (Prog §7.2a).
 
 **Rev 1.6 (draft), 11 Nov 2026 (EST)** — short side (down trend day) written out rule by rule in new §5a (Ettienne 2026-11-11 09:36 ET: *"Please review the strategies thoroughly and make sure that where shorts are involved, we have clarity around handling the short scenario's."*); conventions in Prog §7.9. No owner-approved rule changed in meaning.
@@ -8,7 +12,7 @@
 
 **Rev 1.4 (draft), 10 Nov 2026 (EST)** — §8.1 Variants added: every true variation is selectable via Inputs, default = primary (owner, 20:31 ET). Multi-value inputs are typed C# enums, not ints or strings (owner, 20:34 ET; Prog §3 rules 8–9).
 
-**Rev 1.3 (draft), 10 Nov 2026 (EST)** — Kindle check of Keller B1 Ch 4.3 (VWAP Setup 1, Loc ~1307–1358) and Dale VP Setup #2 applied (Kindle locations / pages; quotes read from page images, may differ slightly). Rev 1.1: costs, 2 contracts, news exit, holdout. Batch 1, build order #3. Shared rules: [00-programme-overview.md](00-programme-overview.md) (*Prog §x*). Catalogue: § VW-01; definitions §2.2 (trend day, HL entry). Target file: `sandbox/_VW_01_TrendDayVwapPullback.Strategy.CS`, class `_VW_01_TrendDayVwapPullback`. Stage: sandbox. Acceptance policy: `catalogue-default`.
+**Rev 1.3 (draft), 10 Nov 2026 (EST)** — Kindle check of Keller B1 Ch 4.3 (VWAP Setup 1, Loc ~1307–1358) and Dale VP Setup #2 applied (Kindle locations / pages; quotes read from page images, may differ slightly). Rev 1.1: costs, 2 contracts, news exit, holdout. Batch 1, build order #3. Shared rules: [00-programme-overview.md](00-programme-overview.md) (*Prog §x*). Catalogue: § VW-01; definitions §2.2 (trend day, HL entry). Target file: `sandbox/_VW_01_TrendDayFirst.Strategy.CS`, class `_VW_01_TrendDayFirst` (rev 1.8: the file on `main`; earlier revisions named `_VW_01_TrendDayVwapPullback`, which does not exist). Stage: sandbox. Acceptance policy: `catalogue-default`.
 
 ## 1. Purpose and edge (with sources)
 - **Mechanism.** On a day already classified as a trend day, session VWAP is the benchmark execution algorithms are measured against. Buy-side algorithms that are behind schedule buy at or below VWAP, and day traders who faded the trend cover there (Cat. VW-01). Keller B1 Part IV, setup 1: on a trend day, take the first or second VWAP touch, stop modestly beyond, target new extremes. Keller's day-type meter: repeated crossings or a flat VWAP mean balance; a one-sided sloping VWAP means trend.
@@ -32,6 +36,29 @@
 @ES, then @NQ; CL/GC later (Cat. VW-01). Data1 = @ES 5-minute, dxFeed continuous unadjusted, 24h Globex template. Classification and HL on 5m. Warm-up: 20 sessions (ATR5 and engines); trading days start after the first full RTH session.
 
 **RTH VWAP (important).** The F-VWAP `Session` slot resets at the chart session start (18:00 ET on a Globex chart, manual §5.10), but the catalogue's trend-day definition is RTH-anchored ("since 09:45"). **PROPOSED – owner to confirm** (Keller says VWAP is cumulative from the session open but does not say RTH or full session; checked: not specified in Keller B1 Ch 4.3): the strategy keeps a local RTH VWAP accumulator. It resets on the first RTH bar (09:30 ET bar), accumulates typical price (H + L + C) / 3 × volume per closed 5m bar, and computes σ as the volume-weighted standard deviation of typical price (the same definition as M-AVWAP σ, Cat. §2.2). Alternative: run Data1 on a day-session (RTH) template and use the `Session` slot; Selected by `VwapAnchor` (§8.1) and written in the CFG line. The same accumulator also produces the two control series (§10).
+
+## Current code on `main` (rev 1.8, checked on `origin/main` @ `47e07d0`)
+The file on `main` is `sandbox/_VW_01_TrendDayFirst.Strategy.CS` (class `_VW_01_TrendDayFirst`, base `_VolumeProfileFuturesBase`), the catalogue port rewritten 2026-11-15 with later shared fixes (rolls `Table`, shared sizer #159 / T-SR2, `NoEntryMinutesBeforeFlat`, cost floor #216, #230, deep lookback through the engine ring). It is **not** the full-spec version of this spec: the 2026-11-22 decision 3 (Confirmed by Ettienne, `specs/batch1-full-spec-plan.md`) asks for the full-spec rebuild, and only PS-02 has been rebuilt (#172). The sections below (§§1–13) stay the **target** rules; this section and the "rev 1.8" notes say what the code does today. The target file named in earlier revisions, `sandbox/_VW_01_TrendDayVwapPullback.Strategy.CS`, does not exist; the file on `main` is `_VW_01_TrendDayFirst`.
+
+| Item | Target (this spec) | Code on `main` |
+|---|---|---|
+| Data | §2: Data1 = 5-minute | Header §8: Data1 = 1-minute, Data2 = 60-minute. The logic runs on closed Data1 1-minute bars; a 5-minute "bar" is five 1-minute bars, and the signal is evaluated only when the session-clock minute is a multiple of 5. Data2 is not read. `ThreeCap` needs the daily series on `AdvDataStream` (§6), Data2 if Data2 is made daily, else Data3 |
+| VWAP | Local RTH VWAP accumulator (`VwapAnchor = RthLocal`, PROPOSED) or the `Session` slot on an RTH template | `Vwap1Type = EVwapType.Session`: the F-VWAP `Session` slot, which resets at the chart session start (18:00 ET on a Globex chart, §2). σ = `CurrentVwapSigma1` |
+| Trend-day classifier | From `ClassifyHHMM` 10:30: (a) ≤ 1 close below VWAP since 09:45, (b) slope > 0.15 × ATR5 per bar, (c) developing POC migration ≥ 0.5 × ATR5; sticky unless declassified | From RTH start + 60 min: `m_through` counts sign changes of close − VWAP since RTH start + 15 min, requires `m_through ≤ 1`; VWAP now − VWAP 30 bars ago > 0.15 × ATR(5) on 1-minute bars (ATR length 5, not 14). **No POC-migration leg** (header §2 assumption). Not sticky: re-checked on every 5-minute slot |
+| Touch / episode | Touch episodes, `TouchMode`, `EpisodeMaxBars`, LVN skip | No episode state: on a 5-minute slot, the last 5 one-minute lows form a higher low than the 5 before, the recent low ≤ VWAP + 0.25 σ and the recent high ≥ VWAP − 0.25 σ |
+| Trigger / entry | Confirmed 5m HL; buy-stop = confirming bar high + 1 tick | Buy-stop `VW01LE` = highest high of the last 5 one-minute bars + 1 tick; re-sent by `sandboxBook()` (`m_resting.On = true`) |
+| Sides | Long and short (`Side`, §5a) | **Long only**: no `Side` input, only `VW01LE` |
+| Initial stop | Farther of VWAP − 1 σ and HL − 1 tick, floored | `min(vwap − sig, lo − tick)`, i.e. the farther (lower) of the two, then `widen()` to `optionalCostFloor(1)` ticks (#230) |
+| Target | Half at the frozen RTH session high, runner trailed on VWAP (EX-04) | GX `SingleTarget` at `Session.rthHigh` (the RTH high at the signal) for the whole position; `ETrailMode.None`; `BreakEven.Off`. No scale-out, no VWAP trail (header §2: "GX has no VWAP trail") |
+| Invalidation | `AcceptAcrossExit`: 2 closes across VWAP with ≥ median volume | Not coded |
+| Session exit | FlatBy 15:55 ET | GX `SessionExit = FlatBy`, `FlatByHHMM = -1` |
+| Entry cut-off | 15:30 ET | `NoEntryMinutesBeforeFlat` 25 in `hostGate` |
+| One trade per day | Yes | `sandboxBook()` sets `m_done` after a fill; `rollSkip()` blocks roll days |
+| News / events | Blackout, `NewsExitMinutes` | Not coded in the file |
+| Adds | `AddMode` default None | Not coded |
+| `ExitMode` | — | `EGxPreset` input, default `Off`; `honorExit()` calls `GxConfig.ApplyPreset(ExitMode)` after `arm()`, so a non-Off preset can change the GX plan |
+| Sizing | #159 ThreeCap | `sizerNeeds(...)` first in `StartCalc`; `sized()` → `proposeSize(entry > stop ? 1 : −1, entry, stop)`; not sized → `m_done = true` |
+| Header drift | — | Header §4 says "one contract when this file trades"; the file sizes through the shared sizer |
 
 ## 3. Engines
 | Need | Engine / member |
@@ -62,14 +89,14 @@
 ## 5. Trade management and exits (dedicated)
 | Item | Rule | Source |
 |---|---|---|
-| **Initial stop** | Keller: "stop modestly beyond (through the value building on the far side)". VWAP − 1 σ is the proxy for the far-side value, so the stop is the farther of (VWAP − 1 σ at the trigger bar) and (HL − 1 tick), then floored. The 1 σ count stays **PROPOSED** (checked: not specified in Keller B1 Ch 4.3). Floored at the cost floor from the planned entry (ES 14 ticks, NQ 19). **Max:** none; widened risk > 1% equity → skip. The stop price is frozen at entry (it does not follow VWAP). | Cat. VW-01; Keller B1 Ch 4.3; Cat. §2.1 |
+| **Initial stop** | Keller: "stop modestly beyond (through the value building on the far side)". VWAP − 1 σ is the proxy for the far-side value, so the stop is the farther of (VWAP − 1 σ at the trigger bar) and (HL − 1 tick), then floored. The 1 σ count stays **PROPOSED** (checked: not specified in Keller B1 Ch 4.3). Floored at the cost floor from the planned entry (ES 14 ticks, NQ 19). **Max:** none (rev 1.8: the old "widened risk > 1% equity → skip" is superseded; the #159 shared sizer measures qR on the widened stop and skips only when q = 0, §6). **Rev 1.8, cost floor:** `optionalCostFloor(1)` (#230): a symbol with no cost row logs one startup `Warning` and keeps the stop unchanged. The stop price is frozen at entry (it does not follow VWAP). | Cat. VW-01; Keller B1 Ch 4.3; Cat. §2.1 |
 | **Targets** | `TargetMode = SessionHigh` (primary): T1 = the RTH session high at the moment of entry (frozen), limit `VW01LT1`. With q ≥ 2, ⌊q/2⌋ exit at T1 and the runner is trailed (EX-04 below). With q = 1, `SingleLotMode` (default ExitAtT1). If the fill is already at or above T1, T1 is skipped and the whole position trails, with the Info line `VW01 Info: T1-SKIPPED …` (Prog §7.2a, **Owner-approved 2026-11-11 09:52 ET**: *"Yes, trail the whole position, log an info message."*). `TargetMode = Trail` (sweep arm): no fixed target; the whole position is trailed. | Cat. VW-01 ("session high, then trail"; sweep {session high, trail}); Keller Ch 4.3 "target new extremes" supports the session high plus a runner going for new extremes. The half-and-trail split is **PROPOSED – owner to confirm** (checked: not specified in Keller B1 Ch 4.3, trailing not stated) |
 | **Minimum reward** | None (the catalogue sets none); b = (T1 − entry) / R is journaled so the E(b) report (EX-08) can show it. | Cat. VW-01; EX-08 |
 | **Break-even** | None specified. Do not add. | Cat. VW-01 |
 | **Trailing (EX-04 on RTH VWAP)** | Activation: after T1 fills (SessionHigh mode), or once a closed bar's high ≥ entry + 1 R (Trail mode, **PROPOSED – owner to confirm**). Rule: stop = max(stop, VWAP − 2 ticks), updated each closed bar (one-way, Prog §7.3); **plus** exit at market on the first 5m close < VWAP − 2 ticks. | Cat. EX-04 (A2-03 primary arm form, session-VWAP arm) |
 | **Time stop / max hold** | Intraday. FlatBy 15:55 ET; early close: close − 5 min. No overnight. | Cat. §2.1 |
 | **Invalidation: day changes type** | `AcceptAcrossExit` (default on; Keller Ch 4.3: "accepts across VWAP and builds volume there… exit, don't average"): `AcceptAcrossCloses` = 2 consecutive 5m closes below VWAP, each with volume ≥ the median 5m RTH volume so far today → `VW01LX` market next bar, reason `INVALIDATION`, and the day is declassified. The numbers (2 closes, median volume) are **PROPOSED** (checked: not specified in Keller B1 Ch 4.3). Applies before T1; after the trail activates, the tighter VWAP-loss close (above) usually fires first. No averaging down, ever (Prog §7.7). | Keller B1 Ch 4.3; Cat. VW-01; EX-04 |
-| **Adds** | `AddMode` (`EAddMode`, default **None**: Keller and the catalogue do not add; Keller's "exit, don't average" forbids adding to a loser). With `OnNewPullback`: a new VWAP touch episode after T1 prints a confirmed 5m HL (buy-stop above it) while the position is open and the last close is ≥ average entry + `AddMinR` × R (the current 1R, re-based on each add fill: Prog §7.7, PR #118 §3a, owner-approved 22:35 ET); `AddContracts` 1 per add, at most `MaxAdds` (2); the stop for the whole position is raised per `AddStopMode` (default `RaiseToAddLow` = that HL − 1 tick, one-way). Adds join the runner. An add that fails the open-risk check is skipped (`SKIP add-risk`). Chart only until M-PORT supports adds (Prog §7.7). **Owner-approved 2026-11-10 22:06 ET** | Prog §7.7 |
+| **Adds** | `AddMode` (`EAddMode`, default **None**: Keller and the catalogue do not add; Keller's "exit, don't average" forbids adding to a loser). With `OnNewPullback`: a new VWAP touch episode after T1 prints a confirmed 5m HL (buy-stop above it) while the position is open and the last close is ≥ average entry + `AddMinR` × R (the current 1R, re-based on each add fill: Prog §7.7, PR #118 §3a, owner-approved 22:35 ET); `AddContracts` 1 per add, at most `MaxAdds` (2); the stop for the whole position is raised per `AddStopMode` (default `RaiseToAddLow` = that HL − 1 tick, one-way). Adds join the runner. An add that fails the open-risk check is skipped (`SKIP add-risk`). Chart only until M-PORT supports adds (Prog §7.7). **Rev 1.8:** M-PORT add legs are built (#227); adds need MM `AddPolicy = AllowWithinCap` (default `Refuse`). **Owner-approved 2026-11-10 22:06 ET** | Prog §7.7 |
 | **Re-entry** | One trade per day in every `TouchMode`. `FirstOrSecond` moves to episode 2 only if episode 1 produced no fill. No re-entry after any fill. | Keller B1 Ch 4.3; Cat. VW-01 sweep |
 | **News** | Entry blackout: no entry while `EventBlackout` (−2/+10 min, tier-1). **News exit:** `NewsExitMinutes` (int minutes; default 0 = off, **PROPOSED – owner to confirm** the default). When > 0, at the last bar close before release − N (rule `0 < MinutesTo(EEventTier.T1) < N + bar minutes`, Prog §7.6) the strategy flattens with `VW01LX`, reason `NEWS`, stops arming entries until release + 10 min, and the setup's attempt is used. When ≤ 0, an open trade holds through the release with its stop. | Owner 2026-11-10; Cat. §2.1; Prog §7.6 |
 | **Holiday / roll** | As Prog §7.6. Classification still runs on a blackout or news-window bar, but no entry is armed. | Prog §7.6 |
@@ -86,7 +113,7 @@ Source status: the catalogue says "short mirrors on a down trend day" but writes
 | Classification (from C) | **Trend-down day** when all three hold: (a) since 09:45, at most one 5m close **above** RTH VWAP; (b) VWAP slope over the last 30 min **< −0.15 × ATR5** per bar; (c) developing RTH POC now − developing POC at IB completion **≤ −0.5 × ATR5**. A day can be classified up or down, never both: the first classification wins for the session. An accept-across event declassifies it. |
 | Touch episode | First 5m bar whose **high ≥ VWAP − 0.25 σ** starts an episode. Ends on the sell-stop fill, a 5m close **> VWAP + 1 σ** (failed) or `EpisodeMaxBars`. A new episode needs a bar whose **high < VWAP − 0.25 σ** in between. `TouchMode` and the LVN skip (VWAP inside a developing LVN) are side-blind. ("VWAP touch from below" = the rally up to VWAP.) |
 | Trigger and entry | A layer-0 pivot **high** confirmed with **`EPivotLabel.LH`**; **sell-stop** `VW01SE` = confirming bar **low − 1 tick**. Order life as the long (to 15:30 ET or a failed episode). |
-| Initial stop | The **farther** (higher) of **VWAP + 1 σ** at the trigger bar and **LH + 1 tick**, widened **upward** to entry + cost floor; > 1% equity → skip. Frozen at entry. `VW01SS`. |
+| Initial stop | The **farther** (higher) of **VWAP + 1 σ** at the trigger bar and **LH + 1 tick**, widened **upward** to entry + cost floor; the shared sizer resizes on the widened stop (rev 1.8). Frozen at entry. `VW01SS`. |
 | Targets | `SessionHigh` mode, short: T1 = the **RTH session low** at the moment of entry (frozen), buy-to-cover limit `VW01ST1`; ⌊q/2⌋ there, runner trailed. If entry ≤ that low at the fill, T1 is skipped and the whole position trails, with the Info line `VW01 Info: T1-SKIPPED …` (Prog §7.2a, **Owner-approved 2026-11-11 09:52 ET**: *"Yes, trail the whole position, log an info message."*). `Trail` mode as the long. The enum member keeps its name `SessionHigh` (= "the session extreme in the trade direction"). |
 | Break-even | None (as the long). |
 | Trailing (EX-04) | Activation after T1, or once a closed bar's **low ≤ entry − 1 R** (Trail mode, PROPOSED). Stop = **min(stop, VWAP + 2 ticks)** each closed bar, capped one tick above the last close; plus market exit on the first 5m close **> VWAP + 2 ticks**. |
@@ -97,12 +124,35 @@ Source status: the catalogue says "short mirrors on a down trend day" but writes
 | Short-specific notes | Down trend days in ES/NQ are rarer and more volatile than up trend days, so the classifier fires less often and σ is wider on shorts; the counts per side are reported, never pooled to hide a weak side. |
 
 ## 6. Sizing, risk and M-PORT
-As PS-02 §6. `Contracts` = 2 (owner, 2026-11-10), so the T1 + runner path is exercised. Future %-risk sizing: Prog §7.8.
+**Rev 1.8: rewritten to the code on `main` and to the shared rules after #226 / #227.** Sizing is the #159 shared three-cap sizer (Prog §7.8.1), on the chart and in Portfolio Trader alike. The earlier text (`Contracts` = 2 fixed, "future %-risk sizing") is superseded (Prog §7.8.3).
+- **Inputs (code names):** `SizingMode` (`ESizingMode { ThreeCap, FixedContracts }`, default `ThreeCap`), `AllocationPct` (0 = class default: 0.5 futures, 0.3 stocks / ETFs), `RiskPct` (default 0.01, range (0, 1]; PS-02 names the same sizer input `RiskFractionPct`), `MaxAdvPct` (0.2), `FixedContracts` (2, mechanics mode only), `AdvDataStream` (0 = not set). Passed with `sizerNeeds(SizerInputs.Of(...))` as the first statement of `StartCalc`.
+- **Size:** `q = proposeSize(side, entry, stop)` = min(qA, qR, qV) on the cost-floor-widened stop. `AdvDataStream` names the separate daily series for ADV20; 0, a missing series, a series that is not 1-day, or Data1 stops `ThreeCap` at StartCalc with a `SIZE Error`. All caps use floor.
+- **Zero:** q < 1 skips the entry (the sizer's rate-limited `size 0 (<cap>)` line) and ends the day (`m_done = true`). There is no separate 1%-equity skip (Prog §7.8.1 item 5, D-10 decision D13).
+- **Mechanics mode:** `SizingMode = FixedContracts` trades `FixedContracts` with no caps.
+- **Arming / M-PORT:** `proposeSize` arms M-PORT through `portfolioArm` on the bars the entry is pending; VW-01 does not override `PortfolioFamily` (base default ""). `_PortfolioRiskManager` has four inputs (`TotalRiskCapPct` 0.1, `TieBreakSeed` 1, `AddPolicy` default `Refuse`, `ClusterCapPct` 0 = profile; #227); its default sizing is `MinOfProposed` = min(armed q, book size, book allocation) since #226 (Ettienne 2026-12-17). The code on `main` has no adds. The target `AddMode = OnNewPullback` adds would be armed with `portfolioArmAdd` and need the MM `AddPolicy = AllowWithinCap` (default `Refuse`; #227, Prog §7.7); the §5 "Chart only until M-PORT supports adds" text is superseded.
 
 ## 7. Session, news, holiday and roll handling
 RTH 09:30–16:00 ET VWAP; Prog §7.6.
 
 ## 8. Native inputs (header §17)
+### 8.0 Inputs in the code on `main` (rev 1.8)
+The 9 `[Input]`s of `sandbox/_VW_01_TrendDayFirst.Strategy.CS` on `main`, in declaration order (plus the inherited base `TraceLevel`):
+
+| # | Input | Type | Default | Notes |
+|---|---|---|---|---|
+| 1 | `Gate` | enum `EEntryGate` | `Off` | Optional shared entry gate; not a spec 03 input |
+| 2 | `ExitMode` | enum `EGxPreset` | `Off` | GX R-multiple preset, applied by `honorExit()` after `arm()` |
+| 3 | `SizingMode` | enum `ESizingMode { ThreeCap, FixedContracts }` | `ThreeCap` | Shared sizer mode (§6) |
+| 4 | `AllocationPct` | double | 0 (= class default) | Fraction of equity, 0 to 1 |
+| 5 | `RiskPct` | double | 0.01 | Fraction of equity (0.01 = 1%) |
+| 6 | `MaxAdvPct` | double | 0.2 | Fraction of ADV20 |
+| 7 | `FixedContracts` | int | 2 | Mechanics mode only |
+| 8 | `AdvDataStream` | int | 0 (= not set) | Daily series for ADV20; required in `ThreeCap` |
+| 9 | `NoEntryMinutesBeforeFlat` | int | 25 | Minutes before the date-aware flat-by cutoff with no new entries |
+
+There is no `Side` input (long only). None of the §8 rule inputs below (`ClassifyHHMM`, `TouchMode`, `LvnSkip`, `AcceptAcrossExit`, `VwapAnchor`, `TargetMode`, the Long/Short pairs, the add inputs, `NewsExitMinutes`, `ControlArm`, `AcceptancePolicy`, …) exists in the code yet; the rule values are hard-coded. The tables below are the **target** inputs for the full-spec rebuild. There is no `Contracts` input: the old `Contracts` 2 row is replaced by the sizer inputs.
+
+### 8.1 Target inputs (spec rev 1.7)
 | Input | Type | Default | Units | Range | Fixed/Tuned | Purpose |
 |---|---|---|---|---|---|---|
 | `Side` | enum `ESide` | Both | — | enum | Fixed | Direction filter |
@@ -123,7 +173,7 @@ RTH 09:30–16:00 ET VWAP; Prog §7.6.
 | `AddMode` | enum `EAddMode { None, OnNewPullback }` | None | — | enum | Fixed per registration | Allow adds (Prog §7.7) |
 | `MaxAdds` / `AddContracts` / `AddMinR` | int / int / double | 2 / 1 / 1.0 | adds / contracts / R | 0–4 / 1–5 / 0.5–3 | Fixed (**PROPOSED**) | Add limits and the in-profit gate |
 | `AddStopMode` | enum `EAddStopMode { RaiseToAddLow, KeepCurrent }` | RaiseToAddLow | — | enum | Fixed | Stop handling on an add fill |
-| `SingleLotMode`, `EntryEndHHMM` 1530, `FlatHHMM` 1555, `Contracts` 2, `NewsExitMinutes` 0, `RiskFractionPct`, `MaxRiskPct`, `ControlArm`, `AcceptancePolicy`, `MaxSingleTradeNetProfitPct`, `OutlierRemovalPct` | as PS-02 §8 | | | | | |
+| `SingleLotMode`, `EntryEndHHMM` 1530, `FlatHHMM` 1555, `NewsExitMinutes` 0, `RiskFractionPct`, `ControlArm`, `AcceptancePolicy`, `MaxSingleTradeNetProfitPct`, `OutlierRemovalPct` | as PS-02 §8 | | | | | |
 
 Registered sweep = 2 × 2 × 2 = 8 (Cat. VW-01, touch axis now {FirstOrSecond, FirstOnly}, **Owner-approved 2026-11-10 20:31 ET** (Ettienne: *"These changes are fine"*); `SecondOnly` stays selectable but is not swept). Primary: 10:30, FirstOrSecond, SessionHigh.
 
@@ -172,6 +222,8 @@ Each input below is replaced by a Long/Short pair. Wherever §4, §5, §5a, §8 
 ## 9. Logging
 Prefix `VW-01`. `VW-01 CLASSIFY <date> side() t() closesThrough() slope() pocMig() atr5()` once per day when it classifies (and `VW-01 NOCLASS <date>` at 15:30 for unclassified days, so trend-day frequency is measurable). Episode lines `VW-01 TOUCH n() t() vwap() sigma()`. Exit lines carry R, MFE and MAE (Prog §8). Extra fields: `stopPctDailyAtr` (Dale band; = R / M-DAILY `Atr20d`, `NeedsDaily = true`), `declassified` and `accept-across` lines. Skip reasons: `lvn-touch`, `declassified`, `no-trend-day`, `episode-failed`, `episode-timeout`, `event-blackout`, `roll-window`, `risk-budget`, `after-cutoff`. `logSignal("VW01", …)` on every armed HL, with ctx carrying the P2-VWAP and SMA control values at the same bar.
 
+
+**Rev 1.8, code on `main`:** the port writes no `VW-01 CLASSIFY` / `NOCLASS` / `TOUCH` lines, no `logSignal` and no R / MFE / MAE exit lines; its journal lines are `entry blocked: …` with `noteSkip("entry window (flat-by)")`, the roll-day skip (`rollSkip`), `logMissingData("Data2")` when Data2 is missing, and gate lines when `Gate` is not `Off`. Exits are logged by GX.
 ## 10. Test plan
 - Windows and costs: Prog §4–5; validation ends 31 Dec 2024 (fixed cut 2025-01-01, Prog §5.1, owner-approved).
 - **Controls (Cat. VW-01, mandatory):** (a) **volume-shuffled VWAP**: the same rules run on a VWAP whose bar volumes are permuted within the session so far (seeded, deterministic; like M-AVWAP's P2 twin); (b) **distance-matched SMA**: an SMA whose length is chosen so its average distance from price over the development period equals VWAP's. The length is frozen before any performance read. (c) K-RT on classified trend days only. Run controls as separate `ControlArm` runs or as logged shadow events. **Kill:** real VWAP ≤ either fake VWAP.
@@ -183,6 +235,8 @@ Prefix `VW-01`. `VW-01 CLASSIFY <date> side() t() closesThrough() slope() pocMig
 Prog §6 + the VW-01 kill. `catalogue-default`.
 
 ## 12. Implementation checklist
+**Rev 1.8 status:** none of these items is done on `main`; the file is the 2026-11-15 catalogue port (see "Current code on `main`"). The full-spec rebuild is still to be done (decision 3 of 2026-11-22).
+
 - [ ] RTH VWAP/σ accumulator (and P2/SMA shadows) with an off-MC unit test against a hand-computed session.
 - [ ] Classifier state machine (holds unless declassified by accept-across), episode machine with `TouchMode` and the LVN skip (`DevelopingExtra(1).lvns`), HL trigger.
 - [ ] Stop = farther of VWAP − 1σ and HL − 1 tick, floored; T1 at the frozen session high; EX-04 trail.
@@ -204,6 +258,8 @@ Trigger: after 10:30 ET on a day classified as a trend day (one-sided VWAP, VWAP
 5. Prog §10 batch-wide items.
 6. ~~**Short side (rev 1.6, §5a):** accept the PROPOSED down-trend-day mirror with identical numbers (one close above VWAP, slope < −0.15 ATR5, POC shift ≤ −0.5 ATR5, touch band, 1 σ stop, 2-close accept-across)? Keller Ch 4.3 should be checked for an explicit down-trend wording.~~ **Owner-approved 2026-11-11 09:52 ET**: accepted for now; testing must confirm the short trades (§5a note, §10).
 7. ~~If T1 (session low) is already at or above a short's entry (or the session high at or below a long's entry), skip T1 and trail the whole position? PROPOSED: yes.~~ **Owner-approved 2026-11-11 09:52 ET**: skip T1, trail the whole position, Info line (Prog §7.2a).
+8. **Rev 1.8, full-spec rebuild still pending:** the code on `main` is the catalogue port. Should Coder rebuild VW-01 to this spec (decision 3 of 2026-11-22, `specs/batch1-full-spec-plan.md`), as PS-02 was rebuilt, or keep the port for now? Until then the code differs from the target on: long only (no short side), the `Session` VWAP slot instead of an RTH VWAP, no POC-migration leg in the classifier, the ATR(5) on 1-minute bars in the slope test, no touch-episode / `TouchMode` / LVN logic, a 5-bar higher-low proxy instead of a confirmed PRICEACTION HL, a full exit at the RTH high (no half-and-runner, no VWAP trail), no accept-across exit, no adds, no rule inputs or Long/Short pairs, and no news handling (§ "Current code").
+9. ~~Cost floor on a symbol with no cost row~~ **Resolved (Ettienne, 2026-12-20):** all signals log one startup `Warning` and keep running with stops unchanged; VW-01 uses `optionalCostFloor(1)` since #230.
 
 ## 15. Sources
 Cat. VW-01, §0 items 2 (Telonics, RipBacktest), §2.2, EX-04, EX-08, VW-08; Keller, *Volume Profile & Order Flow: The Complete Institutional Reference* (Book 1) Ch 4.3 VWAP Setup 1 and Drill 4.3 (Kindle Loc ~1307–1358; also `kindle-notes/keller-b1-parts3-4.md`); Dale, *Volume Profile: The Insider's Guide to Trading*, Setup #2 Trend pp. 81–89 and pp. 98/100; Cat. PS-12 / DV-04 and engines manual §3.38 (Example 34); engines manual §5.1, §5.10, §4.7 (σ definition and P2 twin), §4.8; Strategy-planning Page (build order item 3).
