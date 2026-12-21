@@ -622,12 +622,12 @@ namespace PowerLanguage.Function
 			double a = Math.Max(loZ, -span), b = Math.Min(hiZ, span), inside = 0;
 			if (b > a)
 			{
-				int r0 = (int)((a + span) / wz), r1 = (int)((b + span) / wz);
+				int r0 = (int)Math.Floor((a + span) / wz), r1 = (int)Math.Floor((b + span) / wz);
 				if (r0 < 0) r0 = 0; if (r1 > R - 1) r1 = R - 1;
 				for (int r = r0; r <= r1; r++)
 				{
 					double rl = -span + r * wz, rh = rl + wz;
-					double ov = (b < rh ? b : rh) - (a > rl ? a : rl);
+					double ov = Math.Min(b, rh) - Math.Max(a, rl);
 					if (ov > 0) { double dep = v * (ov / len); rows[r] += dep; inside += dep; }
 				}
 			}
@@ -1431,6 +1431,8 @@ namespace PowerLanguage.Function
 		readonly int[] m_driftAnchor;
 		readonly bool[] m_driftOk;
 		readonly double[] m_driftYhatEnd;
+		readonly bool[] m_driftFallback;       // the cached window's fit set UsedFallback (DvpFit.FitRaw counts it at most once per fit)
+		long m_driftFallbackHits;              // drift-cache hits that replaced an m_prevFit refit whose fallback would have been counted
 		readonly DvpCoef[] m_fwd;
 		int m_fwdCount;
 		long m_pos = -1, m_roll1 = long.MinValue, m_roll0 = long.MinValue;
@@ -1487,6 +1489,7 @@ namespace PowerLanguage.Function
 			m_driftAnchor = new int[m_driftCap];
 			m_driftOk = new bool[m_driftCap];
 			m_driftYhatEnd = new double[m_driftCap * (DvpFit.MaxDeg + 1)];
+			m_driftFallback = new bool[m_driftCap];
 			for (int i = 0; i < m_driftCap; i++) m_driftAnchor[i] = int.MinValue;
 			m_fwd = new DvpCoef[m_H / m_r + 2];
 			for (int i = 0; i < m_fwd.Length; i++) m_fwd[i] = new DvpCoef();
@@ -1528,7 +1531,7 @@ namespace PowerLanguage.Function
 		public double MeanCovIn { get { return m_covInN > 0 ? m_covInSum / m_covInN : double.NaN; } }
 		public double MeanCovFwd { get { return m_covFwdN > 0 ? m_covFwdSum / m_covFwdN : double.NaN; } }
 		public double MeanCovFwdFlat { get { return m_covFwdN > 0 ? m_covFwdFlatSum / m_covFwdN : double.NaN; } }
-		public int FallbackCount { get { return m_s0.fit.FallbackCount + m_s1.fit.FallbackCount + m_prevFit.FallbackCount; } }
+		public int FallbackCount { get { return (int)(m_s0.fit.FallbackCount + m_s1.fit.FallbackCount + m_prevFit.FallbackCount + m_driftFallbackHits); } }
 
 		static int Mod(int a, int m) { int x = a % m; return x < 0 ? x + m : x; }
 
@@ -1904,6 +1907,8 @@ namespace PowerLanguage.Function
 				int dIdx = Mod(pBar, m_driftCap);
 				if (m_driftAnchor[dIdx] == pBar)
 				{
+					// main refits m_prevFit here, and that fit's SSE fallback / breakdown is counted in FallbackCount (DVP RUN)
+					if (m_driftFallback[dIdx]) m_driftFallbackHits++;
 					if (!m_driftOk[dIdx]) return double.NaN;
 					was = m_driftYhatEnd[dIdx * (DvpFit.MaxDeg + 1) + f.Deg];
 				}
@@ -1926,6 +1931,7 @@ namespace PowerLanguage.Function
 			int idx = Mod(anchorBar, m_driftCap);
 			m_driftAnchor[idx] = anchorBar;
 			m_driftOk[idx] = ok;
+			m_driftFallback[idx] = fit.Valid && fit.UsedFallback;   // Valid is false when the fit failed (incl. cap 0, where UsedFallback is stale)
 			if (ok)
 			{
 				int o = idx * (DvpFit.MaxDeg + 1);

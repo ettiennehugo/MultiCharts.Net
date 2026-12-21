@@ -165,10 +165,12 @@ static partial class Program
 		sw.Stop();
 		double railUs = sw.Elapsed.TotalMilliseconds * 1000.0 / iters;
 
-		// Sub-breakdown of DvpManifold.Build
+		// Sub-breakdown of DvpManifold.Build. The deposit loop is timed through the public Deposit, which Build no longer calls
+		// (Build uses the private DepositFast / inlined deposit), so it is labelled publicDeposit and is not the hot path; the
+		// hot-path deposit cost is Manifold minus VA, Entropy and Nodes.
 		double[] rows64 = new double[64];
 		double sig = f.SigmaD, wz = 6.0 / 64;
-		double[] yh = f.YhatArray(3);
+		double[] yh = null;   // filled below via the public Yhat
 		sw.Restart();
 		for (int it = 0; it < iters; it++)
 		{
@@ -176,7 +178,7 @@ static partial class Program
 			double tail = 0;
 			for (int i = 0; i < n; i++)
 			{
-				double c = yh[i], loZ = (lo[i] - c) / sig, hiZ = (hi[i] - c) / sig;
+				double c = f.Yhat(f.U(i), 3), loZ = (lo[i] - c) / sig, hiZ = (hi[i] - c) / sig;
 				tail += DvpManifold.Deposit(rows64, 64, 3.0, wz, loZ, hiZ, v[i]);
 			}
 			sink += tail;
@@ -201,7 +203,7 @@ static partial class Program
 		sw.Stop();
 		double nodUs = sw.Elapsed.TotalMilliseconds * 1000.0 / iters;
 
-		Console.WriteLine(string.Format("Micro (n=240, d=3, R=64): Fit={0:F2} us | Manifold={1:F2} us (Deposit={2:F2}, VA={3:F2}, Ent={4:F2}, Nodes={5:F2}) | ResidualStats={6:F2} us | CovIn={7:F2} us | Rails={8:F2} us | sink={9:G5}",
+		Console.WriteLine(string.Format("Micro (n=240, d=3, R=64): Fit={0:F2} us | Manifold={1:F2} us (publicDeposit={2:F2}, VA={3:F2}, Ent={4:F2}, Nodes={5:F2}) | ResidualStats={6:F2} us | CovIn={7:F2} us | Rails={8:F2} us | sink={9:G5}",
 			fitUs, manUs, depUs, vaUs, entUs, nodUs, resUs, covUs, railUs, sink));
 	}
 
@@ -358,6 +360,21 @@ static partial class Program
 			new { Name = "s7_fixed1_close", Cfg = new DvpConfig { enabled = true, degMode = EDvpDegMode.Fixed1, src = EDvpSrc.Close, refitEvery = 2, journalFits = true, journalRails = false, splitFlow = false, streams = new[] { 1 } }, Pat = 2 }
 		};
 
+		// Zero-volume short-window scenarios (winLen 12, refitEvery 7): SSE fallbacks / recurrence breakdowns occur, and with
+		// refitEvery 7 the drift's previous window is often served from the anchor cache, so DVP RUN fallbacks(...) is checked.
+		bool[] hdZ;
+		RingBar[] barsZ = Series(6000, 2026, new[] { 1500, 4200 }, new[] { 10, 35 }, out hdZ);
+		// mostly zero volume, 1-3 positive-volume bars per ~12: weighted fits hit the N_k <= 0 breakdown / SSE fallback
+		var zr = new Random(77);
+		for (int i = 0; i < barsZ.Length; i++) { barsZ[i].v = 0; barsZ[i].up = 0; barsZ[i].down = 0; }
+		for (int i = 0; i < barsZ.Length; i++) if (zr.NextDouble() < 0.18) { barsZ[i].v = 50 + zr.Next(400); barsZ[i].up = barsZ[i].v / 2; barsZ[i].down = barsZ[i].v / 2; }
+		var zcfg = new[]
+		{
+			new { Name = "s8_zerovol_w12_r7_journal_rails", Cfg = new DvpConfig { enabled = true, winLen = 12, degMode = EDvpDegMode.SelfCalibrate, refitEvery = 7, journalFits = true, journalRails = true, splitFlow = false, weightVol = true, streams = new[] { 1 } }, Pat = 1 },
+			new { Name = "s9_zerovol_w12_r7_zclose", Cfg = new DvpConfig { enabled = true, winLen = 12, degMode = EDvpDegMode.SelfCalibrate, refitEvery = 7, journalFits = true, journalRails = false, splitFlow = false, weightVol = true, streams = new[] { 1 } }, Pat = 3 },
+			new { Name = "s10_zerovol_w12_r7_entry_wvol", Cfg = new DvpConfig { enabled = true, winLen = 12, degMode = EDvpDegMode.Fixed1, refitEvery = 7, journalFits = true, journalRails = false, splitFlow = false, weightVol = true, streams = new[] { 1 } }, Pat = 2 }
+		};
+
 		int failures = 0;
 		for (int i = 0; i < scenarios.Length; i++)
 		{
@@ -381,6 +398,35 @@ static partial class Program
 				bool jOk = BytesEqual(refJ, jBytes);
 				Console.WriteLine((binOk && jOk ? "PASS " : "FAIL ") + sc.Name + ": bin=" + (binOk ? "BIT-IDENTICAL" : "DIFF(" + FirstDiff(refBin, bin) + ")")
 					+ ", journal=" + (jOk ? "BYTE-IDENTICAL(" + jLines.Count + " lines)" : "DIFF(" + FirstDiff(refJ, jBytes) + ")"));
+				if (!binOk || !jOk) failures++;
+			}
+		}
+		for (int i = 0; i < zcfg.Length; i++)
+		{
+			var sc = zcfg[i];
+			List<string> jLines;
+			byte[] bin = RunParityScenario(sc.Name, barsZ, hdZ, sc.Cfg, sc.Pat, out jLines);
+			byte[] jBytes = Encoding.UTF8.GetBytes(string.Join("\n", jLines));
+			string run = "";
+			foreach (string l in jLines) if (l.StartsWith("DVP RUN", StringComparison.Ordinal)) run = l;
+			int fb = run.IndexOf("fallbacks(", StringComparison.Ordinal);
+			string fbTxt = fb >= 0 ? run.Substring(fb, run.IndexOf(')', fb) - fb + 1) : "fallbacks(?)";
+			string binPath = Path.Combine(dir, sc.Name + ".bin");
+			string jPath = Path.Combine(dir, sc.Name + ".journal");
+			if (capture)
+			{
+				File.WriteAllBytes(binPath, bin);
+				File.WriteAllBytes(jPath, jBytes);
+				Console.WriteLine("CAPTURED " + sc.Name + ": bin=" + bin.Length + " B, journal=" + jLines.Count + " lines, " + fbTxt);
+			}
+			else
+			{
+				byte[] refBin = File.ReadAllBytes(binPath);
+				byte[] refJ = File.ReadAllBytes(jPath);
+				bool binOk = BytesEqual(refBin, bin);
+				bool jOk = BytesEqual(refJ, jBytes);
+				Console.WriteLine((binOk && jOk ? "PASS " : "FAIL ") + sc.Name + ": bin=" + (binOk ? "BIT-IDENTICAL" : "DIFF(" + FirstDiff(refBin, bin) + ")")
+					+ ", journal=" + (jOk ? "BYTE-IDENTICAL(" + jLines.Count + " lines)" : "DIFF(" + FirstDiff(refJ, jBytes) + ")") + ", " + fbTxt);
 				if (!binOk || !jOk) failures++;
 			}
 		}
@@ -464,7 +510,52 @@ static partial class Program
 		}
 		Check(driftBitExact, "SpeedParity: refitEvery=4 endpointDrift/pocZ/dw/skew/inSampleCov2 bit-identical across query cadences");
 
-		// 3. Stream refit path 0 bytes allocated (DV-13.2)
+		// 3. zero-volume short windows (winLen 12, refitEvery 7, weightVol): sparse volume triggers SSE fallbacks / breakdowns.
+		//    FallbackCount (DVP RUN fallbacks) and endpointDrift must not depend on whether the drift's previous window was served
+		//    from the anchor cache: journal on every refit (previous window cached in the other query slot) vs journal off with
+		//    ZClose-only queries (previous window served from the anchor cache).
+		{
+			bool[] hdZ;
+			RingBar[] bz = Series(1700, 2026, new[] { 800 }, null, out hdZ);
+			var zr = new Random(77);
+			for (int i = 0; i < bz.Length; i++) { bz[i].v = zr.NextDouble() < 0.18 ? 50 + zr.Next(400) : 0; bz[i].up = bz[i].v / 2; bz[i].down = bz[i].v / 2; }
+			var cz1 = new DvpConfig { enabled = true, winLen = 12, degMode = EDvpDegMode.SelfCalibrate, refitEvery = 7, journalFits = true, journalRails = false, weightVol = true, streams = new[] { 1 } };
+			var cz2 = new DvpConfig { enabled = true, winLen = 12, degMode = EDvpDegMode.SelfCalibrate, refitEvery = 7, journalFits = false, journalRails = false, weightVol = true, streams = new[] { 1 } };
+			var jz1 = new List<string>();
+			var ez1 = new _DvpEngine(cz1, "z1", "ES", 0.25, true, true, m => jz1.Add(m), x => { });
+			var ez2 = new _DvpEngine(cz2, "z2", "ES", 0.25, true, true, null, x => { });
+			var rz1 = new _BarRing(DvpStream.RingNeed(cz1)); var rz2 = new _BarRing(DvpStream.RingNeed(cz2));
+			DvpStream sz2 = ez2.Stream(1);
+			bool zDrift = true; int zCmp = 0;
+			for (int i = 0; i < bz.Length; i++)
+			{
+				rz1.Add(bz[i]); ez1.OnBar(1, rz1, hdZ[i]);
+				rz2.Add(bz[i]); ez2.OnBar(1, rz2, hdZ[i]);
+				for (int k = 0; k < DvpRailHistory.Depth; k++) sz2.History.ZClose(rz2, k);
+				DvpSnapshot a1 = ez1.Snapshot(1, rz1, 1), a2 = ez2.Snapshot(1, rz2, 1);
+				if (a1 != null && a2 != null && a1.refitBar)
+				{
+					zCmp++;
+					if (BitConverter.DoubleToInt64Bits(a1.endpointDrift) != BitConverter.DoubleToInt64Bits(a2.endpointDrift)) zDrift = false;
+				}
+			}
+			ez1.Finish();
+			int fb1 = ez1.Stream(1).FallbackCount, fb2 = sz2.FallbackCount;
+			Check(fb1 > 0 && fb1 == fb2, "SpeedParity: zero-volume winLen 12 refitEvery 7 FallbackCount equal with journal-cached and drift-cache previous windows (" + fb1 + " vs " + fb2 + ")");
+			Check(zDrift && zCmp > 100, "SpeedParity: zero-volume winLen 12 refitEvery 7 endpointDrift bit-identical across cache paths (" + zCmp + " refit bars)");
+		}
+
+		// 4. Public Deposit keeps origin/main's NaN handling (Math.Floor / Math.Min / Math.Max semantics)
+		{
+			var rows = new double[8];
+			double t1 = DvpManifold.Deposit(rows, 8, 3, 0.75, double.NaN, 1.0, 10);
+			double t2 = DvpManifold.Deposit(rows, 8, 3, 0.75, -1.0, double.NaN, 10);
+			double t3 = DvpManifold.Deposit(rows, 8, 3, 0.75, double.NaN, double.NaN, 10);
+			double sum = 0; for (int i = 0; i < rows.Length; i++) sum += rows[i];
+			Check(!double.IsNaN(t1) && !double.IsNaN(t2) && !double.IsNaN(t3) && !double.IsNaN(sum), "SpeedParity: public Deposit returns finite results on NaN bounds (t " + t1 + ", " + t2 + ", " + t3 + ", rows sum " + sum + ")");
+		}
+
+		// 5. Stream refit path 0 bytes allocated (DV-13.2)
 		long alloc = MeasureStreamRefitAllocs(bars);
 		Check(alloc == 0, "SpeedParity: 0 bytes allocated over 1000 stream refits (rail + ZClose) (" + alloc + " bytes)");
 	}
