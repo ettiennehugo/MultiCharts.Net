@@ -4,7 +4,7 @@ using System.Linq;
 using PowerLanguage.Function;
 
 // Off-MC tests for _PortMM (specs/m-port-spec.md rev 1 §5).
-static class Program
+static partial class Program
 {
 	static int s_fail, s_pass;
 	static void Check(bool ok, string what) { if (ok) s_pass++; else { s_fail++; Console.WriteLine("FAIL " + what); } }
@@ -1477,6 +1477,10 @@ static class Program
 		MinOfProposedTests();
 		NativeCheckTests();
 		Sizer();
+		AddLegsTests();
+		AddLegsPolishTests();
+		AddLegsReview2Tests();
+		JsonZeroFloatTests();
 		Console.WriteLine($"PortMMTests: {s_pass} passed, {s_fail} failed");
 		Environment.Exit(s_fail == 0 ? 0 : 1);
 	}
