@@ -268,7 +268,7 @@ namespace PowerLanguage.Strategy
 			double tick = tickSize(), lvn = double.NaN;
 			VpExtra comp = Composite(1, Cfg.n);
 			if (comp != null) foreach (Node z in comp.lvns) if (z.high < m_cluster && (double.IsNaN(lvn) || z.low > lvn)) lvn = z.low;
-			double stop = double.IsNaN(lvn) ? m_cluster - requireCostFloor(1) * tick : Math.Min(lvn - tick, m_cluster - requireCostFloor(1) * tick);
+			double stop = double.IsNaN(lvn) ? m_cluster - optionalCostFloor(1) * tick : Math.Min(lvn - tick, m_cluster - optionalCostFloor(1) * tick);
 			_PriceActionEngine pa = PriceActionEngine;
 			_Pivot sh = pa != null ? pa.LastHigh(0) : null;
 			string why = sh == null || sh.price <= m_cluster ? "no swing high above" : null;

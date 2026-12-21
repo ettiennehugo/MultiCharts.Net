@@ -276,7 +276,7 @@ namespace PowerLanguage.Strategy
 				{
 					m_trigger = m_side > 0 ? BarsOfData(2).High[0] + tick : BarsOfData(2).Low[0] - tick;
 					double stop = p.price - m_side * tick;
-					if (m_side * (m_trigger - stop) < requireCostFloor(1) * tick) stop = m_trigger - m_side * requireCostFloor(1) * tick;
+					if (m_side * (m_trigger - stop) < optionalCostFloor(1) * tick) stop = m_trigger - m_side * optionalCostFloor(1) * tick;
 					m_entryRisk = Math.Abs(m_trigger - stop);
 					m_stop = stop; m_target = m_side > 0 ? m_vah + Cfg.targetW * m_w : m_val - Cfg.targetW * m_w;
 					if (journalOn()) journalArm(m_side > 0 ? "PS01LE" : "PS01SE", m_trigger, m_stop, m_target, null);

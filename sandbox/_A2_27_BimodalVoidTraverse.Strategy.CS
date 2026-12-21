@@ -280,8 +280,8 @@ namespace PowerLanguage.Strategy
 			double atr5 = averageTrueRange(BarsOfData(2), Cfg.atrLength);
 			bool buy = goLong;
 			double stop = buy ? Math.Max(m_mu1 - tick, c - Cfg.stopCapAtr5 * atr5) : Math.Min(m_mu2 + tick, c + Cfg.stopCapAtr5 * atr5);
-			if (buy && c - stop < requireCostFloor(1) * tick) stop = c - requireCostFloor(1) * tick;
-			if (!buy && stop - c < requireCostFloor(1) * tick) stop = c + requireCostFloor(1) * tick;
+			if (buy && c - stop < optionalCostFloor(1) * tick) stop = c - optionalCostFloor(1) * tick;
+			if (!buy && stop - c < optionalCostFloor(1) * tick) stop = c + optionalCostFloor(1) * tick;
 			double r = Math.Abs(c - stop);
 			double target = buy ? m_mu2 : m_mu1;
 			string why = Math.Abs(target - c) < Cfg.minRR * r ? "target < 1.2R" : null;

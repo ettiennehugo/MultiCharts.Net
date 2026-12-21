@@ -293,7 +293,7 @@ namespace PowerLanguage.Strategy
 			m_level = controlAdjustLevel(prior.poc);
 			string gw;
 			if (!pocGate(day, prior.poc, ref m_br, out gw)) { if (journalOn()) trace(ETraceLevel.Journal, $"DV-02 {day:yyyy-MM-dd} gate: {gw}"); m_done = true; return; }
-			m_sd = Math.Max(m_br, requireCostFloor(1) * tickSize());   // stop = max(structural bracket, cost floor); the target stays f x ATR20d
+			m_sd = Math.Max(m_br, optionalCostFloor(1) * tickSize());   // stop = max(structural bracket, cost floor); the target stays f x ATR20d
 		}
 
 		private DateTime m_bookDay = DateTime.MinValue;

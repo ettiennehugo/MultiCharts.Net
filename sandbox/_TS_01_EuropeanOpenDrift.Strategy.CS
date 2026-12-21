@@ -260,9 +260,9 @@ namespace PowerLanguage.Strategy
 			configureSessions();
 			DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc();
 			InstrumentProfile profile = InstrumentProfileOf(1);
-			if (profile == null || !profile.cost.known || profile.costFloorTicks < 1)
-				throw new ArgumentException("_TS_01_EuropeanOpenDrift: Data1 instrument cost is unknown; the floor comes from InstrumentProfile, not a hardcoded ES or MES tick count");
-			m_floorTicks = profile.costFloorTicks;
+			// Ettienne 2026-12-20 (all signals): a symbol with no cost row logs one startup Warning and no cost floor applies (0: stop unchanged);
+			// a symbol with a cost row keeps its floor; any other unknown floor (cost row without a known floor, no profile) still throws.
+			m_floorTicks = optionalCostFloor(1);   // a known floor is unchanged; any other unknown floor logs an Error and throws unknown-field:cost
 			m_costText = profile.cost.Text();
 			if (journalOn()) trace(ETraceLevel.Journal, $"TS-01 cost({m_costText}) floorTicks({m_floorTicks}) atr60Length({AtrLength})");
 			m_doneDay = DateTime.MinValue; m_stop = double.NaN;

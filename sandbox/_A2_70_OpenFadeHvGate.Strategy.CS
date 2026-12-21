@@ -294,7 +294,7 @@ namespace PowerLanguage.Strategy
 			string why;
 			if (!entryAllowed(out why)) return;
 			double tick = tickSize(), m = bandMultiple(), band = m * m_atr;
-			double r = Math.Max(2 * m * m_atr, requireCostFloor(1) * tick);   // disaster stop 2m x ATR, floored
+			double r = Math.Max(2 * m * m_atr, optionalCostFloor(1) * tick);   // disaster stop 2m x ATR, floored
 			double buyAt = Math.Round((reference - band) / tick) * tick, sellAt = Math.Round((reference + band) / tick) * tick;
 			int qb = entryOpen() ? proposeSize(1, buyAt, buyAt - r) : 0, qs = entryOpen() ? proposeSize(-1, sellAt, sellAt + r) : 0;   // #159 / T-SR2: one proposal per leg
 			if (entryOpen() && qb < 1 && qs < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"A2-64 {day:yyyy-MM-dd} skip: sizer q 0 (stop {r / tick:F0} ticks)"); m_traded = true; return; }

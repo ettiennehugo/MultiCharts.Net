@@ -77,6 +77,8 @@ static class Program
 		Check(Near(_Ps02Rules.Widen(5011, 5007.5, 14 * Tick), 5007.5), "L widen: a structural stop wider than the floor stays");
 		Check(Near(_Ps02Rules.Widen(5011, 5009, 14 * Tick), 5011 - 3.5), "L widen: a tight stop widens to the 14-tick floor");
 		Check(Near(_Ps02Rules.Widen(4999, 5001, 14 * Tick), 4999 + 3.5), "S widen: a tight stop widens to the 14-tick floor");
+		// Ettienne 2026-12-20 (all signals): a symbol with no cost row gets floor 0 from optionalCostFloor; the structural stop stays as it is
+		Check(Near(_Ps02Rules.Widen(5011, 5009, 0 * Tick), 5009) && Near(_Ps02Rules.Widen(4999, 5001, 0 * Tick), 5001), "L/S widen: floor 0 (no cost row) leaves the structural stop unchanged");
 	}
 
 	static void Sizing()

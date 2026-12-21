@@ -252,7 +252,7 @@ namespace PowerLanguage.Strategy
 			mean /= Cfg.rangeLen;
 			if (h - l < Cfg.minRangeMult * mean) return;
 			double stop = (h + l) / 2;
-			if (side * (c - stop) < requireCostFloor(1) * tick) stop = c - side * requireCostFloor(1) * tick;
+			if (side * (c - stop) < optionalCostFloor(1) * tick) stop = c - side * optionalCostFloor(1) * tick;
 			double r = Math.Abs(c - stop);
 			m_q = entryOpen() ? proposeSize(side, c, stop) : 0;   // #159 / T-SR2: the shared sizer; arms M-PORT with the unit cost (replaces portfolioArm)
 			if (entryOpen() && m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"OF-07 {Bars.Time[0]:yyyy-MM-dd HH:mm} skip: sizer q 0"); return; }

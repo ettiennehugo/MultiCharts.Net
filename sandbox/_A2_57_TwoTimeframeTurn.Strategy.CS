@@ -304,7 +304,7 @@ namespace PowerLanguage.Strategy
 			if (!rthWindow) { if (journalOn()) trace(ETraceLevel.Journal, $"A2-57 first OS {t:HH:mm} outside 09:45-15:00: turn forfeited"); return true; }
 			double tick = tickSize();
 			double trigger = h + tick, planStop = Math.Min(l, double.IsNaN(prevLow) ? l : prevLow) - tick;
-			if (trigger - planStop < requireCostFloor(1) * tick) planStop = trigger - requireCostFloor(1) * tick;   // catalogue 2.1: widen to the cost floor
+			if (trigger - planStop < optionalCostFloor(1) * tick) planStop = trigger - optionalCostFloor(1) * tick;   // catalogue 2.1: widen to the cost floor
 			m_trigger = trigger; m_planStop = planStop;
 			m_validLeft = Cfg.validBars + 1;        // decremented on this bar's new12 pass, leaving 2 full 12m bars
 			if (journalOn())

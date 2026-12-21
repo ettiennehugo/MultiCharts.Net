@@ -2108,7 +2108,8 @@ static class Program
 			string req = Body(ncfCs, "protected int requireCostFloor(int ds)") ?? "";
 			Check(req.Contains("if (p != null) return p.RequireCostFloor(\"COST\", err);") && req.Contains("throw new InvalidOperationException(text);") && !req.Contains("optionalCostFloor") && !req.Contains("Warning"),
 				"NCF requireCostFloor itself is unchanged (Error + throw unknown-field:cost)");
-			Check(ncfCs.Contains("protected virtual int gxFloorTicks() { return requireCostFloor(1); }"), "NCF the default embedded-GX floor stays requireCostFloor (throwing) for every non-D-10 host");
+			Check(ncfCs.Contains("protected virtual int gxFloorTicks() { return optionalCostFloor(1); }") && !ncfCs.Contains("gxFloorTicks() { return requireCostFloor(1); }"),
+				"NCF the default embedded-GX floor is optionalCostFloor for every host (Ettienne 2026-12-20, all signals): no cost row = one Warning, GX floor 0");
 			string[] d10 = { "_POCPullbackLELX", "_POCPullbackSESX", "_AbsorptionRevFuturesLELX", "_AbsorptionRevFuturesSESX", "_StackedImblContLELX", "_StackedImblContSESX", "_DeltaDivRevFuturesLELX", "_DeltaDivRevFuturesSESX" };
 			foreach (string r in d10)
 			{
@@ -2125,10 +2126,45 @@ static class Program
 			}
 			// floor 0 = no widening: the widened stop is the structural stop on both sides
 			Check(Ppb.widenStop(true, 100.0, 99.5, 0, 0.25) == 99.5 && Ppb.widenStop(false, 100.0, 100.5, 0, 0.25) == 100.5, "NCF widenStop with floor 0 leaves the structural stop unchanged (long and short)");
-			// non-D-10 callers keep the throwing requireCostFloor
+			// Ettienne 2026-12-20 (all signals): the batch-1 files and _GenericExit read the floor through optionalCostFloor too
 			foreach (string f in new[] { "sandbox/_PS_02_BalanceBreakClose.Strategy.CS", "sandbox/_PS_01_BalanceBreakPullback.Strategy.CS", "sandbox/_OF_01_StackedImbalanceRetest.Strategy.CS",
 				"sandbox/_AV_01_SwingHighAVWAP.Strategy.CS", "sandbox/_AV_02_ImpulseOriginAVWAP.Strategy.CS", "sandbox/_VW_01_TrendDayFirst.Strategy.CS", "_GenericExit.Strategy.CS" })
-				Check(File.Exists(Path.Combine(s_root, f)) && Src(f).Contains("requireCostFloor(1)") && !Src(f).Contains("optionalCostFloor"), "NCF " + f + " still reads the floor through the throwing requireCostFloor(1)");
+				Check(File.Exists(Path.Combine(s_root, f)) && Src(f).Contains("optionalCostFloor(1)") && !Src(f).Contains("requireCostFloor("), "NCF " + f + " reads the floor through optionalCostFloor(1), never requireCostFloor (Ettienne 2026-12-20, all signals)");
+
+			// -------- Ettienne 2026-12-20: all signals, a symbol with no cost row logs one startup Warning and keeps running with stops unchanged --------
+			{
+				var stillRequire = new List<string>(); int optFiles = 0, sbFiles = 0;
+				foreach (string path in Directory.GetFiles(Path.Combine(s_root, "sandbox"), "*.CS"))
+				{
+					sbFiles++;
+					string code = Src("sandbox/" + Path.GetFileName(path));
+					if (code.Contains("requireCostFloor(")) stillRequire.Add(Path.GetFileName(path));
+					if (code.Contains("optionalCostFloor(1)")) optFiles++;
+				}
+				foreach (string path in Directory.GetFiles(s_root, "*.Strategy.CS"))
+					if (Path.GetFileName(path) != "_CustomSignal.Strategy.CS" && Src(Path.GetFileName(path)).Contains("requireCostFloor(")) stillRequire.Add(Path.GetFileName(path));
+				Check(stillRequire.Count == 0 && optFiles >= 197 && sbFiles >= 220,
+					"NCF20 no strategy (root or sandbox) calls requireCostFloor; " + optFiles + " of " + sbFiles + " sandbox files read the floor through optionalCostFloor(1)" + (stillRequire.Count == 0 ? "" : "; still requireCostFloor: " + string.Join(", ", stillRequire)));
+				string gxw20 = Src("_GenericExit.Strategy.CS");
+				Check((Body(gxw20, "private int FloorTicks()") ?? "").Contains("return optionalCostFloor(1);") && !gxw20.Contains("requireCostFloor("),
+					"NCF20 standalone _GenericExit.FloorTicks reads optionalCostFloor(1)");
+
+				// PS-02: resolved once per run at startup through m_floorResolved (m_floorTicks <= 0 conflated 'not resolved' with 'no floor')
+				string ps20 = Src("sandbox/_PS_02_BalanceBreakClose.Strategy.CS");
+				string psFl20 = Body(ps20, "private void ensureFloor()") ?? "";
+				string psSc20 = Body(ps20, "override void StartCalc()") ?? "";
+				Check(psFl20.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && !ps20.Contains("m_floorTicks <= 0"),
+					"NCF20 PS-02 ensureFloor resolves once through m_floorResolved, not m_floorTicks <= 0");
+				Check(ps20.Contains("private bool m_floorResolved;") && ps20.Contains("m_floorTicks = 0; m_floorResolved = false;")
+					&& psSc20.IndexOf("base.StartCalc()", StringComparison.Ordinal) >= 0 && psSc20.IndexOf("ensureFloor();", StringComparison.Ordinal) > psSc20.IndexOf("base.StartCalc();", StringComparison.Ordinal),
+					"NCF20 PS-02 resets m_floorResolved per run and resolves the floor at startup (ensureFloor after base.StartCalc)");
+				Check(ps20.Contains("mkt.FloorTicks = m_floorTicks;"), "NCF20 PS-02 hands its resolved floor to embedded GX (0 = no cost row; GX then asks gxFloorTicks, the same optionalCostFloor)");
+
+				// TS-01 read the profile floor itself and threw at startup on any unknown cost, including a symbol with no cost row
+				string ts01 = Src("sandbox/_TS_01_EuropeanOpenDrift.Strategy.CS");
+				Check(ts01.Contains("m_floorTicks = optionalCostFloor(1);") && !ts01.Contains("Data1 instrument cost is unknown") && !ts01.Contains("requireCostFloor("),
+					"NCF20 TS-01 resolves its floor through optionalCostFloor(1) at startup (no startup throw on a symbol with no cost row)");
+			}
 		}
 
 		// Journal run-id collision: TradeJournal sets an existing MCJournal_/MCEvents_ file aside at construction, so a new run whose

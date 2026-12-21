@@ -242,7 +242,7 @@ namespace PowerLanguage.Strategy
 			double range = m_hi - m_lo;
 			double tick = tickSize();
 			double stop = m_side > 0 ? m_hi - 0.25 * range : m_lo + 0.25 * range;
-			double floor = requireCostFloor(1) * tick;
+			double floor = optionalCostFloor(1) * tick;
 			if (m_side * (entry - stop) < floor) stop = entry - m_side * floor;
 			double risk = Math.Abs(entry - stop);
 			m_q = entryOpen() && risk > 0 ? proposeSize(m_side, entry, stop) : 0;   // #159 / T-SR2: the shared sizer

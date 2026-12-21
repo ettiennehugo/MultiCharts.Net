@@ -285,10 +285,10 @@ namespace PowerLanguage.Strategy
 				double stop = buyRun ? run[0] - tick : run[1] + tick;
 				double entry = buyRun ? run[1] : run[0];
 				double risk = Math.Abs(entry - stop);
-				if (risk < requireCostFloor(1) * tick)
+				if (risk < optionalCostFloor(1) * tick)
 				{
-					stop = buyRun ? entry - requireCostFloor(1) * tick : entry + requireCostFloor(1) * tick;
-					risk = requireCostFloor(1) * tick;
+					stop = buyRun ? entry - optionalCostFloor(1) * tick : entry + optionalCostFloor(1) * tick;
+					risk = optionalCostFloor(1) * tick;
 				}
 				m_buyRun = buyRun;
 				m_zLo = run[0]; m_zHi = run[1]; m_stop = stop;

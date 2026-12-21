@@ -1228,8 +1228,9 @@ static class Program
 	// ---- Skip log (Ettienne 2026-12-02: "add log lines when trades are skipped due to some condition not being met") ----
 	// Source pins: the skip sites route through the shared _CustomSignal helpers, so no host can quietly go back to a silent skip.
 	/// <summary>T-C2 / T-C3 (sandbox-roll-floor-migration §2): no hard-coded ES floor (costFloorTicks = 14, 14 * tick) and no silent
-	/// 1-tick (int ticks = 1;) or return-1 floor fallback in the sandbox. The floor comes from requireCostFloor, which logs an Error and
-	/// throws unknown-field:cost. No exclusions (#216, Ettienne 2026-12-15: the five batch-1 files are migrated too).</summary>
+	/// 1-tick (int ticks = 1;) or return-1 floor fallback in the sandbox. The floor comes from optionalCostFloor (Ettienne 2026-12-20, all
+	/// signals: a symbol with no cost row logs one Warning and no floor applies; any other unknown floor logs an Error and throws
+	/// unknown-field:cost through requireCostFloor). No exclusions (#216, Ettienne 2026-12-15: the five batch-1 files are migrated too).</summary>
 	static void CostFloorChecks(List<string> files, string root)
 	{
 		var rx = new Regex(@"costFloorTicks\s*=\s*14\b|\b14\s*\*\s*tick\b|\bint\s+ticks\s*=\s*1\s*;|costFloorTicks;[^\n]*(\n[^\n]*)?\breturn\s+1\s*;", RegexOptions.CultureInvariant);
@@ -1239,21 +1240,22 @@ static class Program
 			string n = Path.GetFileName(path);
 			string code = Regex.Replace(File.ReadAllText(path), @"//[^\n]*", "");
 			if (rx.IsMatch(code)) bad.Add(n);
-			if (code.Contains("requireCostFloor(1)")) uses++;
+			if (code.Contains("optionalCostFloor(1)")) uses++;
+			if (code.Contains("requireCostFloor(")) bad.Add(n + " (still calls requireCostFloor)");
 		}
 		foreach (string b in bad) Console.WriteLine("FAIL " + b + " still has a hard-coded 14-tick floor or a silent 1-tick floor fallback (T-C3)");
-		Check(bad.Count == 0 && uses >= 193, "T-C3: no sandbox file (no exclusions) has costFloorTicks = 14, 14 * tick, int ticks = 1; or a return-1 floor fallback; " + uses + " sandbox files read the floor through requireCostFloor(1)");
+		Check(bad.Count == 0 && uses >= 193, "T-C3: no sandbox file (no exclusions) has costFloorTicks = 14, 14 * tick, int ticks = 1; or a return-1 floor fallback; " + uses + " sandbox files read the floor through optionalCostFloor(1), none through requireCostFloor (Ettienne 2026-12-20, all signals)");
 		string gx00 = Regex.Replace(File.ReadAllText(Path.Combine(root, "sandbox", "_GX_00_TestHost.Strategy.CS")), @"//[^\n]*", "");
 		string a240 = Regex.Replace(File.ReadAllText(Path.Combine(root, "sandbox", "_A2_40_CostModel.Strategy.CS")), @"//[^\n]*", "");
 		string gxw = Regex.Replace(File.ReadAllText(Path.Combine(root, "_GenericExit.Strategy.CS")), @"//[^\n]*", "");
 		string ps02f = Regex.Replace(File.ReadAllText(Path.Combine(root, "sandbox", "_PS_02_BalanceBreakClose.Strategy.CS")), @"//[^\n]*", "");
-		Check(gx00.Contains("mkt.FloorTicks = requireCostFloor(1);") && a240.Contains("requireCostFloor(1) * tickSize()") && gxw.Contains("return requireCostFloor(1);")
-			&& ps02f.Contains("m_floorTicks = requireCostFloor(1);") && !ps02f.Contains("skip(\"no-cost-floor\")"),
-			"T-C2: _GX_00_TestHost, _A2_40_CostModel, _GenericExit.FloorTicks and PS-02 read the floor through requireCostFloor(1)");
+		Check(gx00.Contains("mkt.FloorTicks = optionalCostFloor(1);") && a240.Contains("optionalCostFloor(1) * tickSize()") && gxw.Contains("return optionalCostFloor(1);")
+			&& ps02f.Contains("m_floorTicks = optionalCostFloor(1);") && !ps02f.Contains("skip(\"no-cost-floor\")"),
+			"T-C2: _GX_00_TestHost, _A2_40_CostModel, _GenericExit.FloorTicks and PS-02 read the floor through optionalCostFloor(1) (Ettienne 2026-12-20, all signals)");
 		string host = Regex.Replace(File.ReadAllText(Path.Combine(root, "_CustomSignal.Strategy.CS")), @"//[^\n]*", "");
-		Check(host.Contains("protected virtual int gxFloorTicks() { return requireCostFloor(1); }") && host.Contains("protected int requireCostFloor(int ds)")
+		Check(host.Contains("protected virtual int gxFloorTicks() { return optionalCostFloor(1); }") && host.Contains("protected int requireCostFloor(int ds)")
 			&& host.Contains("p.RequireCostFloor(\"COST\", err)") && host.Contains("InstrumentReason.UnknownField(\"cost\")") && host.Contains("throw new InvalidOperationException(text);"),
-			"T-C2: gxFloorTicks goes through requireCostFloor (Error + throw unknown-field:cost; no return 0)");
+			"T-C2: gxFloorTicks goes through optionalCostFloor (Ettienne 2026-12-20, all signals); any unknown floor other than no cost row still reaches requireCostFloor (Error + throw unknown-field:cost)");
 	}
 
 	static void SkipLogChecks(List<string> files, string root)
@@ -1349,7 +1351,7 @@ static class Program
 		Check(ps02.Contains("if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { skip(\"side-off\""), "PS_02 honours Side with a SKIP side-off line");
 		Check(ps02.Contains("GxInvalidate = true") && ps02.Contains("GxTrailLow = level") && ps02.Contains("GxConfig.TrailMode = ETrailMode.BarExtreme") && ps02.Contains("GxConfig.TargetMode = ETargetMode.ScaleOutThenRunner") && ps02.Contains("GxConfig.T1ScalePct = 0.5"),
 			"PS_02 exits: GX ScaleOutThenRunner 50%, failed break through GxInvalidate, EX-05 trail through GxTrailLow / GxTrailHigh");
-		Check(ps02.Contains("m_floorTicks = requireCostFloor(1);") && !ps02.Contains("skip(\"no-cost-floor\")") && !Regex.IsMatch(ps02, @"costFloorTicks\s*=\s*14"), "PS_02 reads the profile cost floor through requireCostFloor(1), which logs the Error and throws unknown-field:cost (#216; no 14-tick fallback)");
+		Check(ps02.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && !ps02.Contains("requireCostFloor(") && !ps02.Contains("m_floorTicks <= 0") && !ps02.Contains("skip(\"no-cost-floor\")") && !Regex.IsMatch(ps02, @"costFloorTicks\s*=\s*14"), "PS_02 reads the profile cost floor once per run through optionalCostFloor(1) (Ettienne 2026-12-20, all signals: no cost row = one Warning, stop unchanged; any other unknown floor Error + throw unknown-field:cost; no 14-tick fallback)");
 		Check(!Regex.IsMatch(ps02, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts|q\s*=\s*Math\.Min"), "PS_02 has no arbitrary position-size cap (owner rule)");
 		Check(!Regex.IsMatch(ps02, @"\[Input\]\s*public\s+int\s+Contracts\b") && !ps02.Contains("MaxRiskPct") && !ps02.Contains("OverBudget") && !ps02.Contains("stopLossBasedPositionSize(") && !ps02.Contains("sizeForRisk(")
 			&& ps02.Contains("int q = proposeSize(side, c, structural, widened);") && ps02.Contains("private const string SizeZeroReason = \"size 0 (sizer)\";"), "PS_02 sizes through the #159 shared sizer (S7: RiskFractionPct is its RiskPct; percent of equity, percent risk and percent of volume only): no fixed Contracts, no max-risk skip, qR on the widened stop, size 0 skips with its reason");

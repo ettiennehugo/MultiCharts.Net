@@ -289,7 +289,7 @@ namespace PowerLanguage.Strategy
 		{
 			double stop = m_level - side * Cfg.stopBufferTicks * tick;
 			double r = Math.Abs(planned - stop);
-			if (r < requireCostFloor(1) * tick) { r = requireCostFloor(1) * tick; stop = planned - side * r; }   // catalogue 2.1: widen to the cost floor
+			if (r < optionalCostFloor(1) * tick) { r = optionalCostFloor(1) * tick; stop = planned - side * r; }   // catalogue 2.1: widen to the cost floor
 			m_q = entryOpen() ? proposeSize(side, planned, stop) : 0;   // #159 / T-SR2: the shared sizer (qR on the widened stop); not resized to fit
 			if (entryOpen() && m_q < 1)
 			{

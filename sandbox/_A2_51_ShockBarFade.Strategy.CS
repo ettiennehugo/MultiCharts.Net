@@ -225,7 +225,7 @@ namespace PowerLanguage.Strategy
 		{
 			base.CalcBar();
 			if (Bars.Status != EBarState.Close || Bars.CurrentBar < 2) return;
-			double tick = tickSize(), floor = requireCostFloor(1) * tick;
+			double tick = tickSize(), floor = optionalCostFloor(1) * tick;
 			int pos = StrategyInfo.MarketPosition;
 			_TodNormaliser tod = TodNormaliser;
 						// Exits. The only place this bar sends an exit order. A later GX exitPlan replaces this local function.

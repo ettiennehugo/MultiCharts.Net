@@ -283,7 +283,7 @@ namespace PowerLanguage.Strategy
 			double structural = Math.Min(lowB, prevLow) - tick;
 			double cap = Bars.Close[0] - 0.6 * m_atr;
 			double stop = Math.Max(structural, cap);
-			double floor = requireCostFloor(1) * tick;
+			double floor = optionalCostFloor(1) * tick;
 			if (Bars.Close[0] - stop < floor) stop = Bars.Close[0] - floor;
 			double risk = Bars.Close[0] - stop;
 			m_q = entryOpen() && risk > 0 ? proposeSize(1, Bars.Close[0], stop) : 0;   // #159 / T-SR2: the shared sizer (was a fixed 2 lots)

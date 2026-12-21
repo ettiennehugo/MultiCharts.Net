@@ -283,7 +283,7 @@ namespace PowerLanguage.Strategy
 			if (!(near && bos)) return;
 			double tick = tickSize();
 			double stop = side > 0 ? av - 0.3 * atr : av + 0.3 * atr;
-			double floor = requireCostFloor(1) * tick;
+			double floor = optionalCostFloor(1) * tick;
 			if (side * (Bars.Close[0] - stop) < floor) stop = Bars.Close[0] - side * floor;
 			double risk = Math.Abs(Bars.Close[0] - stop);
 			if (!sideAllows(Side, side > 0)) return;   // T-SR2: the side first, so a disallowed side never arms the sizer's proposal
@@ -302,7 +302,7 @@ namespace PowerLanguage.Strategy
 			if (!trigger) { m_failExtreme = side > 0 ? Math.Max(m_failExtreme, Bars.High[0]) : Math.Min(m_failExtreme, Bars.Low[0]); return; }
 			double tick = tickSize();
 			double stop = m_failExtreme + (side > 0 ? -tick : tick);
-			double floor = requireCostFloor(1) * tick;
+			double floor = optionalCostFloor(1) * tick;
 			if (side * (Bars.Close[0] - stop) < floor) stop = Bars.Close[0] - side * floor;
 			VpExtra prior = PriorRthProfile();
 			double target = prior != null ? (m_gapUp ? prior.vah : prior.val) : double.NaN;

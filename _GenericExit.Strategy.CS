@@ -2150,11 +2150,12 @@ namespace PowerLanguage.Strategy
 			return Math.Abs(StrategyInfo.MarketPosition);
 		}
 
-		/// <summary>T-C2 (#216, Ettienne 2026-12-15: Error plus exception everywhere): the M-INSTR cost floor through the shared requireCostFloor(1),
-		/// which logs the Error and throws unknown-field:cost when the floor is unknown (returned 0 before, so GX ran with no floor).</summary>
+		/// <summary>T-C2 (#216, Ettienne 2026-12-15: Error plus exception everywhere; Ettienne 2026-12-20, all signals: optionalCostFloor(1), a symbol
+		/// with no cost row logs one Warning and no cost floor applies): the M-INSTR cost floor through the shared optionalCostFloor(1);
+		/// any other unknown floor logs the Error and throws unknown-field:cost (it returned 0 before T-C2, so GX ran with no floor).</summary>
 		private int FloorTicks()
 		{
-			return requireCostFloor(1);
+			return optionalCostFloor(1);
 		}
 
 		private void SendStop(bool longSide, int qty)

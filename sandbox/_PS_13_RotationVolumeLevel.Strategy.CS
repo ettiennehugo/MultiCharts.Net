@@ -298,7 +298,7 @@ namespace PowerLanguage.Strategy
 			double atrD = atrDaily();
 			if (!(atrD > 0)) return;
 			double tick = tickSize();
-			double risk = Math.Max(Cfg.stopFraction * atrD, requireCostFloor(1) * tick);   // catalogue 2.1: stop = max(structural, cost floor)
+			double risk = Math.Max(Cfg.stopFraction * atrD, optionalCostFloor(1) * tick);   // catalogue 2.1: stop = max(structural, cost floor)
 			m_level = e.poc; m_side = side; m_levelDay = GlobexDate(Bars.Time[0]); m_levelSessions = 0; justArmed = true;
 			m_stop = m_level - side * risk; m_target = m_level + side * Cfg.targetR * risk;
 			var ctx = new Dictionary<string, string> { { "boxH", boxH.ToString() }, { "boxL", boxL.ToString() }, { "atr15", atr15.ToString("F2") }, { "atrD", atrD.ToString("F2") } };

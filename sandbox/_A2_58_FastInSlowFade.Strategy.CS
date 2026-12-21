@@ -280,7 +280,7 @@ namespace PowerLanguage.Strategy
 			if (side == 0 || !step) return;
 			double atr = averageTrueRange(BarsOfData(2), Cfg.atrLength), tick = tickSize(), c = BarsOfData(2).Close[0];
 			if (!(atr > 0)) return;
-			double r = Math.Max(Cfg.stopAtr * atr, requireCostFloor(1) * tick);
+			double r = Math.Max(Cfg.stopAtr * atr, optionalCostFloor(1) * tick);
 			m_stop = c - side * r;                                    // approximate: from the signal close, not the fill
 			if (!sideAllows(Side, side > 0)) return;
 			m_q = entryOpen() ? proposeSize(side, c, m_stop) : 0;   // #159 / T-SR2: the shared sizer, after the side check

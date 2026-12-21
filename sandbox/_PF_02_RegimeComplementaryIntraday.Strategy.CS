@@ -161,7 +161,7 @@ namespace PowerLanguage.Strategy
 
 		private double widen(bool buy, double entry, double stop)
 		{
-			int ticks = requireCostFloor(1);   // T-C2/T-C3: M-INSTR cost floor; Error + throw unknown-field:cost when unknown (no 1-tick fallback)
+			int ticks = optionalCostFloor(1);   // T-C2/T-C3: M-INSTR cost floor; Ettienne 2026-12-20 (all signals): no cost row = one Warning, floor 0, stop unchanged; any other unknown floor: Error + throw unknown-field:cost (no 1-tick fallback)
 			double floor = ticks * tickSize();
 			if (buy && entry - stop < floor) return entry - floor;
 			if (!buy && stop - entry < floor) return entry + floor;
