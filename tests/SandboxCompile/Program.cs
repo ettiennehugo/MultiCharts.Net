@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 88, "gate hosts found: " + hosts);   // 88: PS-02 is the full-spec rebuild (spec 01 has no Gate input, Prog 7.9 item 12)
+		Check(hosts >= 87, "gate hosts found: " + hosts);   // 87: PS-02 and PS-01 are full-spec rebuilds (no Gate input, Prog 7.9 item 12)
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -971,11 +971,11 @@ static class Program
 				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
-		Check(flatBy == 132, "futures studies that select GX FlatBy: " + flatBy);
-		Check(gx == 132, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling)");
+		Check(flatBy == 133, "futures studies that select GX FlatBy: " + flatBy);
+		Check(gx == 133, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec)");
 		Check(hold == HoldOvernightByOwner.Count && hold == 19 && gx == flatBy, "owner's multi-day studies set to HoldOvernight: " + hold + "; every FlatBy study calls exitBar()");
 		Check(own == 1, "own-order flat-by studies that select GX FlatBy (YV-11): " + own);
-		Check(mf >= 15, "mustFlatten studies found: " + mf);
+		Check(mf >= 14, "mustFlatten studies found: " + mf);
 	}
 
 	// Owner 2026-11-22 11:48 CT ("Keep all 5 holding overnight"): holds approved although the catalogue entry window is intraday.
@@ -1340,7 +1340,7 @@ static class Program
 			else sideBad.Add(name);
 		}
 		foreach (string b in sideBad) Console.WriteLine("FAIL " + b + " declares Side and sends an entry but never calls sideAllows");
-		Check(sideBad.Count == 0 && sideWired >= 14 && sideHosts >= 16,   /* PS-02 full spec: a nested ESide input, checked below */ "Side input honoured via sideAllows: " + sideWired + " entry hosts, " + sideHosts + " declarations (" + sideBad.Count + " omissions)");
+		Check(sideBad.Count == 0 && sideWired >= 13 && sideHosts >= 15,   /* PS-02 & PS-01 full spec: nested ESide inputs, checked below */ "Side input honoured via sideAllows: " + sideWired + " entry hosts, " + sideHosts + " declarations (" + sideBad.Count + " omissions)");
 		string a213src = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_A2_13_", StringComparison.Ordinal)));
 		Check(Regex.Matches(a213src, @"if \(!sideAllows\(Side, side > 0\)\) return;").Count == 2, "A2_13 hold() and fail() both honour Side via sideAllows");
 		// PS-02 full-spec rebuild (spec 01 Rev 1.6, batch-1 plan): typed nested inputs instead of the sandbox enums, Side honoured
@@ -1357,6 +1357,21 @@ static class Program
 			&& ps02.Contains("int q = proposeSize(side, c, structural, widened);") && ps02.Contains("private const string SizeZeroReason = \"size 0 (sizer)\";"), "PS_02 sizes through the #159 shared sizer (S7: RiskFractionPct is its RiskPct; percent of equity, percent risk and percent of volume only): no fixed Contracts, no max-risk skip, qR on the widened stop, size 0 skips with its reason");
 		Check(ps02.Contains("sizing(sizer \" + SizingMode + \" risk \" + _Ps02Rules.Num(RiskFractionPct * 100) + \"% of equity, allocation and ADV caps") && !ps02.Contains("sizeForRisk \" +") && ps02.Contains("overlapText(n)") && ps02.Contains("tier1Blind("), "PS_02 CFG says the same sizing on the chart and in Portfolio Trader; no-balance reports the pair overlaps; the coverage warning names the tier-1 kinds it is blind to");
 		Check(ps02.Contains("EntropyFilter = _Ps02Rules.DefaultEntropyFilter") && ps02.Contains("public const bool DefaultEntropyFilter = false") && ps02.Contains(@"entropy("" + (EntropyFilter ? ""on"" : ""off"")"), "PS_02 EntropyFilter default is off (Ettienne 2026-12-06); the input is kept and the CFG line prints entropy(off|on)");
+		// PS-01 full-spec rebuild (spec 02 Rev 1.7, batch-1 plan): typed nested inputs, GX ScaleOutThenRunner / SingleTarget / TrailEx05, optionalCostFloor(1), shared sizer
+		string ps01 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_01_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(!Regex.IsMatch(ps01, @"\[Input\]\s*public\s+ESandbox(Gate|Exit|Side)\b") && Regex.IsMatch(ps01, @"\[Input\]\s*public\s+ESide\s+Side\b")
+			&& Regex.IsMatch(ps01, @"\[Input\]\s*public\s+EStopMode\s+StopMode\b") && Regex.IsMatch(ps01, @"\[Input\]\s*public\s+ETargetMode\s+TargetMode\b")
+			&& Regex.IsMatch(ps01, @"\[Input\]\s*public\s+ERunnerTarget\s+RunnerTarget\b") && Regex.IsMatch(ps01, @"\[Input\]\s*public\s+ESingleLotMode\s+SingleLotMode\b")
+			&& ps01.Contains("public enum ESide { Both, LongOnly, ShortOnly }"), "PS_01 uses the spec's typed nested inputs (no ESandbox* inputs)");
+		Check(ps01.Contains("skip(\"side-off\""), "PS_01 honours Side with a SKIP side-off line");
+		Check(ps01.Contains("GxInvalidate = true") && ps01.Contains("GxTrailLow = level") && ps01.Contains("GxConfig.TrailMode = ETrailMode.BarExtreme")
+			&& ps01.Contains("GxConfig.TargetMode = PowerLanguage.Function.ETargetMode.ScaleOutThenRunner") && ps01.Contains("GxConfig.T1ScalePct = 0.5")
+			&& ps01.Contains("GxConfig.BreakEven = EBreakEven.AtTrigger"), "PS_01 exits: GX ScaleOutThenRunner 50%, BE AtTrigger, failed break through GxInvalidate, EX-05 trail through GxTrailLow / GxTrailHigh");
+		Check(ps01.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && !ps01.Contains("requireCostFloor(")
+			&& !ps01.Contains("m_floorTicks <= 0") && !Regex.IsMatch(ps01, @"costFloorTicks\s*=\s*14"), "PS_01 resolves the profile cost floor once per run through optionalCostFloor(1)");
+		Check(!Regex.IsMatch(ps01, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts|q\s*=\s*Math\.Min"), "PS_01 has no arbitrary position-size cap (owner rule)");
+		Check(ps01.Contains("int q = proposeSize(m_side, m_trigger, m_structuralStop, m_widened);") && ps01.Contains("private const string SizeZeroReason = \"size 0 (sizer)\";"),
+			"PS_01 sizes through the #159 shared sizer on every pending bar");
 		Check(ps02.Contains("EventConfig.allowPartialCoverage = true") && ps02.Contains("coverageWarn(day);") && !ps02.Contains("earlyCloseBlocks") && !ps02.Contains("EarlyCloseEntryMinutes"), "PS_02 trades through calendar coverage gaps with a once-per-day Warning, and has no private early-close entry window (NoEntryMinutesBeforeFlat only)");
 		Check(ps02.Contains("PriceActionConfig.dataStream = m_sig;") && ps02.IndexOf("PriceActionConfig.dataStream = m_sig;", StringComparison.Ordinal) < ps02.IndexOf("base.StartCalc();", StringComparison.Ordinal), "PS_02 points PRICEACTION at the 5m signal stream before base.StartCalc");
 	}
