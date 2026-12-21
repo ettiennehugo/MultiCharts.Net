@@ -62,14 +62,14 @@ The file on `main` is `sandbox/_OF_01_StackedImbalanceRetest.Strategy.CS` (class
 
 | Item | Target (this spec) | Code on `main` |
 |---|---|---|
-| Data | Data1 = 5-minute; 30m zones from a strategy-local aggregator of six 5m footprints | Header: Data1 = 1-minute, Data2 = 5-minute. A new zone is looked for only on a new closed Data2 (5-minute) bar (`takeNative()`), but `StackedImbalances(0, …)` reads the footprint of the current **Data1 1-minute** bar. So zones are 1-minute footprint stacks, not 30m or 5m (fallback b). Bid/ask footprints need the chart set to Build Volume On = Trade Volume |
+| Data | Data1 = 5-minute; 30m zones from a strategy-local aggregator of six 5m footprints | Header "Chart:" comment (L154): Data1 = 1-minute, Data2 = 5-minute. A new zone is looked for only on a new closed Data2 (5-minute) bar (`takeNative()`), but `StackedImbalances(0, …)` reads the footprint of the current **Data1 1-minute** bar. So zones are 1-minute footprint stacks, not 30m or 5m (fallback b). Bid/ask footprints need the chart set to Build Volume On = Trade Volume |
 | Zone | Every separate run of ≥ 3 stacked 300% imbalances on a 30m bar; several runs = several zones | `StackedImbalances(0, ratio 3.0, minVol 10, minStack 3)`; the **first** run in `s.Runs` that passes the side and close filter becomes the single zone (`m_zone`); only one zone at a time |
 | Volume floor | `minVol` 1 (no floor, Dale) | `minVol = 10`, marked PLACEHOLDER for P70 in the header and `Of01Config` |
 | Close-location filter | `CloseTopFrac` 0 = off | Always on: buy stack needs the Data2 5-minute close in the top 30% of the Data2 bar range, sell stack in the bottom 30% (`closeTopFrac = 0.30`) |
 | Flow quality | ≤ High | `s.Quality > _OrderFlow.FlowQuality.High` → skip |
 | Zone life | Until first test, roll, or `ZoneMaxSessions` 5 | Until first retest or roll (`rollOn(1)` clears the zone); `m_used` allows one trade per Globex day |
 | Move away | `MinAwayBars` whole zone-TF bars beyond the zone | A Data1 high ≥ zone hi + `awayAtr` 1.0 × ATR(14) of Data1 (short: low ≤ zone lo − 1.0 × ATR) arms the zone; the rev 1.1 ATR rule, not Dale's whole-footprint rule |
-| First test | First Data1 bar after arming that touches the zone edge spends the zone | Armed and low ≤ zone hi (short: high ≥ zone lo) → `m_used = true; m_zone = false` |
+| First test | First Data1 bar after arming that touches the zone edge spends the zone | Armed and low ≤ zone hi (short: high ≥ zone lo) → `m_used = true; m_zone = false`. The first retest is tracked during the evening (ETH) session too (L251), so an ETH retest consumes the zone without an entry (entries are RTH only) |
 | Entry | Buy limit at zone hi from the arming bar's close | Buy limit `OF01LE` at `m_zHi` (short `OF01SE` at `m_zLo`) on every Data1 bar while armed, in RTH, before flat-by, when `entryOpen()` (`NoEntryMinutesBeforeFlat` 25). `m_resting.On` is never set `true`, so `sandboxBook()` never resends; the limit is re-sent by the zone block itself |
 | Stop | Zone lo − 1 tick; Dale 10–20% daily-ATR band with Skip / ClampFixed | Zone lo − 1 tick (short zone hi + 1 tick), widened to `optionalCostFloor(1)` ticks (#230). No band, no M-DAILY |
 | Target | Before the next HVN, `MinRR` skip | 1 R: `entry ± targetR × risk` (`targetR = 1.0`), the catalogue / Example 38 rule (spec variant `FixedR`) |
@@ -78,7 +78,7 @@ The file on `main` is `sandbox/_OF_01_StackedImbalanceRetest.Strategy.CS` (class
 | Sides | `Side` default `Both` | `Side` enum `ETradeSide`, default `Both` (as spec) |
 | Rule inputs | §8 typed inputs and §8.2 pairs | None: fixed `Of01Config` fields |
 | Sizing | #159 ThreeCap | `sizerNeeds(...)` first in `StartCalc`; `sizeEntry()` → `proposeSize(side, entry, m_stop)` on every bar the limit is sent; q < 1 → no send |
-| Header drift | — | Header §2, §4 and §22 say "GX is not built"; §4 says "Size stays 1 contract"; the header deviation note says "Zone expires at session end", but the code keeps a zone until its first retest or the roll |
+| Header drift | — | Header §2, §4 and §22 say "GX is not built"; §4 says "Size stays 1 contract"; the header deviation note says "Zone expires at session end", but the code keeps a zone until its first retest or the roll. `m_done` is set at L318 (in `sandboxBook()` when the resting step is `Done`) and never read |
 
 ## 3. Engines
 | Need | Engine / member |
@@ -92,7 +92,7 @@ The file on `main` is `sandbox/_OF_01_StackedImbalanceRetest.Strategy.CS` (class
 | Session / flat | F-SESS `IsRth`, F-TM `FlatBy = 15:55`, `mustFlatten()` |
 | News / holiday | M-EVENT `EventBlackout`, `NewsExitMinutes` (Prog §7.6); `_CmeHolidays` |
 | Roll | `RollDetection = ERollDetection.Table`; `rollOn(1)` clears zones; no entry on `IsRollWindow` days |
-| Cost floor, sizing, journal, controls | M-INSTR M7 floor (ES 14 ticks); `sizeForRisk`; `journalArm`, `logSignal`; `ControlArm` for K-SH and K-FL |
+| Cost floor, sizing, journal, controls | M-INSTR M7 floor (ES 14 ticks); `proposeSize`; `journalArm`, `logSignal`; `ControlArm` for K-SH and K-FL |
 
 ## 4. Entry rules (long shown; the short side, selling stacks = resistance tested from below, is written out in §5a)
 1. **Zone (per Dale pp.74–76):** on each closed zone-TF (30m) bar, every **separate** run of ≥ 3 consecutive buying imbalances is a zone [lo, hi] = the run's lowest and highest imbalance price. **Several runs in one bar = several zones, each tested independently** (**PROPOSED – owner to confirm**; the book does not say first, last or strongest). Optional catalogue filter `CloseTopFrac` (zone bar closes in its upper 30%): **not from Dale, default off** (variant `Cat-CloseTop`).

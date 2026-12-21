@@ -40,7 +40,7 @@ The file on `main` is `sandbox/_AV_02_ImpulseOriginAVWAP.Strategy.CS` (class `_A
 | Session exit | Flat at 15:45 ET bar | GX `SessionExit = FlatBy` (`arm(..., false)`), intraday (owner 2026-11-22) |
 | Trades per day | `TradesPerDay` enum | `sandboxBook()` one attempt per anchor per day (`m_done`) |
 | News / events / adds | Blackout, `NewsExitMinutes`, `AddMode` | Not coded |
-| `ExitMode` | — | `EGxPreset` input, default `Off`; `honorExit()` applies it before `arm()` |
+| `ExitMode` | — | `EGxPreset` input, default `Off`; `honorExit()` runs at L233 *before* `arm()`, and `arm()` then overwrites `TargetMode`, `FinalTargetUnit` / `FinalTargetValue`, `BreakEven` and `SingleLotMode`, so a non-`Off` `ExitMode` is effectively a no-op (unlike VW-01 and AV-01, which call `honorExit()` after `arm()`) |
 | Sizing | #159 ThreeCap | `sizerNeeds(...)` first in `StartCalc`; `sized()` → `proposeSize(...)`; not sized → `m_done = true` |
 | Header drift | — | Header §4 says "one contract when this file trades"; the file sizes through the shared sizer |
 
@@ -106,7 +106,7 @@ Source status: the catalogue states "short mirrors from a confirmed swing high" 
 - **Size:** `q = proposeSize(side, entry, stop)` = min(qA, qR, qV) on the cost-floor-widened stop. `AdvDataStream` names the separate daily series for ADV20; 0, a missing series, a series that is not 1-day, or Data1 stops `ThreeCap` at StartCalc with a `SIZE Error`. All caps use floor.
 - **Zero:** q < 1 skips the entry (the sizer's rate-limited `size 0 (<cap>)` line) and ends the day (`m_done = true`). There is no separate 1%-equity skip (Prog §7.8.1 item 5, D-10 decision D13).
 - **Mechanics mode:** `SizingMode = FixedContracts` trades `FixedContracts` with no caps.
-- **Arming / M-PORT:** `proposeSize` arms M-PORT through `portfolioArm` on the bars the entry is pending; AV-02 does not override `PortfolioFamily` (base default ""). `_PortfolioRiskManager` has four inputs (`TotalRiskCapPct` 0.1, `TieBreakSeed` 1, `AddPolicy` default `Refuse`, `ClusterCapPct` 0 = profile; #227); its default sizing is `MinOfProposed` = min(armed q, book size, book allocation) since #226 (Ettienne 2026-12-17). The code on `main` has no adds. The target `AddMode = OnNewPullback` adds would be armed with `portfolioArmAdd` and need the MM `AddPolicy = AllowWithinCap` (default `Refuse`; #227, Prog §7.7); the §5 "Chart only until M-PORT supports adds" text is superseded.
+- **Arming / M-PORT:** `sized()` → `proposeSize` is called **only on the first bar** the entry is sent (L231), and `proposeSize` arms M-PORT through `portfolioArm` on that bar; the resend path in `sandboxBook()` re-sends `m_restQty` without re-sizing or re-arming. AV-02 does not override `PortfolioFamily` (base default ""). `_PortfolioRiskManager` has four inputs (`TotalRiskCapPct` 0.1, `TieBreakSeed` 1, `AddPolicy` default `Refuse`, `ClusterCapPct` 0 = profile; #227); its default sizing is `MinOfProposed` = min(armed q, book size, book allocation) since #226 (Ettienne 2026-12-17). The code on `main` has no adds. The target `AddMode = OnNewPullback` adds would be armed with `portfolioArmAdd` and need the MM `AddPolicy = AllowWithinCap` (default `Refuse`; #227, Prog §7.7); the §5 "Chart only until M-PORT supports adds" text is superseded.
 
 ## 7. Session, news, holiday and roll handling
 Prog §7.6.
