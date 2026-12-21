@@ -80,9 +80,242 @@
 // Resting buy-stop / sell-stop must be re-sent on every closed Data1 bar and must call proposeSize on every pending bar so M-PORT stays armed. DevelopingSource is re-applied in StartCalc so a chart's saved input cannot override Own RTH.
 //
 // ## 17. Parameters
+// Strategy inputs besides the inherited TraceLevel are listed below (spec 02 sections 6, 8.1 and 8.2). Enums are nested typed enums except ESingleLotMode and ESizingMode (shared). An invalid input logs Error and the run takes no trades.
+// Fixed or research-tuned: CompositeSessions, AcceptCloses* and TargetMode are research-tuned (the registered 2 x 3 x 3 sweep, per side); the rest is fixed.
+//
+// Input: Side
+// Purpose: restrict the direction
+// Default: Both
+// Units: ESide
+// Range: Both, LongOnly, ShortOnly
+// Effect: a switched-off side logs SKIP side-off and logSignal(PS01, taken = false) and ends the day
+// Interactions: one attempt per day for both sides together
+// Fixed or research-tuned: fixed
+//
+// Input: CompositeSessions
+// Purpose: n completed RTH sessions in the composite, the balance test and the V-score
+// Default: 3
+// Units: sessions
+// Range: 3 or 5 (otherwise Error, no trades)
+// Effect: a longer composite needs a longer balance
+// Interactions: BalanceOverlapPct
+// Fixed or research-tuned: research-tuned ({3, 5}, part of the registered sweep)
+//
+// Input: BalanceOverlapPct
+// Purpose: value-area overlap needed for a balance (IsBalanced at the prior close)
+// Default: 0.6
+// Units: fraction of the narrower value area, 0 to 1 (1 = 100%)
+// Range: (0, 1] (otherwise Error, no trades)
+// Effect: higher is stricter
+// Interactions: CompositeSessions
+// Fixed or research-tuned: fixed
+//
+// Input: AcceptClosesLong / AcceptClosesShort
+// Purpose: consecutive RTH 5m closes beyond the edge + delta that accept the break before the pullback is watched
+// Default: 2 / 2 (PROPOSED)
+// Units: 5m closes
+// Range: 1, 2 or 3 (otherwise Error, no trades)
+// Effect: 1 accepts on the first close beyond
+// Interactions: DeltaMinTicksLong / DeltaMinTicksShort, FailClosesLong / FailClosesShort
+// Fixed or research-tuned: research-tuned (part of the registered 2 x 3 x 3 sweep)
+//
+// Input: DeltaMinTicksLong / DeltaMinTicksShort
+// Purpose: floor of delta = max(minTicks x tick, 0.10 x ATR5)
+// Default: 2 / 2
+// Units: ticks
+// Range: 1 or more (otherwise Error, no trades)
+// Effect: a larger delta needs closes further beyond the edge
+// Interactions: AcceptClosesLong / AcceptClosesShort, FailClosesLong / FailClosesShort
+// Fixed or research-tuned: fixed
+//
+// Input: HoldWLong / HoldWShort
+// Purpose: depth the pullback may reach back inside the broken edge (hold = edge -/+ HoldW x W)
+// Default: 0.25 / 0.25
+// Units: x W
+// Range: above 0 (otherwise Error, no trades)
+// Effect: a 5m low below the hold (short: high above) cancels the setup with SKIP pullback-too-deep
+// Interactions: CompositeSessions (sets W)
+// Fixed or research-tuned: fixed
+//
+// Input: StopMode
+// Purpose: initial stop placement
+// Default: BalancePoc
+// Units: EStopMode
+// Range: BalancePoc, HlPivot
+// Effect: BalancePoc: comp.poc -/+ StopBufferTicks x tick; HlPivot: trigger HL pivot - 1 tick (short: LH pivot + 1 tick)
+// Interactions: StopBufferTicksLong / StopBufferTicksShort, cost floor (optionalCostFloor)
+// Fixed or research-tuned: fixed per registration (HlPivot is one extra pre-registered comparison on the primary cell)
+//
+// Input: StopBufferTicksLong / StopBufferTicksShort
+// Purpose: distance through the balance POC of the BalancePoc stop
+// Default: 1 / 1 (PROPOSED)
+// Units: ticks
+// Range: 0-4 (otherwise Error, no trades)
+// Effect: larger puts the stop further through the POC
+// Interactions: StopMode (not used by HlPivot), cost floor
+// Fixed or research-tuned: fixed
+//
+// Input: TargetMode
+// Purpose: target structure
+// Default: BalanceWidth
+// Units: ETargetMode
+// Range: BalanceWidth, NextHvn, TrailEx05
+// Effect: BalanceWidth: floor(q/2) at T1 = edge +/- TargetW x W plus a runner; NextHvn: whole position at the next composite HVN edge -/+ DestOffsetTicks (SKIP no-hvn-target / hvn-too-close when none or < 0.75 R away); TrailEx05: no fixed target, EX-05 trail from the fill
+// Interactions: TargetWLong / TargetWShort, RunnerTarget, DestOffsetTicksLong / DestOffsetTicksShort, SingleLotMode
+// Fixed or research-tuned: research-tuned (sweep axis)
+//
+// Input: TargetWLong / TargetWShort
+// Purpose: T1 distance beyond the broken edge, in W
+// Default: 1.0 / 1.0
+// Units: x W
+// Range: above 0 (otherwise Error, no trades); fixed 1.0 (Keller B4 section 8.4)
+// Effect: T1 level of BalanceWidth
+// Interactions: TargetMode, RunnerTarget
+// Fixed or research-tuned: fixed
+//
+// Input: RunnerTarget
+// Purpose: BalanceWidth runner limit at the nearest destination beyond T1 (nearer of the next composite HVN edge and the nearest naked POC, DestOffsetTicks short), or trail only
+// Default: NearestDestination
+// Units: ERunnerTarget
+// Range: TrailOnly, NearestDestination
+// Effect: NearestDestination adds the runner limit PS01LT / PS01ST (no limit when neither destination exists)
+// Interactions: TargetMode (used by BalanceWidth), DestOffsetTicksLong / DestOffsetTicksShort; the EX-05 runner trail still applies
+// Fixed or research-tuned: fixed per registration
+//
+// Input: DestOffsetTicksLong / DestOffsetTicksShort
+// Purpose: runner limit (or NextHvn target) before the destination level
+// Default: 2 / 2 (PROPOSED)
+// Units: ticks
+// Range: 0-8 (otherwise Error, no trades)
+// Effect: more ticks puts the limit further in front of the destination
+// Interactions: RunnerTarget, TargetMode
+// Fixed or research-tuned: fixed
+//
+// Input: SingleLotMode
+// Purpose: behaviour when the filled size is 1 (BalanceWidth)
+// Default: ExitAtT1
+// Units: ESingleLotMode (GX)
+// Range: ExitAtT1, RunnerOnly
+// Effect: RunnerOnly skips T1 and trails the single lot from the fill
+// Interactions: the sizer quantity
+// Fixed or research-tuned: fixed
+//
+// Input: BreakEvenRLong / BreakEvenRShort
+// Purpose: break-even trigger: GX AtTrigger, stop to entry + 0 ticks (PROPOSED offset 0) from the next bar
+// Default: 1.0 / 1.0
+// Units: R, R = |planned entry - widened stop|
+// Range: 0 or more (otherwise Error, no trades); 0 = off
+// Effect: larger moves to break-even later; GX reads the bar close for the trigger
+// Interactions: the widened stop distance
+// Fixed or research-tuned: fixed (0 = off is a new trial)
+//
+// Input: FailClosesLong / FailClosesShort
+// Purpose: consecutive closed 5m bars back inside the edge -/+ delta for the failed-break exit (INVALIDATION)
+// Default: 1 / 1 (the catalogue value)
+// Units: 5m closes
+// Range: 1-3 (otherwise Error, no trades)
+// Effect: more closes exit later
+// Interactions: DeltaMinTicksLong / DeltaMinTicksShort
+// Fixed or research-tuned: fixed
+//
+// Input: AcceptFlowCheck
+// Purpose: Keller 3.3 acceptance flow check (developing POC vs composite POC, volume beyond the edge), shared with PS-02
+// Default: false
+// Units: bool
+// Range: true / false
+// Effect: on adds SKIP accept-flow
+// Interactions: VolBeyondPctLong / VolBeyondPctShort
+// Fixed or research-tuned: fixed (pre-registered ablation)
+//
+// Input: VolBeyondPctLong / VolBeyondPctShort
+// Purpose: developing RTH volume beyond the edge, as a share of developing RTH volume so far
+// Default: 0.25 / 0.25
+// Units: fraction of developing RTH volume so far, 0 to 1 (0.25 = 25%)
+// Range: (0, 1] (otherwise Error, no trades)
+// Effect: higher is stricter
+// Interactions: AcceptFlowCheck
+// Fixed or research-tuned: fixed
+//
+// Input: EntryStartHHMM / EntryEndHHMM / FlatHHMM
+// Purpose: acceptance entry window and flatten clock, ET
+// Default: 945 / 1430 / 1555
+// Units: HHMM ET
+// Range: valid HHMM with start < end < flat (otherwise Error, no trades)
+// Effect: acceptance counts before the start; a pending trigger expires after the end (SKIP trigger-expired / no-hl); GX flattens at FlatHHMM (earlier on an early close)
+// Interactions: NoEntryMinutesBeforeFlat
+// Fixed or research-tuned: fixed
+//
+// Input: NewsExitMinutes
+// Purpose: flatten and block entries N minutes before a tier-1 release; a working entry stop is cancelled
+// Default: 0 (disabled; PROPOSED)
+// Units: minutes
+// Range: 0 or more (otherwise Error, no trades); 0 = off
+// Effect: NEWS exit at the last bar close before release - N (0 < MinutesTo < N + bar minutes); the day's attempt is used
+// Interactions: the tier-1 event blackout (-2/+10)
+// Fixed or research-tuned: fixed
+//
+// Input: RiskPct
+// Purpose: risk per trade of the #159 shared sizer: qR = floor(equity x RiskPct / (|entry - widened stop| x BigPointValue))
+// Default: 0.01 (1 percent; a fraction, 0 to 1 scale, 1 = 100%)
+// Units: fraction of equity, 0 to 1
+// Range: (0, 1] (otherwise Error, no trades)
+// Effect: the risk cap of the size on the chart and in Portfolio Trader (Portfolio supplies the book equity)
+// Interactions: the widened stop distance; SizingMode
+// Fixed or research-tuned: fixed
+//
+// Input: SizingMode, AllocationPct, MaxAdvPct, FixedContracts, AdvDataStream (RiskPct is above)
+// Purpose: the #159 shared sizer (programme overview section 7.8.1): q = min(qA, qR, qV), or FixedContracts in the mechanics mode
+// Default: ThreeCap; AllocationPct 0 = class default (0.5 future, 0.3 stock / ETF / spot FX / crypto); MaxAdvPct 0.2; FixedContracts 2; AdvDataStream 0 = unset
+// Units: fraction of equity, 0 to 1 with 1 = 100% (AllocationPct), fraction of ADV20, 0 to 1 (MaxAdvPct), contracts (FixedContracts), a Data index (AdvDataStream)
+// Range: 0 < AllocationPct <= 1, 0 < MaxAdvPct <= 1 (an invalid value logs a Warning and uses the default); FixedContracts >= 1
+// Effect: sets the entry size. ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row
+// Interactions: in Portfolio Trader the caps use the book equity pm.book and M-PORT (MinOfProposed) may lower but never raise q; a 1-lot q follows SingleLotMode
+// Fixed or research-tuned: fixed (FixedContracts is for mechanics tests only)
+//
+// Input: ControlArm
+// Purpose: K-RT / K-FL controls, mapped to the base ControlMode
+// Default: None
+// Units: EControlArm
+// Range: None, RandomEntry, ShiftLevels, DelayEntryBars
+// Effect: a control run, not a trading variant
+// Interactions: the base ControlRandomProbability / ControlShiftTicks / ControlDelayBars defaults
+// Fixed or research-tuned: fixed per run
+//
+// Input: AcceptancePolicy
+// Purpose: logged on the CFG line for the offline evaluator
+// Default: CatalogueDefault
+// Units: EAcceptancePolicy
+// Range: CatalogueDefault, BigWinnerTrend
+// Effect: none on trading
+// Interactions: MaxSingleTradeNetProfitPct, OutlierRemovalPct
+// Fixed or research-tuned: fixed before any result
+//
+// Input: MaxSingleTradeNetProfitPct
+// Purpose: concentration cap, logged for the evaluator
+// Default: 0.1
+// Units: fraction of net profit, 0 to 1 (1 = 100%)
+// Range: (0, 1] (otherwise Error, no trades)
+// Effect: none on trading
+// Interactions: AcceptancePolicy
+// Fixed or research-tuned: fixed
+//
+// Input: OutlierRemovalPct
+// Purpose: top-winner trim for the stress, logged for the evaluator
+// Default: 0.01
+// Units: fraction of winners, 0 to 1 (1 = 100%)
+// Range: (0, 1] (otherwise Error, no trades)
+// Effect: none on trading
+// Interactions: AcceptancePolicy
+// Fixed or research-tuned: fixed
+//
 // Input: NoEntryMinutesBeforeFlat
-// Default: 25 minutes (0 = off; blocks new entries within N minutes of the date-aware flat-by cutoff).
-// Typed Inputs per spec 02 §6, §8.1, §8.2 (all percentage inputs are 0-1 fractions): Side, CompositeSessions (3), BalanceOverlapPct (0.6), AcceptClosesLong/Short (2/2), DeltaMinTicksLong/Short (2/2), HoldWLong/Short (0.25/0.25), StopMode (BalancePoc), StopBufferTicksLong/Short (1/1), TargetMode (BalanceWidth), TargetWLong/Short (1.0/1.0), RunnerTarget (NearestDestination), DestOffsetTicksLong/Short (2/2), SingleLotMode (ExitAtT1), BreakEvenRLong/Short (1.0/1.0), FailClosesLong/Short (1/1), AcceptFlowCheck (false), VolBeyondPctLong/Short (0.25/0.25), EntryStartHHMM (945), EntryEndHHMM (1430), FlatHHMM (1555), NewsExitMinutes (0), SizingMode (ThreeCap), AllocationPct (0 = class default), RiskPct (0.01), MaxAdvPct (0.2), FixedContracts (2), AdvDataStream (0), ControlArm (None), AcceptancePolicy (CatalogueDefault), MaxSingleTradeNetProfitPct (0.1), OutlierRemovalPct (0.01), NoEntryMinutesBeforeFlat (25).
+// Purpose: no new entry in the last N minutes before the date-aware flat-by cutoff (catalogue 2.1: no new entries after 15:30; flat by 15:55).
+// Default: 25 minutes (owner 2026-11-22 22:50 CT).
+// Units: minutes
+// Range: 0 or more (otherwise Error, no trades). 0 disables the window (the flat-by cutoff itself still blocks).
+// Effect: an entry order is not sent when its fill bar (the next bar) would end at or after the cutoff minus N minutes.
+// Interactions: FlatHHMM, the early-close cutoff
+// Fixed or research-tuned: fixed
 //
 // ## 18. Acceptance policy
 // catalogue-default (Prog §6 + Cat. PS-01 kill: lift over PS-02 on same events, >= 56% reach of 1.0 W net of slippage).
