@@ -1,5 +1,9 @@
 # AV-01 · Swing-high AVWAP reclaim (swing sleeve) — implementation spec
 
+> **Percent inputs are fractions (0–1), per PR #200.** Percent input defaults in §8 are fractions, as in PS-02 §8.
+
+**Rev 1.8 (draft), Monday 21 Dec 2026 (CT)** — aligned with `origin/main` @ `47e07d0` (after #226, #227, #229 and #230) so Coder can review the spec against the code, in the style of PS-02 spec 01 rev 1.10 / 1.11. `sandbox/_AV_01_SwingHighAVWAP.Strategy.CS` on `main` is the 2026-11-15 catalogue port with later shared fixes, **not** the full-spec rebuild that Ettienne confirmed on 2026-11-22 (`specs/batch1-full-spec-plan.md`, decision 3; only PS-02 has been rebuilt, #172). This revision keeps the approved target rules (§§1–13) and records what the code does today in the new **Current code** section after §2, in the §6 sizing rewrite, the §8 code-input table and the §14 code-gap items. Changes: target file name corrected to `_AV_01_SwingHighAVWAP`; §2 data layout (code: Data1 1-minute + Data2 60-minute + daily); cost floor `optionalCostFloor(1)` (#230) and the superseded 1%-equity skip (§5, §5a); §6 rewritten for the #159 shared three-cap sizer, `AdvDataStream` and the M-PORT `MinOfProposed` default (#226) and add legs (#227); §8 code inputs (8 `[Input]`s); §9 logging as coded (daily checks line); §12 checklist status; §14 new items on the code gaps and the resolved no-cost-row rule (Ettienne 2026-12-20). Docs only.
+
 **Rev 1.7 (draft), 11 Nov 2026 (EST)** — owner short-side answers applied (Ettienne 2026-11-11 09:52 ET: *"1. Yes, flag it and don't trade it.  2. Yes, and big-winner rule applies to it.  3. Accept them for now and we can clarify them using testing - note that in the signals that testing needs to confirm the short side trades. 4. Get their own values.  5. Yes, trail the whole position, log an info message.  6. Make it an input setting using an enum  7. Yes keep it the same - we might have to change it later on for the short side so make a note of that."*): short arm approved, `Side` default `Both`, big-winner rule on the short arm too (answer 2); own-mirror short rules pending test confirmation (answer 3); Long/Short input pairs (§8.2); T1-SKIPPED rule (Prog §7.2a).
 
 **Rev 1.6 (draft), 11 Nov 2026 (EST)** — PROPOSED short mirror (swing-low AVWAP loss) written out in new §5a, gated by `Side` default `LongOnly` (Ettienne 2026-11-11 09:36 ET: *"Please review the strategies thoroughly and make sure that where shorts are involved, we have clarity around handling the short scenario's."*); conventions in Prog §7.9. No owner-approved rule changed in meaning.
@@ -8,7 +12,7 @@
 
 **Rev 1.4 (draft), 10 Nov 2026 (EST)** — §8.1 Variants added: every true variation is selectable via Inputs, default = primary (owner, 20:31 ET). Multi-value inputs are typed C# enums, not ints or strings (owner, 20:34 ET; Prog §3 rules 8–9).
 
-**Rev 1.1 (draft), 10 Nov 2026 (EST)** — owner answers of 19:44 ET applied (costs, 2 contracts, news exit, holdout scope, big-winner rule; Prog rev 1.1). Batch 1, build order #5. Shared rules: [00-programme-overview.md](00-programme-overview.md) (*Prog §x*). Catalogue: § AV-01. Target file: `sandbox/_AV_01_SwingHighAvwapReclaim.Strategy.CS`, class `_AV_01_SwingHighAvwapReclaim`. Stage: sandbox. Acceptance policy: **`big-winner-trend`** (owner, 2026-11-10 19:44 ET: "yes, use the big-winner rule"), predeclared in the header before any result is read.
+**Rev 1.1 (draft), 10 Nov 2026 (EST)** — owner answers of 19:44 ET applied (costs, 2 contracts, news exit, holdout scope, big-winner rule; Prog rev 1.1). Batch 1, build order #5. Shared rules: [00-programme-overview.md](00-programme-overview.md) (*Prog §x*). Catalogue: § AV-01. Target file: `sandbox/_AV_01_SwingHighAVWAP.Strategy.CS`, class `_AV_01_SwingHighAVWAP` (rev 1.8: the file on `main`; earlier revisions named `_AV_01_SwingHighAvwapReclaim`, which does not exist). Stage: sandbox. Acceptance policy: **`big-winner-trend`** (owner, 2026-11-10 19:44 ET: "yes, use the big-winner rule"), predeclared in the header before any result is read.
 
 ## 1. Purpose and edge (with sources)
 - **Mechanism.** Everyone who bought since the last significant swing high is under water while price is below that swing-high AVWAP, so they sell rallies to get out at break-even. When price reclaims and holds above it, that supply has been absorbed; the cohort is back in profit and the shorts from the high are under water (Cat. AV-01). Shannon: buy strength after a pullback that recovers above a swing-high AVWAP; stop below the most recent higher low.
@@ -21,6 +25,29 @@
 - **Data2 = 60-minute:** swing-high anchor, AVWAP, reclaim signal (`SignalTf = H60`). Closed Data2 bars only (M-MTF `HtfClosed`; manual §4.12; P2 rule: a Data2 bar is used only once its close time ≤ the Data1 bar time).
 - **Daily:** M-DAILY (`NeedsDaily = true`) for ATR20d and the trend filter.
 - Warm-up: 60 sessions (50-day filter + anchors). Anchors older than the last roll splice are dropped (Cat. AV-01 data line).
+
+## Current code on `main` (rev 1.8, checked on `origin/main` @ `47e07d0`)
+The file on `main` is `sandbox/_AV_01_SwingHighAVWAP.Strategy.CS` (class `_AV_01_SwingHighAVWAP`, base `_VolumeProfileFuturesBase`), the catalogue port rewritten 2026-11-15 with later shared fixes (60-minute zigzag anchor 2026-11-22, daily filter on the prior daily close, rolls `Table`, shared sizer #159 / T-SR2, cost floor #216, #230, deep lookback through the engine ring). It is **not** the full-spec version of this spec: the 2026-11-22 decision 3 (Confirmed by Ettienne, `specs/batch1-full-spec-plan.md`) asks for the full-spec rebuild, and only PS-02 has been rebuilt (#172). The sections below (§§1–13) stay the **target** rules; this section and the "rev 1.8" notes say what the code does today. The target file named in earlier revisions, `sandbox/_AV_01_SwingHighAvwapReclaim.Strategy.CS`, does not exist; the file on `main` is `_AV_01_SwingHighAVWAP`.
+
+| Item | Target (this spec) | Code on `main` |
+|---|---|---|
+| Data | Data1 = 15-minute, Data2 = 60-minute, daily | Header §8: Data1 = 1-minute, Data2 = 60-minute, plus the daily series. PRICEACTION AtrZigZag and the AVWAP run on Data2 (`AvwapLimits.dataStream = 2`, `backfillBars = 400`; `pivotMode = AtrZigZag`, `atrMultiple = 3.0`, `atrLength = 20`). The 15-minute HL is built from 1-minute bars on 15-minute slots. `ThreeCap` needs the daily series on `AdvDataStream` (§6) |
+| Anchor | Newest confirmed 60m zigzag swing high (`AnchorK` 3) | `AvwapManager.Latest(EAvwapAnchor.SwingHigh)`; a new anchor cancels a pending unfilled entry (journal line) and resets the state |
+| Daily filter | Prior completed daily close > SMA50 | `DailyContext.PrevClose > DailyContext.Sma200` with `DailyConfig.smaLength = 50` (as spec); `NeedsDaily = true`, `atrLength = 20` |
+| Reclaim | ≥ 10 consecutive 60m closes below AVWAP, then a 60m close above AVWAP + δ60 | ≥ 10 closed Data2 closes below `a.Value`, then a Data2 close above `a.Value` sets `m_reclaim`; **δ60 is not applied** (header §2: "not applied (spec PROPOSED)"); the current Data1 close must also be above the AVWAP |
+| Trigger | First 15m fractal HL above the AVWAP; buy-stop = confirming bar high + 1 tick | On a 15-minute slot: the lowest low of the last 15 one-minute bars > the lowest low of the 15 before, and that low > AVWAP. Buy-stop `AV01LE` = highest high of the last 15 one-minute bars + 1 tick; re-sent by `sandboxBook()`. The resting window there is `!gxPastFlatCutoff(-1)` (L333), so a pending buy-stop expires at the intraday flat-by cutoff (journal: `"expired unfilled at the flat-by cutoff"`) and the anchor is done until a new swing high, even though AV-01 holds overnight |
+| Setup cancel | 60m close back below AVWAP − δ60 | A Data2 close above the AVWAP with fewer than 10 below resets the count; no δ60 cancel |
+| Window | 09:45–15:30 ET RTH | No RTH / window check; entries can be sent on ETH bars |
+| Sides | `Side` default `Both` incl. the §5a short arm | **Long only**: no `Side` input, only `AV01LE` |
+| Initial stop | HL − 1 tick, minimum max(0.3 × ATR20d, cost floor) | `lo − tick`, then at least 0.3 × `DailyContext.Atr20d` from entry, then `widen()` to `optionalCostFloor(1)` ticks (#230) |
+| Target | Half at the anchor swing high, runner on the new impulse AVWAP trail (60m) | GX `SingleTarget` at the anchor swing-high price for the whole position; `ETrailMode.None`; no scale-out, no trail (header §2: "The EX-04 trail is not sent") |
+| Invalidation | 60m close below AVWAP − δ60 before T1 | Not coded |
+| Hold | Overnight / weekend; max hold 20 sessions; roll flatten 1 session before the roll | `arm(..., true)`: GX `SessionExit = HoldOvernight`, `MaxHoldDays = 10` (**10**, not 20 sessions). No roll-flatten lead: the file only skips entries on a roll day (`rollOn(1)`) |
+| Entry cut-off | — | AV-01 has no `NoEntryMinutesBeforeFlat` input; its `entryCutoff()` returns false whenever `GxConfig.SessionExit == HoldOvernight`, and `arm(..., true)` sets `HoldOvernight` before `hostGate`, so `entryCutoff()` never blocks an entry |
+| News / events / adds | Blackout, `NewsExitMinutes`, `AddMode` | Not coded |
+| `ExitMode` | — | `EGxPreset` input, default `Off`; `honorExit()` applies it after `arm()` |
+| Sizing | #159 ThreeCap | `sizerNeeds(...)` first in `StartCalc`; `sized()` → `proposeSize(...)`; not sized → `m_done = true` |
+| Header drift | — | Header §4 says "one contract when this file trades"; §18 says `catalogue-default`, while this spec's acceptance policy is `big-winner-trend`; header §8 says "Further series: Not applicable", although `NeedsDaily = true` requires the daily series |
 
 ## 3. Engines
 | Need | Engine / member |
@@ -44,7 +71,7 @@ The catalogue writes AV-01 long-side ("buy strength"). Batch 1 implements **both
 ## 5. Trade management and exits (dedicated)
 | Item | Rule | Source |
 |---|---|---|
-| **Initial stop** | HL − 1 tick (Shannon). **Minimum:** the larger of the swing cost floor 0.3 × ATR20d and the instrument cost floor (ES 14, NQ 19 ticks), measured from the planned entry. **Maximum:** none; widened risk > 1% equity → skip. Frozen at entry; works 24h on the Globex chart. | Cat. AV-01 ("floored at the swing cost floor (≥ 0.3 × ATR20d)"); Cat. §2.1 |
+| **Initial stop** | HL − 1 tick (Shannon). **Minimum:** the larger of the swing cost floor 0.3 × ATR20d and the instrument cost floor (ES 14, NQ 19 ticks), measured from the planned entry. **Maximum:** none (rev 1.8: the old "widened risk > 1% equity → skip" is superseded; the #159 shared sizer measures qR on the widened stop and skips only when q = 0, §6). **Rev 1.8, cost floor:** `optionalCostFloor(1)` (#230): a symbol with no cost row logs one startup `Warning` and keeps the stop unchanged. Frozen at entry; works 24h on the Globex chart. | Cat. AV-01 ("floored at the swing cost floor (≥ 0.3 × ATR20d)"); Cat. §2.1 |
 | **Targets** | `TargetMode = SwingHigh` (primary): T1 = the anchor swing-high price + 0 (retest), limit `AV01LT1`. q ≥ 2: ⌊q/2⌋ at T1, runner trailed. q = 1: `SingleLotMode` (default ExitAtT1). `TargetMode = Trail`: no fixed target. | Cat. AV-01 ("swing high + 0 (retest), then trail EX-04"; sweep {swing high, trail}). Half-and-trail reading **PROPOSED – owner to confirm** |
 | **Minimum reward** | None in the catalogue; b journaled. If entry ≥ T1 at fill (gap through the swing high), T1 is skipped and the whole position goes to the trail, with the Info line `AV01 Info: T1-SKIPPED …` (Prog §7.2a, **Owner-approved 2026-11-11 09:52 ET**: *"Yes, trail the whole position, log an info message."*). | |
 | **Break-even** | None specified; not added. | Cat. AV-01 |
@@ -52,7 +79,7 @@ The catalogue writes AV-01 long-side ("buy strength"). Batch 1 implements **both
 | **Time stop / max hold** | Max hold `MaxHoldSessions` = 20 trading sessions (≈ one month, the owner's soft limit): market exit at the RTH close bar (15:45 ET 15m bar) of session 20. **PROPOSED – owner to confirm** (the catalogue states no time stop; the Page says each swing consumer needs an explicit maximum hold). | Owner horizon; Page decisions item 1 |
 | **Overnight / weekend** | Allowed. Overnight and weekend gap risk is accepted: a stop gapped through fills at the next bar's open (MC behaviour) and is reported as gap slippage. Overnight margin is checked in the run sheet. | Cat. AV-01 "holds overnight (swing) → gap risk" |
 | **Invalidation** | A **60m close below the original swing-high AVWAP − δ60** before T1 → market exit (the reclaim failed). **PROPOSED – owner to confirm.** | Mechanism in Cat. AV-01 |
-| **Adds** | `AddMode` (`EAddMode`, default **None**: the catalogue and the notes do not add; Shannon not available). With `OnNewPullback`: a new confirmed 15m HL above the new impulse AVWAP (buy-stop above it; adds are placed only inside the entry window and are then held with the swing position) while the position is open and the last close is ≥ average entry + `AddMinR` × R (the current 1R, re-based on each add fill: Prog §7.7, PR #118 §3a, owner-approved 22:35 ET); `AddContracts` 1 per add, at most `MaxAdds` (2); the stop for the whole position is raised per `AddStopMode` (default `RaiseToAddLow` = that HL − 1 tick, one-way). Adds join the runner. An add that fails the open-risk check is skipped (`SKIP add-risk`). Chart only until M-PORT supports adds (Prog §7.7). **Owner-approved 2026-11-10 22:06 ET** | Prog §7.7 |
+| **Adds** | `AddMode` (`EAddMode`, default **None**: the catalogue and the notes do not add; Shannon not available). With `OnNewPullback`: a new confirmed 15m HL above the new impulse AVWAP (buy-stop above it; adds are placed only inside the entry window and are then held with the swing position) while the position is open and the last close is ≥ average entry + `AddMinR` × R (the current 1R, re-based on each add fill: Prog §7.7, PR #118 §3a, owner-approved 22:35 ET); `AddContracts` 1 per add, at most `MaxAdds` (2); the stop for the whole position is raised per `AddStopMode` (default `RaiseToAddLow` = that HL − 1 tick, one-way). Adds join the runner. An add that fails the open-risk check is skipped (`SKIP add-risk`). Chart only until M-PORT supports adds (Prog §7.7). **Rev 1.8:** M-PORT add legs are built (#227); adds need MM `AddPolicy = AllowWithinCap` (default `Refuse`). **Owner-approved 2026-11-10 22:06 ET** | Prog §7.7 |
 | **Re-entry** | One trade per anchor/reclaim. After a stop-out, a new trade needs a new reclaim (a new ≥ 10-bar spell below the AVWAP and a new close above). | Cat. AV-01 |
 | **News** | Entry blackout: no entry orders in `EventBlackout` (−2/+10 min, tier-1). **News exit:** `NewsExitMinutes` (int minutes; default 0 = off, **PROPOSED – owner to confirm**). When > 0, at the last closed **15m** bar before release − N (`0 < MinutesTo(EEventTier.T1) < N + 15`, Prog §7.6) the whole swing position is flattened with `AV01LX`, reason `NEWS`, and entries stay blocked until release + 10 min. This applies overnight too (e.g. an 08:30 release is exited from the 08:15 bar close when N = 5). A `NEWS` exit ends that reclaim; a new trade needs a new reclaim. Note: with N > 0 a 20-session swing will usually be cut by a tier-1 release (several per month), which changes the strategy's character, so a non-zero value is a separate registered trial. When ≤ 0 the position holds through news with its stop. | Owner 2026-11-10; Prog §7.6 |
 | **Holiday** | Full-close days: no bars; the position is held. Early close: no new entry orders after the cut-off; the position is held over the early close. ES/NQ `_CmeHolidays`; CL/GC/ZN M8 tables (2016–2026; outside that range S4 refuses in-advance use, so runs stay inside it). | Prog §7.6; M-INSTR M8 |
@@ -74,7 +101,7 @@ The catalogue writes AV-01 long-side ("buy strength"). Batch 1 implements **both
 | Trigger and entry | After the loss, the first Data1 15m fractal pivot **high** labelled **`EPivotLabel.LH`** whose price is **below** the AVWAP (the rally that fails below it). **Sell-stop** `AV01SE` = confirming bar **low − 1 tick**. |
 | Setup cancel | A 60m close back **above AVWAP + δ60** before the fill; a new signal needs a fresh ≥ 10-bar spell above. |
 | Window | As the long (orders sent 09:45–15:30 ET RTH bars; not on roll-window days, `EventBlackout`, or within `RollFlattenSessions` of the roll). |
-| Initial stop | **LH + 1 tick** (above the recent lower high), widened **upward** to at least entry + max(`SwingFloorAtr20d` × ATR20d, instrument floor); > 1% equity → skip; frozen; works 24h. `AV01SS`. |
+| Initial stop | **LH + 1 tick** (above the recent lower high), widened **upward** to at least entry + max(`SwingFloorAtr20d` × ATR20d, instrument floor); frozen; works 24h (rev 1.8: the shared sizer resizes on the widened stop; the old "> 1% equity → skip" is superseded). `AV01SS`. |
 | T1 | `SwingHigh` mode, short: T1 = the anchor swing-**low** price − 0 (retest), buy-to-cover limit `AV01ST1`, ⌊q/2⌋; the member name `SwingHigh` means "the anchor swing extreme". If entry ≤ T1 at fill (gap through the swing low), T1 is skipped and the whole position goes to the trail, with the Info line `AV01 Info: T1-SKIPPED …` (Prog §7.2a, **Owner-approved 2026-11-11 09:52 ET**: *"Yes, trail the whole position, log an info message."*). `Trail` mode as the long. |
 | Break-even | None. |
 | Trailing (EX-04, new impulse AVWAP) | Anchor = the entry LH bar. After T1 or at **low ≤ entry − 1 R** (Trail mode): stop = **min(stop, newAVWAP + 2 ticks)** at each closed **60m** bar, capped one tick above the last close; market exit on the first 60m close **> newAVWAP + 2 ticks**. |
@@ -86,12 +113,35 @@ The catalogue writes AV-01 long-side ("buy strength"). Batch 1 implements **both
 | Short-specific risks | (a) **Overnight gap-up / squeeze risk:** the only batch-1 swing short. A stop gapped through fills at the next bar's open (MC) and is journaled as gap slippage; the `actualToPlanned` > 1.00 / > 1.10 counts are reported by side. CME overnight price limits and downside-only RTH circuit breakers do not cap a rally (**VERIFY** the current CME rules before any run). (b) **Drift:** ES/NQ drift up over 20-session horizons, so the short arm faces a structural headwind; K-DR and the controls (K-FL-anchor, K-SMA) are run on the short arm separately. (c) The big-winner policy (`big-winner-trend`) applies to both arms (owner-approved 09:52 ET). |
 
 ## 6. Sizing, risk and M-PORT
-As PS-02 §6. `Contracts` 2 (owner, 2026-11-10). Future %-risk sizing: Prog §7.8. Overnight margin per contract must fit the research equity; if not, the run is "not assessable" (Page acceptance note).
+**Rev 1.8: rewritten to the code on `main` and to the shared rules after #226 / #227.** Sizing is the #159 shared three-cap sizer (Prog §7.8.1), on the chart and in Portfolio Trader alike. The earlier text (`Contracts` = 2 fixed, "future %-risk sizing") is superseded (Prog §7.8.3).
+- **Inputs (code names):** `SizingMode` (`ESizingMode { ThreeCap, FixedContracts }`, default `ThreeCap`), `AllocationPct` (0 = class default: 0.5 futures, 0.3 stocks / ETFs), `RiskPct` (default 0.01, range (0, 1]; PS-02 names the same sizer input `RiskFractionPct`), `MaxAdvPct` (0.2), `FixedContracts` (2, mechanics mode only), `AdvDataStream` (0 = not set). Passed with `sizerNeeds(SizerInputs.Of(...))` as the first statement of `StartCalc`.
+- **Size:** `q = proposeSize(side, entry, stop)` = min(qA, qR, qV) on the cost-floor-widened stop. `AdvDataStream` names the separate daily series for ADV20; 0, a missing series, a series that is not 1-day, or Data1 stops `ThreeCap` at StartCalc with a `SIZE Error`. All caps use floor.
+- **Zero:** q < 1 skips the entry (the sizer's rate-limited `size 0 (<cap>)` line) and ends the day (`m_done = true`). There is no separate 1%-equity skip (Prog §7.8.1 item 5, D-10 decision D13).
+- **Mechanics mode:** `SizingMode = FixedContracts` trades `FixedContracts` with no caps.
+- **Arming / M-PORT:** `sized()` → `proposeSize` is called **only on the first bar** the entry is sent (L253), and `proposeSize` arms M-PORT through `portfolioArm` on that bar; the resend path in `sandboxBook()` re-sends `m_restQty` without re-sizing or re-arming. AV-01 does not override `PortfolioFamily` (base default ""). `_PortfolioRiskManager` has four inputs (`TotalRiskCapPct` 0.1, `TieBreakSeed` 1, `AddPolicy` default `Refuse`, `ClusterCapPct` 0 = profile; #227); its default sizing is `MinOfProposed` = min(armed q, book size, book allocation) since #226 (Ettienne 2026-12-17). The code on `main` has no adds. The target `AddMode = OnNewPullback` adds would be armed with `portfolioArmAdd` and need the MM `AddPolicy = AllowWithinCap` (default `Refuse`; #227, Prog §7.7); the §5 "Chart only until M-PORT supports adds" text is superseded.
+- **Overnight margin:** if the overnight margin per contract does not fit the research equity, the run is "not assessable" (Page acceptance note).
 
 ## 7. Session, news, holiday and roll handling
 See §5 rows; Prog §7.6.
 
 ## 8. Native inputs (header §17)
+### 8.0 Inputs in the code on `main` (rev 1.8)
+The 8 `[Input]`s of `sandbox/_AV_01_SwingHighAVWAP.Strategy.CS` on `main`, in declaration order (plus the inherited base `TraceLevel`):
+
+| # | Input | Type | Default | Notes |
+|---|---|---|---|---|
+| 1 | `Gate` | enum `EEntryGate` | `Off` | Optional shared entry gate; not a spec 05 input |
+| 2 | `ExitMode` | enum `EGxPreset` | `Off` | GX R-multiple preset, applied by `honorExit()` after `arm()` |
+| 3 | `SizingMode` | enum `ESizingMode { ThreeCap, FixedContracts }` | `ThreeCap` | Shared sizer mode (§6) |
+| 4 | `AllocationPct` | double | 0 (= class default) | Fraction of equity, 0 to 1 |
+| 5 | `RiskPct` | double | 0.01 | Fraction of equity (0.01 = 1%) |
+| 6 | `MaxAdvPct` | double | 0.2 | Fraction of ADV20 |
+| 7 | `FixedContracts` | int | 2 | Mechanics mode only |
+| 8 | `AdvDataStream` | int | 0 (= not set) | Daily series for ADV20; required in `ThreeCap` |
+
+There is no `Side` input (long only) and no `NoEntryMinutesBeforeFlat` input. None of the §8 rule inputs below (`AnchorK`, `SignalTf`, `TargetMode`, `BarsBelowMin`, `TrendFilter`, `SwingFloorAtr20d`, `MaxHoldSessions`, `RollFlattenSessions`, `TrailOffsetTicks`, the Long/Short pairs, the add inputs, `NewsExitMinutes`, `ControlArm`, `AcceptancePolicy`, …) exists in the code yet; the rule values are hard-coded. The tables below are the **target** inputs for the full-spec rebuild. There is no `Contracts` input: the old `Contracts` 2 row is replaced by the sizer inputs.
+
+### 8.1 Target inputs (spec rev 1.7)
 | Input | Type | Default | Units | Range | Fixed/Tuned | Purpose |
 |---|---|---|---|---|---|---|
 | `Side` | enum `ESide { Both, LongOnly, ShortOnly }` | **Both** (owner-approved 2026-11-11 09:52 ET) | — | enum | Fixed per registration | Both = long + the §5a short arm; LongOnly / ShortOnly restrict (e.g. a flagged losing side, Prog §6 item 12) |
@@ -108,7 +158,7 @@ See §5 rows; Prog §7.6.
 | `MaxAdds` / `AddContracts` / `AddMinR` | int / int / double | 2 / 1 / 1.0 | adds / contracts / R | 0–4 / 1–5 / 0.5–3 | Fixed (**PROPOSED**) | Add limits and the in-profit gate |
 | `AddStopMode` | enum `EAddStopMode { RaiseToAddLow, KeepCurrent }` | RaiseToAddLow | — | enum | Fixed | Stop handling on an add fill |
 | `NewsExitMinutes` | int | 0 | minutes before a tier-1 release | 0–120; ≤ 0 = disabled | Fixed (**PROPOSED** default) | Flatten the swing position and block entries N minutes before scheduled high-impact news (Prog §7.6) |
-| `EntryStartHHMM` 945, `EntryEndHHMM` 1530, `SingleLotMode`, `Contracts` 2, `RiskFractionPct`, `MaxRiskPct`, `ControlArm`, `AcceptancePolicy` (**default `BigWinnerTrend`** here), `MaxSingleTradeNetProfitPct` (logged only), `OutlierRemovalPct` | as PS-02 §8 | | | | | |
+| `EntryStartHHMM` 945, `EntryEndHHMM` 1530, `SingleLotMode`, `RiskFractionPct`, `ControlArm`, `AcceptancePolicy` (**default `BigWinnerTrend`** here), `MaxSingleTradeNetProfitPct` (logged only), `OutlierRemovalPct` | as PS-02 §8 | | | | | |
 
 Registered sweep = 2 × 2 × 2 = 8 (Cat. AV-01). Primary: k = 3, 60m signal, SwingHigh.
 
@@ -151,6 +201,8 @@ Each input below is replaced by a Long/Short pair. Wherever §4, §5, §5a, §8 
 ## 9. Logging
 Prefix `AV-01`. `AV-01 ANCHOR tag() high() usable()`; `AV-01 RECLAIM t() barsBelow() avwap() delta60() filter(sma50|tsmom value)`; `AV-01 HOLD day(n)` once per session while open (MFE/MAE so far); exit reasons add `MAXHOLD`, `ROLL`, `INVALIDATION`. Skip reasons: `filter-off`, `no-anchor`, `reclaim-cancel`, `roll-lead`, `event-blackout`, `risk-budget`, `margin`. `logSignal("AV01", …)` on every reclaim + HL, with ctx carrying the fake-anchor and SMA control values.
 
+
+**Rev 1.8, code on `main`:** the port writes one Journal line per Globex day, `AV-01 <date> checks noAnchor() anchorDone() dailyFilter() notTenBelow() belowNoReclaim() closeNotAbove() noHL() targetUnknown() targetNotAbove() budget() sent() below60m()`, counted per 15-minute signal slot, plus `AV-01 <time> entry stop <px> cancelled unfilled: a new swing-high anchor`, the pending-entry cancel line when the resting window closes, `logMissingData("Data2")` and gate lines. There are no `ANCHOR` / `RECLAIM` / `HOLD` lines, no `logSignal` and no R / MFE / MAE exit lines; exits are logged by GX.
 ## 10. Test plan
 - **Windows:** W-M (60m/15m built from 1-minute): development 2016–2022 with yearly anchored folds; validation 2023 → 31 Dec 2024 (fixed cut 2025-01-01, Prog §5.1, owner-approved). The daily filter needs ≥ 50 prior days. Holdout sealed.
 - **Controls (Cat. AV-01):** K-FL-anchor (AVWAP anchored at a random bar 20–60 bars before confirmation); K-SMA (SMA of length = bars since anchor); K-FL ±0.5 ATR20d for swing ideas (Cat. §2.3). **Kill:** real anchor ≤ either fake.
@@ -168,6 +220,8 @@ Prog §6 + the AV-01 kill, under **`big-winner-trend`** (header standard, Accept
 - `AcceptancePolicy` input default = `BigWinnerTrend`; `MaxSingleTradeNetProfitPct` is logged but not used as a gate.
 
 ## 12. Implementation checklist
+**Rev 1.8 status:** only the daily filter (`DailyConfig.smaLength = 50`, `PrevClose > Sma200`), the 60m zigzag anchor on Data2 and the 0.3 × ATR20d swing floor match the code on `main`; the other items are not done as specified (see "Current code on `main`"). The full-spec rebuild is still to be done (decision 3 of 2026-11-22).
+
 - [ ] Data2 60m setup and closed-bar reads (M-MTF), PRICEACTION zigzag on Data2, M-AVWAP on Data2 (VERIFY back-fill).
 - [ ] `NeedsDaily = true`, `DailyConfig.smaLength = 50`; filter = `DailyContext.PrevClose > DailyContext.Sma200` (SMA50), NaN → skip `filter-warmup`.
 - [ ] Reclaim state machine (bars-below counter, cancel), 15m HL trigger.
@@ -193,6 +247,8 @@ Trigger: in a daily uptrend (close > SMA50), after ≥ 10 60m closes below the A
 7. Hold over early closes, holidays and weekends (news: `NewsExitMinutes` default 0).
 8. Prog §10 batch-wide items.
 9. ~~**AV-01 short mirror (rev 1.6, §5a, PROPOSED):** approve the swing-low AVWAP loss short (rally fails below it, stop above the recent lower high) as a registered arm? Until then `Side` = `LongOnly`. If approved: same numbers as the long (AnchorK 3, δ60, 10 bars above, 20-session max hold), and does `big-winner-trend` apply to the short arm too, or `catalogue-default`?~~ **Owner-approved 2026-11-11 09:52 ET**: approved; `big-winner-trend` applies to the short arm; separate short values (§8.2) with short defaults = long defaults at first.
+10. **Rev 1.8, full-spec rebuild still pending:** the code on `main` is the catalogue port. Should Coder rebuild AV-01 to this spec (decision 3 of 2026-11-22, `specs/batch1-full-spec-plan.md`), as PS-02 was rebuilt, or keep the port for now? Until then the code differs from the target on: long only (no `Side` input, no short arm), Data1 = 1-minute with a 15-bar higher-low proxy instead of a 15m fractal HL, no δ60 margin, no RTH entry window, a full exit at the swing high (no half-and-runner, no impulse-AVWAP trail), no invalidation exit, GX `MaxHoldDays` 10 instead of 20 sessions, no roll-flatten lead, no rule inputs or Long/Short pairs, and no news handling (§ "Current code"). The header §18 acceptance policy says `catalogue-default`, not `big-winner-trend`.
+11. ~~Cost floor on a symbol with no cost row~~ **Resolved (Ettienne, 2026-12-20):** all signals log one startup `Warning` and keep running with stops unchanged; AV-01 uses `optionalCostFloor(1)` since #230.
 
 ## 15. Sources
 Cat. AV-01, §0 item 3, §2.1–2.3, §2.6, EX-04, RG-06; Shannon, *Maximum Trading Gains with Anchored VWAP*; Cat. v1 AV family prior (no controlled futures study, searched 20 Oct 2026); engines manual §4.3 (M-DAILY), §4.7, §4.8, §4.12 (M-MTF), §4.13 (rolls), §5.23; M-INSTR M8/M9; Strategy-planning Page (item 5; horizon decision).

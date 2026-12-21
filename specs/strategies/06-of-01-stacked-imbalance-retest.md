@@ -1,5 +1,9 @@
 # OF-01 · Stacked-imbalance origin: first retest continuation — implementation spec
 
+> **Percent inputs are fractions (0–1), per PR #200.** Percent input defaults and ranges in §5, §8 and §8.2 are fractions, as in PS-02 §8.
+
+**Rev 1.7 (draft), Monday 21 Dec 2026 (CT)** — aligned with `origin/main` @ `47e07d0` (after #226, #227, #229 and #230) so Coder can review the spec against the code, in the style of PS-02 spec 01 rev 1.10 / 1.11. `sandbox/_OF_01_StackedImbalanceRetest.Strategy.CS` on `main` is still the engines-manual **Example 38 port** (ported 2026-11-15, with later shared fixes), **not** the full-spec rebuild that Ettienne confirmed on 2026-11-22 (`specs/batch1-full-spec-plan.md`, decision 3; only PS-02 has been rebuilt, #172). This revision keeps the approved target rules (§§1–13) and records what the code does today in the new **Current code** section after §2, in the §6 sizing rewrite, the §8 code-input table and the §14 code-gap items. Changes: §2 data layout and the Trade Volume requirement for bid/ask footprints; cost floor `optionalCostFloor(1)` (#230); the stop-band percentages written as fractions (`StopMinAtrPct` 0.10, `StopMaxAtrPct` 0.20, PR #200) in §5, §8 and §8.2; §6 rewritten for the #159 shared three-cap sizer, `AdvDataStream` and the M-PORT `MinOfProposed` default (#226); §8 code inputs (8 `[Input]`s); §9 logging as coded; §12 checklist status; §14 new items on the code gaps and the resolved no-cost-row rule (Ettienne 2026-12-20). Docs only.
+
 **Rev 1.6 (draft), 11 Nov 2026 (EST)** — owner short-side answers applied (Ettienne 2026-11-11 09:52 ET: *"1. Yes, flag it and don't trade it.  2. Yes, and big-winner rule applies to it.  3. Accept them for now and we can clarify them using testing - note that in the signals that testing needs to confirm the short side trades. 4. Get their own values.  5. Yes, trail the whole position, log an info message.  6. Make it an input setting using an enum  7. Yes keep it the same - we might have to change it later on for the short side so make a note of that."*): own-mirror short accepted pending test confirmation (§5a note, §10, §12); Long/Short input pairs (§8.2); T1-SKIPPED rule (Prog §7.2a).
 
 **Rev 1.5 (draft), 11 Nov 2026 (EST)** — short side (selling stacks) written out rule by rule in new §5a; explicit `Side` input added (default `Both`, as the other batch-1 specs) (Ettienne 2026-11-11 09:36 ET: *"Please review the strategies thoroughly and make sure that where shorts are involved, we have clarity around handling the short scenario's."*); conventions in Prog §7.9. No owner-approved rule changed in meaning.
@@ -53,6 +57,29 @@ Shared rules: [00-programme-overview.md](00-programme-overview.md) (*Prog §x*).
   - (b) `ZoneTfMinutes = 5`: zones from native 5m footprints (the rev 1.1 behaviour).
 - Bar Magnifier: tick detail inside the verified tick window.
 
+## Current code on `main` (rev 1.7, checked on `origin/main` @ `47e07d0`)
+The file on `main` is `sandbox/_OF_01_StackedImbalanceRetest.Strategy.CS` (class `_OF_01_StackedImbalanceRetest`, base `_VolumeProfileFuturesBase`), the engines-manual Example 38 port of 2026-11-15 with later shared fixes (zone life until first retest or roll, ETH tracking with RTH-only entries, sell-stack close filter, rolls `Table`, shared sizer #159 / T-SR2, `NoEntryMinutesBeforeFlat`, cost floor #216, #230). It is **not** the full-spec version of this spec: the 2026-11-22 decision 3 (Confirmed by Ettienne, `specs/batch1-full-spec-plan.md`) asks for the full-spec rebuild, and only PS-02 has been rebuilt (#172). The sections below (§§1–13) stay the **target** rules; this section and the "rev 1.7" notes say what the code does today.
+
+| Item | Target (this spec) | Code on `main` |
+|---|---|---|
+| Data | Data1 = 5-minute; 30m zones from a strategy-local aggregator of six 5m footprints | Header "Chart:" comment (L154): Data1 = 1-minute, Data2 = 5-minute. A new zone is looked for only on a new closed Data2 (5-minute) bar (`takeNative()`), but `StackedImbalances(0, …)` reads the footprint of the current **Data1 1-minute** bar. So zones are 1-minute footprint stacks, not 30m or 5m (fallback b). Bid/ask footprints need the chart set to Build Volume On = Trade Volume |
+| Zone | Every separate run of ≥ 3 stacked 300% imbalances on a 30m bar; several runs = several zones | `StackedImbalances(0, ratio 3.0, minVol 10, minStack 3)`; the **first** run in `s.Runs` that passes the side and close filter becomes the single zone (`m_zone`); only one zone at a time |
+| Volume floor | `minVol` 1 (no floor, Dale) | `minVol = 10`, marked PLACEHOLDER for P70 in the header and `Of01Config` |
+| Close-location filter | `CloseTopFrac` 0 = off | Always on: buy stack needs the Data2 5-minute close in the top 30% of the Data2 bar range, sell stack in the bottom 30% (`closeTopFrac = 0.30`) |
+| Flow quality | ≤ High | `s.Quality > _OrderFlow.FlowQuality.High` → skip |
+| Zone life | Until first test, roll, or `ZoneMaxSessions` 5 | Until first retest or roll (`rollOn(1)` clears the zone); `m_used` allows one trade per Globex day |
+| Move away | `MinAwayBars` whole zone-TF bars beyond the zone | A Data1 high ≥ zone hi + `awayAtr` 1.0 × ATR(14) of Data1 (short: low ≤ zone lo − 1.0 × ATR) arms the zone; the rev 1.1 ATR rule, not Dale's whole-footprint rule |
+| First test | First Data1 bar after arming that touches the zone edge spends the zone | Armed and low ≤ zone hi (short: high ≥ zone lo) → `m_used = true; m_zone = false`. The first retest is tracked during the evening (ETH) session too (L251), so an ETH retest consumes the zone without an entry (entries are RTH only) |
+| Entry | Buy limit at zone hi from the arming bar's close | Buy limit `OF01LE` at `m_zHi` (short `OF01SE` at `m_zLo`) on every Data1 bar while armed, in RTH, before flat-by, when `entryOpen()` (`NoEntryMinutesBeforeFlat` 25). `m_resting.On` is never set `true`, so `sandboxBook()` never resends; the limit is re-sent by the zone block itself |
+| Stop | Zone lo − 1 tick; Dale 10–20% daily-ATR band with Skip / ClampFixed | Zone lo − 1 tick (short zone hi + 1 tick), widened to `optionalCostFloor(1)` ticks (#230). No band, no M-DAILY |
+| Target | Before the next HVN, `MinRR` skip | 1 R: `entry ± targetR × risk` (`targetR = 1.0`), the catalogue / Example 38 rule (spec variant `FixedR`) |
+| Split / trail / warnings | Half at T1, aggression runner, warning freeze / exit | Full exit at the 1 R target (`OrderExit.FromAll`); local `sendExits()`, no GX; no trail, no warnings |
+| Variant K | `EntryMode = KellerRenewed` | Not coded |
+| Sides | `Side` default `Both` | `Side` enum `ETradeSide`, default `Both` (as spec) |
+| Rule inputs | §8 typed inputs and §8.2 pairs | None: fixed `Of01Config` fields |
+| Sizing | #159 ThreeCap | `sizerNeeds(...)` first in `StartCalc`; `sizeEntry()` → `proposeSize(side, entry, m_stop)` on every bar the limit is sent; q < 1 → no send |
+| Header drift | — | Header §2, §4 and §22 say "GX is not built"; §4 says "Size stays 1 contract"; the header deviation note says "Zone expires at session end", but the code keeps a zone until its first retest or the roll. `m_done` is set at L318 (in `sandboxBook()` when the resting step is `Done`) and never read |
+
 ## 3. Engines
 | Need | Engine / member |
 |---|---|
@@ -65,7 +92,7 @@ Shared rules: [00-programme-overview.md](00-programme-overview.md) (*Prog §x*).
 | Session / flat | F-SESS `IsRth`, F-TM `FlatBy = 15:55`, `mustFlatten()` |
 | News / holiday | M-EVENT `EventBlackout`, `NewsExitMinutes` (Prog §7.6); `_CmeHolidays` |
 | Roll | `RollDetection = ERollDetection.Table`; `rollOn(1)` clears zones; no entry on `IsRollWindow` days |
-| Cost floor, sizing, journal, controls | M-INSTR M7 floor (ES 14 ticks); `sizeForRisk`; `journalArm`, `logSignal`; `ControlArm` for K-SH and K-FL |
+| Cost floor, sizing, journal, controls | M-INSTR M7 floor (ES 14 ticks); `proposeSize`; `journalArm`, `logSignal`; `ControlArm` for K-SH and K-FL |
 
 ## 4. Entry rules (long shown; the short side, selling stacks = resistance tested from below, is written out in §5a)
 1. **Zone (per Dale pp.74–76):** on each closed zone-TF (30m) bar, every **separate** run of ≥ 3 consecutive buying imbalances is a zone [lo, hi] = the run's lowest and highest imbalance price. **Several runs in one bar = several zones, each tested independently** (**PROPOSED – owner to confirm**; the book does not say first, last or strongest). Optional catalogue filter `CloseTopFrac` (zone bar closes in its upper 30%): **not from Dale, default off** (variant `Cat-CloseTop`).
@@ -93,7 +120,7 @@ Shared rules: [00-programme-overview.md](00-programme-overview.md) (*Prog §x*).
 | Item | Rule | Source |
 |---|---|---|
 | **Initial stop** | Structural stop = zone lo − `StopBufferTicks` (1, PROPOSED), beyond the far edge of the zone. Optional variant `StopBasis = BehindHvn`: below the low edge of the heavy-volume node that contains or sits just below the zone. Distance d = entry − stop. | per Dale p.136 |
-| **Stop band** | Band [`StopMinAtrPct`, `StopMaxAtrPct`] = [10%, 20%] × daily ATR (`DailyAtrLength` 14, PROPOSED). If d is outside the band: `StopOutOfBandMode = Skip` (**default**) skips the trade (`SKIP stop-out-of-band(tight|wide)`). `ClampFixed` replaces d with the nearest band edge (too tight → 10%, too wide → 20%; "a fixed SL somewhere within the 10–20% range"; nearest edge is **PROPOSED**). The cost floor (ES 14 ticks) still applies as an absolute minimum; if the floor exceeds the band, skip. The stop is frozen at entry except for the trail. | per Dale p.136; Prog §4 |
+| **Stop band** | Band [`StopMinAtrPct`, `StopMaxAtrPct`] = [0.10, 0.20] × daily ATR (rev 1.7: fractions, PR #200; Dale p.136 "10–20%") (`DailyAtrLength` 14, PROPOSED). If d is outside the band: `StopOutOfBandMode = Skip` (**default**) skips the trade (`SKIP stop-out-of-band(tight|wide)`). `ClampFixed` replaces d with the nearest band edge (too tight → 0.10, too wide → 0.20; "a fixed SL somewhere within the 10–20% range"; nearest edge is **PROPOSED**). The cost floor (ES 14 ticks) still applies as an absolute minimum; if the floor exceeds the band, skip. The stop is frozen at entry except for the trail. | per Dale p.136; Prog §4 |
 | **Target (contract 1)** | `TargetMode = DaleHvn` (**primary**): the nearest HVN above the entry in `Composite(1, TargetProfileSessions)` (5 sessions, **PROPOSED** profile choice) whose low edge is > entry + 1 tick. T1 = that HVN's low − `TargetOffsetTicks` (2, **PROPOSED**: "a little bit before the heavy volume area"). Limit `OF01LT1`. No HVN above → skip (`no-hvn`). | per Dale pp.124–128 |
 | **Minimum R:R** | RR = (T1 − entry) / d. If RR < `MinRR` (1.0, **PROPOSED**) → skip (`rr-too-low`), because the heavy-volume area is too close. | per Dale pp.124–128 |
 | **Unfinished business stretch** | Not implemented in batch 1 (no engine helper). Journal whether a UB level lies between T1 and the HVN, for later study. | per Dale p.83 |
@@ -145,12 +172,35 @@ Source status: the spec heading has always said "short mirrors with selling stac
 | Short-specific notes | Bid-side footprint quality is the same feed (dxFeed bid/ask, verified window ≥ 2024-10-28), so no side-specific data rule. Selling stacks at the end of a liquidation leg are often exhaustion, not initiative; the context and escape filters are the stratifiers that show it. |
 
 ## 6. Sizing, risk and M-PORT
-As PS-02 §6. `Contracts` = 2 (owner, 2026-11-10): contract 1 at T1 before the HVN, contract 2 trailed with aggression. Risk per contract = d (after the band and floor). The 1%-equity skip budget uses d. Future %-risk sizing: Prog §7.8.
+**Rev 1.7: rewritten to the code on `main` and to the shared rules after #226 / #227.** Sizing is the #159 shared three-cap sizer (Prog §7.8.1), on the chart and in Portfolio Trader alike. The earlier text (`Contracts` = 2 fixed, "The 1%-equity skip budget uses d", "future %-risk sizing") is superseded (Prog §7.8.3).
+- **Inputs (code names):** `SizingMode` (`ESizingMode { ThreeCap, FixedContracts }`, default `ThreeCap`), `AllocationPct` (0 = class default: 0.5 futures, 0.3 stocks / ETFs), `RiskPct` (default 0.01, range (0, 1]; PS-02 names the same sizer input `RiskFractionPct`), `MaxAdvPct` (0.2), `FixedContracts` (2, mechanics mode only), `AdvDataStream` (0 = not set). Passed with `sizerNeeds(SizerInputs.Of(...))` as the first statement of `StartCalc`.
+- **Size:** `q = proposeSize(side, entry, stop)` = min(qA, qR, qV) on the cost-floor-widened stop. `AdvDataStream` names the separate daily series for ADV20 (Data3 on the Data1 1-minute + Data2 5-minute layout); 0, a missing series, a series that is not 1-day, or Data1 stops `ThreeCap` at StartCalc with a `SIZE Error`. All caps use floor. Risk per contract = d (after the band and floor, in the target rules).
+- **Zero:** q < 1 → the limit is not sent (the sizer's rate-limited `size 0 (<cap>)` line). There is no separate 1%-equity skip (Prog §7.8.1 item 5, D-10 decision D13).
+- **Mechanics mode:** `SizingMode = FixedContracts` trades `FixedContracts` with no caps.
+- **Arming / M-PORT:** `proposeSize` arms M-PORT through `portfolioArm` on every bar the limit is sent. OF-01 does not override `PortfolioFamily` (base default ""). `_PortfolioRiskManager` has four inputs (`TotalRiskCapPct` 0.1, `TieBreakSeed` 1, `AddPolicy` default `Refuse`, `ClusterCapPct` 0 = profile; #227); its default sizing is `MinOfProposed` = min(armed q, book size, book allocation) since #226 (Ettienne 2026-12-17). OF-01 never adds.
+- **Target rebuild:** the full-spec rebuild keeps this sizer; the §5 split (contract 1 at T1, runner) uses the filled q. Variant K's "q = `Contracts`" / "q = 1" trend-day sizing reads as the sizer's q / 1.
 
 ## 7. Session, news, holiday and roll handling
 §5 rows; Prog §7.6.
 
 ## 8. Native inputs (header §17)
+### 8.0 Inputs in the code on `main` (rev 1.7)
+The 8 `[Input]`s of `sandbox/_OF_01_StackedImbalanceRetest.Strategy.CS` on `main`, in declaration order (plus the inherited base `TraceLevel`):
+
+| # | Input | Type | Default | Notes |
+|---|---|---|---|---|
+| 1 | `Side` | enum `ETradeSide { Long, Short, Both }` | `Both` | Direction filter (the spec's `ESide`) |
+| 2 | `SizingMode` | enum `ESizingMode { ThreeCap, FixedContracts }` | `ThreeCap` | Shared sizer mode (§6) |
+| 3 | `AllocationPct` | double | 0 (= class default) | Fraction of equity, 0 to 1 |
+| 4 | `RiskPct` | double | 0.01 | Fraction of equity (0.01 = 1%) |
+| 5 | `MaxAdvPct` | double | 0.2 | Fraction of ADV20 |
+| 6 | `FixedContracts` | int | 2 | Mechanics mode only |
+| 7 | `AdvDataStream` | int | 0 (= not set) | Daily series for ADV20; required in `ThreeCap` |
+| 8 | `NoEntryMinutesBeforeFlat` | int | 25 | Minutes before the date-aware flat-by cutoff with no new entries |
+
+None of the §8 rule inputs below (`ImbalanceRatio`, `MinStack`, `ZoneTfMinutes`, `MinAwayBars`, `EntryMode`, the stop-band inputs, `TargetMode`, `MinRR`, the trail and warning inputs, the Long/Short pairs, `NewsExitMinutes`, `ControlArm`, `AcceptancePolicy`, …) exists in the code yet; the rule values are the fixed `Of01Config` fields (`minStack` 3, `atrLength` 14, `ratio` 3.0, `minVol` 10, `closeTopFrac` 0.30, `awayAtr` 1.0, `targetR` 1.0, flat 15:55). The tables below are the **target** inputs for the full-spec rebuild. There is no `Contracts` input: the old `Contracts` 2 row is replaced by the sizer inputs.
+
+### 8.1 Target inputs (spec rev 1.6)
 Header §17 describes each input with Purpose, Default, Units, Range, Effect, Interactions, and Fixed/Tuned.
 | Input | Type | Default | Units | Range | Fixed/Tuned | Purpose / effect |
 |---|---|---|---|---|---|---|
@@ -169,8 +219,8 @@ Header §17 describes each input with Purpose, Default, Units, Range, Effect, In
 | `StopBasis` | enum `EStopBasis { ZoneEdge, BehindHvn }` | ZoneEdge | — | enum | Fixed | Stop beyond the zone or behind heavy volume (Dale p.136) |
 | `StopBufferTicks` | int | 1 | ticks | 0–4 | Fixed (**PROPOSED**) | Beyond the far edge |
 | `DailyAtrLength` | int | 14 | daily bars | 10–20 | Fixed (**PROPOSED**) | `DailyConfig.atrLength` for the band |
-| `StopMinAtrPct` | double | 10 | % of daily ATR | 5–15 | Fixed (per Dale p.136) | Band floor |
-| `StopMaxAtrPct` | double | 20 | % of daily ATR | 15–30 | Fixed (per Dale p.136) | Band ceiling |
+| `StopMinAtrPct` | double | 0.10 | fraction of daily ATR (0.10 = 10%) | 0.05–0.15 | Fixed (per Dale p.136) | Band floor |
+| `StopMaxAtrPct` | double | 0.20 | fraction of daily ATR (0.20 = 20%) | 0.15–0.30 | Fixed (per Dale p.136) | Band ceiling |
 | `StopOutOfBandMode` | enum `EStopBandMode { Skip, ClampFixed }` | Skip | — | enum | Tuned (per Dale p.136) | Skip, or clamp to the nearest band edge |
 | `TargetMode` | enum `ETargetMode { DaleHvn, FixedR }` | DaleHvn | — | enum | Fixed per registration | Primary per Dale; FixedR = catalogue variant |
 | `TargetProfileSessions` | int | 5 | sessions | 1–20 | Fixed (**PROPOSED**) | Composite used for HVNs |
@@ -182,7 +232,7 @@ Header §17 describes each input with Purpose, Default, Units, Range, Effect, In
 | `CloseTopFrac` | double | 0 | fraction of bar range (0 = off) | 0 or 0.30 | Fixed (not from Dale; catalogue variant) | Optional close-location filter |
 | `VolFloorPct` | double | 0 | percentile (0 = off) | 0 or 70 | Fixed (not from Dale; catalogue variant) | Optional per-level volume floor |
 | `TimeStopBars` | int | 0 | 5m bars (0 = off) | 0–24 | Fixed | Optional time stop |
-| `EntryStartHHMM` 945, `EntryEndHHMM` 1500, `SingleLotMode` ExitAtT1, `Contracts` 2, `NewsExitMinutes` 0, `RiskFractionPct`, `MaxRiskPct`, `ControlArm`, `AcceptancePolicy`, `MaxSingleTradeNetProfitPct`, `OutlierRemovalPct` | as PS-02 §8 | | | | | |
+| `EntryStartHHMM` 945, `EntryEndHHMM` 1500, `SingleLotMode` ExitAtT1, `NewsExitMinutes` 0, `RiskFractionPct`, `ControlArm`, `AcceptancePolicy`, `MaxSingleTradeNetProfitPct`, `OutlierRemovalPct` | as PS-02 §8 | | | | | |
 
 **Registered configs (≤ 4 in W-T): PROPOSED – owner to confirm.**
 - Rev 1.1 registered ratio {3:1, 4:1} × entry {limit, HL}. Dale fixes ratio = 300% and the direct limit entry.
@@ -233,8 +283,8 @@ Each input below is replaced by a Long/Short pair. Wherever §4, §5, §5a, §8 
 | `MinAwayBars` | `MinAwayBarsLong` / `MinAwayBarsShort` | int | 1 / 1 | as the single input it replaces |
 | `ContextAtr` | `ContextAtrLong` / `ContextAtrShort` | double | 1.5 / 1.5 | as the single input it replaces |
 | `StopBufferTicks` | `StopBufferTicksLong` / `StopBufferTicksShort` | int | 1 / 1 | as the single input it replaces |
-| `StopMinAtrPct` | `StopMinAtrPctLong` / `StopMinAtrPctShort` | double | 10 / 10 | as the single input it replaces |
-| `StopMaxAtrPct` | `StopMaxAtrPctLong` / `StopMaxAtrPctShort` | double | 20 / 20 | as the single input it replaces |
+| `StopMinAtrPct` | `StopMinAtrPctLong` / `StopMinAtrPctShort` | double | 0.10 / 0.10 | as the single input it replaces |
+| `StopMaxAtrPct` | `StopMaxAtrPctLong` / `StopMaxAtrPctShort` | double | 0.20 / 0.20 | as the single input it replaces |
 | `TargetOffsetTicks` | `TargetOffsetTicksLong` / `TargetOffsetTicksShort` | int | 2 / 2 | as the single input it replaces |
 | `MinRR` | `MinRRLong` / `MinRRShort` | double | 1.0 / 1.0 | as the single input it replaces |
 | `TargetR` | `TargetRLong` / `TargetRShort` | double | 1.0 / 1.0 | as the single input it replaces |
@@ -251,6 +301,8 @@ Prefix `OF-01`.
 - EXIT reasons add `FLOW-WARN`. Exit lines carry R, MFE and MAE (Prog §8; Keller B4 §8.4 step 9). The rest as Prog §8 (`STOP`, `TARGET`, `NEWS`, `FLATBY`, …).
 - `journalArm("OF01LE", entry, stop, t1, ctx)` with ctx = zone id, d, RR, quality tier and source. `logSignal` on every test (traded or skipped) for K-SH / K-FL.
 
+
+**Rev 1.7, code on `main`:** the port writes only `journalArm("OF01LE"|"OF01SE", entry, stop, target)` when a zone is created, plus `logMissingData("Data2")` when Data2 is missing. There are no `ZONE` / `ARM` / `TEST` / `CANCEL` / `PLAN` lines, no `logSignal` and no R / MFE / MAE exit lines.
 ## 10. Test plan (holdout owner-approved, Prog §5.1)
 - **Holdout (owner, 2026-11-10 19:53 ET: "18 months for OF-01 only is fine"):** OF-01 uses the rolling 18-month cut, **2025-05-01** as of 2026-11-10, recorded per run. The holdout is 2025-05-01 onward and stays sealed.
 - **Usable bid/ask span.** The catalogue's data notes (YV-01, YV-02, YV-04, YV-07 and OF-09 in v2.7) record **@ES bid/ask only from 2024-10-28** (dxFeed ticks from about 2024-10-27). The NQ start is not given (VERIFY). The OF-01 span is therefore about **28 Oct 2024 → 30 Apr 2025**: about 6 months, roughly 125 RTH sessions (a calendar count, not a data check).
@@ -279,6 +331,8 @@ Prefix `OF-01`.
 Prog §6 + the K-SH kill, on the §10 split (validation Mar–Apr 2025). `catalogue-default`. Below the sample minimums, the verdict is "no evaluation" or "inconclusive".
 
 ## 12. Implementation checklist
+**Rev 1.7 status:** none of these items is done on `main` as specified; the file is the Example 38 port (see "Current code on `main`"). The full-spec rebuild is still to be done (decision 3 of 2026-11-22).
+
 - [ ] Resolve §2 VERIFY: build a 30m footprint from six 5m footprints (summed rows), reusing `_OrderFlow.Stacked` if a `FootprintBar` can be built, else a sandbox helper. Unit-test it against T6 and a native 30m chart.
 - [ ] Zone store: one zone per separate run; life until test / roll / `ZoneMaxSessions`; `MinAwayBars` arming; first-test-spent logic (including ETH tests); slice cancel.
 - [ ] Entry: zone-edge limit (primary); variant K behind `EntryMode` (aggression trigger, opposing-stack stand-down, VW-01 trend-day classifier reuse, drive-extreme T1, nPOC/HVN runner, chained-origin rungs). Zone age and escaped-balance options.
@@ -318,6 +372,9 @@ Prog §6 + the K-SH kill, on the §10 split (validation Mar–Apr 2025). `catalo
 8. Prog §10 batch-wide items.
 9. ~~**Short side (rev 1.5, §5a):** accept the PROPOSED selling-stack mirror with identical numbers, or first re-read Dale pp.74–76 / 124–136 for the selling case? Also confirm the new explicit `Side` input (default `Both`).~~ **Owner-approved 2026-11-11 09:52 ET**: the selling-stack mirror is accepted for now; testing must confirm the short trades (§5a note, §10). Separate short values (§8.2).
 10. ~~The explicit `Side` input (default `Both`, rev 1.5) was not covered by the 09:52 ET answers: confirm it (it is also how a flagged losing side is switched off, Prog §6 item 12)?~~ **Owner-approved 2026-11-11 10:08 ET** (Ettienne: *"1. Yes   2. Yes   3. Yes   4. Yes"*), answer 4: `Side` input, default `Both`.
+11. **Rev 1.7, full-spec rebuild still pending:** the code on `main` is the Example 38 port. Should Coder rebuild OF-01 to this spec (decision 3 of 2026-11-22, `specs/batch1-full-spec-plan.md`), as PS-02 was rebuilt, or keep the port for now? Until then the code differs from the target on: zones from 1-minute Data1 footprints instead of 30m aggregates, `minVol` 10 (placeholder) instead of 1, the close-location filter always on, one zone at a time (first passing run), the ATR move-away instead of `MinAwayBars`, the 1 R target instead of the HVN target, a full exit with no runner, aggression trail or warnings, no band, no variant K, no rule inputs or Long/Short pairs, and no news handling (§ "Current code").
+12. **Rev 1.7, code observation for Coder:** once a zone is armed, the first-test check `m_armed && l <= m_zHi` (short: `h >= m_zLo`) runs **before** the limit is sent on that bar and returns, so the bar on which price first reaches the zone edge spends the zone without sending `OF01LE` / `OF01SE`; on the earlier armed bars the limit rests at the edge, so a fill needs the limit to have been working from a previous bar and to fill on the test bar. Also, `m_resting.On` is never set `true` (as PS-01, spec 02 §14 item 7). Coder to check whether the limit can fill on the first test as Dale describes.
+13. ~~Cost floor on a symbol with no cost row~~ **Resolved (Ettienne, 2026-12-20):** all signals log one startup `Warning` and keep running with stops unchanged; OF-01 uses `optionalCostFloor(1)` since #230.
 
 ## 15. Sources
 - Trader Dale, *ORDER FLOW: Trading Setups (The Insider's Guide To Trading)*, Kindle reader page labels (±2), read by Ettienne 2026-11-10:
