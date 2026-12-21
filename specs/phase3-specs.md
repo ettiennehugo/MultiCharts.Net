@@ -1,6 +1,6 @@
 # Phase 3 specs: VP helpers, small items, M-GMM
 
-**Rev 1.1, 2026-11-22 (CT): Confirmed by Ettienne 2026-11-22** (decision 1 of 2026-11-22). §0.3 now states the roll rule: the CME roll-date table is the roll, the gap is a confirmation journal, and an off-table gap is a Warning. The S4 Series window note and the A-ROLL trace window are updated for the holdout. Docs only; nothing else in this file changed. **Rev 1, 2026-10-21 (ET).** Written for Coder. Checked against `github.com/ettiennehugo/MultiCharts.Net` `main` @ `e37a933` (PR #17 merged). MC API facts are taken from the Programming Guide (`/workspace/mc-docs/01M5BF386FDT0VH0AYQBMXHEF2.pdf`, "PG"). Anything the PG does not state is marked **PROBE**.
+**Rev 1.2, 2026-12-21 (CT): records the 2026-12-21 MiniPC Probe P3 result in S2 (the daily close tracks the 16:00 ET close; official settlement not compared; P3 stays open). Docs only; nothing else in this file changed.** **Rev 1.1, 2026-11-22 (CT): Confirmed by Ettienne 2026-11-22** (decision 1 of 2026-11-22). §0.3 now states the roll rule: the CME roll-date table is the roll, the gap is a confirmation journal, and an off-table gap is a Warning. The S4 Series window note and the A-ROLL trace window are updated for the holdout. Docs only; nothing else in this file changed. **Rev 1, 2026-10-21 (ET).** Written for Coder. Checked against `github.com/ettiennehugo/MultiCharts.Net` `main` @ `e37a933` (PR #17 merged). MC API facts are taken from the Programming Guide (`/workspace/mc-docs/01M5BF386FDT0VH0AYQBMXHEF2.pdf`, "PG"). Anything the PG does not state is marked **PROBE**.
 
 **Sources:** `trading-idea-catalogue.md` (§2.4a and the Needs lines), `specs/missing-functionality-specs.md` rev 4 ("MFS"), `specs/missing-functionality-review-analyst1.md`, `reviews/analyst-base-class-spec.md` rev 2.7 ("BCS"), `specs/m-port-spec.md`, and `trading-ideas-analyst2.md` ("A2").
 
@@ -561,7 +561,7 @@ The catalogue files these under "M-GMM (deferred)" (A2-25, A2-26) or lists them 
   - `EDailyClose closeBasis = RthValue`.
 - **Close basis.** A2 defines returns on **RTH close-to-close** (A2 l.926; A2-56: "RTH closes").
   - With `dataStream = 0` (aggregate Data1), the day's RTH close = the close of the last bar stamped ≤ `RthValueEndEt(day)` (16:00 ET, or the early close).
-  - On a daily Data n stream, what the daily close is (settlement vs last) is **PROBE P3**, which is still open. In that case journal `DAILY closeBasis=Bar (P3 unverified)`.
+  - On a daily Data n stream, what the daily close is (settlement vs last) is **PROBE P3**, which is still open. **MiniPC 2026-12-21** (`DailyP3_probe.csv`, run `b7c5adbc`, `@ES` Daily 24h, 2024-12-09..13): the daily bars are stamped 16:00 and their close is within 6 ticks of the 16:00 ET 1-minute close on the four non-roll sessions (0, −6, +2, +4 ticks; +280 on the 2024-12-13 roll day), further from 16:15 and 17:00. Official CME settlement was not compared, so P3 stays open (`live-check-sheet.md` Check 5). In that case journal `DAILY closeBasis=Bar (P3 unverified)`.
 - **HV(n):**
   - r_t = ln(rc_t / rc_{t−1}) on the RTH-close series, **ratio-adjusted** for rolls (`Day.rc`, MFS §0.3).
   - HV_n = √252 × the sample SD (n − 1) of the last n completed days' r. It is NaN until n + 1 closes exist.
