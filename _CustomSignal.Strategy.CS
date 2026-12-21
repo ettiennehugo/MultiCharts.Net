@@ -7638,13 +7638,15 @@ namespace PowerLanguage.Strategy
 			}
 		}
 
-		/// <summary>T-C2: the GX floor when the host left ExitMarket.FloorTicks at 0. Goes through requireCostFloor, so an unknown floor
-		/// fails loudly instead of running GX with no floor (it returned 0 before T-C2).</summary>
-		protected virtual int gxFloorTicks() { return requireCostFloor(1); }
+		/// <summary>T-C2: the GX floor when the host left ExitMarket.FloorTicks at 0. Ettienne 2026-12-20 (all signals): goes through
+		/// optionalCostFloor, so a symbol with no cost row logs one Warning and GX runs with no floor (0 = no widening); a symbol with a
+		/// cost row gets its floor, and any other unknown floor still fails loudly through requireCostFloor (Error + throw
+		/// unknown-field:cost) instead of running GX with no floor.</summary>
+		protected virtual int gxFloorTicks() { return optionalCostFloor(1); }
 
 		private bool m_noCostRowWarned;
 
-		/// <summary>Ettienne 2026-12-16 (voice call; D-10 spec rev 1.10): for the D-10 order-flow roots only, a symbol with no M-INSTR cost row
+		/// <summary>Ettienne 2026-12-16 (voice call; D-10 spec rev 1.10), extended to all signals by Ettienne 2026-12-20: a symbol with no M-INSTR cost row
 		/// at all (floor(Unknown src=no-cost), e.g. PLTR) gets no cost floor: one Warning per run, return 0, and the stop distance stays
 		/// unchanged (no widening). A known floor is returned unchanged. Every other unknown floor, including a symbol that has a cost row
 		/// but no known floor (no-preset, cost-class-mismatch) and no profile or an invalid config, still goes through requireCostFloor

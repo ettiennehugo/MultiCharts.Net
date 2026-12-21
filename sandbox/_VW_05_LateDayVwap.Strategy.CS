@@ -280,7 +280,7 @@ namespace PowerLanguage.Strategy
 				atr = atr30();
 			}
 			if (double.IsNaN(atr)) return;
-			double r = Math.Max(atr, requireCostFloor(1) * tick);
+			double r = Math.Max(atr, optionalCostFloor(1) * tick);
 			int q = entryOpen() ? proposeSize(a, px, px - a * r) : 0;   // #159 / T-SR2: the shared sizer (arms M-PORT); 0 logs "size 0 (<cap>)"
 			if (entryOpen() && q < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"VW-05 {Bars.Time[0]:yyyy-MM-dd} skip: stop {r / tick:F0} ticks, sizer q 0"); return; }
 			m_stop = px - a * r;

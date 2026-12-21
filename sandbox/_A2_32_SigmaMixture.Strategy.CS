@@ -251,7 +251,7 @@ namespace PowerLanguage.Strategy
 			double stop = longSide ? below : above;
 			if (double.IsNaN(stop)) { logSkip("stop unknown", "the stop is NaN"); m_done = true; return; }
 			stop = longSide ? stop - tick : stop + tick;
-			double floor = requireCostFloor(1) * tick;
+			double floor = optionalCostFloor(1) * tick;
 			if ((longSide ? entry - stop : stop - entry) < floor) stop = entry - (longSide ? floor : -floor);
 			double target = longSide ? above : below;
 			double risk = Math.Abs(entry - stop);

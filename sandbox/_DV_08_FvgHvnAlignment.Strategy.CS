@@ -243,7 +243,7 @@ namespace PowerLanguage.Strategy
 			bool aligned = false;
 			foreach (Node n in rp.hvns)
 				if (Math.Abs(lv.price - n.high) <= Cfg.alignAtr * atr30 || Math.Abs(lv.price - n.low) <= Cfg.alignAtr * atr30) { aligned = true; break; }
-			double br = Cfg.f * atrD, sd = Math.Max(br, requireCostFloor(1) * tick);   // stop = max(structural, cost floor)
+			double br = Cfg.f * atrD, sd = Math.Max(br, optionalCostFloor(1) * tick);   // stop = max(structural, cost floor)
 			string why = !aligned ? "no HVN edge within 0.2 ATR30m" : null;   // T-SR2: the sizer sizes the limit on every bar it is sent
 			if (why != null) { if (journalOn()) trace(ETraceLevel.Journal, $"DV-08 {lv.tag} skip: {why}"); return; }
 			m_gap = f; m_level = lv.price; m_br = br; m_sd = sd;

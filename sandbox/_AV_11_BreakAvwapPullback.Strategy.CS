@@ -288,7 +288,7 @@ namespace PowerLanguage.Strategy
 				if (p != null && p.label == want)
 				{
 					double trig = m_longBreak ? BarsOfData(2).High[0] + tick : BarsOfData(2).Low[0] - tick;
-					double stop = m_longBreak ? Math.Min(av - Cfg.stopSigma * sig, trig - requireCostFloor(1) * tick) : Math.Max(av + Cfg.stopSigma * sig, trig + requireCostFloor(1) * tick);
+					double stop = m_longBreak ? Math.Min(av - Cfg.stopSigma * sig, trig - optionalCostFloor(1) * tick) : Math.Max(av + Cfg.stopSigma * sig, trig + optionalCostFloor(1) * tick);
 					m_q = proposeSize(m_longBreak ? 1 : -1, trig, stop);   // #159 / T-SR2: the shared sizer (arms M-PORT); 0 logs "size 0 (<cap>)"
 					if (m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, "AV-11 " + day.ToString("yyyy-MM-dd") + " skip: sizer q 0"); m_done = true; return; }
 					m_trigger = trig; m_stop = stop; m_target = m_longBreak ? m_vah + Cfg.targetW * m_w : m_val - Cfg.targetW * m_w;

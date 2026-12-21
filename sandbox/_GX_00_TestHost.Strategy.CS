@@ -246,7 +246,7 @@ namespace PowerLanguage.Strategy
 			mkt.EntryStop = structural;
 			mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0]; mkt.SwingLow = Bars.Low[0]; mkt.SwingHigh = Bars.High[0];
 			mkt.BarMinutes = 1; mkt.BarKind = EGxBarKind.Minute; mkt.ResolutionLabel = "1 min";
-			mkt.FloorTicks = requireCostFloor(1);   // T-C2 (#216): shared loud check; also covers the EmbedEngine = false path, whose planned stop is computed here before gxArmEntry
+			mkt.FloorTicks = optionalCostFloor(1);   // T-C2 (#216): shared check (optionalCostFloor, Ettienne 2026-12-20: no cost row = one Warning, floor 0); also covers the EmbedEngine = false path, whose planned stop is computed here before gxArmEntry
 			var cfg = new ExitConfig { InitialStop = EInitialStop.AtrMultiple, StopAtrMult = 1.5, StopAtrLength = 14, Id = "TH" };
 			double planned = _ExitEngine.InitialStop(EInitialStop.AtrMultiple, longSide, entry, mkt, cfg, true);
 			if (EmbedEngine)

@@ -732,6 +732,7 @@ namespace PowerLanguage.Strategy
 		private bool m_invalid, m_cfgLogged;
 		private int m_sig = 1;            // the 5m signal stream
 		private int m_floorTicks;
+		private bool m_floorResolved;   // Ettienne 2026-12-20 (all signals): the floor is resolved once per run (optionalCostFloor); 0 can mean no cost row
 		private int m_sigSeen = -1;
 
 		// Daily setup (section 4 item 1).
@@ -783,6 +784,7 @@ namespace PowerLanguage.Strategy
 			DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);
 			base.StartCalc();
 			resetRun();
+			ensureFloor();   // Ettienne 2026-12-20: resolve the cost floor at startup, so a symbol with no cost row logs its one Warning there
 			List<string> bad = _Ps02Rules.Validate(CompositeSessions, BalanceOverlapPct, AcceptClosesLong, AcceptClosesShort, StopWidthWLong, StopWidthWShort,
 				MaxEntropy, DeltaMinTicksLong, DeltaMinTicksShort, TargetWLong, TargetWShort, FailClosesLong, FailClosesShort, VolBeyondPctLong, VolBeyondPctShort,
 				EntryStartHHMM, EntryEndHHMM, FlatHHMM, NewsExitMinutes, RiskFractionPct, MaxSingleTradeNetProfitPct, OutlierRemovalPct, MechanicsStopWidth, MinT1RMultipleLong, MinT1RMultipleShort);
@@ -804,7 +806,7 @@ namespace PowerLanguage.Strategy
 
 		private void resetRun()
 		{
-			m_invalid = false; m_cfgLogged = false; m_sigSeen = -1; m_floorTicks = 0;
+			m_invalid = false; m_cfgLogged = false; m_sigSeen = -1; m_floorTicks = 0; m_floorResolved = false;
 			m_day = DateTime.MinValue; m_setupOk = false; m_done = false; m_cutoffLogDay = DateTime.MinValue;
 			m_balanceVols.Clear();
 			m_entrySentBar = -1; m_armedEntry = false;
@@ -1104,10 +1106,12 @@ namespace PowerLanguage.Strategy
 		}
 
 		/// <summary>M-INSTR 9.1 / Prog 9 item 1 + T-C2 (#216, Ettienne 2026-12-15: Error plus exception everywhere): the profile cost floor through the shared
-		/// requireCostFloor(1), which logs the Error and throws unknown-field:cost when the floor is unknown (was one Error and no trades). No fallback floor.</summary>
+		/// optionalCostFloor(1) (Ettienne 2026-12-20, all signals; was requireCostFloor(1), #216): a symbol with no cost row at all logs one startup
+		/// Warning and gets no floor (0: the stop is not widened); a known floor is used as before; a symbol that has a cost row but an unknown floor,
+		/// or no profile, still goes through requireCostFloor (Error + throw unknown-field:cost). No fallback floor. Resolved once per run.</summary>
 		private void ensureFloor()
 		{
-			if (m_floorTicks <= 0) m_floorTicks = requireCostFloor(1);
+			if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }
 		}
 
 		private List<double> destinations(int side)

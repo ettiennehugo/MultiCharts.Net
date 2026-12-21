@@ -270,7 +270,7 @@ namespace PowerLanguage.Strategy
 			if (!hostGate(side, out why)) { if (journalOn()) trace(ETraceLevel.Journal, $"PS-08 {Bars.Time[0]:yyyy-MM-dd HH:mm} gate blocked side {side}: {why}"); return; }
 			double edge = side > 0 ? s.ibHigh : s.ibLow, entry = BarsOfData(2).Close[0];
 			double stop = edge - side * Cfg.stopInsideIb * ib;
-			if (side * (entry - stop) < requireCostFloor(1) * tick) stop = entry - side * requireCostFloor(1) * tick;
+			if (side * (entry - stop) < optionalCostFloor(1) * tick) stop = entry - side * optionalCostFloor(1) * tick;
 			double r = Math.Abs(entry - stop);
 			m_q = entryOpen() ? proposeSize(side, entry, stop) : 0;
 			if (entryOpen() && m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"PS-08 {Bars.Time[0]:yyyy-MM-dd HH:mm} skip: sizer q 0 (stop {r / tick:F0} ticks)"); return; }

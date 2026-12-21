@@ -235,7 +235,7 @@ namespace PowerLanguage.Strategy
 		private void holdStop(int pos) { if (pos > 0) m_ls.Send(m_stop); else m_ss.Send(m_stop); }
 		private int floorTicks()
 		{
-			return requireCostFloor(1);   // T-C2/T-C3: Error + throw unknown-field:cost when unknown (no return-1 fallback)
+			return optionalCostFloor(1);   // T-C2/T-C3: Ettienne 2026-12-20 (all signals): no cost row = one Warning, floor 0, stop unchanged; any other unknown floor: Error + throw unknown-field:cost (no return-1 fallback)
 		}
 		private double widen(bool longSide, double entry, double stop)
 		{

@@ -260,7 +260,7 @@ namespace PowerLanguage.Strategy
 				m_runUp = m_runDn = 0; return;
 			}
 			double entry = Bars.Close[0], stop = level - side * Cfg.stopAtr * atr;
-			if (side * (entry - stop) < requireCostFloor(1) * tick) stop = entry - side * requireCostFloor(1) * tick;   // catalogue 2.1 floor
+			if (side * (entry - stop) < optionalCostFloor(1) * tick) stop = entry - side * optionalCostFloor(1) * tick;   // catalogue 2.1 floor
 			double r = Math.Abs(entry - stop);
 			m_q = entryOpen() ? proposeSize(side, entry, stop) : 0;
 			if (entryOpen() && m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"PS-24 {Bars.Time[0]:yyyy-MM-dd HH:mm} skip: sizer q 0 (stop {r / tick:F0} ticks)"); m_tradedToday = true; return; }

@@ -316,7 +316,7 @@ namespace PowerLanguage.Strategy
 			double vw = m_vwap[m_vwap.Count - 1], slope = vw - m_vwap[m_vwap.Count - 1 - Cfg.slopeBars];
 			double atr = averageTrueRange(Bars, Cfg.atrLength);
 			if (!(atr > 0) || Math.Sign(slope) != side || Math.Abs(slope) < slopeMin() * atr || Math.Sign(c - vw) != side) return;
-			double d = Math.Max(bracketFrac() * DailyContext.Atr20d, requireCostFloor(1) * tick);
+			double d = Math.Max(bracketFrac() * DailyContext.Atr20d, optionalCostFloor(1) * tick);
 			if (!(d > 0)) { if (journalOn()) trace(ETraceLevel.Journal, $"DV-15 {Bars.Time[0]:yyyy-MM-dd HH:mm} skip: bracket {d / tick:F0} ticks"); return; }
 			double entry = Math.Round(m_ema / tick) * tick;
 			int anchor = (int)Math.Round(entry / tick);

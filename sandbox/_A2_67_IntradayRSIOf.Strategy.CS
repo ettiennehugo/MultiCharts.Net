@@ -215,7 +215,7 @@ namespace PowerLanguage.Strategy
 			if (!(atr > 0)) return;
 			double entry = Bars.Close[0];
 			m_stop = entry - 2 * atr;
-			int ticks = requireCostFloor(1);   // T-C2/T-C3: M-INSTR cost floor; Error + throw unknown-field:cost when unknown (no 1-tick fallback)
+			int ticks = optionalCostFloor(1);   // T-C2/T-C3: M-INSTR cost floor; Ettienne 2026-12-20 (all signals): no cost row = one Warning, floor 0, stop unchanged; any other unknown floor: Error + throw unknown-field:cost (no 1-tick fallback)
 			if (entry - m_stop < ticks * tickSize()) m_stop = entry - ticks * tickSize();
 			m_q = entryOpen() ? proposeSize(1, entry, m_stop) : 0;   // #159 / T-SR2: the shared sizer
 			if (entryOpen() && m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, "A2-67 skip: sizer q 0"); m_done = true; return; }

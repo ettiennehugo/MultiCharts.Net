@@ -254,7 +254,7 @@ namespace PowerLanguage.Strategy
 			double atr = averageTrueRange(BarsOfData(2), Cfg.atrLength);
 			if (!(atr > 0)) return;
 			double lvl = side > 0 ? m_hiLvl : m_loLvl, stop = lvl - side * Cfg.stopAtr * atr;
-			if (side * (c - stop) < requireCostFloor(1) * tick) stop = c - side * requireCostFloor(1) * tick;
+			if (side * (c - stop) < optionalCostFloor(1) * tick) stop = c - side * optionalCostFloor(1) * tick;
 			double r = Math.Abs(c - stop);
 			if (!sized(c, stop)) { if (journalOn()) trace(ETraceLevel.Journal, $"PS-19 {day:yyyy-MM-dd} skip: sizer q 0 (stop {r / tick:F0} ticks)"); return; }
 			m_stop = stop; m_target = c + side * Cfg.targetR * r;

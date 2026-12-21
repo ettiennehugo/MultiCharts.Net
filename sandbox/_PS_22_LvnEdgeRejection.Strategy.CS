@@ -247,7 +247,7 @@ namespace PowerLanguage.Strategy
 				if (l <= z.high && BarsOfData(2).Close[1] > z.high && c > z.high + d && c >= mid) side = +1;       // support edge held
 				else if (h >= z.low && BarsOfData(2).Close[1] < z.low && c < z.low - d && c <= mid) side = -1;    // resistance edge held
 				if (side == 0) continue;
-				double stop = side > 0 ? Math.Min(l - tick, c - requireCostFloor(1) * tick) : Math.Max(h + tick, c + requireCostFloor(1) * tick);
+				double stop = side > 0 ? Math.Min(l - tick, c - optionalCostFloor(1) * tick) : Math.Max(h + tick, c + optionalCostFloor(1) * tick);
 				double r = Math.Abs(c - stop), target = c + side * r;
 				string why = null;
 				if (Cfg.hvnVeto && side > 0 && hvnCeilingBelow(c, target)) why = "1R target beyond HVN ceiling";

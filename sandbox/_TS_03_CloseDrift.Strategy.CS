@@ -268,7 +268,7 @@ namespace PowerLanguage.Strategy
 			if (!entryAllowed(out why)) return;
 			double atr = atr14Of5Minute();
 			if (double.IsNaN(atr)) return;
-			double r = Math.Max(atr, requireCostFloor(1) * tick);               // floor rule
+			double r = Math.Max(atr, optionalCostFloor(1) * tick);               // floor rule
 			double entry = Bars.Close[0];
 			m_q = entryOpen() ? proposeSize(side, entry, entry - side * r) : 0;   // #159 / T-SR2: the shared sizer
 			if (entryOpen() && m_q < 1) { if (journalOn()) trace(ETraceLevel.Journal, $"TS-03 {Bars.Time[0]:yyyy-MM-dd} skip: sizer q 0 (stop {r / tick:F0} ticks)"); return; }

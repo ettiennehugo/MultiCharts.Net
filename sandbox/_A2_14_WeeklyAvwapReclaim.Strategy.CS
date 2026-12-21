@@ -246,7 +246,7 @@ namespace PowerLanguage.Strategy
 			if (!slopeUp()) { m_below = 0; m_ready = false; return; }
 			double tick = tickSize();
 			double stop = m_lowBelow - 0.1 * atr;
-			double floor = requireCostFloor(1) * tick;
+			double floor = optionalCostFloor(1) * tick;
 			if (close - stop < floor) stop = close - floor;
 			double risk = close - stop;
 			if (!(risk > 0))   // T-SR2: the size (and its risk cap) is set by the shared sizer at the RTH open entry, not at the signal

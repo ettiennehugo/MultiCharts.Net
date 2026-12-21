@@ -312,7 +312,7 @@ namespace PowerLanguage.Strategy
 			{
 				if (double.IsNaN(m_stop)) m_stop = pos > 0 ? m_fhL - tick : m_fhH + tick;
 				double e = StrategyInfo.AvgEntryPrice;                                     // floor from the actual fill
-				if (Math.Abs(e - m_stop) < requireCostFloor(1) * tick) m_stop = e - Math.Sign(pos) * requireCostFloor(1) * tick;
+				if (Math.Abs(e - m_stop) < optionalCostFloor(1) * tick) m_stop = e - Math.Sign(pos) * optionalCostFloor(1) * tick;
 				if (pos > 0) m_lxStp.Send(m_stop); else m_sxStp.Send(m_stop);
 				return;
 			}
@@ -330,7 +330,7 @@ namespace PowerLanguage.Strategy
 				if (!buyOk && !sellOk) { if (journalOn()) trace(ETraceLevel.Journal, $"A2-56 {day:yyyy-MM-dd} skip: LBR {lbr:F1}"); return; }
 			}
 			double buy = m_fhH + tick, sell = m_fhL - tick;
-			double r = Math.Max(buy - sell, requireCostFloor(1) * tick);   // either side risks the first-hour range (+2 ticks), floored
+			double r = Math.Max(buy - sell, optionalCostFloor(1) * tick);   // either side risks the first-hour range (+2 ticks), floored
 			int qb = buyOk && entryOpen() ? proposeSize(1, buy, sell) : 0, qs = sellOk && entryOpen() ? proposeSize(-1, sell, buy) : 0;   // #159 / T-SR2: one proposal per leg
 			if (entryOpen() && qb < 1 && qs < 1) { if (!m_skip && journalOn()) trace(ETraceLevel.Journal, $"A2-56 {day:yyyy-MM-dd} skip: sizer q 0 (stop {r / tick:F0} ticks)"); m_skip = true; return; }
 			if (m_lastSide != 0) m_retried = true;

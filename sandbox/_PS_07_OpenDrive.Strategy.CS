@@ -267,7 +267,7 @@ namespace PowerLanguage.Strategy
 				if (p == null || p.label != (m_side > 0 ? EPivotLabel.HL : EPivotLabel.LH)) return;
 				m_trigger = m_side > 0 ? BarsOfData(2).High[0] + tick : BarsOfData(2).Low[0] - tick;
 				m_stop = m_side > 0 ? p.price - tick : p.price + tick;
-				if (m_side * (m_trigger - m_stop) < requireCostFloor(1) * tick) m_stop = m_trigger - m_side * requireCostFloor(1) * tick;
+				if (m_side * (m_trigger - m_stop) < optionalCostFloor(1) * tick) m_stop = m_trigger - m_side * optionalCostFloor(1) * tick;
 				if (journalOn()) journalArm(m_side > 0 ? "PS07LE" : "PS07SE", m_trigger, m_stop, double.NaN, null);
 			}
 			if (m_side > 0) { (entryOpen() && sizeEntry(1, m_trigger) ? m_leStp : null)?.Send(m_trigger, m_q); m_lxStp.Send(m_stop); } else { (entryOpen() && sizeEntry(-1, m_trigger) ? m_seStp : null)?.Send(m_trigger, m_q); m_sxStp.Send(m_stop); }

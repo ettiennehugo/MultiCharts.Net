@@ -264,7 +264,7 @@ namespace PowerLanguage.Strategy
 			double near = Cfg.nearAtr15 * pa15.Atr;
 			bool atLevel = (m_comp != null && Math.Abs(pb.price - m_comp.vah) <= near) || (dev != null && dev.poc > 0 && Math.Abs(pb.price - dev.poc) <= near);
 			if (!atLevel) return;
-			double tick = tickSize(), trig = BarsOfData(2).High[0] + tick, stop = Math.Min(hl.price - tick, trig - requireCostFloor(1) * tick);
+			double tick = tickSize(), trig = BarsOfData(2).High[0] + tick, stop = Math.Min(hl.price - tick, trig - optionalCostFloor(1) * tick);
 			string why = sh.price <= trig ? "15m swing high below trigger" : null;   // T-SR2: the sizer sizes the stop on every bar it is sent
 			if (why != null) { if (journalOn()) trace(ETraceLevel.Journal, $"MT-01 {day:yyyy-MM-dd} skip: {why}"); m_done = true; return; }
 			m_trigger = trig; m_stop = stop; m_target = sh.price;

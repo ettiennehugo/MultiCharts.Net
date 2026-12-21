@@ -266,7 +266,7 @@ namespace PowerLanguage.Strategy
 				m_inside = inside ? m_inside + 1 : 0;
 				if (m_inside < Cfg.insideCloses) return;
 				double trig = m_side < 0 ? BarsOfData(2).Low[0] - tick : BarsOfData(2).High[0] + tick;
-				double stop = m_side < 0 ? Math.Max(s.rthHigh + tick, trig + requireCostFloor(1) * tick) : Math.Min(s.rthLow - tick, trig - requireCostFloor(1) * tick);
+				double stop = m_side < 0 ? Math.Max(s.rthHigh + tick, trig + optionalCostFloor(1) * tick) : Math.Min(s.rthLow - tick, trig - optionalCostFloor(1) * tick);
 				if (m_side * (m_poc - trig) <= 0)
 				{ if (journalOn()) trace(ETraceLevel.Journal, $"PS-05 {day:yyyy-MM-dd} skip: target behind trigger"); m_done = true; return; }
 				m_trigger = trig; m_stop = stop;
