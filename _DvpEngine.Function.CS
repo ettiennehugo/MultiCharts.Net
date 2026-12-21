@@ -192,6 +192,9 @@ namespace PowerLanguage.Function
 		public const int MaxDeg = DvpConst.MaxDegree;
 		readonly int m_capacity;
 		readonly double[] m_u, m_w, m_yt, m_fit, m_pPrev, m_pCur, m_pNext;
+		readonly double[][] m_yhatByDeg;
+		readonly double[] m_resid;
+		int m_residDeg = -1, m_cachedUN = -1;
 
 		public readonly double[] A = new double[MaxDeg + 1], B = new double[MaxDeg + 1], N = new double[MaxDeg + 1], C = new double[MaxDeg + 1];
 		public readonly double[] Sse = new double[MaxDeg + 1], Sigma = new double[MaxDeg + 1], R2 = new double[MaxDeg + 1], Bic = new double[MaxDeg + 1];
@@ -217,6 +220,9 @@ namespace PowerLanguage.Function
 			m_capacity = capacity;
 			m_u = new double[capacity]; m_w = new double[capacity]; m_yt = new double[capacity]; m_fit = new double[capacity];
 			m_pPrev = new double[capacity]; m_pCur = new double[capacity]; m_pNext = new double[capacity];
+			m_yhatByDeg = new double[MaxDeg + 1][];
+			for (int k = 0; k <= MaxDeg; k++) m_yhatByDeg[k] = new double[capacity];
+			m_resid = new double[capacity];
 		}
 
 		public int Capacity { get { return m_capacity; } }
@@ -232,7 +238,7 @@ namespace PowerLanguage.Function
 		/// <summary>Fit degrees 0..dTop without the dCap rule (reference parity tests use d up to 3 at n = 12).</summary>
 		public bool FitRaw(double[] y, double[] v, int n, int dTop, bool weightVol)
 		{
-			Valid = false; UsedFallback = false; WeightsFellBack = false; this.n = n;
+			Valid = false; UsedFallback = false; WeightsFellBack = false; this.n = n; m_residDeg = -1;
 			if (n < DvpConst.MinBars || n > m_capacity || dTop < 0 || dTop > MaxDeg || dTop > n - 2) return false;
 			for (int k = 0; k <= MaxDeg; k++) { A[k] = B[k] = N[k] = C[k] = 0; Sse[k] = Sigma[k] = R2[k] = Bic[k] = double.NaN; }
 
@@ -243,16 +249,37 @@ namespace PowerLanguage.Function
 				for (int i = 0; i < n; i++) { double x = v[i]; if (x > 0 && !double.IsInfinity(x)) sv += x; }
 				if (!(sv > 0) || double.IsInfinity(sv)) { WeightsFellBack = true; weightVol = false; }
 			}
-			double sc = weightVol ? n / sv : 0;
-			for (int i = 0; i < n; i++) { double x = weightVol ? v[i] : 1; m_w[i] = weightVol ? ((x > 0 && !double.IsInfinity(x)) ? x * sc : 0) : 1; }
-
-			// DV-3.1 coordinates, DV-3.2 de-mean
+			// DV-3.1 coordinates (cached per n — avoids n divisions per window)
 			Ctr = (n - 1) / 2.0; Scl = Math.Max((n - 1) / 2.0, 1e-9);
-			double sw = 0, swy = 0;
-			for (int i = 0; i < n; i++) { m_u[i] = (i - Ctr) / Scl; sw += m_w[i]; swy += m_w[i] * y[i]; }
-			SumW = sw; YBar = swy / sw;
-			double s2 = 0;
-			for (int i = 0; i < n; i++) { double t = y[i] - YBar; m_yt[i] = t; s2 += m_w[i] * t * t; m_fit[i] = 0; m_pPrev[i] = 0; m_pCur[i] = 1; }
+			if (m_cachedUN != n)
+			{
+				double ctr = Ctr, scl = Scl;
+				for (int i = 0; i < n; i++) m_u[i] = (i - ctr) / scl;
+				m_cachedUN = n;
+			}
+
+			// DV-3.2 weights & de-mean
+			double sw = 0, swy = 0, s2 = 0;
+			if (weightVol)
+			{
+				double sc = n / sv;
+				for (int i = 0; i < n; i++)
+				{
+					double x = v[i];
+					double wi = (x > 0 && !double.IsInfinity(x)) ? x * sc : 0;
+					m_w[i] = wi; sw += wi; swy += wi * y[i];
+				}
+				SumW = sw; YBar = swy / sw;
+				double yBar0 = YBar;
+				for (int i = 0; i < n; i++) { double t = y[i] - yBar0; m_yt[i] = t; s2 += m_w[i] * t * t; m_pPrev[i] = 0; m_pCur[i] = 1; }
+			}
+			else
+			{
+				for (int i = 0; i < n; i++) { m_w[i] = 1; swy += y[i]; }
+				sw = n; SumW = sw; YBar = swy / sw;
+				double yBar0 = YBar;
+				for (int i = 0; i < n; i++) { double t = y[i] - yBar0; m_yt[i] = t; s2 += t * t; m_pPrev[i] = 0; m_pCur[i] = 1; }
+			}
 			Swy2 = s2;
 
 			// DV-3.3 recurrence, DV-3.4 SSE per degree
@@ -262,7 +289,19 @@ namespace PowerLanguage.Function
 			for (int k = 0; k <= dTop; k++)
 			{
 				double nk = 0, ak = 0, ck = 0;
-				for (int i = 0; i < n; i++) { double wp = m_w[i] * pCur[i]; nk += wp * pCur[i]; ak += wp * pCur[i] * m_u[i]; ck += wp * m_yt[i]; }
+				if (weightVol)
+				{
+					for (int i = 0; i < n; i++) { double p = pCur[i]; double wp = m_w[i] * p; double wpp = wp * p; nk += wpp; ak += wpp * m_u[i]; ck += wp * m_yt[i]; }
+				}
+				else if (k == 0)
+				{
+					nk = n;
+					for (int i = 0; i < n; i++) { ak += m_u[i]; ck += m_yt[i]; }
+				}
+				else
+				{
+					for (int i = 0; i < n; i++) { double p = pCur[i]; double pp = p * p; nk += pp; ak += pp * m_u[i]; ck += p * m_yt[i]; }
+				}
 				if (k > 0 && !(nk > DvpConst.BreakdownRel * N[0]))
 				{
 					// recurrence breakdown: degrees >= k are not identifiable; they repeat degree k-1 with SSE from the residual pass
@@ -274,18 +313,37 @@ namespace PowerLanguage.Function
 				}
 				N[k] = nk; A[k] = ak / nk; B[k] = k == 0 ? 0 : nk / N[k - 1]; C[k] = ck / nk;
 				double c = C[k];
-				for (int i = 0; i < n; i++) m_fit[i] += c * pCur[i];
+				double[] yk = m_yhatByDeg[k];
+				double yBar = YBar;
+				if (k < dTop)
+				{
+					double a = A[k], b = B[k];
+					if (k == 0)
+					{
+						for (int i = 0; i < n; i++) { m_fit[i] = c; yk[i] = yBar + c; pNext[i] = m_u[i] - a; }
+					}
+					else
+					{
+						for (int i = 0; i < n; i++)
+						{
+							double pc = pCur[i];
+							double f = m_fit[i] + c * pc;
+							m_fit[i] = f; yk[i] = yBar + f;
+							pNext[i] = (m_u[i] - a) * pc - b * pPrev[i];
+						}
+					}
+					double[] t = pPrev; pPrev = pCur; pCur = pNext; pNext = t;
+				}
+				else
+				{
+					if (k == 0) { for (int i = 0; i < n; i++) { m_fit[i] = c; yk[i] = yBar + c; } }
+					else { for (int i = 0; i < n; i++) { double f = m_fit[i] + c * pCur[i]; m_fit[i] = f; yk[i] = yBar + f; } }
+				}
 				cum += c * c * nk;
 				double s = s2 - cum;
 				if (s < -DvpConst.SseEps * s2) { s = ResidualSse(n); UsedFallback = true; }
 				Sse[k] = s < 0 ? 0 : s;
 				Finish(k, n, lnN);
-				if (k < dTop)
-				{
-					double a = A[k], b = B[k];
-					for (int i = 0; i < n; i++) pNext[i] = (m_u[i] - a) * pCur[i] - b * pPrev[i];
-					double[] t = pPrev; pPrev = pCur; pCur = pNext; pNext = t;
-				}
 			}
 			if (UsedFallback) FallbackCount++;
 			DTop = dTop; Valid = true; Deg = Math.Min(1, MaxValidDeg); Calibrating = false;
@@ -339,7 +397,28 @@ namespace PowerLanguage.Function
 			return YBar + s;
 		}
 
-		public double Yhat(double u, int d) { double h, g; return Eval(u, d, out h, out g); }
+		public double Yhat(double u, int d)
+		{
+			d = Dc(d);
+			double pPrev = 0, p = 1, s = C[0];
+			for (int k = 0; k < d; k++)
+			{
+				double pn = (u - A[k]) * p - B[k] * pPrev;
+				pPrev = p; p = pn;
+				s += C[k + 1] * p;
+			}
+			return YBar + s;
+		}
+		internal double[] YhatArray(int d) { return m_yhatByDeg[Dc(d)]; }
+		void EnsureResid(int d)
+		{
+			if (m_residDeg == d) return;
+			double[] yh = m_yhatByDeg[d];
+			double yBar = YBar;
+			int cnt = n;
+			for (int i = 0; i < cnt; i++) m_resid[i] = m_yt[i] - (yh[i] - yBar);
+			m_residDeg = d;
+		}
 		public double Yhat(double u) { return Yhat(u, Deg); }
 		public double Leverage(double u, int d) { double h, g; Eval(u, d, out h, out g); return h; }
 		public double Leverage(double u) { return Leverage(u, Deg); }
@@ -359,15 +438,25 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>Residual of window bar i at degree d (y_i - yhat_i, computed on the de-meaned series).</summary>
-		public double Resid(int i, int d) { double h, g; return m_yt[i] - (Eval(m_u[i], d, out h, out g) - YBar); }
+		public double Resid(int i, int d) { d = Dc(d); return m_yt[i] - (m_yhatByDeg[d][i] - YBar); }
 
 		/// <summary>In-sample coverage: share of window bars with |y - yhat| &lt;= k sigma at degree d (DV-3.6 cov_in).</summary>
 		public double CovIn(int d, double k)
 		{
 			d = Dc(d);
-			double band = k * Sigma[d]; int c = 0;
-			for (int i = 0; i < n; i++) if (Math.Abs(Resid(i, d)) <= band) c++;
-			return (double)c / n;
+			double band = k * Sigma[d]; int c = 0, cnt = n;
+			if (d == Deg || d == m_residDeg)
+			{
+				EnsureResid(d);
+				for (int i = 0; i < cnt; i++) if (Math.Abs(m_resid[i]) <= band) c++;
+			}
+			else
+			{
+				double[] yh = m_yhatByDeg[d];
+				double yBar = YBar;
+				for (int i = 0; i < cnt; i++) if (Math.Abs(m_yt[i] - (yh[i] - yBar)) <= band) c++;
+			}
+			return (double)c / cnt;
 		}
 
 		/// <summary>
@@ -393,17 +482,19 @@ namespace PowerLanguage.Function
 		public void ResidualStats(int d, out double dw, out double skew)
 		{
 			d = Dc(d);
+			EnsureResid(d);
 			double num = 0, den = 0, prev = 0, m1 = 0;
-			for (int i = 0; i < n; i++)
+			int cnt = n;
+			for (int i = 0; i < cnt; i++)
 			{
-				double e = Resid(i, d);
-				if (i > 0) num += (e - prev) * (e - prev);
+				double e = m_resid[i];
+				if (i > 0) { double diff = e - prev; num += diff * diff; }
 				den += e * e; m1 += e; prev = e;
 			}
-			m1 /= n;
+			m1 /= cnt;
 			double m2 = 0, m3 = 0;
-			for (int i = 0; i < n; i++) { double e = Resid(i, d) - m1; m2 += e * e; m3 += e * e * e; }
-			m2 /= n; m3 /= n;
+			for (int i = 0; i < cnt; i++) { double e = m_resid[i] - m1; double e2 = e * e; m2 += e2; m3 += e2 * e; }
+			m2 /= cnt; m3 /= cnt;
 			dw = den > 0 ? num / den : double.NaN;
 			skew = m2 > 0 ? m3 / Math.Pow(m2, 1.5) : double.NaN;
 		}
@@ -435,6 +526,10 @@ namespace PowerLanguage.Function
 		readonly double[][] m_hvnSlots, m_lvnSlots;        // slot pool refilled into the lists before every call
 		readonly DvpNode[] m_cand;                         // node-selection scratch
 		readonly bool[] m_taken;
+		readonly double[] m_rl, m_rh, m_rw;                // cached row bounds [-span + r*wz, rl + wz] for current (R, span)
+		int m_cachedR = -1;
+		double m_cachedSpan = double.NaN, m_invWz;
+		bool m_uniformRowW;
 		double m_selSpan, m_selWz;
 		public readonly DvpNode[] Hvn, Lvn;                // selected nodes, ascending z; counts HvnCount / LvnCount
 		public int HvnCount { get; private set; }
@@ -476,6 +571,7 @@ namespace PowerLanguage.Function
 			m_hvnSlots = new double[slots][]; m_lvnSlots = new double[slots][];
 			for (int i = 0; i < slots; i++) { m_hvnSlots[i] = new double[2]; m_lvnSlots[i] = new double[2]; }
 			m_cand = new DvpNode[slots]; m_taken = new bool[slots];
+			m_rl = new double[manRows]; m_rh = new double[manRows]; m_rw = new double[manRows];
 			Hvn = new DvpNode[2 * 10]; Lvn = new DvpNode[2 * 10];   // maxNodes <= 10 per side (DvpConfig.Validate)
 			Clear();
 		}
@@ -526,13 +622,104 @@ namespace PowerLanguage.Function
 			double a = Math.Max(loZ, -span), b = Math.Min(hiZ, span), inside = 0;
 			if (b > a)
 			{
-				int r0 = (int)Math.Floor((a + span) / wz), r1 = (int)Math.Floor((b + span) / wz);
+				int r0 = (int)((a + span) / wz), r1 = (int)((b + span) / wz);
 				if (r0 < 0) r0 = 0; if (r1 > R - 1) r1 = R - 1;
 				for (int r = r0; r <= r1; r++)
 				{
 					double rl = -span + r * wz, rh = rl + wz;
-					double ov = Math.Min(b, rh) - Math.Max(a, rl);
+					double ov = (b < rh ? b : rh) - (a > rl ? a : rl);
 					if (ov > 0) { double dep = v * (ov / len); rows[r] += dep; inside += dep; }
+				}
+			}
+			double tail = v - inside;
+			return tail > 0 ? tail : 0;
+		}
+
+		void EnsureRowBounds(int R, double span, double wz)
+		{
+			if (m_cachedR == R && m_cachedSpan == span) return;
+			bool uniform = true;
+			for (int r = 0; r < R; r++)
+			{
+				double rl = -span + r * wz, rh = rl + wz, rw = rh - rl;
+				m_rl[r] = rl; m_rh[r] = rh; m_rw[r] = rw;
+				if (rw != wz) uniform = false;
+			}
+			m_cachedR = R; m_cachedSpan = span; m_invWz = 1.0 / wz; m_uniformRowW = uniform;
+		}
+
+		double DepositFast(double[] rows, int R, double span, double wz, double loZ, double hiZ, double v)
+		{
+			if (!(v > 0) || double.IsInfinity(v)) return 0;
+			if (hiZ < loZ) { double t = loZ; loZ = hiZ; hiZ = t; }
+			double len = hiZ - loZ;
+			if (!(len > 0))
+			{
+				double fr = Math.Floor((loZ + span) / wz);
+				if (fr >= 0 && fr < R) { rows[(int)fr] += v; return 0; }
+				return v;
+			}
+			double negSpan = -span;
+			double a = loZ > negSpan ? loZ : negSpan;
+			double b = hiZ < span ? hiZ : span;
+			double inside = 0;
+			if (b > a)
+			{
+				double invWz = m_invWz;
+				double[] rlArr = m_rl, rhArr = m_rh;
+				int r0 = (int)((a + span) * invWz);
+				if (r0 < 0) r0 = 0;
+				else if (r0 >= R) r0 = R - 1;
+				else if (r0 > 0 && rlArr[r0] > a) r0--;
+				else if (r0 < R - 1 && rhArr[r0] <= a) r0++;
+
+				int r1 = (int)((b + span) * invWz);
+				if (r1 < 0) r1 = 0;
+				else if (r1 >= R) r1 = R - 1;
+				else if (r1 > 0 && rlArr[r1] > b) r1--;
+				else if (r1 < R - 1 && rhArr[r1] < b) r1++;
+
+				if (r0 == r1)
+				{
+					double rl = rlArr[r0], rh = rhArr[r0];
+					double ov = (b < rh ? b : rh) - (a > rl ? a : rl);
+					if (ov > 0)
+					{
+						double dep = ov == len ? v : v * (ov / len);
+						rows[r0] += dep; inside = dep;
+					}
+				}
+				else if (r1 - r0 >= 2 && rlArr[r0 + 1] >= a && rhArr[r1 - 1] <= b)
+				{
+					double rl = rlArr[r0], rh = rhArr[r0];
+					double ov = (b < rh ? b : rh) - (a > rl ? a : rl);
+					if (ov > 0) { double dep = v * (ov / len); rows[r0] += dep; inside += dep; }
+					if (m_uniformRowW)
+					{
+						double depMid = v * (wz / len);
+						for (int r = r0 + 1; r < r1; r++) { rows[r] += depMid; inside += depMid; }
+					}
+					else
+					{
+						double[] rwArr = m_rw;
+						for (int r = r0 + 1; r < r1; r++)
+						{
+							double rw = rwArr[r];
+							if (rw > 0) { double dep = v * (rw / len); rows[r] += dep; inside += dep; }
+						}
+					}
+					rl = rlArr[r1]; rh = rhArr[r1];
+					ov = (b < rh ? b : rh) - (a > rl ? a : rl);
+					if (ov > 0) { double dep = v * (ov / len); rows[r1] += dep; inside += dep; }
+				}
+				else
+				{
+					for (int r = r0; r <= r1; r++)
+					{
+						double rl = rlArr[r], rh = rhArr[r];
+						double ov = (b < rh ? b : rh) - (a > rl ? a : rl);
+						if (ov > 0) { double dep = v * (ov / len); rows[r] += dep; inside += dep; }
+					}
 				}
 			}
 			double tail = v - inside;
@@ -557,19 +744,104 @@ namespace PowerLanguage.Function
 			int R = RowsEffFor(m_manRows, manSpan, sigma, tick);
 			double wz = 2.0 * manSpan / R;
 			RowsEff = R; Span = manSpan; Wz = wz; Sigma = sigma;
+			EnsureRowBounds(R, manSpan, wz);
 			double[] rows = m_rowsBy[R]; Array.Clear(rows, 0, R);
 			bool split = m_upBy != null && up != null && down != null;
 			double[] ur = split ? m_upBy[R] : null, dr = split ? m_downBy[R] : null;
 			if (split) { Array.Clear(ur, 0, R); Array.Clear(dr, 0, R); }
+			double[] yhat = fit.YhatArray(d);
 			double tail = 0, total = 0, ut = 0, dt = 0;
-			for (int i = 0; i < n; i++)
+			if (!split)
 			{
-				double v = vol[i];
-				if (!(v > 0) || double.IsInfinity(v)) continue;
-				double c = fit.Yhat(fit.U(i), d), lo = (low[i] - c) / sigma, hi = (high[i] - c) / sigma;
-				total += v;
-				tail += Deposit(rows, R, manSpan, wz, lo, hi, v);
-				if (split) { ut += Deposit(ur, R, manSpan, wz, lo, hi, up[i]); dt += Deposit(dr, R, manSpan, wz, lo, hi, down[i]); }
+				double negSpan = -manSpan, invWz = m_invWz;
+				double[] rlArr = m_rl, rhArr = m_rh, rwArr = m_rw;
+				bool uniform = m_uniformRowW;
+				for (int i = 0; i < n; i++)
+				{
+					double v = vol[i];
+					if (!(v > 0) || double.IsInfinity(v)) continue;
+					double c = yhat[i], loZ = (low[i] - c) / sigma, hiZ = (high[i] - c) / sigma;
+					total += v;
+					if (hiZ < loZ) { double t = loZ; loZ = hiZ; hiZ = t; }
+					double len = hiZ - loZ;
+					if (!(len > 0))
+					{
+						double fr = Math.Floor((loZ + manSpan) / wz);
+						if (fr >= 0 && fr < R) rows[(int)fr] += v;
+						else tail += v;
+						continue;
+					}
+					double a = loZ > negSpan ? loZ : negSpan;
+					double b = hiZ < manSpan ? hiZ : manSpan;
+					double inside = 0;
+					if (b > a)
+					{
+						int r0 = (int)((a + manSpan) * invWz);
+						if (r0 < 0) r0 = 0;
+						else if (r0 >= R) r0 = R - 1;
+						else if (r0 > 0 && rlArr[r0] > a) r0--;
+						else if (r0 < R - 1 && rhArr[r0] <= a) r0++;
+
+						int r1 = (int)((b + manSpan) * invWz);
+						if (r1 < 0) r1 = 0;
+						else if (r1 >= R) r1 = R - 1;
+						else if (r1 > 0 && rlArr[r1] > b) r1--;
+						else if (r1 < R - 1 && rhArr[r1] < b) r1++;
+
+						if (r0 == r1)
+						{
+							double rl = rlArr[r0], rh = rhArr[r0];
+							double ov = (b < rh ? b : rh) - (a > rl ? a : rl);
+							if (ov > 0) { double dep = ov == len ? v : v * (ov / len); rows[r0] += dep; inside = dep; }
+						}
+						else if (r1 - r0 >= 2 && rlArr[r0 + 1] >= a && rhArr[r1 - 1] <= b)
+						{
+							double rl = rlArr[r0], rh = rhArr[r0];
+							double ov = (b < rh ? b : rh) - (a > rl ? a : rl);
+							if (ov > 0) { double dep = v * (ov / len); rows[r0] += dep; inside += dep; }
+							if (uniform)
+							{
+								double depMid = v * (wz / len);
+								for (int r = r0 + 1; r < r1; r++) { rows[r] += depMid; inside += depMid; }
+							}
+							else
+							{
+								for (int r = r0 + 1; r < r1; r++)
+								{
+									double rw = rwArr[r];
+									if (rw > 0) { double dep = v * (rw / len); rows[r] += dep; inside += dep; }
+								}
+							}
+							rl = rlArr[r1]; rh = rhArr[r1];
+							ov = (b < rh ? b : rh) - (a > rl ? a : rl);
+							if (ov > 0) { double dep = v * (ov / len); rows[r1] += dep; inside += dep; }
+						}
+						else
+						{
+							for (int r = r0; r <= r1; r++)
+							{
+								double rl = rlArr[r], rh = rhArr[r];
+								double ov = (b < rh ? b : rh) - (a > rl ? a : rl);
+								if (ov > 0) { double dep = v * (ov / len); rows[r] += dep; inside += dep; }
+							}
+						}
+					}
+					double tl = v - inside;
+					if (tl > 0) tail += tl;
+				}
+			}
+			else
+			{
+				for (int i = 0; i < n; i++)
+				{
+					double v = vol[i];
+					if (!(v > 0) || double.IsInfinity(v)) continue;
+					double c = yhat[i], lo = (low[i] - c) / sigma, hi = (high[i] - c) / sigma;
+					total += v;
+					tail += DepositFast(rows, R, manSpan, wz, lo, hi, v);
+					ut += DepositFast(ur, R, manSpan, wz, lo, hi, up[i]);
+					dt += DepositFast(dr, R, manSpan, wz, lo, hi, down[i]);
+				}
 			}
 			TailVol = tail; TotalVol = total; UpTail = ut; DownTail = dt;
 			int vlo, vhi, poc;
@@ -1155,6 +1427,10 @@ namespace PowerLanguage.Function
 		readonly Gate0Atr m_atr = new Gate0Atr(DvpConst.AtrLen);
 		readonly Slot m_s0, m_s1, m_sh;   // m_sh: rail-history fills (DV-8.1), so they never evict the query cache
 		readonly DvpFit m_prevFit;
+		readonly int m_driftCap;
+		readonly int[] m_driftAnchor;
+		readonly bool[] m_driftOk;
+		readonly double[] m_driftYhatEnd;
 		readonly DvpCoef[] m_fwd;
 		int m_fwdCount;
 		long m_pos = -1, m_roll1 = long.MinValue, m_roll0 = long.MinValue;
@@ -1207,6 +1483,11 @@ namespace PowerLanguage.Function
 			Confluence = new DvpConfluence(maxRails + maxLat);
 			RailJournal = cfg.journalRails ? new DvpRailJournal(maxRails) : null;   // DV-13.3: only when the DVP RAIL journal is on
 			m_prevFit = new DvpFit(m_n);
+			m_driftCap = Math.Max(8, m_r + 2);
+			m_driftAnchor = new int[m_driftCap];
+			m_driftOk = new bool[m_driftCap];
+			m_driftYhatEnd = new double[m_driftCap * (DvpFit.MaxDeg + 1)];
+			for (int i = 0; i < m_driftCap; i++) m_driftAnchor[i] = int.MinValue;
 			m_fwd = new DvpCoef[m_H / m_r + 2];
 			for (int i = 0; i < m_fwd.Length; i++) m_fwd[i] = new DvpCoef();
 			if (cfg.degMode == EDvpDegMode.SelfCalibrate)   // DV-0.1 / DV-13.3: the calibrator runs on every bar, so it is built here
@@ -1327,7 +1608,7 @@ namespace PowerLanguage.Function
 				if (m_self.LastChanged && info != null) info(ChangeLine());
 			}
 			if (!Calib.IsGrid(m_pos) || m_pos - m_n + 1 < 0) return;   // (3) the fixed grid; positions before the first full window are not samples
-			if (ring.Count < m_n || (RollDetect && crossesInRing(ring, 0, m_n))) { Calib.GridSkip(); return; }
+			if (ring.Count < m_n || (RollDetect && m_roll1 >= m_pos - m_n + 1 && crossesInRing(ring, 0, m_n))) { Calib.GridSkip(); return; }
 			if (!loadAndFit(m_calFit, ring, 0, false, m_n)) { Calib.GridSkip(); return; }   // DV-7.1 14:09 CT: the grid samples full windows only
 			CalibFits++;
 			Calib.Sample(m_calFit, m_pos, b.time, b.tradingDay);
@@ -1394,7 +1675,7 @@ namespace PowerLanguage.Function
 		int windowAt(_BarRing ring, int anchorAgo, long aPos, out bool crosses, out bool rollCut)
 		{
 			crosses = rollCut = false;
-			if (RollDetect)
+			if (RollDetect && m_roll1 >= aPos - m_n + 1)
 			{
 				// ruling 2026-11-23 18:46 CT: a mixed roll bar (both contracts) is itself excluded, also at i = 0: n = bars after it
 				int last = Math.Min(anchorAgo + m_n - 1, ring.Count - 1);
@@ -1502,6 +1783,7 @@ namespace PowerLanguage.Function
 			{
 				s.fitAnchor = snap.anchorBar;
 				s.fitOk = fitWindow(s.fit, ring, aAgo, true, aPos, nW);
+				recordDriftCache(snap.anchorBar, s.fitOk, s.fit);
 				s.rthShare = m_rthShare;
 				if (s.fitOk)
 				{
@@ -1551,19 +1833,45 @@ namespace PowerLanguage.Function
 		bool loadAndFit(DvpFit fit, _BarRing ring, int anchorAgo, bool loadAll, int n)
 		{
 			DvpConfig c = Config;
-			double vol = 0, rth = 0;
-			for (int i = 0; i < n; i++)
+			bool useClose = c.src == EDvpSrc.Close;
+			int baseAgo = anchorAgo + n - 1;
+			if (loadAll)
 			{
-				RingBar x = ring[anchorAgo + n - 1 - i];
-				m_y[i] = Src(x); m_v[i] = x.v;
-				if (loadAll)
+				double vol = 0, rth = 0;
+				double[] yArr = m_y, vArr = m_v, hArr = m_h, lArr = m_l, upArr = m_up, dnArr = m_dn;
+				if (upArr != null)
 				{
-					m_h[i] = x.h; m_l[i] = x.l;
-					if (m_up != null) { m_up[i] = x.up; m_dn[i] = x.down; }
-					if (x.v > 0 && !double.IsInfinity(x.v)) { vol += x.v; if (x.rth) rth += x.v; }
+					for (int i = 0; i < n; i++)
+					{
+						RingBar x = ring[baseAgo - i];
+						yArr[i] = useClose ? x.c : (x.h + x.l) * 0.5;
+						double xv = x.v; vArr[i] = xv; hArr[i] = x.h; lArr[i] = x.l;
+						upArr[i] = x.up; dnArr[i] = x.down;
+						if (xv > 0 && !double.IsInfinity(xv)) { vol += xv; if (x.rth) rth += xv; }
+					}
+				}
+				else
+				{
+					for (int i = 0; i < n; i++)
+					{
+						RingBar x = ring[baseAgo - i];
+						yArr[i] = useClose ? x.c : (x.h + x.l) * 0.5;
+						double xv = x.v; vArr[i] = xv; hArr[i] = x.h; lArr[i] = x.l;
+						if (xv > 0 && !double.IsInfinity(xv)) { vol += xv; if (x.rth) rth += xv; }
+					}
+				}
+				m_rthShare = RthKnown && vol > 0 ? rth / vol : double.NaN;   // DV-7.7: NaN on the generic base
+			}
+			else
+			{
+				double[] yArr = m_y, vArr = m_v;
+				for (int i = 0; i < n; i++)
+				{
+					RingBar x = ring[baseAgo - i];
+					yArr[i] = useClose ? x.c : (x.h + x.l) * 0.5;
+					vArr[i] = x.v;
 				}
 			}
-			if (loadAll) m_rthShare = RthKnown && vol > 0 ? rth / vol : double.NaN;   // DV-7.7: NaN on the generic base
 			return fit.Fit(m_y, m_v, n, c.degMax, c.weightVol);
 		}
 
@@ -1585,13 +1893,56 @@ namespace PowerLanguage.Function
 			if (f.n - 1 - m_r < 0) return double.NaN;
 			int pBar = ring[pAgo].bar;
 			Slot o = s == m_s0 ? m_s1 : m_s0;
-			DvpFit prev;
-			if (o.fitAnchor == pBar) { if (!o.fitOk) return double.NaN; prev = o.fit; }
-			else { if (!fitWindow(m_prevFit, ring, pAgo, false, -1, pn)) return double.NaN; prev = m_prevFit; }
+			double was;
+			if (o.fitAnchor == pBar)
+			{
+				if (!o.fitOk) return double.NaN;
+				was = o.fit.Yhat(1, f.Deg);
+			}
+			else
+			{
+				int dIdx = Mod(pBar, m_driftCap);
+				if (m_driftAnchor[dIdx] == pBar)
+				{
+					if (!m_driftOk[dIdx]) return double.NaN;
+					was = m_driftYhatEnd[dIdx * (DvpFit.MaxDeg + 1) + f.Deg];
+				}
+				else
+				{
+					bool pOk = fitWindow(m_prevFit, ring, pAgo, false, -1, pn);
+					recordDriftCache(pBar, pOk, m_prevFit);
+					if (!pOk) return double.NaN;
+					was = m_prevFit.Yhat(1, f.Deg);
+				}
+			}
 			// rev 6 DV-3.8: both fits at the current degree f.Deg (Yhat clamps to the previous fit's valid degrees), so a degree switch
 			// never shows up as drift
-			double now = f.Yhat(f.U(f.n - 1 - m_r), f.Deg), was = prev.Yhat(1, f.Deg);
+			double now = f.Yhat(f.U(f.n - 1 - m_r), f.Deg);
 			return (now - was) / s.snap.atr;
+		}
+
+		void recordDriftCache(int anchorBar, bool ok, DvpFit fit)
+		{
+			int idx = Mod(anchorBar, m_driftCap);
+			m_driftAnchor[idx] = anchorBar;
+			m_driftOk[idx] = ok;
+			if (ok)
+			{
+				int o = idx * (DvpFit.MaxDeg + 1);
+				double pPrev = 0, p = 1, s = fit.C[0], yBar = fit.YBar;
+				int mv = fit.MaxValidDeg;
+				m_driftYhatEnd[o] = yBar + s;
+				for (int k = 1; k <= DvpFit.MaxDeg; k++)
+				{
+					if (k <= mv)
+					{
+						double pn = (1.0 - fit.A[k - 1]) * p - fit.B[k - 1] * pPrev;
+						pPrev = p; p = pn;
+						s += fit.C[k] * p;
+					}
+					m_driftYhatEnd[o + k] = yBar + s;
+				}
+			}
 		}
 
 		// ---- journal side (Q14: the journal is a consumer only when its sink is on) ----
