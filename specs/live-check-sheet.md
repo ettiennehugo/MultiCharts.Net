@@ -5,6 +5,8 @@ subtitle: "For Ettienne Hugo · repo MultiCharts.Net main @ 6450a9f (PRs #18–#
 
 > **Note 2026-12-13: Percent inputs are fractions (0–1), per PR #200.** The check records below keep the input values as entered at the time. Mapping to today's fractions: `TotalRiskCapPct = 10` = 0.1 (A1–A8 setup), the saved `TotalRiskCapPct(7)` = 0.07, `T1ScalePct` 34 = 0.34 (A-S E5). The proposed `ClusterCapPct = 0` is unchanged (0 = profile value).
 
+> **Results 2026-12-21 (EttienneMiniPC, Offline, 2024 data only).** Check 5 (Probe P3) and Check 1 (rev 2.7 §E6) now carry results, and their rows in the results table are filled. **Closed 2026-12-21 by Ettienne** ("Close the P3/E6 just note the omissions"): P3 and §E6 are closed on these results, with the omissions noted in each result (P3: no comparison with an external official CME settlement table; §E6: no comparison with an independent per-trade source or the 1-minute bar volume). `TickConfig.sizeOutputsVerified` stays `false`. Measured shares are written as 0–1 fractions. No prices are recorded.
+
 # How to use this sheet
 
 - **Setup:** MultiCharts .NET with dxFeed data (QuoteManager), IBKR as **broker only**, continuous **unadjusted** `@ES`, Portfolio Trader (PT).
@@ -38,6 +40,12 @@ subtitle: "For Ettienne Hugo · repo MultiCharts.Net main @ 6450a9f (PRs #18–#
 - **Fail:** Σ size ≠ bar volume, or the result can't be determined.
 
 **If it fails.** Keep `sizeOutputsVerified = false`. The size-based ideas stay **Parked** (CAT l.1384). Counts and timing outputs remain usable (MFS §M-TICK gate). Ask MC/dxFeed support which delivery dxFeed uses for CME `TimeAndSale` into MC.
+
+**Result (2026-12-21, Analyst, EttienneMiniPC, Offline): per-fill delivery supported; independent per-trade reference not compared. Closed 2026-12-21 by Ettienne, with that omission noted.** Scratch probe in the `_Test30` slot, `@ES` 1-tick, `2024-12-10 09:35 ET`, output `TickE6_probe.csv`, run `68d1233c`.
+
+- 3,746 prints (5,319 contracts) in the minute. Timestamp resolution 1 ms; share of prints with a sub-second stamp 1.0.
+- Share of prints that share the previous print's 1 ms timestamp: 0.826. Longest run of consecutive prints on one timestamp: 57. Longest run on one timestamp with the same size: 23.
+- Reading: long runs of separate prints inside the same millisecond are what per-fill delivery looks like, not one print per match event. The run used `@ES` and did not compare against an independent per-trade source or the 1-minute bar volume (steps 4–6), so the ±5% count check of the pass rule is not done. **Closed 2026-12-21 by Ettienne** ("Close the P3/E6 just note the omissions"), with this omission noted: the prints were not cross-checked against an independent per-trade source or the 1-minute bar volume. Closing §E6 does not verify the size outputs: `TickConfig.sizeOutputsVerified` stays `false` and the size-based ideas stay parked unless Ettienne separately decides otherwise.
 
 ---
 
@@ -137,6 +145,20 @@ subtitle: "For Ettienne Hugo · repo MultiCharts.Net main @ 6450a9f (PRs #18–#
 - **Mixed / none:** inconclusive. Treat as a fail.
 
 **If it fails / is last trade.** Keep `closeBasis=Bar` and use the **Data1-aggregate RTH close** path (P3S l.561: close of the last bar stamped ≤ 16:00 ET or the early close) for every daily statistic, instead of the daily stream. If it is settlement: record "P3 = settlement" in MFS §9 and keep the daily stream. Either way, update the journal label.
+
+**Result (2026-12-21, Analyst, EttienneMiniPC, Offline): the daily close tracks the 16:00 ET (15:00 CT) close; official CME settlement not compared. Closed 2026-12-21 by Ettienne, with that omission noted.** Scratch probe in the `_Test30` slot, `@ES` 1-minute (Data1) + `@ES` Daily on the 24h template (Data2), sessions `2024-12-09`..`2024-12-13`, output `DailyP3_probe.csv`, run `b7c5adbc`. Differences are in ticks (daily close − 1-minute close).
+
+| Session | Daily bar stamp (Exchange) | vs 16:00 ET | vs 16:15 ET | vs 17:00 ET |
+|---|---|---|---|---|
+| 2024-12-09 | 16:00 | 0 | +17 | +10 |
+| 2024-12-10 | 16:00 | −6 | −23 | −26 |
+| 2024-12-11 | 16:00 | +2 | +18 | +22 |
+| 2024-12-12 | 16:00 | +4 | +15 | +8 |
+| 2024-12-13 (ESZ24 → ESH25 roll) | 16:00 | +280 | +303 | +298 |
+
+- All 5 daily bars are stamped 16:00 Exchange time.
+- On the four non-roll sessions the daily close is within 6 ticks of the 16:00 ET 1-minute close and further from the 16:15 and 17:00 closes, so it behaves like the 16:00 ET close, not the 17:00 Globex end. The +280-tick gap on 2024-12-13 falls on the ESZ24 → ESH25 roll day.
+- The official CME settlement (step 3) was not compared, and the daily close equals the 16:00 close exactly on only 1 of 5 days, so P3 does not meet the 5/5 rule above on its own. **Closed 2026-12-21 by Ettienne** ("Close the P3/E6 just note the omissions"), with this omission noted: the daily closes were not cross-checked against an external official CME settlement table. Recorded as "closed: tracks the 16:00 ET close, settlement not compared". This PR changes docs only, so the code still journals `DAILY closeBasis=Bar (P3 unverified)` until a code change updates the label.
 
 ---
 
@@ -463,12 +485,12 @@ Check what PR-E #78 changed: arming uses the widened stop, roundLots never overr
 
 | # | Check | Date / time (ET) | Key measurement | Pass / Fail / Info | Action taken | Spec to update |
 |---|---|---|---|---|---|---|
-| 1 | dxFeed trade size per trade vs aggregated (§E6) | | | | | CAT M-TICK, `TickConfig.sizeOutputsVerified` |
+| 1 | dxFeed trade size per trade vs aggregated (§E6) | 2026-12-21 | `@ES` 1-tick, 2024-12-10 09:35 ET: 3,746 prints; 1 ms stamps; 0.826 share the previous print's timestamp; max same-timestamp run 57; run `68d1233c` | Closed by Ettienne 2026-12-21: per-fill supported; omission noted (no independent per-trade source or 1m bar-volume comparison) | `sizeOutputsVerified` stays false | CAT M-TICK, `TickConfig.sizeOutputsVerified` |
 | 2a | Bar Magnifier on `@ES` | | | | | CAT §honest sim |
 | 2b | Volume Delta (Ask/Bid) on `@ES` | | | | | CAT F-OF |
 | 3 | dxFeed symbol names / categories / sessions (§E1, §E5) | | | | | MFS §M-XMKT, CAT |
 | 4 | Tick / 1m / daily history start (§E2, P-BA3) | | | | | CAT W-T / W-M |
-| 5 | Daily close = settlement or last (P3) | | | | | MFS §9 P3, P3S S2 |
+| 5 | Daily close = settlement or last (P3) | 2026-12-21 | `@ES` Daily 24h, 2024-12-09..13, stamped 16:00: vs 16:00 ET close 0, −6, +2, +4, +280 (roll day) ticks; vs 16:15 and 17:00 further off; run `b7c5adbc` | Closed by Ettienne 2026-12-21: tracks 16:00 ET close; omission noted (no external official CME settlement table comparison) | Code still journals `closeBasis=Bar (P3 unverified)` (docs only) | MFS §9 P3, P3S S2 |
 | 6 | `_MtfProbe` (P2) answers a–e | | | | | MFS §3, P3S |
 | 7-L1 | MM same-step effect | | | | | M-PORT §4.5 |
 | 7-L2 | EntryContracts default | | | | | M-PORT §5.3 |
