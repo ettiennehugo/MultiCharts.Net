@@ -1302,7 +1302,7 @@ namespace PowerLanguage.Strategy
 					double pocMig = devPoc - m_ibPoc;
 					if (journalOn())
 						trace(ETraceLevel.Journal, ID + " CLASSIFY " + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-							+ " side(" + m_side + ") t(" + et.ToString(@"hh:mm", CultureInfo.InvariantCulture)
+							+ " side(" + m_side + ") t(" + et.ToString(@"hh\:mm", CultureInfo.InvariantCulture)
 							+ ") closesThrough(" + closesThrough + ") slope(" + _Vw01Rules.Num(slope)
 							+ ") pocMig(" + _Vw01Rules.Num(pocMig) + ") atr5(" + _Vw01Rules.Num(atr5) + ")");
 				}
@@ -1357,7 +1357,7 @@ namespace PowerLanguage.Strategy
 			if (!isRthBar(Bars.Time[0]) || !_Vw01Rules.BeforeEntryCutoff(et, EntryEndHHMM))
 			{
 				if (!double.IsNaN(m_trigger) || m_inEpisode)
-					skip("after-cutoff", "side(" + m_side + ") time(" + et.ToString(@"hh:mm", CultureInfo.InvariantCulture) + ") EntryEndHHMM(" + EntryEndHHMM + ")");
+					skip("after-cutoff", "side(" + m_side + ") time(" + et.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + ") EntryEndHHMM(" + EntryEndHHMM + ")");
 				disarmPending();
 				m_done = true;
 				return;
@@ -1409,7 +1409,7 @@ namespace PowerLanguage.Strategy
 					m_episodeBars = 0;
 					TimeSpan sigEt = ToEastern(s.Time[0]).TimeOfDay;
 					if (journalOn())
-						trace(ETraceLevel.Journal, ID + " TOUCH n(" + m_episodeNum + ") t(" + sigEt.ToString(@"hh:mm", CultureInfo.InvariantCulture)
+						trace(ETraceLevel.Journal, ID + " TOUCH n(" + m_episodeNum + ") t(" + sigEt.ToString(@"hh\:mm", CultureInfo.InvariantCulture)
 							+ ") side(" + m_side + ") vwap(" + _Vw01Rules.Num(vwap) + ") sigma(" + _Vw01Rules.Num(sigma) + ")");
 
 					// LVN skip (§4 item 2, Keller Ch 4.3)
@@ -1775,6 +1775,12 @@ namespace PowerLanguage.Strategy
 			{
 				double bpv = 1.0;
 				try { bpv = Bars.Info.BigPointValue; } catch (Exception) { }
+				// Same old-segment R close as _GenericExit.OnAdd / OpenPnl (before lots, quantity, stop or SegmentOneR change).
+				double openPnl = 0;
+				for (int i = 0; i < p.Lots.Count; i++) { ExitLot lot = p.Lots[i]; openPnl += (p.Long ? Bars.Close[0] - lot.Fill : lot.Fill - Bars.Close[0]) * bpv * lot.Qty; }
+				double segOpen = p.SegmentRealized + openPnl;
+				if (p.SegmentOneR > 0) p.ClosedSegmentR += segOpen / p.SegmentOneR;
+				p.SegmentRealized = 0;
 				p.AddCount = m_addCount;
 				p.OpenQty = Math.Abs(StrategyInfo.MarketPosition);
 				p.SegmentQty = p.OpenQty;

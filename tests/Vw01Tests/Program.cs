@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -22,6 +23,7 @@ class Program
 		TestAdds();
 		TestValidation();
 		TestSourceHeaderAndD2();
+		TestTimeSpanFormatsAndAddSegment();
 		Console.WriteLine("Vw01Tests: " + s_pass + " passed, " + s_fail + " failed");
 		return s_fail == 0 ? 0 : 1;
 	}
@@ -310,6 +312,74 @@ class Program
 		Check(_Vw01Rules.Validate(1030, 2, 2, 0.25, 0.25, 1.0, 1.0, 0.15, 0.15, 0.5, 0.5, 1, 1, 6, 6, 2, 2, 2, 1, 1.0, 1.0, 1530, 1555, 121, 0.01, 0.1, 0.01, 25).Count > 0, "A9 NewsExitMinutes=121 (>120) rejected");
 		Check(_Vw01Rules.Validate(1030, 2, 2, 0.25, 0.25, 1.0, 1.0, 0.15, 0.15, 0.5, 0.5, 1, 1, 6, 6, 2, 2, 2, 1, 1.0, 1.0, 1555, 1530, 0, 0.01, 0.1, 0.01, 25).Count > 0, "A9 FlatHHMM < EntryEndHHMM rejected");
 		Check(_Vw01Rules.Validate(1030, 2, 2, 0.25, 0.25, 1.0, 1.0, 0.15, 0.15, 0.5, 0.5, 1, 1, 6, 6, 2, 2, 2, 1, 0.2, 1.0, 1530, 1555, 0, 0.01, 0.1, 0.01, 25).Count > 0, "A9 AddMinRLong < 0.5 rejected");
+	}
+
+	// ---- A11. TimeSpan journal formats (runtime FormatException regression) & add old-segment R close ----
+	static void TestTimeSpanFormatsAndAddSegment()
+	{
+		// Runtime: the escaped literal-colon format works for TimeSpan; the unescaped form throws FormatException.
+		TimeSpan et = new TimeSpan(10, 35, 0);
+		string ok = null;
+		try { ok = et.ToString(@"hh\:mm", CultureInfo.InvariantCulture); } catch (FormatException) { }
+		Check(ok == "10:35", "A11 TimeSpan.ToString(@\"hh\\:mm\") formats 10:35 without FormatException (got " + (ok ?? "exception") + ")");
+		bool threw = false;
+		try { et.ToString("hh:mm", CultureInfo.InvariantCulture); } catch (FormatException) { threw = true; }
+		Check(threw, "A11 unescaped TimeSpan.ToString(\"hh:mm\") throws FormatException on .NET (documents the blocker)");
+
+		string raw = File.ReadAllText(Path.GetFullPath(Path.Combine("..", "..", "sandbox", "_VW_01_TrendDayFirst.Strategy.CS")));
+		// Source scan: every custom TimeSpan/DateTime format literal whose text contains an unescaped ':' is flagged.
+		// ':' is not a valid TimeSpan format specifier and is only legal when escaped (\: or ':').
+		int scanned = 0;
+		var badHits = new List<string>();
+		foreach (Match m in Regex.Matches(raw, @"\.ToString\(\s*(@?)""((?:[^""\\]|\\.|"""")*)"""))
+		{
+			scanned++;
+			string fmt = m.Groups[2].Value;
+			bool verbatim = m.Groups[1].Value == "@";
+			string probe = verbatim ? fmt.Replace("\"\"", "\"") : fmt.Replace("\\\\", "\\");
+			// remove escaped colons (\: in regular/verbatim strings, ':' quoted in regular strings)
+			string stripped = probe.Replace("\\:", "");
+			if (!verbatim) stripped = stripped.Replace("':'", "");
+			if (stripped.Contains(":") && LooksLikeTimeSpanFormat(probe)) badHits.Add(fmt);
+		}
+		Check(scanned >= 10, "A11 scanned ToString format literals in VW-01 (" + scanned + ")");
+		Check(badHits.Count == 0, "A11 no TimeSpan format with an unescaped ':' in VW-01" + (badHits.Count == 0 ? "" : ": " + string.Join(" | ", badHits.ToArray())));
+		Check(Regex.Matches(raw, @"ToString\(@""hh\\:mm""").Count == 3, "A11 the 3 CLASSIFY / after-cutoff / TOUCH TimeSpan lines use hh\\:mm");
+
+		// Self-test of the scanner on the bad form
+		Check(ScannerFlags(".ToString(@\"hh:mm\", CultureInfo.InvariantCulture)"), "A11 scanner self-test flags unescaped @\"hh:mm\"");
+		Check(!ScannerFlags(".ToString(@\"hh\\:mm\", CultureInfo.InvariantCulture)") && !ScannerFlags(".ToString(\"yyyy-MM-dd HH:mm\", CultureInfo.InvariantCulture)"), "A11 scanner self-test passes escaped TimeSpan and DateTime formats");
+
+		// onAddFill closes the old segment's R like _GenericExit.OnAdd
+		int a = raw.IndexOf("private void onAddFill(", StringComparison.Ordinal);
+		int b = raw.IndexOf("private void manageAdds(", StringComparison.Ordinal);
+		string body = a >= 0 && b > a ? raw.Substring(a, b - a) : "";
+		int close = body.IndexOf("if (p.SegmentOneR > 0) p.ClosedSegmentR += segOpen / p.SegmentOneR;", StringComparison.Ordinal);
+		int zero = body.IndexOf("p.SegmentRealized = 0;", StringComparison.Ordinal);
+		int lots = body.IndexOf("p.Lots.Add(", StringComparison.Ordinal);
+		int reseg = body.IndexOf("p.SegmentOneR = segR * bpv * p.SegmentQty;", StringComparison.Ordinal);
+		Check(close >= 0 && zero > close && lots > zero && reseg > lots, "A11 onAddFill closes old-segment R (ClosedSegmentR, SegmentRealized = 0) before adding lots and resetting SegmentOneR");
+	}
+
+	static bool LooksLikeTimeSpanFormat(string fmt)
+	{
+		// DateTime formats use uppercase tokens (HH, MM-dd) or date fields; TimeSpan uses h/m/s/f/d and literals.
+		if (fmt.Contains("yyyy") || fmt.Contains("HH") || fmt.Contains("MM") || fmt.Contains("dd")) return false;
+		return Regex.IsMatch(fmt, @"[hmsf]");
+	}
+
+	static bool ScannerFlags(string src)
+	{
+		foreach (Match m in Regex.Matches(src, @"\.ToString\(\s*(@?)""((?:[^""\\]|\\.|"""")*)"""))
+		{
+			string fmt = m.Groups[2].Value;
+			bool verbatim = m.Groups[1].Value == "@";
+			string probe = verbatim ? fmt : fmt.Replace("\\\\", "\\");
+			string stripped = probe.Replace("\\:", "");
+			if (!verbatim) stripped = stripped.Replace("':'", "");
+			if (stripped.Contains(":") && LooksLikeTimeSpanFormat(probe)) return true;
+		}
+		return false;
 	}
 
 	// ---- A10. Source, §17 header completeness, & Check D2 behavioral diff assertions ----
