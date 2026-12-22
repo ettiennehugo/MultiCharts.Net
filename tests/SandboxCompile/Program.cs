@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 87, "gate hosts found: " + hosts);   // 87: PS-02 and PS-01 are full-spec rebuilds (no Gate input, Prog 7.9 item 12)
+		Check(hosts >= 86, "gate hosts found: " + hosts);   // 86: PS-02, PS-01 and VW-01 are full-spec rebuilds (no Gate input, Prog 7.9 item 12)
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -435,7 +435,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 90, "sandboxBook windows on the GX cutoff: " + books);
+			Check(books >= 89, "sandboxBook windows on the GX cutoff: " + books);
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -1374,6 +1374,23 @@ static class Program
 			"PS_01 sizes through the #159 shared sizer on every pending bar");
 		Check(ps02.Contains("EventConfig.allowPartialCoverage = true") && ps02.Contains("coverageWarn(day);") && !ps02.Contains("earlyCloseBlocks") && !ps02.Contains("EarlyCloseEntryMinutes"), "PS_02 trades through calendar coverage gaps with a once-per-day Warning, and has no private early-close entry window (NoEntryMinutesBeforeFlat only)");
 		Check(ps02.Contains("PriceActionConfig.dataStream = m_sig;") && ps02.IndexOf("PriceActionConfig.dataStream = m_sig;", StringComparison.Ordinal) < ps02.IndexOf("base.StartCalc();", StringComparison.Ordinal), "PS_02 points PRICEACTION at the 5m signal stream before base.StartCalc");
+		// VW-01 full-spec rebuild (spec 03 Rev 1.8, batch-1 plan): typed nested inputs, RTH VWAP accumulator, GX ScaleOutThenRunner / Trail, optionalCostFloor(1), shared sizer
+		string vw01 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_VW_01_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(!Regex.IsMatch(vw01, @"\[Input\]\s*public\s+ESandbox(Gate|Exit|Side)\b") && Regex.IsMatch(vw01, @"\[Input\]\s*public\s+ESide\s+Side\b")
+			&& Regex.IsMatch(vw01, @"\[Input\]\s*public\s+ETouchMode\s+TouchMode\b") && Regex.IsMatch(vw01, @"\[Input\]\s*public\s+ETargetMode\s+TargetMode\b")
+			&& Regex.IsMatch(vw01, @"\[Input\]\s*public\s+EVwapAnchor\s+VwapAnchor\b") && Regex.IsMatch(vw01, @"\[Input\]\s*public\s+EAddMode\s+AddMode\b")
+			&& Regex.IsMatch(vw01, @"\[Input\]\s*public\s+ESingleLotMode\s+SingleLotMode\b") && vw01.Contains("public enum ESide { Both, LongOnly, ShortOnly }"), "VW_01 uses the spec's typed nested inputs (no ESandbox* inputs)");
+		Check(vw01.Contains("skip(\"side-off\""), "VW_01 honours Side with a SKIP side-off line");
+		Check(vw01.Contains("GxInvalidate = true") && vw01.Contains("GxTrailLow = hostLvl") && vw01.Contains("GxConfig.TrailMode = ETrailMode.BarExtreme")
+			&& vw01.Contains("GxConfig.TargetMode = PowerLanguage.Function.ETargetMode.ScaleOutThenRunner") && vw01.Contains("GxConfig.T1ScalePct = 0.5")
+			&& vw01.Contains("GxConfig.BreakEven = EBreakEven.Off"), "VW_01 exits: GX ScaleOutThenRunner 50%, BE Off, accept-across through GxInvalidate, EX-04 VWAP trail through GxTrailLow / GxTrailHigh");
+		Check(vw01.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && !vw01.Contains("requireCostFloor(")
+			&& !vw01.Contains("m_floorTicks <= 0") && !Regex.IsMatch(vw01, @"costFloorTicks\s*=\s*14"), "VW_01 resolves the profile cost floor once per run through optionalCostFloor(1)");
+		Check(!Regex.IsMatch(vw01, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts|q\s*=\s*Math\.Min"), "VW_01 has no arbitrary position-size cap (owner rule)");
+		Check(vw01.Contains("int q = proposeSize(m_side, m_trigger, m_structuralStop, m_widened);") && vw01.Contains("private const string SizeZeroReason = \"size 0 (sizer)\";"),
+			"VW_01 sizes through the #159 shared sizer");
+		Check(vw01.Contains("protected override string PortfolioFamily { get { return \"VW\"; } }"), "VW_01 sets PortfolioFamily = VW");
+		Check(vw01.Contains("PriceActionConfig.dataStream = m_sig;") && vw01.IndexOf("PriceActionConfig.dataStream = m_sig;", StringComparison.Ordinal) < vw01.IndexOf("base.StartCalc();", StringComparison.Ordinal), "VW_01 points PRICEACTION at the 5m signal stream before base.StartCalc");
 	}
 
 	// Runs the compiled skip-log pieces: the budget decision and its detail (the PS-23 IC 25,000 case), and the tally's rate limit, day summary and run total.
