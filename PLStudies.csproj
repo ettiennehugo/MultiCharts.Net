@@ -501,6 +501,8 @@
     <Compile Include="_IndicatorHostHelper.Function.CS" />
     <Compile Include="_IndicatorEngineHost.Function.CS" />
     <Compile Include="_IND_01_VolumeProfile.Indicator.CS" />
+    <Compile Include="_IND_02_DvpBands.Indicator.CS" />
+    <Compile Include="_IND_03_FibonacciLattice.Indicator.CS" />
     <Compile Include="_DeltaDivRevFuturesLELX2.Strategy.CS" />
     <Compile Include="_POCPullbackLELX.Strategy.CS" />
     <Compile Include="_POCPullbackSESX.Strategy.CS" />

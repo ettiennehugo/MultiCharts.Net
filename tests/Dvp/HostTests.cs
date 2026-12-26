@@ -381,7 +381,17 @@ static partial class Program
 			&& host.IndexOf("startDvp();", StringComparison.Ordinal) > host.IndexOf("startVpHelpers();   // Phase 3", StringComparison.Ordinal),
 			"DV-T22 one null check per CalcBar, one Warning on query; startDvp runs after startVpHelpers (which clears ring requests)");
 		// eager allocation: the row arrays (DvpManifold) and every window buffer are built only under the _DvpEngine constructor
-		var all = Directory.GetFiles(Root(), "*.CS").Where(f => Path.GetFileName(f) != "_Gate0.Function.CS").Select(File.ReadAllText).ToArray();
+		// Custom-draw indicator suite: IndicatorDvpHost (_IndicatorEngineHost) is the indicators' host (its engine is built in Start only) and
+		// IND-02 builds one panel manifold lazily; both are checked on their own below.
+		string[] own = { "_Gate0.Function.CS", "_IndicatorEngineHost.Function.CS", "_IND_02_DvpBands.Indicator.CS" };
+		var all = Directory.GetFiles(Root(), "*.CS").Where(f => !own.Contains(Path.GetFileName(f))).Select(File.ReadAllText).ToArray();
+		string ih = File.ReadAllText(Path.Combine(Root(), "_IndicatorEngineHost.Function.CS"));
+		int ihNew = ih.IndexOf("new _DvpEngine(", StringComparison.Ordinal), ihStart = ih.IndexOf("public void Start(DvpConfig", StringComparison.Ordinal);
+		Check(Count(ih, "new _DvpEngine(") == 1 && ihStart > 0 && ihNew > ihStart && Count(ih, "new DvpManifold(") + Count(ih, "new DvpStream(") + Count(ih, "new DvpLattice(") + Count(ih, "new DvpPivots(") == 0,
+			"eager allocation: the indicator host builds its one _DvpEngine only in IndicatorDvpHost.Start");
+		string i02 = File.ReadAllText(Path.Combine(Root(), "_IND_02_DvpBands.Indicator.CS"));
+		Check(Count(i02, "new DvpManifold(") == 1 && i02.Contains("if (m_panelMan == null) m_panelMan = new DvpManifold(") && Count(i02, "new _DvpEngine(") + Count(i02, "new DvpStream(") + Count(i02, "new DvpLattice(") + Count(i02, "new DvpPivots(") == 0,
+			"eager allocation: IND-02 allocates its panel manifold once, on the first panel build");
 		// PR-D8: the Gate0 KD-02 canary is the only other host; its one engine is built in kd02Init (Configure, KD02 only)
 		string g0 = File.ReadAllText(Path.Combine(Root(), "_Gate0.Function.CS"));
 		int g0New = g0.IndexOf("new _DvpEngine(", StringComparison.Ordinal), g0Init = g0.IndexOf("private string kd02Init()", StringComparison.Ordinal);

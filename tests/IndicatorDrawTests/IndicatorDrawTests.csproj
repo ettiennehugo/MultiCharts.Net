@@ -25,11 +25,17 @@
     <Compile Include="TestsDraw.cs" />
     <Compile Include="TestsModel.cs" />
     <Compile Include="TestsHost.cs" />
+    <Compile Include="TestsParity.cs" />
+    <Compile Include="TestsDvp.cs" />
+    <Compile Include="TestsFib.cs" />
+    <Compile Include="TestsFollowUp.cs" />
     <Compile Include="..\SandboxCompile\McStubs.cs" Link="Linked\McStubs.cs" />
     <Compile Include="..\..\_CustomDrawHelper.Function.CS" Link="Linked\_CustomDrawHelper.cs" />
     <Compile Include="..\..\_IndicatorHostHelper.Function.CS" Link="Linked\_IndicatorHostHelper.cs" />
     <Compile Include="..\..\_IndicatorEngineHost.Function.CS" Link="Linked\_IndicatorEngineHost.cs" />
     <Compile Include="..\..\_IND_01_VolumeProfile.Indicator.CS" Link="Linked\_IND_01_VolumeProfile.cs" />
+    <Compile Include="..\..\_IND_02_DvpBands.Indicator.CS" Link="Linked\_IND_02_DvpBands.cs" />
+    <Compile Include="..\..\_IND_03_FibonacciLattice.Indicator.CS" Link="Linked\_IND_03_FibonacciLattice.cs" />
     <Compile Include="..\..\_PortMM.Function.CS" Link="Linked\_PortMM.cs" />
     <Compile Include="..\..\_SignalJournal.Function.CS" Link="Linked\_SignalJournal.cs" />
     <Compile Include="..\..\_MtfMath.Function.CS" Link="Linked\_MtfMath.cs" />
@@ -71,9 +77,11 @@
     <Compile Include="..\..\_GenericExit.Strategy.CS" Link="Linked\_GenericExit.cs" />
     <Compile Include="Generated\CustomSignal.cs" Link="Linked\_CustomSignal.cs" />
   </ItemGroup>
-  <Target Name="StageSources" BeforeTargets="CoreCompile" Inputs="..\..\_CustomSignal.Strategy.CS" Outputs="Generated\CustomSignal.cs">
+  <Target Name="StageSources" BeforeTargets="CoreCompile" Inputs="..\..\_CustomSignal.Strategy.CS;IndicatorDrawTests.csproj" Outputs="Generated\CustomSignal.cs">
     <MakeDir Directories="Generated" />
-    <!-- Roslyn binds the simple name TradeManager to the PowerLanguage.TradeManager namespace; alias that one using (as tests/GxMcCompile). -->
-    <Exec Command="sed 's/using PowerLanguage.TradeManager;/using TradeManager = McTradeManager;/' ../../_CustomSignal.Strategy.CS &gt; Generated/CustomSignal.cs" />
+    <!-- Roslyn binds the simple name TradeManager to the PowerLanguage.TradeManager namespace; alias that one using (as tests/GxMcCompile).
+         F-T17 (IND-00 §7.6): the test copy also opens stepVpHelpers / stepDvp / stepFib to a subclass, so the parity probe can run the strategy's own
+         ring + DVP + Fib step bar by bar (the full CalcBar needs MC functions the stubs do not run). The repo source is unchanged. -->
+    <Exec Command="sed -e 's/using PowerLanguage.TradeManager;/using TradeManager = McTradeManager;/' -e 's/private void stepVpHelpers()/protected void stepVpHelpers()/' -e 's/private void stepDvp()/protected void stepDvp()/' ../../_CustomSignal.Strategy.CS &gt; Generated/CustomSignal.cs" />
   </Target>
 </Project>
