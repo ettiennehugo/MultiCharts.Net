@@ -332,7 +332,8 @@ static class Program
 
 		Check(code("DV_01").Contains("mins >= -5 && mins < 10") && code("DV_01").Contains("GxConfig.NewsExitMinutes = 5") && code("DV_01").Contains("GxMinutesToNews = minutesToNews(day)"), "DV_01 news blackout [-5, +10] and GX NEWS flatten");
 		Check(!code("TS_04").Contains("new TimeSpan(9, 0, 0)") && !code("TS_04").Contains("configureSessions"), "TS_04 takes its pit clock from the M-INSTR RthRows row (SR-7), not a hard-coded CL clock");
-		Check(Regex.IsMatch(MethodBody(code("OF_01"), @"bool\s+sandboxBook\s*\(\s*\)"), @"m_seLmt( : null\)\?)?\.Send\(") && MethodBody(code("OF_01"), @"void\s+CalcBar\s*\(\s*\)").Contains("sandboxBook()"), "OF_01 runs its book and resends the short limit");
+		// OF-01 full-spec rebuild (spec 06 rev 1.7): no sandboxBook; the armed zone's limit is re-sent each closed bar through hostGate, long and short.
+		Check(!code("OF_01").Contains("sandboxBook()") && Regex.IsMatch(code("OF_01"), @"if \(hostGate\(false\)\) m_seLmt\.Send\(z\.Entry, q\);") && Regex.IsMatch(code("OF_01"), @"if \(hostGate\(true\)\) m_leLmt\.Send\(z\.Entry, q\);"), "OF_01 re-sends the armed zone's long and short limits through hostGate (no sandboxBook)");
 		Check(Regex.Matches(MethodBody(code("A2_37"), @"void\s+CalcBar\s*\(\s*\)"), @"IsExist\(2\)").Count == 1, "A2_37 has one reachable Data2 guard");
 		Check(Regex.IsMatch(code("AV_11"), @"m_seStp( : null\)\?)?\.Send\(") && Regex.IsMatch(MethodBody(code("AV_11"), @"bool\s+sandboxBook\s*\(\s*\)"), @"m_seStp( : null\)\?)?\.Send\("), "AV_11 resend covers the short side");
 		// Analyst native retest of #152, item 1: no entry on or after the flat-by cutoff bar.
@@ -435,7 +436,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 87, "sandboxBook windows on the GX cutoff: " + books);   // 87: AV-02 and AV-01 full-spec rebuilds have no sandboxBook
+			Check(books >= 86, "sandboxBook windows on the GX cutoff: " + books);   // 86: AV-02, AV-01 and OF-01 full-spec rebuilds have no sandboxBook
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -971,11 +972,11 @@ static class Program
 				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
-		Check(flatBy == 132, "futures studies that select GX FlatBy: " + flatBy);
-		Check(gx == 132, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold)");
+		Check(flatBy == 133, "futures studies that select GX FlatBy: " + flatBy);
+		Check(gx == 133, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold, +1 OF-01 full-spec)");
 		Check(hold == HoldOvernightByOwner.Count && hold == 19 && gx == flatBy, "owner's multi-day studies set to HoldOvernight: " + hold + "; every FlatBy study calls exitBar()");
 		Check(own == 1, "own-order flat-by studies that select GX FlatBy (YV-11): " + own);
-		Check(mf >= 14, "mustFlatten studies found: " + mf);
+		Check(mf >= 13, "mustFlatten studies found: " + mf);   // 13: OF-01 full-spec rebuild flattens through GX FlatBy only
 	}
 
 	// Owner 2026-11-22 11:48 CT ("Keep all 5 holding overnight"): holds approved although the catalogue entry window is intraday.
@@ -1340,7 +1341,7 @@ static class Program
 			else sideBad.Add(name);
 		}
 		foreach (string b in sideBad) Console.WriteLine("FAIL " + b + " declares Side and sends an entry but never calls sideAllows");
-		Check(sideBad.Count == 0 && sideWired >= 13 && sideHosts >= 15,   /* PS-02 & PS-01 full spec: nested ESide inputs, checked below */ "Side input honoured via sideAllows: " + sideWired + " entry hosts, " + sideHosts + " declarations (" + sideBad.Count + " omissions)");
+		Check(sideBad.Count == 0 && sideWired >= 12 && sideHosts >= 14,   /* PS-02, PS-01 & OF-01 full spec: nested ESide inputs, checked below */ "Side input honoured via sideAllows: " + sideWired + " entry hosts, " + sideHosts + " declarations (" + sideBad.Count + " omissions)");
 		string a213src = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_A2_13_", StringComparison.Ordinal)));
 		Check(Regex.Matches(a213src, @"if \(!sideAllows\(Side, side > 0\)\) return;").Count == 2, "A2_13 hold() and fail() both honour Side via sideAllows");
 		// PS-02 full-spec rebuild (spec 01 Rev 1.6, batch-1 plan): typed nested inputs instead of the sandbox enums, Side honoured
@@ -1349,6 +1350,11 @@ static class Program
 		Check(!Regex.IsMatch(ps02, @"\[Input\]\s*public\s+ESandbox(Gate|Exit|Side)\b") && Regex.IsMatch(ps02, @"\[Input\]\s*public\s+ESide\s+Side\b") && Regex.IsMatch(ps02, @"\[Input\]\s*public\s+EVariant\s+Variant\b")
 			&& Regex.IsMatch(ps02, @"\[Input\]\s*public\s+ESingleLotMode\s+SingleLotMode\b") && ps02.Contains("public enum ESide { Both, LongOnly, ShortOnly }"), "PS_02 uses the spec's typed nested inputs (no ESandbox* inputs)");
 		Check(ps02.Contains("if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { skip(\"side-off\""), "PS_02 honours Side with a SKIP side-off line");
+		string of01 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_OF_01_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(Regex.IsMatch(of01, @"\[Input\]\s*public\s+ESide\s+Side\b") && of01.Contains("public enum ESide { Both, LongOnly, ShortOnly }")
+			&& of01.Contains("if ((Side == ESide.LongOnly && z.Side < 0) || (Side == ESide.ShortOnly && z.Side > 0))") && of01.Contains("skip(\"side-off\""), "OF_01 honours its nested ESide Side with a SKIP side-off line");
+		Check(of01.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && of01.Contains("GxConfig.FlatByHHMM = flatByExchangeHhmm(FlatHHMM);") && of01.Contains("private const int FlatHHMM = 1555;") && !of01.Contains("ESessionExit.HoldOvernight"), "OF_01 is intraday: GX FlatBy at 15:55 ET");
+		Check(of01.Contains("m_floorTicks = optionalCostFloor(1); m_floorResolved = true;") && !of01.Contains("requireCostFloor("), "OF_01 resolves the cost floor once per run through optionalCostFloor(1)");
 		Check(ps02.Contains("GxInvalidate = true") && ps02.Contains("GxTrailLow = level") && ps02.Contains("GxConfig.TrailMode = ETrailMode.BarExtreme") && ps02.Contains("GxConfig.TargetMode = ETargetMode.ScaleOutThenRunner") && ps02.Contains("GxConfig.T1ScalePct = 0.5"),
 			"PS_02 exits: GX ScaleOutThenRunner 50%, failed break through GxInvalidate, EX-05 trail through GxTrailLow / GxTrailHigh");
 		Check(ps02.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && !ps02.Contains("requireCostFloor(") && !ps02.Contains("m_floorTicks <= 0") && !ps02.Contains("skip(\"no-cost-floor\")") && !Regex.IsMatch(ps02, @"costFloorTicks\s*=\s*14"), "PS_02 reads the profile cost floor once per run through optionalCostFloor(1) (Ettienne 2026-12-20, all signals: no cost row = one Warning, stop unchanged; any other unknown floor Error + throw unknown-field:cost; no 14-tick fallback)");
