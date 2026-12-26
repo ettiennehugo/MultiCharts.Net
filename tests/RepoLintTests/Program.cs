@@ -746,6 +746,50 @@ static class Program
 				"#199 Function-using lint self-test: missing using flagged; the using, Function.-qualified names, the Function namespace and comments / strings pass");
 		}
 
+		// (10) Custom-draw indicator suite (specs/indicators/00-custom-draw-foundation.md §8, §10.1 F-T11 / F-T13; 01-volume-profile-indicator.md VP-T13)
+		{
+			Func<string, string> code = t => Regex.Replace(Regex.Replace(t, @"/\*.*?\*/", "", RegexOptions.Singleline), @"//.*", "");
+			var indFiles = Directory.GetFiles(root, "_IND_*.Indicator.CS").Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToList();
+			var suite = new List<string> { "_CustomDrawHelper.Function.CS", "_IndicatorHostHelper.Function.CS", "_IndicatorEngineHost.Function.CS" };
+			suite.AddRange(indFiles);
+			string plProj = File.ReadAllText(Path.Combine(root, "PLStudies.csproj"));
+			Check(indFiles.Count >= 1 && suite.All(f => File.Exists(Path.Combine(root, f))), "IND lint: the custom-draw foundation files and at least one _IND_ indicator exist (" + indFiles.Count + ")");
+			Check(!Directory.Exists(Path.Combine(root, "indicators")), "IND lint: indicator sources live in the repo root only (no indicators/ copy)");
+			foreach (string f in suite.Where(x => File.Exists(Path.Combine(root, x))))
+			{
+				string raw = File.ReadAllText(Path.Combine(root, f)), c = code(raw);
+				Check(plProj.Contains("<Compile Include=\"" + f + "\" />"), "IND lint: " + f + " has its Compile Include in PLStudies.csproj");
+				Check(!c.Contains("StreamWriter") && !c.Contains("Enum.Parse") && !c.Contains("Enum.TryParse") && !c.Contains("GetType().GetProperty") && !c.Contains("GetMethod("), "IND lint: " + f + " has no StreamWriter, Enum.Parse or member reflection");
+				Check(!Regex.IsMatch(c, @"\.ToString\(\s*""[hH]{2}:mm"), "IND lint: " + f + " escapes the colon in time formats (@\"hh\\:mm\")");
+				Check(!Regex.IsMatch(c, @"/\s*100(\.0)?\b"), "IND lint: " + f + " has no / 100 (percent inputs are 0..1 fractions)");
+				Check(!Regex.IsMatch(c, @"(?<![\w_])VolumeProfile\s*\.|VolumeProfileByDataStream"), "IND lint: " + f + " does not use the built-in VolumeProfile collection");
+				Check(!Regex.IsMatch(c, @"(?<![\w.])Environment\.NewLine"), "IND lint: " + f + " qualifies System.Environment.NewLine (bare Environment is the MC property in studies)");
+			}
+			foreach (string f in indFiles)
+			{
+				string raw = File.ReadAllText(Path.Combine(root, f)), c = code(raw);
+				Check(raw.Contains("[UpdateOnEveryTick(false)]") && Regex.IsMatch(c, @"class\s+\w+\s*:\s*IndicatorObject\s*,\s*IChartCustomDrawer"), "IND lint: " + f + " is [UpdateOnEveryTick(false)] and an IChartCustomDrawer");
+				int a = raw.IndexOf("// <draw-path>", StringComparison.Ordinal), b = raw.IndexOf("// </draw-path>", StringComparison.Ordinal);
+				string draw = a >= 0 && b > a ? code(raw.Substring(a, b - a)) : null;
+				Check(draw != null && draw.Contains("IChartCustomDrawer.Draw(") && !draw.Contains("Output.") && !draw.Contains("File.") && !Regex.IsMatch(draw, @"\bLog\("),
+					"IND lint: " + f + " Draw sits inside the draw-path markers and writes no Output / file (paint thread queues only)");
+				Check(draw != null && !Regex.IsMatch(draw, @"FinalDraw\s*(==|!=|\))|!\s*\w+\.FinalDraw"), "IND lint: " + f + " gates drawing on the phase only, not FinalDraw (Step-0 probe)");
+				Match calc = Regex.Match(c, @"protected override void CalcBar\(\)(.*?)protected override void", RegexOptions.Singleline);
+				Check(calc.Success && !calc.Groups[1].Value.Contains("ReDraw("), "IND lint: " + f + " calls no ReDraw() inside CalcBar");
+				var inputs = Regex.Matches(c, @"\[Input\]\s*public\s+[\w.<>]+\s+(\w+)\s*\{").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
+				var missing = new List<string>();
+				foreach (string name in inputs)
+				{
+					Match blk = Regex.Match(raw, @"// Input: " + Regex.Escape(name) + @"\r?\n((?://.*\r?\n){7})");
+					bool ok = blk.Success;
+					if (ok) foreach (string field in new[] { "Purpose:", "Default:", "Units:", "Range:", "Effect:", "Interactions:", "Fixed or research-tuned:" }) ok &= blk.Groups[1].Value.Contains("// " + field);
+					if (!ok) missing.Add(name);
+				}
+				Check(inputs.Count > 0 && missing.Count == 0, "IND lint: " + f + " every [Input] has a 7-field // Input: block (" + inputs.Count + " inputs; missing " + string.Join(",", missing) + ")");
+			}
+			Check(Regex.IsMatch("x.ToString(\"hh:mm\")", @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch("x.ToString(@\"hh\\:mm\", c)", @"\.ToString\(\s*""[hH]{2}:mm"), "IND lint self-test: unescaped hh:mm flagged, @\"hh\\:mm\" passes");
+		}
+
 		Console.WriteLine($"RepoLintTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;
 	}
