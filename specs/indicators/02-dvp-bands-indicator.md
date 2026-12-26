@@ -2,9 +2,11 @@
 
 > **Percent, opacity and fraction inputs are 0–1 fractions** (`1` = 100%), per the standing rule from PR #200. `BandOpacity = 0.18`, `DvpVaPct = 0.70`.
 
+**Rev 1.1 (draft), Saturday 26 Dec 2026 (ET).** Applies Ettienne's confirmed choices from 2026-12-26 (t1047u): `ValueArea` confirmed as the default `EDvpShadeMode` (§5); file placement in the repo root plus an `indicators/` reference copy. Rev 1.0 text is otherwise unchanged.
+
 **Rev 1.0 (draft), Saturday 26 Dec 2026 (ET).** Docs only. Base: `origin/main` @ `8cd21c9`. Shared drawing and host rules: [00-custom-draw-foundation.md](00-custom-draw-foundation.md) (IND-00). Engine spec: [../m-dvp-spec.md](../m-dvp-spec.md) rev 6. Requested by Ettienne on 2026-12-26 (t1043u): a DVP bands indicator that draws the bands as lines and shades the areas around the bands that form the valid ranges. Ettienne chose (same day) that **all** proposed shaded "valid ranges" are supported, selected by an enum input.
 
-Target file: `_IND_02_DvpBands.Indicator.CS` (class `_IND_02_DvpBands : IndicatorObject, IChartCustomDrawer`, `[SameAsSymbol(true)]`). Added to `PLStudies.csproj` as `Compile Include` in the implementation PR.
+Target file: `_IND_02_DvpBands.Indicator.CS` (class `_IND_02_DvpBands : IndicatorObject, IChartCustomDrawer`, `[SameAsSymbol(true)]`). File placement (IND-00 §3): the compiled file is `_IND_02_DvpBands.Indicator.CS` in the **repo root**, added to `PLStudies.csproj` as `<Compile Include>`; an exact byte-identical reference copy is kept at `indicators/_IND_02_DvpBands.Indicator.CS`, which must **not** be added to `PLStudies.csproj`.
 
 ## 1. Purpose
 
@@ -69,7 +71,7 @@ Ettienne asked for all proposed shadings, selectable by enum.
 | Value | Shading |
 |---|---|
 | `None` | no shading |
-| `ValueArea` (default) | band between the `DvpVal` and `DvpVah` rails |
+| `ValueArea` (default, confirmed by Ettienne 2026-12-26, t1047u) | band between the `DvpVal` and `DvpVah` rails |
 | `ConfluenceTol` | ribbon `± confTol × ATR` (`DvpConfig.confTol`, default 0.30 ATR) around each **active** rail |
 | `AcceptanceBuffer` | ribbon `± δ × ATR` (`DvpAccept.Delta`, default 0.10 ATR) around each **active** rail |
 | `SigmaBands` | nested bands between `−1σ`/`+1σ`, `−2σ`/`+2σ`, `−3σ`/`+3σ` (each pair drawn when its `ShowSigmaN` is true) |
@@ -109,7 +111,7 @@ Each input is documented with Purpose, Default, Units, Range, Effect, Interactio
 
 | Input | Type | Default | Units | Range |
 |---|---|---|---|---|
-| `ShadeMode` | `EDvpShadeMode` | `ValueArea` | enum | §5 values |
+| `ShadeMode` | `EDvpShadeMode` | `ValueArea` (confirmed) | enum | §5 values |
 | `BandOpacity` | double | 0.18 | fraction | 0–1 |
 | `RibbonOnSigma` | bool | false | — | — |
 | `ShowPoc` | bool | true | — | — |
@@ -171,7 +173,12 @@ Each input is documented with Purpose, Default, Units, Range, Effect, Interactio
 5. Manifold panel matches the rails' POC / VA.
 6. IND-00 §10.2 items.
 
-## 10. Open points for Ettienne
+## 10. Decisions and open points
 
-1. Default `ShadeMode = ValueArea`.
-2. Whether ribbons should include sigma rails by default (`RibbonOnSigma`).
+### 10.1 Confirmed decisions (Ettienne, 2026-12-26, t1047u)
+
+1. **Default `ShadeMode = ValueArea`**, as a starting mode. Resolved.
+
+### 10.2 Open points for Ettienne
+
+1. Whether ribbons should include sigma rails by default (`RibbonOnSigma`).

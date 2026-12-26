@@ -2,9 +2,11 @@
 
 > **Percent, opacity and fraction inputs are 0–1 fractions** (`1` = 100%), per the standing rule from PR #200. `ValueAreaPct = 0.70`, `MaxWidthPct = 0.35`, `FillOpacity = 0.55`.
 
+**Rev 1.1 (draft), Saturday 26 Dec 2026 (ET).** Applies Ettienne's confirmed choices from 2026-12-26 (t1047u): a typed `ECustomWindowsPreset` input with futures and stock presets for `CustomWindows` (§4.7); `BarUniform` confirmed as the default profile spread (§2); file placement in the repo root plus `indicators/` reference copies. Rev 1.0 text is otherwise unchanged.
+
 **Rev 1.0 (draft), Saturday 26 Dec 2026 (ET).** Docs only. Base: `origin/main` @ `8cd21c9`. Shared drawing and host rules: [00-custom-draw-foundation.md](00-custom-draw-foundation.md) (IND-00). Requested by Ettienne on 2026-12-26 (t1043u): a volume profile indicator based on **our** volume profiles, not the standard MultiCharts volume profile, with an option to render profiles from normalized time-of-day (`f-tod`) volume. Window decisions: t1045u (session-driven windows) and t1046u (a `CustomWindows` setting with several non-uniform ET start/end slices for overnight, market open, the general trading day and the close).
 
-Target file: `_IND_01_VolumeProfile.Indicator.CS` (class `_IND_01_VolumeProfile : IndicatorObject, IChartCustomDrawer`, `[SameAsSymbol(true)]`), plus the IND-00 helper and host. Added to `PLStudies.csproj` as `Compile Include` in the implementation PR.
+Target file: `_IND_01_VolumeProfile.Indicator.CS` (class `_IND_01_VolumeProfile : IndicatorObject, IChartCustomDrawer`, `[SameAsSymbol(true)]`), plus the IND-00 helper and host. File placement (IND-00 §3): the compiled file is `_IND_01_VolumeProfile.Indicator.CS` in the **repo root**, added to `PLStudies.csproj` as `<Compile Include>`; an exact byte-identical reference copy is kept at `indicators/_IND_01_VolumeProfile.Indicator.CS`, which must **not** be added to `PLStudies.csproj`.
 
 ## 1. Purpose
 
@@ -17,7 +19,7 @@ Show on the chart the same volume profiles the strategies compute, so Ettienne c
 
 | `EVpDistribution` input | `Accumulator` mode | Meaning |
 |---|---|---|
-| `BarUniform` (default) | 2 | Bar volume spread evenly over the rows from low to high (the weekly-profile convention, `WeeklyProfileConfig.distribution = 2`). |
+| `BarUniform` (default, confirmed by Ettienne 2026-12-26, t1047u) | 2 | Bar volume spread evenly over the rows from low to high (the weekly-profile convention, `WeeklyProfileConfig.distribution = 2`). |
 | `Close` | 1 (any value other than 2 or 3) | Whole bar volume at the close row. |
 | `Typical` | 3 | Whole bar volume at the typical price `(h + l + c) / 3`. |
 
@@ -47,7 +49,7 @@ All boundaries are in ET on the `InstrumentProfile` clock and the CME / NYSE cal
 | `CompositeN` | rolling `N`-session composite of completed sessions | |
 | `VisibleRange` | the bars currently visible in the viewport | |
 | `EveryNBars` | fixed buckets of `N` bars | |
-| `CustomWindows` | several non-uniform ET slices from `CustomWindowsSpec` | |
+| `CustomWindows` | several non-uniform ET slices from the `CustomWindowsPreset` preset, or from `CustomWindowsSpec` when the preset is `Custom` | |
 
 ### 4.1 `RthSession`
 
@@ -86,14 +88,38 @@ All boundaries are in ET on the `InstrumentProfile` clock and the CME / NYSE cal
 
 Purpose: look at volume profiles around the market open, the general trading day, the close, and possibly the overnight session — several profiles per day that are **not** uniform in size but sized by time of day.
 
-**Input `CustomWindowsSpec`** (string), default `"18:00-09:30,09:30-10:30,10:30-15:00,15:00-16:00"`:
+**Preset input `CustomWindowsPreset`** (typed enum `ECustomWindowsPreset`, confirmed by Ettienne 2026-12-26, t1047u):
 
-| Slice | Default times (ET) | Meaning |
+| Value | Slice list (ET) | Use |
+|---|---|---|
+| `Auto` (default) | `FuturesGlobexRth` on futures; `EquitiesExtendedRth` on stocks / ETFs | Picks the preset from the `InstrumentProfile` asset class (`EAssetClass.Future` → `FuturesGlobexRth`; `EAssetClass.Stock` → `EquitiesExtendedRth`). Other non-futures classes (for example spot FX) use `FuturesGlobexRth`, and slices outside the instrument's session are skipped by rule 7. The startup `Info` line names the preset actually used. |
+| `FuturesGlobexRth` | `"18:00-09:30,09:30-10:30,10:30-15:00,15:00-16:00"` | overnight / open / midday / close |
+| `EquitiesExtendedRth` | `"04:00-09:30,09:30-10:30,10:30-15:00,15:00-16:00,16:00-20:00"` | pre-market / open / midday / close / after-hours. Works on extended-hours charts such as SPY (Default SPY session template 04:15–20:00) and on RTH-only charts, where the empty pre-market and after-hours slices contain no bars and are simply skipped (rule 7). |
+| `EquitiesRthOnly` | `"09:30-10:30,10:30-15:00,15:00-16:00"` | open / midday / close |
+| `Custom` | `CustomWindowsSpec`, parsed verbatim | any user list |
+
+**Input `CustomWindowsSpec`** (string), default `"18:00-09:30,09:30-10:30,10:30-15:00,15:00-16:00"`. Read only when `CustomWindowsPreset = Custom`; otherwise ignored. The preset lists use the same grammar and rules below.
+
+Futures preset `FuturesGlobexRth`:
+
+| Slice | Times (ET) | Meaning |
 |---|---|---|
 | 1 | 18:00–09:30 | overnight (wraps midnight) |
 | 2 | 09:30–10:30 | market open |
 | 3 | 10:30–15:00 | general trading day |
 | 4 | 15:00–16:00 | close |
+
+Stock preset `EquitiesExtendedRth`:
+
+| Slice | Times (ET) | Meaning |
+|---|---|---|
+| 1 | 04:00–09:30 | pre-market |
+| 2 | 09:30–10:30 | market open |
+| 3 | 10:30–15:00 | general trading day |
+| 4 | 15:00–16:00 | close |
+| 5 | 16:00–20:00 | after-hours |
+
+`EquitiesRthOnly` is slices 2–4 of the stock preset.
 
 **Grammar:** `spec := window ("," window)*`, `window := HH:mm "-" HH:mm ["@" label]`. Times are 24-hour ET. An optional `@label` (letters, digits, spaces; up to 16 characters) names the slice in its badge; without it the badge shows the times. Whitespace around tokens is ignored. 1 to 8 windows.
 
@@ -104,7 +130,7 @@ Purpose: look at volume profiles around the market open, the general trading day
 4. **Early-close clamping:** on an early-close day, a slice end later than the day's early close (futures: `RthValueEndEt`; stocks: NYSE early close) is clamped to that close; a slice that starts at or after the early close is skipped for that day. A holiday halt clamps the same way. No-RTH days skip slices that lie inside RTH; overnight slices are kept.
 5. **Overlaps:** overlapping slices are allowed (each is built independently) and logged once at `Info`.
 6. **Invalid spec:** empty, bad token, bad time, `start == end`, more than 8 windows → log `Error` naming the token and throw `ArgumentException` in `StartCalc()`.
-7. **Non-futures:** slices outside the instrument's session simply contain no bars and are not drawn.
+7. **Slices outside the chart session:** a slice that contains no bars, because it lies outside the instrument's or the chart's session (for example pre-market and after-hours on an RTH-only stock chart), is not drawn.
 
 **Per-window width scaling:** each slice's histogram width is `MaxWidthPct` of **that slice's own** pixel width, with a floor of `MinProfileWidthPx` (default 24 px) so a narrow open or close slice stays readable next to a wide midday or overnight slice. If the slice is narrower than `MinProfileWidthPx`, the histogram may extend past the slice end by up to `MinProfileWidthPx`, but never into the next slice's first `MinProfileWidthPx` pixels when `CustomKeepSlicesSeparate` is true (default true); otherwise it is capped at the slice width.
 
@@ -186,7 +212,7 @@ Each input is documented in the header with Purpose, Default, Units, Range, Effe
 |---|---|---|---|---|
 | `ProfileWindow` | `EProfileWindow` | `RthSession` | enum | listed values |
 | `ProfileSource` | `EVpSource` | `OwnBars` | enum | `OwnBars`, `TickLadder` |
-| `Distribution` | `EVpDistribution` | `BarUniform` | enum | `BarUniform`, `Close`, `Typical` |
+| `Distribution` | `EVpDistribution` | `BarUniform` (confirmed) | enum | `BarUniform`, `Close`, `Typical` |
 | `WeightMode` | `EVolumeWeightMode` | `Raw` | enum | `Raw`, `FTodNormalized` |
 | `ValueAreaPct` | double | 0.70 | fraction | 0.50–0.95 |
 | `NodeProminence` | double | 0.12 | fraction of max row | 0.01–0.50 |
@@ -198,7 +224,8 @@ Each input is documented in the header with Purpose, Default, Units, Range, Effe
 | `CompositeIncludeDeveloping` | bool | false | — | — |
 | `EveryNBarsCount` | int | 30 | bars | 2–5000 |
 | `EveryNBarsResetAtSession` | bool | true | — | — |
-| `CustomWindowsSpec` | string | `18:00-09:30,09:30-10:30,10:30-15:00,15:00-16:00` | ET times | §4.7 grammar |
+| `CustomWindowsPreset` | `ECustomWindowsPreset` | `Auto` | enum | `Auto`, `FuturesGlobexRth`, `EquitiesExtendedRth`, `EquitiesRthOnly`, `Custom` |
+| `CustomWindowsSpec` | string | `18:00-09:30,09:30-10:30,10:30-15:00,15:00-16:00` | ET times | §4.7 grammar; read only when `CustomWindowsPreset = Custom` |
 | `CustomKeepSlicesSeparate` | bool | true | — | — |
 | `CustomColorByWindow` | bool | true | — | — |
 | `MinProfileWidthPx` | int | 24 | px | 4–200 |
@@ -240,6 +267,7 @@ All inputs are research-tunable display settings; none is a trading parameter.
 | VP-T5 | `Weekly` roll split marks `crossesRoll`. |
 | VP-T6 | `CompositeN` uses completed sessions only and cuts at a roll. |
 | VP-T7 | `CustomWindowsSpec` parser: default parses to 4 slices; wrap-around flag; labels; invalid tokens throw; 9 windows rejected. |
+| VP-T7b | Presets: `Auto` → `FuturesGlobexRth` (4 slices) on a future and `EquitiesExtendedRth` (5 slices) on a stock / ETF; each named preset gives its exact list; `Custom` parses `CustomWindowsSpec` verbatim; preset lists pass the same validation; empty pre/post slices on an RTH-only stock series are skipped. |
 | VP-T8 | Custom slice membership: boundary bar 10:30 belongs to the slice ending 10:30 only; early-close clamping and skipping. |
 | VP-T9 | Per-slice width: narrow slice gets `MinProfileWidthPx`; wide slice gets `MaxWidthPct` of its width. |
 | VP-T10 | `f-tod`: causal median, fallback under 10 sessions with `F-TOD*`, half-day exclusion, cap at 5.0, rescale keeps totals equal. |
@@ -251,14 +279,20 @@ All inputs are research-tunable display settings; none is a trading parameter.
 
 1. `@ES` 5-minute, 2024-11-05 → 2024-12-31, Build Volume On = Trade Volume: `RthSession` profiles per day; compare POC / VAH / VAL with the strategy log for the same sessions.
 2. Same chart, `GlobexDay`, `Weekly`, `CompositeN` (3), `EveryNBars` (30), `VisibleRange` (scroll and zoom).
-3. `CustomWindows` default: four slices per day, overnight wrapping midnight, narrow open and close slices readable.
+3. `CustomWindows` with `CustomWindowsPreset = Auto`: four slices per day on `@ES`, overnight wrapping midnight, narrow open and close slices readable.
+3a. `PLTR` or SPY with `Auto` (stock preset, five slices) on an extended-hours chart and on an RTH-only chart; `EquitiesRthOnly` and `Custom`.
 4. `WeightMode = FTodNormalized`: badges `F-TOD` / `F-TOD*`; `ShowComparisonOutline` shows Raw outline.
 5. `PLTR` 1-minute: RTH profiles; `TickLadder` on Tick Count allowed without warning.
 6. `@ES` with `TickLadder` and Build Volume On = Tick Count: `Error` and startup exception.
 7. IND-00 §10.2 items.
 
-## 10. Open points for Ettienne
+## 10. Decisions and open points
 
-1. Default distribution `BarUniform` (weekly-profile convention) vs `Close`.
-2. Default custom slices `18:00-09:30, 09:30-10:30, 10:30-15:00, 15:00-16:00`.
-3. Whether `CustomWindows` should also offer a stock preset (`04:00-09:30, 09:30-10:30, 10:30-15:00, 15:00-16:00, 16:00-20:00`).
+### 10.1 Confirmed decisions (Ettienne, 2026-12-26, t1047u)
+
+1. **Default distribution `BarUniform`** (weekly-profile convention). Resolved.
+2. **Stock preset for `CustomWindows`:** added as `ECustomWindowsPreset` with `Auto` (default), `FuturesGlobexRth`, `EquitiesExtendedRth`, `EquitiesRthOnly` and `Custom` (§4.7). Resolved.
+
+### 10.2 Open points for Ettienne
+
+1. Default futures custom slices `18:00-09:30, 09:30-10:30, 10:30-15:00, 15:00-16:00` (the `FuturesGlobexRth` preset).

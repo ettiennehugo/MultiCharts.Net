@@ -2,9 +2,11 @@
 
 > **Percent, opacity and fraction inputs are 0–1 fractions** (`1` = 100%), per the standing rule from PR #200. `ClusterOpacity = 0.15`.
 
+**Rev 1.1 (draft), Saturday 26 Dec 2026 (ET).** Applies Ettienne's confirmed choices from 2026-12-26 (t1047u): `DvpLattice` confirmed as the default `EFibLatticeMode` (§2); file placement in the repo root plus an `indicators/` reference copy. Rev 1.0 text is otherwise unchanged.
+
 **Rev 1.0 (draft), Saturday 26 Dec 2026 (ET).** Docs only. Base: `origin/main` @ `8cd21c9`. Shared drawing and host rules: [00-custom-draw-foundation.md](00-custom-draw-foundation.md) (IND-00). Engine specs: [../m-dvp-spec.md](../m-dvp-spec.md) rev 6 (DV-5 lattice) and [../g0-fib-mtf-spec.md](../g0-fib-mtf-spec.md) rev 1.6 (G0-F). Requested by Ettienne on 2026-12-26 (t1043u): a Fibonacci lattice indicator. Ettienne chose (same day) to visualize **both** the M-DVP 24-ratio lattice and the G0-F multi-timeframe Fibs, with a mode switch.
 
-Target file: `_IND_03_FibonacciLattice.Indicator.CS` (class `_IND_03_FibonacciLattice : IndicatorObject, IChartCustomDrawer`, `[SameAsSymbol(true)]`). Added to `PLStudies.csproj` as `Compile Include` in the implementation PR.
+Target file: `_IND_03_FibonacciLattice.Indicator.CS` (class `_IND_03_FibonacciLattice : IndicatorObject, IChartCustomDrawer`, `[SameAsSymbol(true)]`). File placement (IND-00 §3): the compiled file is `_IND_03_FibonacciLattice.Indicator.CS` in the **repo root**, added to `PLStudies.csproj` as `<Compile Include>`; an exact byte-identical reference copy is kept at `indicators/_IND_03_FibonacciLattice.Indicator.CS`, which must **not** be added to `PLStudies.csproj`.
 
 ## 1. Purpose
 
@@ -14,7 +16,7 @@ Draw the Fibonacci levels our engines compute, from the bar where each level set
 
 | Value | Engine |
 |---|---|
-| `DvpLattice` (default) | M-DVP DV-5 lattice |
+| `DvpLattice` (default, confirmed by Ettienne 2026-12-26, t1047u) | M-DVP DV-5 lattice |
 | `G0FibMtf` | G0-F multi-timeframe Fibs (`_FibLevels.Function.CS`) |
 | `Both` | both, with distinct styles, plus combined confluence highlight |
 
@@ -86,7 +88,7 @@ Each input is documented with Purpose, Default, Units, Range, Effect, Interactio
 
 | Input | Type | Default | Units | Range |
 |---|---|---|---|---|
-| `LatticeMode` | `EFibLatticeMode` | `DvpLattice` | enum | `DvpLattice`, `G0FibMtf`, `Both` |
+| `LatticeMode` | `EFibLatticeMode` | `DvpLattice` (confirmed) | enum | `DvpLattice`, `G0FibMtf`, `Both` |
 | `DvpDataStream` | int | 1 | data stream | ≥ 1 |
 | `DvpFibRanges` | int | 3 | ranges | 1–4 |
 | `DvpFibPivot` | int | 20 | bars (pivot strength) | ≥ 2 |
@@ -150,8 +152,13 @@ Each input is documented with Purpose, Default, Units, Range, Effect, Interactio
 6. `PLTR` 1-minute with the same extra streams.
 7. IND-00 §10.2 items.
 
-## 11. Open points for Ettienne
+## 11. Decisions and open points
 
-1. Default mode `DvpLattice`.
-2. Whether `ShowHistory` should default to true (older sets visible) or false (current sets only).
-3. KD-09 badge default off until the 0.3–1.0 ATR disagreement band is decided.
+### 11.1 Confirmed decisions (Ettienne, 2026-12-26, t1047u)
+
+1. **Default mode `DvpLattice`**, as a starting mode. Resolved.
+
+### 11.2 Open points for Ettienne
+
+1. Whether `ShowHistory` should default to true (older sets visible) or false (current sets only).
+2. KD-09 badge default off until the 0.3–1.0 ATR disagreement band is decided.

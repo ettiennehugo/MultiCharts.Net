@@ -2,6 +2,8 @@
 
 > **Percent, opacity and fraction inputs are 0–1 fractions** (`1` = 100%), per the standing rule from PR #200. This applies to every input in IND-00 … IND-03.
 
+**Rev 1.1 (draft), Saturday 26 Dec 2026 (ET).** Applies Ettienne's confirmed choices from 2026-12-26 (t1047u): the compiled indicator and helper files live in the repo root, with exact reference copies under `indicators/` (§3); the file-placement open point is resolved (§11). Rev 1.0 text is otherwise unchanged.
+
 **Rev 1.0 (draft), Saturday 26 Dec 2026 (ET).** Docs only. Base: `origin/main` @ `8cd21c9` (after PR #245, engines manual v5.0). Requested by Ettienne on 2026-12-26 (t1043u): three chart indicators that visualise our own engines — a volume profile indicator (IND-01), a DVP bands indicator (IND-02) and a Fibonacci lattice indicator (IND-03) — drawn through MultiCharts .NET's custom rendering hook, because the rendering is more complex than standard MultiCharts plots allow. This document specifies the shared drawing layer and the shared read-only engine host that all three indicators use.
 
 Design decisions confirmed by Ettienne on 2026-12-26:
@@ -48,7 +50,7 @@ Verified on EttienneMiniPC on 2026-12-26 against the installed MultiCharts .NET6
 
 ## 3. Files and project registration
 
-| File (repo root, like the other `_*.Indicator.CS`) | Kind | Used by |
+| File (compiled copy in the repo root; reference copy `indicators/<same name>`) | Kind | Used by |
 |---|---|---|
 | `_CustomDrawHelper.Function.CS` | Plain classes in `PowerLanguage.Function` (class names = file stem prefix): `CustomDrawView`, `CustomDrawPixels`, `CustomDrawLabels`, `CustomDrawPalette`, `CustomDrawSnapshotBox<T>` | IND-01, IND-02, IND-03 |
 | `_IndicatorEngineHost.Function.CS` | `IndicatorEngineHost` and its per-engine adapters (read-only) | IND-01, IND-02, IND-03 |
@@ -56,7 +58,21 @@ Verified on EttienneMiniPC on 2026-12-26 against the installed MultiCharts .NET6
 | `_IND_02_DvpBands.Indicator.CS` | Indicator | IND-02 |
 | `_IND_03_FibonacciLattice.Indicator.CS` | Indicator | IND-03 |
 
-- Every new `.Indicator.CS` / `.Function.CS` file is added to `PLStudies.csproj` as a `Compile Include` in the implementation PR. `RepoLintTests` checks that every root `_*.Function/Strategy/Indicator.CS` is listed.
+### 3.1 File placement (confirmed by Ettienne, 2026-12-26, t1047u)
+
+- **Compiled files live in the repo root.** MultiCharts compiles the studies in its `StudyServer\Techniques\CS` folder from the repo-root sources, so every compiled indicator `.Indicator.CS` and helper `.Function.CS` file of IND-00 … IND-03 is placed in the repo root, like the other `_*.Indicator.CS` files (for example `_VolumeProfileBaseLog.Indicator.CS`).
+- **Reference copies live under `indicators/`.** An exact copy of each of those files is kept under `indicators/` (`indicators/_CustomDrawHelper.Function.CS`, `indicators/_IndicatorEngineHost.Function.CS`, `indicators/_IND_01_VolumeProfile.Indicator.CS`, `indicators/_IND_02_DvpBands.Indicator.CS`, `indicators/_IND_03_FibonacciLattice.Indicator.CS`) for organization and reference. The reference copy has the same file name as its repo-root counterpart.
+- **Project registration:** only the repo-root files are added to `PLStudies.csproj`, each as a `<Compile Include="...">`, in the implementation PR. `RepoLintTests` checks that every root `_*.Function/Strategy/Indicator.CS` is listed.
+
+### 3.2 Safety rule for `indicators/` (mandatory)
+
+1. Files under `indicators/` must **not** be added to `PLStudies.csproj` (and not to any other project that compiles the root studies). If they were, C# would fail with duplicate type definitions, because each reference copy declares the same classes as its repo-root counterpart.
+2. `RepoLintTests` must verify that no `<Compile Include>` in `PLStudies.csproj` (or the other production projects) points into `indicators/`.
+3. `RepoLintTests` must verify **byte-identical sync** between every `indicators/*.CS` reference copy and its repo-root counterpart, and that every indicator or helper file has both copies, so the two never drift. A mismatch, a missing copy, or an extra `indicators/*.CS` file without a root counterpart fails the lint.
+4. Any change to an indicator or helper file is made in both copies in the same commit.
+
+### 3.3 Other file rules
+
 - Class names equal file stems (`_IND_01_VolumeProfile`, etc.). The `IND_0n` ids are indicator ids, separate from the strategy catalogue ids.
 - A `.Function.CS` file that uses `PowerLanguage.Function` types starts with `using PowerLanguage.Function;` where the #199 lint requires it. The helper uses `System.Drawing` and `System.Drawing.Drawing2D`.
 - Namespace: indicators in `PowerLanguage.Indicator`, helpers in `PowerLanguage.Function`.
@@ -286,8 +302,13 @@ The helper and host are written so the pure parts compile without MultiCharts (c
 7. Two indicators on one chart (for example IND-01 and IND-02): both draw, no interference.
 8. Output log: one startup `Info` line, no repeated errors.
 
-## 11. Open points for Ettienne
+## 11. Decisions and open points
 
-1. File location: repo root (as proposed, consistent with `_VolumeProfileBaseLog.Indicator.CS`) or a new `indicators/` folder.
-2. Default right margin 140 px.
-3. Implementation order IND-00 + IND-01 → IND-02 → IND-03.
+### 11.1 Confirmed decisions
+
+1. **File placement (Ettienne, 2026-12-26, t1047u):** compiled indicator and helper files in the repo root (registered in `PLStudies.csproj`), plus exact reference copies under `indicators/` that are not compiled; `RepoLintTests` checks that `indicators/` is not compiled and that the copies are byte-identical (§3.1, §3.2). Resolved.
+
+### 11.2 Open points for Ettienne
+
+1. Default right margin 140 px.
+2. Implementation order IND-00 + IND-01 → IND-02 → IND-03.
