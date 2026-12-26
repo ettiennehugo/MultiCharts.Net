@@ -2,13 +2,15 @@
 
 > **Percent, opacity and fraction inputs are 0–1 fractions** (`1` = 100%), per the standing rule from PR #200. `ClusterOpacity = 0.15`.
 
+**Rev 1.2a (draft), Saturday 26 Dec 2026 (ET).** Applies Ettienne's correction of 2026-12-26 (t1052u): `_IND_03_FibonacciLattice.Indicator.CS` lives **only in the repo root**, like `_VolumeProfileBaseLog.Indicator.CS`, and is added to `PLStudies.csproj` with `<Compile Include>`; the reference copy under a separate `indicators` folder that Rev 1.1 had added is dropped. Everything else is unchanged from Rev 1.2.
+
 **Rev 1.2 (draft), Saturday 26 Dec 2026 (ET).** Resolves Coder's technical review of Rev 1.1: B5 (DVP-lattice levels drawn as per-bar membership segments, `SegmentPerBar`, so they never repaint and never appear on bars where `DvpLattice` did not emit them, §3, §5), host parity for the lattice pivot engines (IND-00 §7.6), G0-F `FibHostFacts` construction and the `NoNonFibGroup` case (§4), the HTF closed-bar rule (§4), and the exact `DvpConfluence` signatures (§7).
 
-**Rev 1.1 (draft), Saturday 26 Dec 2026 (ET).** Applies Ettienne's confirmed choices from 2026-12-26 (t1047u): `DvpLattice` confirmed as the default `EFibLatticeMode` (§2); file placement in the repo root plus an `indicators/` reference copy. Rev 1.0 text is otherwise unchanged.
+**Rev 1.1 (draft), Saturday 26 Dec 2026 (ET).** Applies Ettienne's confirmed choices from 2026-12-26 (t1047u): `DvpLattice` confirmed as the default `EFibLatticeMode` (§2); file placement in the repo root (the reference-copy part of this choice was later withdrawn, see Rev 1.2a). Rev 1.0 text is otherwise unchanged.
 
 **Rev 1.0 (draft), Saturday 26 Dec 2026 (ET).** Docs only. Base: `origin/main` @ `8cd21c9`. Shared drawing and host rules: [00-custom-draw-foundation.md](00-custom-draw-foundation.md) (IND-00). Engine specs: [../m-dvp-spec.md](../m-dvp-spec.md) rev 6 (DV-5 lattice) and [../g0-fib-mtf-spec.md](../g0-fib-mtf-spec.md) rev 1.6 (G0-F). Requested by Ettienne on 2026-12-26 (t1043u): a Fibonacci lattice indicator. Ettienne chose (same day) to visualize **both** the M-DVP 24-ratio lattice and the G0-F multi-timeframe Fibs, with a mode switch.
 
-Target file: `_IND_03_FibonacciLattice.Indicator.CS` (class `_IND_03_FibonacciLattice : IndicatorObject, IChartCustomDrawer`, `[SameAsSymbol(true)]`, `[UpdateOnEveryTick(false)]`). File placement (IND-00 §3): the compiled file is `_IND_03_FibonacciLattice.Indicator.CS` in the **repo root**, added to `PLStudies.csproj` as `<Compile Include>`; an exact byte-identical reference copy is kept at `indicators/_IND_03_FibonacciLattice.Indicator.CS`, which must **not** be added to `PLStudies.csproj`.
+Target file: `_IND_03_FibonacciLattice.Indicator.CS` (class `_IND_03_FibonacciLattice : IndicatorObject, IChartCustomDrawer`, `[SameAsSymbol(true)]`, `[UpdateOnEveryTick(false)]`). File placement (IND-00 §3): `_IND_03_FibonacciLattice.Indicator.CS` lives only in the **repo root**, like `_VolumeProfileBaseLog.Indicator.CS`, and is added to `PLStudies.csproj` as `<Compile Include>`.
 
 ## 1. Purpose
 

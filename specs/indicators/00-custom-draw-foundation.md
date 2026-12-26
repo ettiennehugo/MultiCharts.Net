@@ -2,9 +2,11 @@
 
 > **Percent, opacity and fraction inputs are 0–1 fractions** (`1` = 100%), per the standing rule from PR #200. This applies to every input in IND-00 … IND-03.
 
+**Rev 1.2a (draft), Saturday 26 Dec 2026 (ET).** Applies Ettienne's correction of 2026-12-26 (t1052u): the indicator and helper `.CS` files live **only in the repo root**, like `_VolumeProfileBaseLog.Indicator.CS` and the other existing studies and functions, each added to `PLStudies.csproj` with `<Compile Include>`; the reference copies under a separate `indicators` folder that Rev 1.1 had added are dropped, together with their `RepoLintTests` copy-sync rules (§3) and the subfolder-scan item of the Step-0 probe (§10.0). The file-placement decision is updated (§11.1). Everything else is unchanged from Rev 1.2.
+
 **Rev 1.2 (draft), Saturday 26 Dec 2026 (ET).** Resolves Coder's technical review of Rev 1.1 (Draft PR #246 @ `27c5342`): blockers B1 (instrument profile two-step lifecycle and an `_IndicatorHostHelper` replica of the protected zone / class helpers, §7.1), B2 (host-parity table for the protected host glue, including the futures PriceAction preset and roll resets, §7.6), B3 (`TickLadder` deferred from v1, §8 rule 4), B4 (`VisibleRange` by time from `Point2ChartPoint`; `PointX2BarIndex` / `BarIndex2PointX` dropped from the required contract, §2, §4.3, §6.1); the Step-0 native probe (§10.0); chunked append-only storage and end-of-history detection (§4.2, §4.4); paint-thread logging queue (§4.6); post-merge normalisation (§6.5); manifold panel scope (§7.4); RTH from `profile.exchangeRth` (§7.1); off-MultiCharts test harness notes (§10.1); and the IOG / GDI-cache nits (§4.1, §5.3). All cited members were re-checked against `origin/main` @ `8cd21c9`.
 
-**Rev 1.1 (draft), Saturday 26 Dec 2026 (ET).** Applies Ettienne's confirmed choices from 2026-12-26 (t1047u): the compiled indicator and helper files live in the repo root, with exact reference copies under `indicators/` (§3); the file-placement open point is resolved (§11). Rev 1.0 text is otherwise unchanged.
+**Rev 1.1 (draft), Saturday 26 Dec 2026 (ET).** Applies Ettienne's confirmed choices from 2026-12-26 (t1047u): the compiled indicator and helper files live in the repo root (§3; the reference-copy part of this choice was later withdrawn, see Rev 1.2a); the file-placement open point is resolved (§11). Rev 1.0 text is otherwise unchanged.
 
 **Rev 1.0 (draft), Saturday 26 Dec 2026 (ET).** Docs only. Base: `origin/main` @ `8cd21c9` (after PR #245, engines manual v5.0). Requested by Ettienne on 2026-12-26 (t1043u): three chart indicators that visualise our own engines — a volume profile indicator (IND-01), a DVP bands indicator (IND-02) and a Fibonacci lattice indicator (IND-03) — drawn through MultiCharts .NET's custom rendering hook, because the rendering is more complex than standard MultiCharts plots allow. This document specifies the shared drawing layer and the shared read-only engine host that all three indicators use.
 
@@ -55,7 +57,7 @@ Items 1–5 are checked by the Step-0 probe (§10.0) before implementation PR #1
 
 ## 3. Files and project registration
 
-| File (compiled copy in the repo root; reference copy `indicators/<same name>`) | Kind | Used by |
+| File (repo root) | Kind | Used by |
 |---|---|---|
 | `_CustomDrawHelper.Function.CS` | Plain classes in `PowerLanguage.Function` (class names = file stem prefix): `CustomDrawView`, `CustomDrawPixels`, `CustomDrawLabels`, `CustomDrawPalette`, `CustomDrawSnapshotBox<T>` | IND-01, IND-02, IND-03 |
 | `_IndicatorEngineHost.Function.CS` | `IndicatorEngineHost` and its per-engine adapters (read-only) | IND-01, IND-02, IND-03 |
@@ -64,20 +66,13 @@ Items 1–5 are checked by the Step-0 probe (§10.0) before implementation PR #1
 | `_IND_02_DvpBands.Indicator.CS` | Indicator | IND-02 |
 | `_IND_03_FibonacciLattice.Indicator.CS` | Indicator | IND-03 |
 
-### 3.1 File placement (confirmed by Ettienne, 2026-12-26, t1047u)
+### 3.1 File placement (confirmed by Ettienne, 2026-12-26, t1052u)
 
-- **Compiled files live in the repo root.** MultiCharts compiles the studies in its `StudyServer\Techniques\CS` folder from the repo-root sources, so every compiled indicator `.Indicator.CS` and helper `.Function.CS` file of IND-00 … IND-03 is placed in the repo root, like the other `_*.Indicator.CS` files (for example `_VolumeProfileBaseLog.Indicator.CS`).
-- **Reference copies live under `indicators/`.** An exact copy of each of those files is kept under `indicators/` (`indicators/_CustomDrawHelper.Function.CS`, `indicators/_IndicatorEngineHost.Function.CS`, `indicators/_IndicatorHostHelper.Function.CS`, `indicators/_IND_01_VolumeProfile.Indicator.CS`, `indicators/_IND_02_DvpBands.Indicator.CS`, `indicators/_IND_03_FibonacciLattice.Indicator.CS`) for organization and reference. The reference copy has the same file name as its repo-root counterpart.
+- **Files live only in the repo root.** MultiCharts compiles the studies in its `StudyServer\Techniques\CS` folder from the repo-root sources, so every compiled indicator `.Indicator.CS` and helper `.Function.CS` file of IND-00 … IND-03 is placed in the repo root, like the other `_*.Indicator.CS` files (for example `_VolumeProfileBaseLog.Indicator.CS`).
+- **No other copies.** The repo-root file is the only copy of each indicator and helper file (Ettienne, 2026-12-26, t1052u). No reference copies are kept in any subfolder.
 - **Project registration:** only the repo-root files are added to `PLStudies.csproj`, each as a `<Compile Include="...">`, in the implementation PR. `RepoLintTests` checks that every root `_*.Function/Strategy/Indicator.CS` is listed.
 
-### 3.2 Safety rule for `indicators/` (mandatory)
-
-1. Files under `indicators/` must **not** be added to `PLStudies.csproj` (and not to any other project that compiles the root studies). If they were, C# would fail with duplicate type definitions, because each reference copy declares the same classes as its repo-root counterpart.
-2. `RepoLintTests` must verify that no `<Compile Include>` in `PLStudies.csproj` **or any other production project, including `PLStudiesPY.csproj`**, points into `indicators/`.
-3. `RepoLintTests` must verify **byte-identical sync** between every `indicators/*.CS` reference copy and its repo-root counterpart, and that every indicator or helper file has both copies, so the two never drift. A mismatch, a missing copy, or an extra `indicators/*.CS` file without a root counterpart fails the lint. If the Step-0 probe (§10.0) shows that MultiCharts compiles `.CS` files in subfolders, the reference copies are stored as `indicators/<name>.cs.ref` (or listed only in `indicators/README.md`); the sync check then compares those files instead, and `indicators/` holds no `.CS` file.
-4. Any change to an indicator or helper file is made in both copies in the same commit.
-
-### 3.3 Other file rules
+### 3.2 Other file rules
 
 - Class names equal file stems (`_IND_01_VolumeProfile`, etc.). The `IND_0n` ids are indicator ids, separate from the strategy catalogue ids.
 - A `.Function.CS` file that uses `PowerLanguage.Function` types starts with `using PowerLanguage.Function;` where the #199 lint requires it. The helper uses `System.Drawing` and `System.Drawing.Drawing2D`.
@@ -348,8 +343,7 @@ Colours are `Color` inputs, as in `_VolumeProfileBaseLog`.
 A 5-minute scratch indicator on EttienneMiniPC, created and removed by the assistant under the standing permission to set up chart checks, verifies:
 
 1. **`internal` visibility from an indicator.** A temporary `.Indicator.CS` in `StudyServer\Techniques\CS` references `_TodNormaliser`, `_DvpEngine`, `DvpPaBridge` and `_PriceActionEngine` and compiles in the Study Editor with 0 errors. If any is not visible, implementation stops and the finding goes to Ettienne before any engine or shared-file change.
-2. **Subfolder scanning.** Byte-identical copies of a scratch indicator are placed in `StudyServer\Techniques\CS\indicators\`. If the Study Editor compile reports duplicate class definitions, MultiCharts scans subfolders: the reference copies are then stored as `indicators/<name>.cs.ref` (or replaced by an `indicators/README.md` index), and the `RepoLintTests` sync check compares those files (§3.2). If the compile succeeds, `.CS` reference copies stay as specified.
-3. **Draw behaviour.** The scratch indicator logs the phase, `FinalDraw`, thread id and re-entrancy of each `Draw` call, and the `Time` returned by `Point2ChartPoint` at `DrawRect.Left` / `DrawRect.Right` when the view extends past the first or last bar (§2 items 1, 3, 4, 5).
+2. **Draw behaviour.** The scratch indicator logs the phase, `FinalDraw`, thread id and re-entrancy of each `Draw` call, and the `Time` returned by `Point2ChartPoint` at `DrawRect.Left` / `DrawRect.Right` when the view extends past the first or last bar (§2 items 1, 3, 4, 5).
 
 The probe result is recorded in the PR #1 description, and the scratch studies are removed afterwards.
 
@@ -360,7 +354,6 @@ The helper and host are written so the pure parts compile without MultiCharts (c
 Off-MultiCharts limits (Rev 1.2):
 - The Linux `net8.0` test projects have no GDI+ (`System.Drawing.Graphics`, `Pen`, `Brush`, `Font`, `GraphicsPath`, `StringFormat` are not available there). Pure geometry, merging, culling and label layout are tested without GDI+ objects. `CustomDrawLabels` takes an injected text-height delegate (`Func<string, float>` or a line-height value) instead of measuring with `Graphics`, so de-collision is testable off MultiCharts.
 - PR #1 adds minimal stubs for `IndicatorObject`, `IChartCustomDrawer`, `DrawContext`, `EDrawPhases` and `IDrawDataEnviroment` to the test harness (as `tests/PriceActionTests/McShim.cs` does for PriceAction), so indicator classes can be compiled and driven off MultiCharts.
-- PR #1 adds the three new `RepoLintTests` rules of §3.2: no `<Compile Include>` into `indicators/` in any production project (`PLStudies.csproj` and `PLStudiesPY.csproj`), byte-identical reference copies, and every indicator / helper file present in both places.
 
 | Id | Check |
 |---|---|
@@ -400,7 +393,7 @@ Off-MultiCharts limits (Rev 1.2):
 
 ### 11.1 Confirmed decisions
 
-1. **File placement (Ettienne, 2026-12-26, t1047u):** compiled indicator and helper files in the repo root (registered in `PLStudies.csproj`), plus exact reference copies under `indicators/` that are not compiled; `RepoLintTests` checks that `indicators/` is not compiled and that the copies are byte-identical (§3.1, §3.2). Resolved.
+1. **File placement (Ettienne, 2026-12-26, t1052u; supersedes t1047u):** indicator and helper files live only in the repo root, like `_VolumeProfileBaseLog.Indicator.CS` and the other existing studies and functions, each registered in `PLStudies.csproj` with `<Compile Include>`. No reference copies are kept (§3.1). Resolved.
 
 ### 11.2 Open points for Ettienne
 
