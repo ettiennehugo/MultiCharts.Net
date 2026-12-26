@@ -1,7 +1,7 @@
 ---
 title: MultiCharts .NET Engines — User Manual (v5.0)
 subtitle: For _CustomSignal strategies on dxFeed @ES (Portfolio Trader, IBKR execution)
-source: origin/main @ 4d8066c (merge of PRs #242 and #243; Batch 1 rebuilds on main)
+source: origin/main @ 7d7049e (merge of PR #244; Batch 1 rebuilds and OF-01 spec alignment on main)
 canonical: docs/engines-manual.md in the repo (any other copy, e.g. specs/engines-manual-v4.md, is a non-canonical mirror)
 ---
 
@@ -13,13 +13,13 @@ canonical: docs/engines-manual.md in the repo (any other copy, e.g. specs/engine
 
 *Canonical copy: this file, `docs/engines-manual.md` in the repo (decided by Ettienne, 2026-10-30). Any other copy, e.g. `specs/engines-manual-v4.md`, is a non-canonical mirror and may be stale.*
 
-*v5.0 = v4.2 brought up to `origin/main` `4d8066c` (2026-12-26; merges of PRs #242 and #243 and every Batch 1 rebuild). Specs cited below were read on that commit. Canonical copy remains this file. Historical mirrors under `specs/` are untouched.*
+*v5.0 = v4.2 brought up to `origin/main` `7d7049e` (2026-12-26; merges of PRs #242, #243 and #244, every Batch 1 rebuild, and the OF-01 spec alignment). Specs cited below were read on that commit. Canonical copy remains this file. Historical mirrors under `specs/` are untouched.*
 
-*Source: `origin/main` at commit `4d8066c` (`4d8066cddc6845abf1eaa94f9cee9763a671b584`, merge of PR #243). Member names, signatures and behaviour were checked against that tree. Code examples in this manual were compile-checked against the repository sources plus the MultiCharts stubs used by `tests/SandboxCompile` and `tests/GxMcCompile`. Anything that still needs MultiCharts itself is marked **VERIFY**. No section of this manual reports or implies trading results.*
+*Source: `origin/main` at commit `7d7049e` (`7d7049ea330a818c51de11643762447ebea646ec`, merge of PR #244). Member names, signatures and behaviour were checked against that tree. Code examples in this manual were compile-checked against the repository sources plus the MultiCharts stubs used by `tests/SandboxCompile` and `tests/GxMcCompile`. Anything that still needs MultiCharts itself is marked **VERIFY**. No section of this manual reports or implies trading results.*
 
 
 
-**What is new in v5.0** (full list in Appendix H). The manual is aligned with `origin/main` `4d8066c`: T-OF order flow on `_CustomSignal`, G0-F Fib MTF, M-INSTR cost and roll tables, the #159 ThreeCap sizer, `optionalCostFloor(1)`, shared `logSkip`, GX close-based break-even and trail, M-PORT `MinOfProposed` and add legs, D-10 order-flow strategies, DVP rev 6 plus the #233 speed work, and the six Batch 1 rebuilds. §5 and Appendix E2 follow the catalogue §2.4 map, including G0-F, M-INSTR, M-VXTS and M-ETF. A printable copy is `docs/engines-manual.pdf`.
+**What is new in v5.0** (full list in Appendix H). The manual is aligned with `origin/main` `7d7049e`: T-OF order flow on `_CustomSignal`, G0-F Fib MTF, M-INSTR cost and roll tables, the #159 ThreeCap sizer, `optionalCostFloor(1)`, shared `logSkip`, GX close-based break-even and trail, M-PORT `MinOfProposed` and add legs, D-10 order-flow strategies, DVP rev 6 plus the #233 speed work, and the six Batch 1 rebuilds. §5 and Appendix E2 follow the catalogue §2.4 map, including G0-F, M-INSTR, M-VXTS and M-ETF. A printable copy is `docs/engines-manual.pdf`.
 
 ## Table of Contents
 
@@ -159,7 +159,7 @@ canonical: docs/engines-manual.md in the repo (any other copy, e.g. specs/engine
   - [B. Files and formats](#b-files-and-formats)
   - [C. Running the tests](#c-running-the-tests)
   - [D. Glossary](#d-glossary)
-  - [E. Public signatures by file and class (origin/main @ 4d8066c)](#e-public-signatures-by-file-and-class-originmain-4d8066c)
+  - [E. Public signatures by file and class (origin/main @ 7d7049e)](#e-public-signatures-by-file-and-class-originmain-7d7049e)
     - [_CustomSignal.Strategy.CS](#_customsignalstrategycs)
     - [_CmeSessionClock.Function.CS](#_cmesessionclockfunctioncs)
     - [_CmeHolidays.Function.CS](#_cmeholidaysfunctioncs)
@@ -671,7 +671,7 @@ Each example implements one catalogue entry (or a module on a host) as a complet
 
 Read these first:
 
-- **Compile status.** Every example is type-checked against the repo sources (`origin/main` `4d8066c`) plus the MultiCharts API stubs used by `tests/SandboxCompile`. The stubs are not the MultiCharts assemblies: a member MC names differently would only show in the PowerLanguage editor. **None of the examples has been run in MultiCharts or backtested.** They carry no results, and nothing here says any of them makes money.
+- **Compile status.** Every example is type-checked against the repo sources (`origin/main` `7d7049e`) plus the MultiCharts API stubs used by `tests/SandboxCompile`. The stubs are not the MultiCharts assemblies: a member MC names differently would only show in the PowerLanguage editor. **None of the examples has been run in MultiCharts or backtested.** They carry no results, and nothing here says any of them makes money.
 - **Rules** are the catalogue's. Where the catalogue leaves something open, the code makes a choice and labels it in a comment ("assumption", "coding choice", "illustrative" or "PLACEHOLDER").
 - **House rules.** Settings live in a protected config class, never in `[Input]`s (examples 2, 9 and 10 still expose one `[Input]` each from v3: `Variant`, `GateArm`, `AcceptanceDays`; VP-base `[Input]`s are set in code). Journaling uses `ETraceLevel.Journal`. Rolls use `RollDetection = Table` with `RollTableFromProfile = true`. The cost floor is resolved once with `optionalCostFloor(1)`; a short stop is widened to that floor, and a 0 return means no cost row and the stop stays unchanged. The examples keep a fixed contract count (the `FixedContracts` mechanics mode) because they have no daily ADV series; production strategies size with the #159 ThreeCap sizer. Costs: $17.00 per ES round trip (MC Commission/Slippage settings).
 - **The floor is resolved by the library and applied by the example.** `optionalCostFloor(1)` returns the M-INSTR floor, or 0 after one startup Warning when the symbol has no cost row. Each stop-based example stores that value in `Cfg.costFloorTicks` in `StartCalc` and widens a short stop to it. `InstrumentConfig.applyCostFloor` stays false by default; when a host turns it on, `sizeForRisk` and `proposeSize` widen to the same floor. The examples still apply the 1% risk-budget skip locally and never shrink size.
@@ -7389,14 +7389,14 @@ The six Batch 1 strategies are rebuilt on `main` in `sandbox/` and stay out of `
 | VW-01 | `sandbox/_VW_01_TrendDayFirst.Strategy.CS` | `specs/strategies/03-vw-01-trend-day-vwap-pullback.md` rev 1.9 |
 | AV-02 | `sandbox/_AV_02_ImpulseOriginAVWAP.Strategy.CS` | `specs/strategies/04-av-02-impulse-avwap-higher-low.md` rev 1.9 |
 | AV-01 | `sandbox/_AV_01_SwingHighAVWAP.Strategy.CS` | `specs/strategies/05-av-01-swing-high-avwap-reclaim.md` rev 1.9 |
-| OF-01 | `sandbox/_OF_01_StackedImbalanceRetest.Strategy.CS` | `specs/strategies/06-of-01-stacked-imbalance-retest.md` rev 1.7 |
+| OF-01 | `sandbox/_OF_01_StackedImbalanceRetest.Strategy.CS` | `specs/strategies/06-of-01-stacked-imbalance-retest.md` rev 1.8 |
 
-Shared rules: programme overview `specs/strategies/00-programme-overview.md` rev 1.20. Each file uses Table rolls, `optionalCostFloor(1)`, the ThreeCap sizer, fraction inputs, `logSkip` and GX exits. Trail-mode and break-even triggers follow the close-based `_GenericExit` rule. The §3 examples remain the earlier catalogue ports; they are not these rebuilds.
+Shared rules: programme overview `specs/strategies/00-programme-overview.md` rev 1.21. Spec 06 rev 1.8 records the OF-01 rebuild from PR #243. Each file uses Table rolls, `optionalCostFloor(1)`, the ThreeCap sizer, fraction inputs, `logSkip` and GX exits. Trail-mode and break-even triggers follow the close-based `_GenericExit` rule. The §3 examples remain the earlier catalogue ports; they are not these rebuilds.
 
 
 ## 5 — Feature reference (catalogue §2.4 base-feature map)
 
-One subsection per row of the catalogue's §2.4 table, in the catalogue's order. **Status** is what `origin/main` @ `4d8066c` contains, checked against the code. **Signatures** are the key members, pulled by script from the tree (the full list is in Appendix E). **Snippets** are minimal strategy fragments; each was compiled as a small class (`_SnNN`) with the same checker as the examples (0 errors). The comment on each method says where the code lives: `Create()` for configuration, `StartCalc()` for per-run state, `CalcBar()` for per-bar logic. Snippets omit order objects; see the examples for complete strategies.
+One subsection per row of the catalogue's §2.4 table, in the catalogue's order. **Status** is what `origin/main` @ `7d7049e` contains, checked against the code. **Signatures** are the key members, pulled by script from the tree (the full list is in Appendix E). **Snippets** are minimal strategy fragments; each was compiled as a small class (`_SnNN`) with the same checker as the examples (0 errors). The comment on each method says where the code lives: `Create()` for configuration, `StartCalc()` for per-run state, `CalcBar()` for per-bar logic. Snippets omit order objects; see the examples for complete strategies.
 
 | § | Row | Status on main |
 |---|---|---|
@@ -7819,7 +7819,7 @@ protected override void CalcBar()
 
 ### 5.9 F-OF — Order-flow helpers (VPF-5) and the FlowQuality chain
 
-**Status on main 4d8066c.** ✓ Done on main. T-OF moved the host to `_CustomSignal` (base-class spec rev 2.8, toolkit spec rev 1.1). MC-BidAsk stays off by default.
+**Status on main 7d7049e.** ✓ Done on main. T-OF moved the host to `_CustomSignal` (base-class spec rev 2.8, toolkit spec rev 1.1). MC-BidAsk stays off by default.
 
 **Why it exists.** Bid/ask volume shows who was aggressive inside a bar; stacked imbalances mark one-sided pressure across several prices.
 
@@ -8359,7 +8359,7 @@ protected override void CalcBar()
 
 ### 5.19 M-DAILY — Daily context: ATR20d, SMA200, RSI(2), TSMOM, HV
 
-**Status on main 4d8066c.** ✓ Available on main. M-DAILY P3 is closed (Ettienne 2026-12-21) with the omission noted: daily closes were not compared with an external official CME settlement table (`specs/missing-functionality-specs.md` rev 7).
+**Status on main 7d7049e.** ✓ Available on main. M-DAILY P3 is closed (Ettienne 2026-12-21) with the omission noted: daily closes were not compared with an external official CME settlement table (`specs/missing-functionality-specs.md` rev 7).
 
 **Why it exists.** Daily ATR, momentum and volatility scale stops and filters to the current market.
 
@@ -8462,7 +8462,7 @@ protected override void CalcBar()
 
 ### 5.21 M-TICK — Seconds-level burst / trade-size stream
 
-**Status on main 4d8066c.** ◐ Counts and timing are available. M-TICK E6 is closed (Ettienne 2026-12-21) with the omissions noted, and `TickConfig.sizeOutputsVerified` stays `false`, so trade-size outputs stay parked.
+**Status on main 7d7049e.** ◐ Counts and timing are available. M-TICK E6 is closed (Ettienne 2026-12-21) with the omissions noted, and `TickConfig.sizeOutputsVerified` stays `false`, so trade-size outputs stay parked.
 
 **Why it exists.** A burst of prints inside a bar signals urgency that a minute bar alone does not show.
 
@@ -8933,7 +8933,7 @@ protected override void CalcBar()
 
 ### 5.31 M-DVP — Detrended volume-profile engine (Keller B5)
 
-**Status on main 4d8066c.** ◐ Engine on main. The spec is `specs/m-dvp-spec.md` rev 6 (online `SelfCalibrate`, `P2_PASSED = true`). PR #233 keeps bit-identical parity and reduces refit allocation. Main implements
+**Status on main 7d7049e.** ◐ Engine on main. The spec is `specs/m-dvp-spec.md` rev 6 (online `SelfCalibrate`, `P2_PASSED = true`). PR #233 keeps bit-identical parity and reduces refit allocation. Main implements
  (the rev 5.2 rules: `HtfAccepted` with explicit `countTrigger`/`deltaAtr` and N ≥ 2, `NextRailDistAtr` strictly beyond or NaN, `Tradeable` never reads `diagnosticOnly`; the rev 5.3 rules: the per-session `DVP A2-33` Journal line joined by `tradingDayKey`, levels first evaluated on the bar after creation):
 - the fit core (D1) and the manifold and rails (D2);
 - the Data1 host wiring with the `DVP CREATED/FIT/RUN` journal and cov_fwd (D3, PR #36), and the Fib lattice with the PA bridge (D4, PR #37);
@@ -9083,7 +9083,7 @@ protected override void CalcBar()
 
 ### 5.32 G0-F — Fibonacci level family and MTF confluence
 
-**Status on main 4d8066c.** ✓ Built and merged (PR-F1 #220, PR-F3 #221, PR-F2 #222, PR-F4 #223). Spec `specs/g0-fib-mtf-spec.md` rev 1.6.
+**Status on main 7d7049e.** ✓ Built and merged (PR-F1 #220, PR-F3 #221, PR-F2 #222, PR-F4 #223). Spec `specs/g0-fib-mtf-spec.md` rev 1.6.
 
 **Where.** `_FibLevels.Function.CS` (`FibCore`, `FibHtfFeed`, `FibInstrumentRules`); `_CustomSignal` `FibConfig`, `FibLevels`, `FibConfluence`; Gate 0 families 14 and 15; `_FibLevelsTest`.
 
@@ -9091,7 +9091,7 @@ protected override void CalcBar()
 
 ### 5.33 M-INSTR — Instrument profile
 
-**Status on main 4d8066c.** ✓ Profile layer on main. Spec `specs/m-instr-spec.md` rev 2.12 supersedes `specs/instrument-profile-spec.md` for C1–C9.
+**Status on main 7d7049e.** ✓ Profile layer on main. Spec `specs/m-instr-spec.md` rev 2.12 supersedes `specs/instrument-profile-spec.md` for C1–C9.
 
 **Where.** `_InstrumentProfile.Function.CS`; `_CustomSignal.InstrumentConfig`, `InstrumentProfileOf`, `optionalCostFloor`, `requireCostFloor`. Cost rows ES, MES, NQ, MNQ, CL, 6E and the stock rows are in code. See §4.21.
 
@@ -9099,11 +9099,11 @@ protected override void CalcBar()
 
 ### 5.34 M-VXTS — VX term-structure engine
 
-**Status on main 4d8066c.** ✗ Missing. Needs CFE per-contract history and the Cboe index feed. No engine file on main.
+**Status on main 7d7049e.** ✗ Missing. Needs CFE per-contract history and the Cboe index feed. No engine file on main.
 
 ### 5.35 M-ETF — ETF instrument profile
 
-**Status on main 4d8066c.** ✗ Missing. Share-based sizing exists in the ThreeCap sizer for stocks and ETFs; the catalogue's split, dividend and borrow model is not coded.
+**Status on main 7d7049e.** ✗ Missing. Share-based sizing exists in the ThreeCap sizer for stocks and ETFs; the catalogue's split, dividend and borrow model is not coded.
 
 ---
 
@@ -9165,9 +9165,9 @@ Suites: Av01, Av02, Avwap, Calendar, Daily, Dvp (`tests/Dvp`), Event, ExitEngine
 - **Tier**: event importance (T1 > T2 > T3, C = calendar).
 - **TOD**: time-of-day normalisation per session-minute bucket.
 
-### E. Public signatures by file and class (origin/main @ 4d8066c)
+### E. Public signatures by file and class (origin/main @ 7d7049e)
 
-Generated by script from the `.CS` files below: public and protected members, grouped by file and class, with line numbers (`/* line */`). Regenerated for v5.0 from `4d8066c`.
+Generated by script from the `.CS` files below: public and protected members, grouped by file and class, with line numbers (`/* line */`). Regenerated for v5.0 from `4d8066c` and rechecked on `7d7049e`; PR #244 changed only the two strategy specs, so the signatures are unchanged.
 
 #### _CustomSignal.Strategy.CS
 
@@ -14516,7 +14516,7 @@ if (ev.CoverageBlocks(day, EEventClassMask.Macro, EEventTier.T1, out hole)) { /*
 
 ### H. Changelog
 
-**v5.0 (2026-12-26), source `origin/main` @ `4d8066c`.** Aligned the canonical manual with the code and with the spec revisions read on that commit: base-class rev 2.8, toolkit rev 1.1, GX rev 1.2, M-INSTR rev 2.12, M-PORT rev 2.10, M-DVP rev 6 plus PR #233, M-EVENT rev 2, missing-functionality rev 7, G0-F rev 1.6, D-10 rev 1.11, Batch 1 overview rev 1.20 and specs 01–06. Examples use Table rolls and `optionalCostFloor(1)`. §4 gained G0-F, M-INSTR, the ThreeCap sizer, D-10 and Batch 1. §5 and E2 gained G0-F, M-INSTR, M-VXTS and M-ETF. Appendix E was regenerated. `docs/engines-manual.pdf` is the printable copy. Historical `specs/engines-manual*` mirrors were left untouched.
+**v5.0 (2026-12-26), source `origin/main` @ `7d7049e`.** Aligned the canonical manual with the code and with the spec revisions read on that commit: base-class rev 2.8, toolkit rev 1.1, GX rev 1.2, M-INSTR rev 2.12, M-PORT rev 2.10, M-DVP rev 6 plus PR #233, M-EVENT rev 2, missing-functionality rev 7, G0-F rev 1.6, D-10 rev 1.11, Batch 1 overview rev 1.21 and specs 01–06 (OF-01 spec rev 1.8, PR #244). Examples use Table rolls and `optionalCostFloor(1)`. §4 gained G0-F, M-INSTR, the ThreeCap sizer, D-10 and Batch 1. §5 and E2 gained G0-F, M-INSTR, M-VXTS and M-ETF. Appendix E was regenerated from the code on `4d8066c`; PR #244 changed only the two strategy specs, so those signatures still match `7d7049e`. `docs/engines-manual.pdf` is the printable copy. Historical `specs/engines-manual*` mirrors were left untouched.
 
 **v4 (2026-10-24), source `origin/main` @ a07257a (drafted on 628542f; references moved to b2685dd in round 5, to 800bce7 in round 6 and to a07257a in round 7).**
 

@@ -302,7 +302,7 @@ Status from `reviews/base-class-rev2-status.md` (PR #4/#5 merged) and the strate
 
 ### 2.4b M-DVP: detrended volume-profile engine (Keller B5, rev 3.1)
 
-Source: `specs/keller-b5-catalogue-additions.md` §2 (rev 3.1, signed off 23 Oct 2026). **Status (main `4d8066c`): ◐ engine on `main`.** Spec `specs/m-dvp-spec.md` rev 6 (`SelfCalibrate`, `P2_PASSED = true`). PR #233 speed work keeps bit-identical parity. `_SbxHost` and the `_SbxE/G/S_KD` consumer files are not coded. MC runs DV-R3/DV-R4 remain. Authoritative spec: `specs/m-dvp-spec.md`. *(v2.3b: ✗ new, not coded.)* §8 build order: after the VP helpers (row 3d).
+Source: `specs/keller-b5-catalogue-additions.md` §2 (rev 3.1, signed off 23 Oct 2026). **Status (main `7d7049e`): ◐ engine on `main`.** Spec `specs/m-dvp-spec.md` rev 6 (`SelfCalibrate`, `P2_PASSED = true`). PR #233 speed work keeps bit-identical parity. `_SbxHost` and the `_SbxE/G/S_KD` consumer files are not coded. MC runs DV-R3/DV-R4 remain. Authoritative spec: `specs/m-dvp-spec.md`. *(v2.3b: ✗ new, not coded.)* §8 build order: after the VP helpers (row 3d).
 
 - **Convention:** spec `missing-functionality-specs.md` rev 4 §0.1. A plain `internal sealed class`, MC-free, created in `StartCalc` only when a derived strategy sets a **protected configuration property** on `_CustomSignal` (`protected DvpConfig DvpConfig { get; } = new DvpConfig();`, `enabled = false`). **No new `[Input]`** (D7). Null when disabled; querying it disabled logs one `ETraceLevel.Warning`.
 - **New code:** `_DvpEngine.Function.CS` (`_DvpEngine`, `DvpConfig`, `DvpFit`, `DvpManifold`, `DvpRail`, `DvpLattice`), compiled in `PLStudies.csproj`; off-MC unit tests under `tests/Dvp`.
