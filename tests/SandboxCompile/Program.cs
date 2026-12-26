@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 86, "gate hosts found: " + hosts);   // 86: PS-02, PS-01 and VW-01 are full-spec rebuilds (no Gate input, Prog 7.9 item 12)
+		Check(hosts >= 85, "gate hosts found: " + hosts);   // 85: PS-02, PS-01, VW-01 and AV-02 are full-spec rebuilds (no Gate input, Prog 7.9 item 12)
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -252,7 +252,7 @@ static class Program
 			Match gate = PosGateRx.Match(calc);
 			Check(book >= 0 && (!gate.Success || book < gate.Index), name + " calls sandboxBook() in CalcBar before any position early-return");
 		}
-		Check(books >= 38, "resting-book studies checked for sandboxBook order: " + books);
+		Check(books >= 37, "resting-book studies checked for sandboxBook order: " + books);   // 37: AV-02 full-spec rebuild re-sends its pending stops directly
 	}
 
 	// Coder 2026-11-22 (bugfix batch on #147): pins for each fix so a later edit cannot quietly undo it.
@@ -435,7 +435,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 89, "sandboxBook windows on the GX cutoff: " + books);
+			Check(books >= 88, "sandboxBook windows on the GX cutoff: " + books);   // 88: AV-02 full-spec rebuild has no sandboxBook
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -1046,7 +1046,7 @@ static class Program
 		}
 		Check(maxHold1 == 3, "MaxHoldDays 1 hold headers (A2-46, SW-05, YV-10): " + maxHold1);
 		string av2 = Src(files, "_AV_02_");
-		Check(av2.Contains("arm(true, entry, stop, peak, \"AV02LE\", false);") && !av2.Contains("\"AV02LE\", true)"), "AV-02 is intraday: arm(..., false) selects GX FlatBy");
+		Check(av2.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && !av2.Contains("ESessionExit.HoldOvernight;") && av2.Contains("GxConfig.MaxHoldDays = 0;"), "AV-02 is intraday: GX FlatBy, no overnight hold");
 		Check(holds == 35 && byHeader == 11 && approved == HoldApprovedByOwner.Count, "hold studies: " + holds + " (19 owner multi-day, " + byHeader + " multi-day by header, " + approved + " intraday-window holds approved by the owner)");
 	}
 
