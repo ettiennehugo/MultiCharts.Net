@@ -812,6 +812,7 @@ namespace PowerLanguage.Indicator
 
 		protected override void Destroy()
 		{
+			DrainDrawLog();   // PR #247 note 4: same as StopCalc, so a fault queued by the last paint is still written
 			Detach();
 		}
 
@@ -996,7 +997,7 @@ namespace PowerLanguage.Indicator
 				MinProfileWidthPx = MinProfileWidthPx, KeepSlicesSeparate = CustomKeepSlicesSeparate, ColorByWindow = CustomColorByWindow,
 				ShowHistogram = ShowHistogram, ShowPoc = ShowPoc, ShowNakedPoc = ShowNakedPoc, ShowValueAreaLines = ShowValueAreaLines,
 				ShowValueAreaBox = ShowValueAreaBox, ShowNodes = ShowNodes, ShowDeveloping = ShowDeveloping, ShowRollMarkers = ShowRollMarkers,
-				ShowComparison = ShowComparisonOutline, ShowBadge = ShowBadge, FillOpacity = FillOpacity, ValueAreaBoxOpacity = ValueAreaBoxOpacity,
+				ShowComparison = ShowComparisonOutline, ShowBadge = ShowBadge, FTodRescale = FTodRescaleToRawTotal, FillOpacity = FillOpacity, ValueAreaBoxOpacity = ValueAreaBoxOpacity,
 				DevelopingOpacity = DevelopingOpacity, PocWidthPx = PocWidthPx, RightMarginPx = RightMarginPx, LabelFontSize = LabelFontSize,
 				VisibleRangeMaxBars = VisibleRangeMaxBars, Mode = m_ladderFallback || Distribution == EVpDistribution.BarUniform ? 2 : Distribution == EVpDistribution.Typical ? 3 : 1,
 				WeightMode = WeightMode, ValueAreaPct = ValueAreaPct, NodeProminence = NodeProminence,
@@ -1224,7 +1225,7 @@ namespace PowerLanguage.Indicator
 		public double ValueAreaPct = 0.70, NodeProminence = 0.12;
 		public int MinProfileWidthPx = 24, PocWidthPx = 2, RightMarginPx = 140, LabelFontSize = 8, VisibleRangeMaxBars = 20000, Mode = 2;
 		public bool KeepSlicesSeparate = true, ColorByWindow = true, ShowHistogram = true, ShowPoc = true, ShowNakedPoc = true, ShowValueAreaLines = true;
-		public bool ShowValueAreaBox, ShowNodes = true, ShowDeveloping = true, ShowRollMarkers = true, ShowComparison, ShowBadge = true;
+		public bool ShowValueAreaBox, ShowNodes = true, ShowDeveloping = true, ShowRollMarkers = true, ShowComparison, ShowBadge = true, FTodRescale = true;
 		public Color ProfileColor = Color.SteelBlue, ValueAreaColor = Color.CornflowerBlue, PocColor = Color.Red, NakedPocColor = Color.Goldenrod;
 		public Color ValueAreaLineColor = Color.DarkSlateGray, HvnColor = Color.LightGreen, LvnColor = Color.Red, ComparisonColor = Color.DimGray;
 		public Color[] SliceColors = { Color.SteelBlue, Color.DarkOrange, Color.SeaGreen, Color.MediumVioletRed };
@@ -1801,7 +1802,17 @@ namespace PowerLanguage.Indicator
 		internal static Ind01Profile BuildVisible(CustomDrawChunkStore<Ind01Bar>.View view, DateTime left, DateTime right, int maxBars, int mode,
 			bool weighted, double tick, double vaPct, double prom, out bool sampled)
 		{
-			sampled = false;
+			bool fallback;
+			return BuildVisible(view, left, right, maxBars, mode, weighted, false, false, tick, vaPct, prom, out sampled, out fallback);
+		}
+
+		/// <summary>VisibleRange with the comparison outline (PR #247 note 2): comparison = also bin the other weight (raw when f-tod is active,
+		/// f-tod when raw is active) into Profile.Other; rescale = scale the f-tod bins to the raw total (FTodRescaleToRawTotal, as BuildRows).
+		/// fallback (PR #247 note 1) = a used bar fell back to raw volume while f-tod is active, so the badge reads F-TOD*.</summary>
+		internal static Ind01Profile BuildVisible(CustomDrawChunkStore<Ind01Bar>.View view, DateTime left, DateTime right, int maxBars, int mode,
+			bool weighted, bool comparison, bool rescale, double tick, double vaPct, double prom, out bool sampled, out bool fallback)
+		{
+			sampled = false; fallback = false;
 			if (view == null || view.Count == 0 || !(tick > 0)) return null;
 			int lo = view.LowerBound(r => r.time, left), hi = view.UpperBound(r => r.time, right);
 			int n = hi - lo;
@@ -1819,6 +1830,7 @@ namespace PowerLanguage.Indicator
 			if (kmin > kmax) return null;
 			int size = (int)Math.Min(200000, kmax - kmin + 1);
 			double[] bins = new double[size];
+			double[] other = comparison ? new double[size] : null;
 			DateTime first = DateTime.MaxValue, last = DateTime.MinValue;
 			int used = 0;
 			for (int i = lo; i < hi; i += stride)
@@ -1826,18 +1838,30 @@ namespace PowerLanguage.Indicator
 				Ind01Bar r = view[i];
 				if (r.h < r.l || r.l <= 0) continue;
 				if (r.time < first) first = r.time; if (r.time > last) last = r.time; used++;
-				double vol = weighted ? r.w : r.v;
-				if (vol <= 0) continue;
+				if (weighted && r.fallback) fallback = true;
 				long a, b; rowSpan(r, mode, tick, out a, out b);
-				double each = vol / (b - a + 1);
-				for (long k = a; k <= b; k++) { long j = k - kmin; if (j >= 0 && j < size) bins[j] += each; }
+				double vol = weighted ? r.w : r.v;
+				if (vol > 0) { double each = vol / (b - a + 1); for (long k = a; k <= b; k++) { long j = k - kmin; if (j >= 0 && j < size) bins[j] += each; } }
+				if (other != null)
+				{
+					double ov = weighted ? r.v : r.w;
+					if (ov > 0) { double each = ov / (b - a + 1); for (long k = a; k <= b; k++) { long j = k - kmin; if (j >= 0 && j < size) other[j] += each; } }
+				}
 			}
 			double sum = 0; foreach (double x in bins) sum += x;
 			if (!(sum > 0)) return null;
+			if (other != null && rescale)
+			{
+				double[] ft = weighted ? bins : other, raw = weighted ? other : bins;
+				double sr = 0, sf = 0;
+				for (int i = 0; i < size; i++) { sr += raw[i]; sf += ft[i]; }
+				if (sf > 0 && sr > 0) { double k = sr / sf; for (int i = 0; i < size; i++) ft[i] *= k; }
+			}
 			double[] prices = new double[size];
 			for (int i = 0; i < size; i++) prices[i] = (kmin + i) * tick;
-			Ind01Profile p = Finish(prices, bins, null, tick, vaPct, prom);
+			Ind01Profile p = Finish(prices, bins, other, tick, vaPct, prom);
 			p.Start = first; p.End = last; p.Bars = used; p.Sampled = sampled; p.RightAnchored = true; p.Label = "VISIBLE"; p.Developing = true;
+			p.ModeBadge = weighted ? (fallback ? "F-TOD*" : "F-TOD") : "RAW";
 			return p;
 		}
 
@@ -1854,15 +1878,16 @@ namespace PowerLanguage.Indicator
 	{
 		/// <summary>VisibleRange recompute is debounced: a new range is rebuilt at most once per this many milliseconds unless the bar count changed.</summary>
 		public const double VisibleDebounceMs = 120;
-		DateTime m_vLeft, m_vRight; int m_vCount = -1; long m_vRev = -1; double m_vAt = double.NegativeInfinity;
+		DateTime m_vLeft, m_vRight; int m_vCount = -1; long m_vRev = -1, m_vDropped = -1; double m_vAt = double.NegativeInfinity;
 		Ind01Profile m_visible;
 		public int VisibleBuilds { get; private set; }
 		Func<double> m_clock = () => (double)System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 
-		public void Reset() { m_vCount = -1; m_vRev = -1; m_visible = null; m_vAt = double.NegativeInfinity; }
+		public void Reset() { m_vCount = -1; m_vRev = -1; m_vDropped = -1; m_visible = null; m_vAt = double.NegativeInfinity; }
 		internal void SetClock(Func<double> clock) { if (clock != null) m_clock = clock; }
 
-		/// <summary>The VisibleRange profile for this view, from the cache when the range and the record count are unchanged.</summary>
+		/// <summary>The VisibleRange profile for this view, from the cache when the range, the record count and the store's eviction counter
+		/// (View.Dropped, PR #247 note 3: a MaxHistoryRecords eviction shifts the records under an unchanged count) are unchanged.</summary>
 		internal Ind01Profile Visible(CustomDrawView v, Ind01Snapshot s)
 		{
 			if (s.Bars == null || s.Bars.Count == 0 || !v.HasTime) return null;
@@ -1870,14 +1895,15 @@ namespace PowerLanguage.Indicator
 			DateTime left = v.LeftTime < first ? first : v.LeftTime, right = v.RightTime > last ? last : v.RightTime;
 			if (left > right) return null;
 			double now = m_clock();
-			bool same = left == m_vLeft && right == m_vRight && s.Bars.Count == m_vCount;
-			if (same && s.Revision == m_vRev) return m_visible;
-			if (same || (s.Bars.Count == m_vCount && now - m_vAt < VisibleDebounceMs && m_visible != null)) return m_visible;
-			bool sampled;
+			bool sameRecords = s.Bars.Count == m_vCount && s.Bars.Dropped == m_vDropped;
+			bool same = left == m_vLeft && right == m_vRight && sameRecords;
+			if (same) return m_visible;
+			if (sameRecords && now - m_vAt < VisibleDebounceMs && m_visible != null) return m_visible;
+			bool sampled, fallback;
 			bool weighted = s.Style.WeightMode == _IND_01_VolumeProfile.EVolumeWeightMode.FTodNormalized;
-			m_visible = Ind01Model.BuildVisible(s.Bars, left, right, s.Style.VisibleRangeMaxBars, s.Style.Mode, weighted, s.Tick, s.Style.ValueAreaPct, s.Style.NodeProminence, out sampled);
-			if (m_visible != null) m_visible.ModeBadge = weighted ? "F-TOD" : "RAW";
-			m_vLeft = left; m_vRight = right; m_vCount = s.Bars.Count; m_vRev = s.Revision; m_vAt = now;
+			m_visible = Ind01Model.BuildVisible(s.Bars, left, right, s.Style.VisibleRangeMaxBars, s.Style.Mode, weighted, s.Style.ShowComparison, s.Style.FTodRescale,
+				s.Tick, s.Style.ValueAreaPct, s.Style.NodeProminence, out sampled, out fallback);
+			m_vLeft = left; m_vRight = right; m_vCount = s.Bars.Count; m_vDropped = s.Bars.Dropped; m_vRev = s.Revision; m_vAt = now;
 			VisibleBuilds++;
 			return m_visible;
 		}
@@ -2080,7 +2106,7 @@ namespace PowerLanguage.Indicator
 			Ind01Style st = s.Style;
 			string mode = st.WeightMode == _IND_01_VolumeProfile.EVolumeWeightMode.Raw ? "RAW" : "F-TOD";
 			bool rollCut = false, sampled = false;
-			if (st.Window == _IND_01_VolumeProfile.EProfileWindow.VisibleRange) { if (m_visible != null) sampled = m_visible.Sampled; }
+			if (st.Window == _IND_01_VolumeProfile.EProfileWindow.VisibleRange) { if (m_visible != null) { sampled = m_visible.Sampled; if (m_visible.ModeBadge == "F-TOD*") mode = "F-TOD*"; } }
 			else if (st.Window == _IND_01_VolumeProfile.EProfileWindow.CompositeN) { if (s.Composite != null) { rollCut = s.Composite.RollCut; if (s.Composite.ModeBadge == "F-TOD*") mode = "F-TOD*"; } }
 			else foreach (int i in VisibleIndices(v, s)) if (s.Profiles[i].ModeBadge == "F-TOD*") mode = "F-TOD*";
 			var t = new StringBuilder(s.WindowLabel).Append(' ').Append(mode);

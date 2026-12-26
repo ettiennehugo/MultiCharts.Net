@@ -16,6 +16,7 @@ namespace PowerLanguage.Function
 		public DateTime time;      // bar close time in the bar zone
 		public double o, h, l, c, v, up, down;
 		public double prevClose;   // Bars.Close[1] on bar > 1, else NaN (as stepRollDetector)
+		public int cb;             // Bars.CurrentBar (PriceAction numbering, IND-02 / IND-03 pivot engines); 0 = same as bar
 	}
 
 	internal static class _IndicatorHostHelper

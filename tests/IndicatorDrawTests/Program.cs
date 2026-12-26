@@ -1,6 +1,8 @@
 // Off-MultiCharts tests for the custom-draw indicator suite: IND-00 F-T1..F-T18 and IND-01 VP-T1..VP-T14
 // (specs/indicators/00-custom-draw-foundation.md §10.1, 01-volume-profile-indicator.md §9.1). Split by area:
-// TestsDraw.cs (helper layer), TestsModel.cs (IND-01 model), TestsHost.cs (host / parity / indicator harness / source scans).
+// TestsDraw.cs (helper layer), TestsModel.cs (IND-01 model), TestsHost.cs (host / parity / indicator harness / source scans),
+// TestsParity.cs (F-T16 / F-T17 bar-by-bar parity with the _CustomSignal futures host), TestsDvp.cs (IND-02 DVP-T1..T11),
+// TestsFib.cs (IND-03 FIB-T1..T12), TestsFollowUp.cs (PR #247 follow-up regressions).
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -71,6 +73,38 @@ namespace IndicatorDrawTests
 			Run("VP-T11", VPT11_NakedPoc);
 			Run("VP-T14", VPT14_Visible);
 			Run("Draw", DrawPath);
+			Run("F-T16 roll parity", FT16_RollParity);
+			Run("F-T17 DVP parity", FT17_DvpParity);
+			Run("DVP-T1/T2", DVPT1_RecordCopy);
+			Run("DVP-T3", DVPT3_Gaps);
+			Run("DVP-T4", DVPT4_NodeJoin);
+			Run("DVP-T5", DVPT5_ShadeModes);
+			Run("DVP-T6", DVPT6_Ribbons);
+			Run("DVP-T7", DVPT7_Styling);
+			Run("DVP-T8", DVPT8_Manifold);
+			Run("DVP-T9", DVPT9_Validate);
+			Run("DVP-T10", DVPT10_HostParity);
+			Run("DVP-T11", DVPT11_Overrides);
+			Run("IND-02 lifecycle", Ind02_Lifecycle);
+			Run("IND-02 HTF", Ind02_Htf);
+			Run("FIB-T1", FIBT1_Ratios);
+			Run("FIB-T2", FIBT2_Strengths);
+			Run("FIB-T3", FIBT3_Lifetime);
+			Run("FIB-T4", FIBT4_G0Levels);
+			Run("FIB-T5", FIBT5_Closed);
+			Run("FIB-T6", FIBT6_Clusters);
+			Run("FIB-T7", FIBT7_Combined);
+			Run("FIB-T8", FIBT8_Labels);
+			Run("FIB-T9", FIBT9_Kd09);
+			Run("FIB-T10", FIBT10_Refusals);
+			Run("FIB-T11", FIBT11_Facts);
+			Run("FIB-T12", FIBT12_HostParity);
+			Run("IND-03 lifecycle", Ind03_Lifecycle);
+			Run("IND-03 G0/Both", Ind03_G0AndBoth);
+			Run("FU-1 F-TOD* badge", FU1_FTodStarBadge);
+			Run("FU-2 comparison", FU2_Comparison);
+			Run("FU-3 cache key", FU3_CacheKey);
+			Run("FU-4 Destroy drains", FU4_DestroyDrains);
 			Console.WriteLine("IndicatorDrawTests: " + s_pass + " passed, " + s_fail + " failed");
 			return s_fail == 0 ? 0 : 1;
 		}
@@ -125,6 +159,7 @@ namespace IndicatorDrawTests
 			CalcBar();
 		}
 		public void Last() { Bars.LastBarOnChart = true; }
+		public void Kill() { Destroy(); }
 
 		/// <summary>@ES on CME, Exchange time zone (Central), Globex sessions Sun-Thu 17:00 → next day 16:00 CT.</summary>
 		public void SetupEs(BuildVolumeOn bvo = BuildVolumeOn.Volume)

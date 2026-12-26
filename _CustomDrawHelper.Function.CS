@@ -297,7 +297,10 @@ namespace PowerLanguage.Function
 			public readonly T[][] Chunks;
 			public readonly int Offset, Count, ChunkSize;
 			public readonly long Revision;
-			public View(T[][] chunks, int offset, int count, int chunkSize, long revision) { Chunks = chunks; Offset = offset; Count = count; ChunkSize = chunkSize; Revision = revision; }
+			/// <summary>Records dropped from the front so far (MaxHistoryRecords eviction); part of any cache key over this view (PR #247 note 3).</summary>
+			public readonly long Dropped;
+			public View(T[][] chunks, int offset, int count, int chunkSize, long revision) : this(chunks, offset, count, chunkSize, revision, 0) { }
+			public View(T[][] chunks, int offset, int count, int chunkSize, long revision, long dropped) { Chunks = chunks; Offset = offset; Count = count; ChunkSize = chunkSize; Revision = revision; Dropped = dropped; }
 			public T this[int i] { get { int p = Offset + i; return Chunks[p / ChunkSize][p % ChunkSize]; } }
 			/// <summary>First index whose key is ≥ t (Count when none); records are appended in time order.</summary>
 			public int LowerBound(Func<T, DateTime> key, DateTime t)
@@ -319,7 +322,7 @@ namespace PowerLanguage.Function
 		readonly int m_size;
 		T[][] m_chunks = Empty;
 		int m_offset, m_count;
-		long m_revision;
+		long m_revision, m_dropped;
 		View m_view;
 
 		public CustomDrawChunkStore(int chunkSize = DefaultChunkSize)
@@ -354,7 +357,7 @@ namespace PowerLanguage.Function
 		{
 			if (n <= 0) return;
 			if (n > m_count) n = m_count;
-			m_offset += n; m_count -= n;
+			m_offset += n; m_count -= n; m_dropped += n;
 			int whole = m_offset / m_size;
 			if (whole > 0)
 			{
@@ -368,7 +371,10 @@ namespace PowerLanguage.Function
 		public void Clear() { m_chunks = Empty; m_offset = 0; m_count = 0; Publish(); }
 
 		/// <summary>Calc thread: publish the current prefix (O(1)).</summary>
-		public void Publish() { m_revision++; Volatile.Write(ref m_view, new View(m_chunks, m_offset, m_count, m_size, m_revision)); }
+		public void Publish() { m_revision++; Volatile.Write(ref m_view, new View(m_chunks, m_offset, m_count, m_size, m_revision, m_dropped)); }
+
+		/// <summary>Calc side: total records dropped from the front (eviction counter).</summary>
+		public long Dropped { get { return m_dropped; } }
 
 		/// <summary>Any thread: the last published view.</summary>
 		public View Snapshot() { return Volatile.Read(ref m_view); }

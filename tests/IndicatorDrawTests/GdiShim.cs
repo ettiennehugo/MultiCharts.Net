@@ -43,6 +43,8 @@ namespace System.Drawing
 		public void DrawRectangle(Pen p, float x, float y, float w, float h) { Rec("DrawRectangle"); }
 		public void DrawLine(Pen p, float x1, float y1, float x2, float y2) { Rec("DrawLine"); }
 		public void FillPolygon(Brush b, PointF[] pts) { Rec("FillPolygon"); }
+		public void DrawLines(Pen p, PointF[] pts) { Rec("DrawLines"); }
+		public void DrawPolygon(Pen p, PointF[] pts) { Rec("DrawPolygon"); }
 		public void DrawString(string s, Font f, Brush b, float x, float y) { Rec("DrawString:" + s); }
 		public SizeF MeasureString(string s, Font f) { return new SizeF((s ?? "").Length * f.Size * 0.6f, f.Height); }
 	}

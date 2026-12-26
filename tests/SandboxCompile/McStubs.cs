@@ -774,8 +774,10 @@ namespace PowerLanguage.Indicator
 		protected PowerLanguage.AppEnv Environment = new PowerLanguage.AppEnv();
 		protected IOutput Output { get; set; } = new OutputStub();
 		protected IChartCustomDrawRegistrator ChartCustomDraw { get; set; } = new ChartCustomDrawStub();
-		protected int MaxDataStream { get { return 1; } }
-		protected IInstrument BarsOfData(int ds) { return Bars; }
+		/// <summary>Test hook (IND-02 / IND-03 harness): Data2..DataN bars; MaxDataStream = the highest key (1 when empty).</summary>
+		public System.Collections.Generic.Dictionary<int, PowerLanguage.BarsStub> TestStreams = new System.Collections.Generic.Dictionary<int, PowerLanguage.BarsStub>();
+		protected int MaxDataStream { get { int m = 1; foreach (int k in TestStreams.Keys) if (k > m) m = k; return m; } }
+		protected IInstrument BarsOfData(int ds) { PowerLanguage.BarsStub b; return ds > 1 && TestStreams.TryGetValue(ds, out b) ? b : Bars; }
 		protected virtual void Create() { }
 		protected virtual void StartCalc() { }
 		protected virtual void CalcBar() { }

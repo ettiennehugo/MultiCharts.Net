@@ -4,7 +4,8 @@
 // Two-step profile lifecycle (§7.1 B1): Start in StartCalc (InstrumentStreams.Start), FirstBar on the first CalcBar (InstrumentStreams.FirstBar
 // → WithSessions); session-dependent fields (exchangeRth, rthSplit, hasOvernight) are read only after FirstBar. MC-free apart from the typed
 // inputs the indicator reads, so it is driven off MultiCharts in tests/IndicatorDrawTests. Nothing here trades.
-// DVP / PriceAction adapters (StepDvp, DvpLattice, pivot engines, §7.4 / §7.6 rows F-T17) arrive with IND-02 (implementation PR #2).
+// DVP / PriceAction adapter (IndicatorDvpHost: stepDvp order, DVP-owned pivot engines, lattice fill, manifold display copy; §7.4 / §7.6
+// rows F-T17) and the HTF roll inheritance (IndicatorHtfRoll) serve IND-02 and IND-03.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -221,6 +222,149 @@ namespace PowerLanguage.Function
 			if (Profile == null) return "profile(none)";
 			return "class(" + AssetClass.ToString() + ") root(" + (Profile.root ?? "") + ") tick(" + Tick.ToString("R", CultureInfo.InvariantCulture) + ") clock("
 				+ (IsFuture ? "CME Globex 18:00 ET" : "calendar day") + ") " + RthLabel + " roll(" + RollMode.ToString() + " dates " + Roll.Dates.Count.ToString(CultureInfo.InvariantCulture) + ")";
+		}
+	}
+	/// <summary>IND-00 §7.4 / §7.6 (F-T17): the indicator's DVP adapter, reproducing the _CustomSignal DVP host glue that an IndicatorObject
+	/// cannot call (startDvp / startDvpPa / stepDvp / dvpLattice / dvpEndAgo, all private): one _DvpEngine on one stream, its closed-bar
+	/// _BarRing, and (useFib) one DVP-owned _PriceActionEngine per lattice range. Step order = stepDvp: ring record first (stepVpHelpers),
+	/// then each pivot engine (pa.OnRoll on a roll-reset bar, then the bar), then _DvpEngine.OnBar with todHalfDay of the ring's newest
+	/// trading day. Queries read SnapshotRaw, then RailsFor / FitFor of the same cached slot, then the lattice (pivots filled at query time
+	/// with DvpPaBridge.Fill, offset = FullSymbolData.Current - CurrentBar). Engines are used, never edited. MC-free.</summary>
+	internal sealed class IndicatorDvpHost
+	{
+		public DvpConfig Config { get; private set; }
+		public int Ds { get; private set; }
+		public _DvpEngine Engine { get; private set; }
+		public DvpStream Stream { get; private set; }
+		public _BarRing Ring { get; private set; }
+		/// <summary>One pivot engine per lattice range (null when useFib is off).</summary>
+		public _PriceActionEngine[] Pa { get; private set; }
+		public string PaLabels { get; private set; }
+		int m_lastStepped = int.MinValue, m_paOffset;
+
+		/// <summary>DV-5.1 / startDvpPa: range j's pivot config (strength fibPivot &lt;&lt; j, one layer, Fractal, minBreakoutLayer 0), then
+		/// presetExtraPriceAction (futures: ApplyPresetDefaults(Futures)) before Validate.</summary>
+		public static PriceActionConfig PivotConfig(DvpConfig cfg, int ds, int j, EAssetClass cls)
+		{
+			int str = DvpLattice.Strength(cfg, j);
+			var c = new PriceActionConfig { enabled = true, dataStream = ds, layers = 1, strength = str, pivotMode = EPivotMode.Fractal, minBreakoutLayer = 0, role = "DVP-S" + str.ToString(CultureInfo.InvariantCulture) };
+			_IndicatorHostHelper.PresetExtraPriceAction(c, cls);
+			return c;
+		}
+
+		/// <summary>startDvp: Validate (the caller logs each problem as Error and throws), pivot engines when useFib, ring of RingNeed bars,
+		/// then the engine (rollDetect = host roll mode not Off, rthKnown from the host replica). journal is always null here (no DVP journal).</summary>
+		public void Start(DvpConfig cfg, EAssetClass cls, string root, double tick, bool rollDetect, bool rthKnown, Action<string> warn)
+		{
+			List<string> errs = cfg.Validate();
+			if (errs != null && errs.Count > 0) throw new ArgumentException("DvpConfig: " + string.Join("; ", errs));
+			Config = cfg; Ds = cfg.streams[0]; m_lastStepped = int.MinValue;
+			Ring = new _BarRing(Math.Min(BarRingConfig.MaxAutoBars, DvpStream.RingNeed(cfg)));
+			Pa = null; PaLabels = null;
+			if (cfg.useFib)
+			{
+				Pa = new _PriceActionEngine[cfg.fibRanges];
+				var labels = new List<string>();
+				for (int j = 0; j < cfg.fibRanges; j++)
+				{
+					PriceActionConfig c = PivotConfig(cfg, Ds, j, cls);
+					string verr = c.Validate();
+					if (verr != null) throw new ArgumentException("DvpConfig fib range R" + (j + 1).ToString(CultureInfo.InvariantCulture) + ": " + verr);
+					var pa = new _PriceActionEngine { config = c, label = "PA" + Ds.ToString(CultureInfo.InvariantCulture) + "-DVP-S" + c.strength.ToString(CultureInfo.InvariantCulture), journal = null, warnOnce = warn };
+					string perr = pa.Configure();
+					if (perr != null) throw new ArgumentException(perr);
+					Pa[j] = pa;
+					labels.Add(pa.label);
+				}
+				PaLabels = string.Join(",", labels);
+			}
+			Engine = new _DvpEngine(cfg, "IND", (root ?? "").ToUpperInvariant(), tick, rollDetect, rthKnown, null, warn, PaLabels);
+			Stream = Engine.Stream(Ds);
+		}
+
+		/// <summary>stepDvp for one closed bar of the stream (idempotent per bar): ring record, pivot engines (OnRoll first on a reset bar),
+		/// OnBar(halfDay). paBar = the stream's CurrentBar (PriceAction numbering; ring numbering is rb.bar = FullSymbolData.Current).</summary>
+		public bool Step(RingBar rb, int paBar, bool halfDay)
+		{
+			if (Engine == null || rb.bar == m_lastStepped) return false;
+			m_lastStepped = rb.bar;
+			Ring.Add(rb);
+			m_paOffset = rb.bar - paBar;
+			if (Pa != null)
+				for (int j = 0; j < Pa.Length; j++)
+				{
+					_PriceActionEngine pa = Pa[j];
+					if (pa == null || paBar == pa.LastBar) continue;
+					if (rb.rollBar) pa.OnRoll(rb.time);
+					pa.Add(paBar, rb.time, rb.o, rb.h, rb.l, rb.c, rb.v);
+				}
+			Engine.OnBar(Ds, Ring, halfDay);
+			return true;
+		}
+
+		/// <summary>dvpEndAgo: DvpHtf.EndAgo(stream bar 0 closed, ring count, ring newest bar, stream FullSymbolData.Current).</summary>
+		public int EndAgo(bool barZeroClosed, int currentBar)
+		{
+			return _IndicatorHostHelper.DvpEndAgo(barZeroClosed, Ring.Count, Ring.Count > 0 ? Ring[0].bar : -1, currentBar);
+		}
+
+		/// <summary>SnapshotRaw of the window ending endAgo (valid = false for warm-up, skipped and crossesRoll windows).</summary>
+		public DvpSnapshot SnapshotRaw(int endAgo) { return Engine.SnapshotRaw(Ds, Ring, endAgo); }
+
+		/// <summary>Rails of the cached slot just queried (null unless snap.valid).</summary>
+		public DvpRails RailsFor(DvpSnapshot snap) { return Stream.RailsFor(snap); }
+
+		/// <summary>Fit of the cached slot just queried (null unless snap.valid).</summary>
+		public DvpFit FitFor(DvpSnapshot snap) { return Stream.FitFor(snap); }
+
+		/// <summary>dvpLattice: fill each range's pivots (ring numbering, confirmed by snap.endBar) at query time, then LatticeOf. Null when
+		/// useFib is off or the snapshot is not valid.</summary>
+		public DvpLattice Lattice(DvpSnapshot snap, int endAgo)
+		{
+			if (Pa == null || Stream == null || Stream.Pivots == null || snap == null || !snap.valid) return null;
+			for (int j = 0; j < Stream.Pivots.Length && j < Pa.Length; j++) DvpPaBridge.Fill(Pa[j], m_paOffset, snap.endBar, Stream.Pivots[j]);
+			return Engine.LatticeOf(Ds, Ring, endAgo);
+		}
+
+		/// <summary>DV-6 confluence of snapshot snap (rails then lattice) at ATR(t-1) and C(t-1) = ring[endAgo].c.</summary>
+		public DvpConfluence Confluence(DvpSnapshot snap, DvpRails rails, DvpLattice lat, int endAgo)
+		{
+			if (rails == null || snap == null) return null;
+			return Engine.ConfluenceOf(Ds, snap, rails, lat, Ring[endAgo].c);
+		}
+
+		/// <summary>IND-00 §7.4 manifold display copy: DvpManifold.Build on the last fit.n ring bars ending at the window anchor (oldest first),
+		/// the same arrays the stream loads (h, l, v; up / down only with splitFlow). False when the fit is missing or Build fails.</summary>
+		public static bool BuildManifold(DvpManifold into, DvpFit fit, _BarRing ring, int anchorAgo, DvpConfig cfg, double tick)
+		{
+			if (into == null || fit == null || !fit.Valid || ring == null) return false;
+			int n = fit.n;
+			if (n <= 0 || anchorAgo < 0 || anchorAgo + n - 1 >= ring.Count) return false;
+			var h = new double[n]; var l = new double[n]; var v = new double[n];
+			double[] up = cfg.splitFlow ? new double[n] : null, dn = cfg.splitFlow ? new double[n] : null;
+			int baseAgo = anchorAgo + n - 1;
+			for (int i = 0; i < n; i++)
+			{
+				RingBar x = ring[baseAgo - i];
+				h[i] = x.h; l[i] = x.l; v[i] = x.v;
+				if (up != null) { up[i] = x.up; dn[i] = x.down; }
+			}
+			return into.Build(fit, h, l, v, up, dn, cfg.manSpan, tick, cfg.vaPct, cfg.nodeProm, cfg.maxNodes);
+		}
+	}
+
+	/// <summary>IND-00 §7.6: roll flags of a higher-timeframe stream on an indicator chart. The Data1 roll reset (event or late splice) is held
+	/// and fires on the first closed bar of the same-root Data n stream stamped at or after it (the _RollPending inheritance), once.</summary>
+	internal sealed class IndicatorHtfRoll
+	{
+		DateTime m_pending = DateTime.MaxValue; bool m_mixed;
+		public void Data1(HostRoll r, DateTime data1Time) { if (r.Reset && m_pending == DateTime.MaxValue) { m_pending = data1Time; m_mixed = r.Mixed; } }
+		public bool Fire(DateTime htfTime, out bool mixed)
+		{
+			mixed = false;
+			if (m_pending == DateTime.MaxValue || htfTime < m_pending) return false;
+			mixed = m_mixed; m_pending = DateTime.MaxValue; m_mixed = false;
+			return true;
 		}
 	}
 }

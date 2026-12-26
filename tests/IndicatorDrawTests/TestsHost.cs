@@ -64,7 +64,7 @@ namespace IndicatorDrawTests
 			return src.Substring(a, b - a);
 		}
 
-		static readonly string[] NewFiles = { "_CustomDrawHelper.Function.CS", "_IndicatorHostHelper.Function.CS", "_IndicatorEngineHost.Function.CS", "_IND_01_VolumeProfile.Indicator.CS" };
+		static readonly string[] NewFiles = { "_CustomDrawHelper.Function.CS", "_IndicatorHostHelper.Function.CS", "_IndicatorEngineHost.Function.CS", "_IND_01_VolumeProfile.Indicator.CS", "_IND_02_DvpBands.Indicator.CS", "_IND_03_FibonacciLattice.Indicator.CS" };
 
 		static void FT11_SourceScan()
 		{
