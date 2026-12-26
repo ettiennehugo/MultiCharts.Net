@@ -2,11 +2,13 @@
 
 > **Percent, opacity and fraction inputs are 0–1 fractions** (`1` = 100%), per the standing rule from PR #200. `BandOpacity = 0.18`, `DvpVaPct = 0.70`.
 
+**Rev 1.2 (draft), Saturday 26 Dec 2026 (ET).** Resolves Coder's technical review of Rev 1.1: DVP snapshot semantics (`Snapshot` null unless `valid`, `crossesRoll` returns no rails, `SnapshotRaw` for invalid-bar status, `endAgo` from `DvpHtf.EndAgo`, `FitFor` / `RailsFor` cache scope, §2–§4), `DvpConfig` overrides (`useFib`, `journal`, `streams`, `degMax`, §2, §8.2), manifold panel of the newest bar (§6), host parity with the futures PriceAction preset and roll resets (IND-00 §7.6), and the HTF closed-bar rule (§7).
+
 **Rev 1.1 (draft), Saturday 26 Dec 2026 (ET).** Applies Ettienne's confirmed choices from 2026-12-26 (t1047u): `ValueArea` confirmed as the default `EDvpShadeMode` (§5); file placement in the repo root plus an `indicators/` reference copy. Rev 1.0 text is otherwise unchanged.
 
 **Rev 1.0 (draft), Saturday 26 Dec 2026 (ET).** Docs only. Base: `origin/main` @ `8cd21c9`. Shared drawing and host rules: [00-custom-draw-foundation.md](00-custom-draw-foundation.md) (IND-00). Engine spec: [../m-dvp-spec.md](../m-dvp-spec.md) rev 6. Requested by Ettienne on 2026-12-26 (t1043u): a DVP bands indicator that draws the bands as lines and shades the areas around the bands that form the valid ranges. Ettienne chose (same day) that **all** proposed shaded "valid ranges" are supported, selected by an enum input.
 
-Target file: `_IND_02_DvpBands.Indicator.CS` (class `_IND_02_DvpBands : IndicatorObject, IChartCustomDrawer`, `[SameAsSymbol(true)]`). File placement (IND-00 §3): the compiled file is `_IND_02_DvpBands.Indicator.CS` in the **repo root**, added to `PLStudies.csproj` as `<Compile Include>`; an exact byte-identical reference copy is kept at `indicators/_IND_02_DvpBands.Indicator.CS`, which must **not** be added to `PLStudies.csproj`.
+Target file: `_IND_02_DvpBands.Indicator.CS` (class `_IND_02_DvpBands : IndicatorObject, IChartCustomDrawer`, `[SameAsSymbol(true)]`, `[UpdateOnEveryTick(false)]`). File placement (IND-00 §3): the compiled file is `_IND_02_DvpBands.Indicator.CS` in the **repo root**, added to `PLStudies.csproj` as `<Compile Include>`; an exact byte-identical reference copy is kept at `indicators/_IND_02_DvpBands.Indicator.CS`, which must **not** be added to `PLStudies.csproj`.
 
 ## 1. Purpose
 
@@ -14,7 +16,15 @@ Draw the M-DVP rails as smooth curves on the price chart, with shaded zones arou
 
 ## 2. Engine values
 
-- Engine: `_DvpEngine` (internal; same assembly), configured by a `DvpConfig` built from the indicator inputs (§8). The host creates it in `StartCalc()` with `enabled = true`, feeds each closed bar of the chosen stream through `_BarRing` and `_DvpEngine.OnBar(ds, ring, halfDay)`, and reads `_DvpEngine.Snapshot(ds, ring, endAgo)` and `_DvpEngine.RailsOf(ds, ring, endAgo)`.
+- Engine: `_DvpEngine` (internal; same assembly, confirmed by the Step-0 probe, IND-00 §10.0), configured by a `DvpConfig` built from the indicator inputs (§8). The host creates it in `StartCalc()` with `enabled = true`, feeds each closed bar of the chosen stream through `_BarRing` and `_DvpEngine.OnBar(ds, ring, halfDay)`, and reads the snapshot and rails right after `OnBar` on the same ring.
+- **Snapshot semantics (Rev 1.2):**
+  - `_DvpEngine.Snapshot(ds, ring, endAgo)` returns `null` unless the snapshot is `valid` (`_DvpEngine.Function.CS:2155`). `_DvpEngine.SnapshotRaw(ds, ring, endAgo)` (`:2163`) returns the snapshot including warm-up and skipped records (`valid = false`); the indicator uses `SnapshotRaw` to record the status of invalid bars (`warming`, `calibrating`, `crossesRoll`).
+  - A window that crosses a roll with too few post-roll bars sets `crossesRoll = true` and returns early **with no rails** (`:1783`). Such a bar is therefore a gap in the polylines, not a dimmed line. Only `rollTruncated` snapshots (window cut at the roll but still fitted) are drawable.
+  - `endAgo` comes from `DvpHtf.EndAgo(b.Status == EBarState.Close, ring.Count, ring[0].bar, b.FullSymbolData.Current)`, as `_CustomSignal.dvpEndAgo` (`:524`): `endAgo = 1` on Data1 when the ring's newest bar is the current closed bar. The snapshot and rails are read right after `OnBar` on the same ring.
+  - `DvpStream.FitFor(snap)` and `RailsFor(snap)` serve only the cached slot that was just queried (two query slots). They are called immediately after the `Snapshot` / `SnapshotRaw` call for that bar, before any other snapshot query; the indicator copies what it needs by value.
+  - `halfDay` passed to `OnBar` is `todHalfDay(r[0].tradingDay)` from the host replica (IND-00 §7.6).
+- **`DvpConfig` overrides (Rev 1.2):** `useFib = ShowConfMarkers` (default `false`; the engine default is `true`, and pivot engines are created only when `useFib` is on, `_CustomSignal.startDvp` DV-13.3); `journal = null` (or a file-only sink), because `journalFits` and `journalRails` default to `true` and would otherwise format journal lines; `streams = new[] { DvpDataStream }`; `enabled = true`. The engine is constructed with roll detection on when the host roll detection is on, and `rthKnown` from the host replica, as `_CustomSignal.startDvp` (`:812`).
+- **Host parity (Rev 1.2, B2):** the pivot engines used for `DvpConf` markers follow IND-00 §7.6: on futures charts their config gets `ApplyPresetDefaults(EPriceActionPreset.Futures)`, and `pa.OnRoll` is called before `pa.Step` on roll-reset bars detected by the host's `_RollDetector` (`Table` on futures). Rails and markers on `@ES` must match the strategy DVP journal.
 - Rail price (DV-4.8): `P_t(z) = yhat_{t−1}(u_t) + z · sigma_{t−1}` (`DvpRails.Price(z)`). The rails drawn on bar `t` are the causal rails for bar `t`, from bars up to `t−1`.
 - `DvpRails.Items` holds `DvpRail { kind, z, price }`:
   - `ELevelKind.DvpPoc` at `man.PocZ`;
@@ -22,7 +32,7 @@ Draw the M-DVP rails as smooth curves on the price chart, with shaded zones arou
   - `ELevelKind.DvpHvn` / `ELevelKind.DvpLvn`, up to `maxNodes` (default 3) per side;
   - `ELevelKind.DvpSigma` at `+k` and `−k` for each `k` in `sigmaList` (default `{1, 2, 3}`).
 - `z = 0` trend curve: `DvpRails.YhatT`.
-- Snapshot flags used for styling (`DvpSnapshot`): `valid`, `warming`, `lowR2`, `crossesRoll`, `rollTruncated`, `degChanged`, `calibrating`, `atr`, `sigma`, `r2`, `deg`.
+- Snapshot flags used for styling (`DvpSnapshot`): `valid`, `warming`, `lowR2`, `rollTruncated`, `degChanged`, `calibrating`, `atr`, `sigma`, `r2`, `deg`. `crossesRoll` marks a skipped window with no rails (gap).
 - Acceptance buffer: `DvpAccept.Delta = 0.10` ATR (DV-1.4 / DV-8.2). Confluence tolerance: `DvpConfig.confTol = 0.30` ATR (DV-6).
 - `DvpConf` markers: `_DvpEngine.ConfluenceOf(ds, snap, rails, lat, cPrev)`; clusters qualify at `families >= DvpConst.MinFamilies` (3) (`DvpConfluence.Qualifies`). The lattice for confluence needs the pivot engines (IND-00 §7.4).
 
@@ -39,7 +49,7 @@ Draw the M-DVP rails as smooth curves on the price chart, with shaded zones arou
 
 Records are kept in an array ordered by time, capped by `MaxHistoryRecords` (default 40,000 bars). `Draw` binary-searches the visible time range and builds polylines and polygons from consecutive valid records.
 
-Gaps: a bar with no valid snapshot (warmup, roll skip) breaks the polyline; the next valid bar starts a new segment. No line is drawn across a gap.
+Gaps: a bar with no valid snapshot (warmup before the first fit, or a `crossesRoll` skip, read through `SnapshotRaw`) breaks the polyline; the next valid bar starts a new segment. No line is drawn across a gap. Records are stored in the chunked append-only store with a volatile published count (IND-00 §4.2).
 
 ## 4. Lines
 
@@ -60,7 +70,8 @@ Gaps: a bar with no valid snapshot (warmup, roll skip) breaks the polyline; the 
 - **Styling states:**
   - `warming` or `calibrating`: lines drawn dimmed (alpha × 0.5) and dashed; badge `WARMUP`.
   - `lowR2` (fit below `minR2`, default 0.35): dimmed; badge `WEAK FIT`.
-  - `crossesRoll` or `rollTruncated`: dimmed; badge `ROLL`.
+  - `rollTruncated`: dimmed; badge `ROLL`.
+  - `crossesRoll`: no rails are produced, so the bar is a gap (polyline break), not a dimmed line.
   - `degChanged`: a small tick mark at the bar; badge `DEG d`.
 - Right-edge labels: rail name and price at the last visible record, de-collided (IND-00 F-T7).
 
@@ -88,9 +99,9 @@ Rules:
 
 ## 6. Manifold side panel (optional)
 
-`ShowManifoldPanel` (default false): draws the residual-space manifold histogram of the newest visible snapshot at the right edge, inside `RightMarginPx`.
+`ShowManifoldPanel` (default false): draws the residual-space manifold histogram of the **newest bar's** snapshot (the latest closed bar of the DVP stream) at the right edge, inside `RightMarginPx`. It does not follow scrolling: engine state (fit, manifold) exists only for the newest bar.
 
-- Source: a display copy `new DvpManifold(cfg.manRows, cfg.splitFlow)` built with the public `DvpManifold.Build(fit, high, low, vol, up, down, manSpan, tick, vaFraction, nodeProm, maxNodes)` from `DvpStream.FitFor(snap)` and the window bars of the ring (IND-00 §7.4). Built only when the panel is on and only when the newest snapshot changes.
+- Source: a display copy `new DvpManifold(cfg.manRows, cfg.splitFlow)` built with the public `DvpManifold.Build(fit, high, low, vol, up, down, manSpan, tick, vaFraction, nodeProm, maxNodes)` from `DvpStream.FitFor(snap)` and the window bars of the ring (IND-00 §7.4). Built in `CalcBar` only when the panel is on and only when the newest bar's snapshot changes. `DvpManifold.Build` needs exactly `fit.n` window bars, oldest first, ending at `t−1`; after a roll truncation `n < winLen`, so the host passes the last `fit.n` ring bars. `FitFor` is called right after the snapshot query for that bar. If the newest snapshot is invalid or `Build` returns false, the panel shows `NO MANIFOLD`.
 - Rows: `DvpManifold.Rows`, row centre `z = RowZ(r)`; each row is drawn as a horizontal bar at the price `YhatT + z × Sigma` of the newest record, length proportional to row volume.
 - POC row, VA rows (`VaLo`..`VaHi`), HVN and LVN nodes (`Hvn`, `Lvn`) use the same colours as the rails.
 - The panel is labelled `MANIFOLD z` with the snapshot time.
@@ -98,7 +109,9 @@ Rules:
 ## 7. Calculation flow
 
 1. `StartCalc()`: validate inputs; build profile and host; build `DvpConfig`; create `_DvpEngine`; create pivot engines if `ShowConfMarkers`.
-2. `CalcBar()` on each closed bar of the DVP stream (`DvpDataStream`, default 1): add to ring, step pivot engines, call `OnBar`, read snapshot and rails, copy a `DvpBarRecord`, publish.
+2. `CalcBar()` on the first bar: finish the instrument profile (`InstrumentStreams.FirstBar`, IND-00 §7.1). On each closed bar of the DVP stream (`DvpDataStream`, default 1): step the host roll detector, add to ring (with roll flags), step pivot engines (`pa.OnRoll` first on a reset bar), call `OnBar`, read `SnapshotRaw` with `endAgo = DvpHtf.EndAgo(...)`, then rails / fit / lattice from the same cached slot, copy a `DvpBarRecord`, publish.
+
+**HTF closed-bar rule (Rev 1.2):** `CalcBar` runs on Data1. When `DvpDataStream > 1`, the HTF stream is stepped only on a closed HTF bar (`DvpHtf.ShouldStep`), and `endAgo` is computed with `DvpHtf.EndAgo(b.Status == EBarState.Close, ...)`: an HTF bar counts as closed if and only if its `Status` is `Close`, or its `Status` is `None` and the HTF bar time is ≤ the Data1 time (the standing `HtfClosedIndex` rule). A forming HTF bar is never read.
 3. `Draw`: IND-00 rules; cull records; draw shading, then lines, then markers; labels and badge in `BeforeFGShapes`.
 
 Higher-timeframe stream: `DvpDataStream > 1` uses `BarsOfData(DvpDataStream)`; records are anchored on the HTF bar times. HTF streams are tradeable only when `DvpConst.P2_PASSED` (true on `main`).
@@ -136,7 +149,7 @@ Each input is documented with Purpose, Default, Units, Range, Effect, Interactio
 | `DvpSrc` | `EDvpSrc` | `HL2` | `src` | `HL2`, `Close` |
 | `DvpWinLen` | int | 240 | `winLen` | 30–1000 |
 | `DvpDegMode` | `EDvpDegMode` | `SelfCalibrate` | `degMode` | `SelfCalibrate`, `Fixed1`, `Calibrate` |
-| `DvpDegMax` | int | 3 | `degMax` | 1–3 |
+| `DvpDegMax` | int | 3 | `degMax` | 1–3 (`degMax = 1` with `SelfCalibrate` fails `Validate`: "SelfCalibrate needs degMax ≥ 2; use Fixed1") |
 | `DvpMinR2` | double | 0.35 | `minR2` | 0–1 |
 | `DvpManRows` | int | 64 | `manRows` | 8–256 |
 | `DvpManSpan` | double | 3 | `manSpan` | 1–6 |
@@ -146,7 +159,7 @@ Each input is documented with Purpose, Default, Units, Range, Effect, Interactio
 | `DvpConfTol` | double | 0.30 | `confTol` (ATR) | > 0 |
 | `DvpAcceptDelta` | double | 0.10 | ribbon half-width (ATR), default `DvpAccept.Delta` | ≥ 0 |
 
-`DvpConfig.Validate()` errors are logged as `Error` and thrown in `StartCalc()`. Engine inputs are research-tuned in the same way as the strategy DVP settings; to compare with a strategy, set them to the strategy's values.
+`DvpConfig.Validate()` errors are logged as `Error` and thrown in `StartCalc()`. Fixed overrides: `useFib = ShowConfMarkers`, `journal = null`, `streams = new[] { DvpDataStream }` (§2). Engine inputs are research-tuned in the same way as the strategy DVP settings; to compare with a strategy, set them to the strategy's values.
 
 ## 9. Test plan
 
@@ -160,16 +173,18 @@ Each input is documented with Purpose, Default, Units, Range, Effect, Interactio
 | DVP-T4 | Node joining: nearest same-kind node within `NodeJoinMaxAtr`; otherwise new segment. |
 | DVP-T5 | Each `ShadeMode` produces the expected polygon set; layered order; sigma opacities 1 / 0.66 / 0.33 × `BandOpacity`. |
 | DVP-T6 | Ribbon edges = rail ± k × ATR with k = 0.30 (`ConfluenceTol`) and 0.10 (`AcceptanceBuffer`). |
-| DVP-T7 | Styling flags map to dimmed / dashed states. |
-| DVP-T8 | Manifold display copy rows equal the engine manifold for the same window (compare POC row and VA rows with the rails' z). |
-| DVP-T9 | `DvpConfig.Validate()` errors are surfaced. |
+| DVP-T7 | Styling flags map to dimmed / dashed states; `crossesRoll` (read via `SnapshotRaw`) is a gap with no rails; `rollTruncated` is dimmed. |
+| DVP-T8 | Manifold display copy rows equal the engine manifold for the same window (compare POC row and VA rows with the rails' z); built from the newest bar with exactly `fit.n` bars ending at `t−1`, including `n < winLen` after roll truncation. |
+| DVP-T9 | `DvpConfig.Validate()` errors are surfaced, including `degMax = 1` with `SelfCalibrate`. |
+| DVP-T10 | Host parity (IND-00 §7.6): futures pivot config has the Futures preset; roll resets call `pa.OnRoll`; `endAgo = 1` on Data1 closed bars; HTF `endAgo` follows `DvpHtf.EndAgo`. |
+| DVP-T11 | Overrides: `useFib == ShowConfMarkers`, `journal == null`, `streams == { DvpDataStream }`. |
 
 ### 9.2 Native visual checklist (EttienneMiniPC, 2024 data)
 
 1. `@ES` 5-minute or 1-minute, 2024-11-05 → 2024-12-31: rails curve smoothly; compare rail prices with the DVP journal (`DVP RAIL` lines) on sampled bars.
 2. Switch `ShadeMode` through all seven values.
 3. Scroll and zoom: no flicker, no lag.
-4. Warmup and roll regions dimmed.
+4. Warmup regions dimmed; `rollTruncated` regions dimmed with badge `ROLL`; `crossesRoll` bars shown as gaps.
 5. Manifold panel matches the rails' POC / VA.
 6. IND-00 §10.2 items.
 
