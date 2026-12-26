@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Off-MultiCharts tests for OF-01 (spec 06 rev 1.7, batch-1 plan check A & D2): the pure _Of01Rules, Of01Ladder, Of01Zone and Of01Atr
+       in the real sandbox file (OF01_OFFMC hides the strategy class; gen.sh copies it into Generated/ because no Compile Include may point
+       at sandbox/), the MC-free <order-flow> block of _OrderFlow.Function.CS (T6 cross-check and the Build Volume On guard) and the GX
+       engine OF-01 configures (GX_OFFMC, linked). Not part of PLStudies.csproj. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DefineConstants>GX_OFFMC;OF01_OFFMC</DefineConstants>
+    <NoWarn>CS0642;CS0649;CS0169;CS0414</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Generated\**" />
+    <Compile Include="..\..\_GenericExit.Strategy.CS" Link="Linked\_GenericExit.cs" />
+  </ItemGroup>
+  <!-- Copies the sandbox file and extracts the order-flow block into Generated/ before each build (needs bash: Git Bash/WSL on Windows). -->
+  <Target Name="GenerateExtracted" BeforeTargets="BeforeBuild">
+    <Exec Command="bash gen.sh" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <ItemGroup>
+      <Compile Include="Generated\*.cs" />
+    </ItemGroup>
+  </Target>
+</Project>
