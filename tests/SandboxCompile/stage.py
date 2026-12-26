@@ -27,8 +27,11 @@ functions = [
     "_WeeklyProfiles.Function.CS", "_VpConfluenceEngine.Function.CS", "_EntryGates.Function.CS", "_FibLevels.Function.CS",
 ]
 bases = ["_VolumeProfileBase.Strategy.CS", "_VolumeProfileFuturesBase.Strategy.CS", "_GenericExit.Strategy.CS"]
+# Custom-draw indicator suite (specs/indicators/00-custom-draw-foundation.md): helpers, host and indicators compile with the engines.
+indicators = ["_CustomDrawHelper.Function.CS", "_IndicatorHostHelper.Function.CS", "_IndicatorEngineHost.Function.CS"]
+indicators += sorted(p.name for p in root.glob("_IND_*.Indicator.CS"))
 names = []
-for name in functions + bases:
+for name in functions + bases + indicators:
     text = (root / name).read_text()
     (src / name).write_text(text)
     names.append("src/" + name)
@@ -49,10 +52,13 @@ proj = """<Project Sdk="Microsoft.NET.Sdk">
     <ImplicitUsings>disable</ImplicitUsings>
     <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <NoWarn>CS0649;CS0169;CS0414</NoWarn>
+    <!-- CA1416: System.Drawing.Common is Windows-only on net8.0; this compile only type-checks (nothing runs). -->
+    <NoWarn>CS0649;CS0169;CS0414;CA1416</NoWarn>
+    <DefineConstants>$(DefineConstants);MC_CUSTOM_DRAW</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.1" />
+    <PackageReference Include="System.Drawing.Common" Version="8.0.10" />
     <Compile Include="..\\McStubs.cs" Link="McStubs.cs" />
 %s
   </ItemGroup>

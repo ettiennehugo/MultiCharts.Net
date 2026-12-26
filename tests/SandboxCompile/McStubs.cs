@@ -146,7 +146,9 @@ namespace PowerLanguage
 
 	public class Series
 	{
-		public double this[int barsAgo] { get { return 0; } }
+		/// <summary>Test drive (IND-00 harness): oldest first; this[ago] reads Data[Count - 1 - ago] when present, else 0 (the old stub value).</summary>
+		public System.Collections.Generic.List<double> Data = new System.Collections.Generic.List<double>();
+		public double this[int barsAgo] { get { int i = Data.Count - 1 - barsAgo; return barsAgo >= 0 && i >= 0 && i < Data.Count ? Data[i] : 0; } }
 		public bool CrossesOver(double level, int length) { return false; }
 		public bool CrossesUnder(double level, int length) { return false; }
 		public double Average(int length) { return 0; }
@@ -160,7 +162,9 @@ namespace PowerLanguage
 
 	public class TimeSeries
 	{
-		public DateTime this[int barsAgo] { get { return DateTime.MinValue; } }
+		/// <summary>Test drive (IND-00 harness): oldest first; this[ago] reads Data[Count - 1 - ago] when present, else DateTime.MinValue (the old stub value).</summary>
+		public System.Collections.Generic.List<DateTime> Data = new System.Collections.Generic.List<DateTime>();
+		public DateTime this[int barsAgo] { get { int i = Data.Count - 1 - barsAgo; return barsAgo >= 0 && i >= 0 && i < Data.Count ? Data[i] : DateTime.MinValue; } }
 		public DateTime Value { get { return this[0]; } }
 	}
 
@@ -336,7 +340,7 @@ namespace PowerLanguage
 		public TradingData() { Orders = new TmOrders(); Accounts = new AccountBook(); }
 	}
 
-	public class OutputStub : IOutput { public void WriteLine(string s) { } public void WriteLine(string format, params object[] args) { } public void Clear() { } }
+	public class OutputStub : IOutput { public System.Collections.Generic.List<string> Lines = new System.Collections.Generic.List<string>(); public void WriteLine(string s) { Lines.Add(s); } public void WriteLine(string format, params object[] args) { Lines.Add(string.Format(format, args)); } public void Clear() { Lines.Clear(); } }
 	public class ExecInfoStub { public int MaxBarsBack { get; set; } }
 	public class ExecControlStub
 	{
@@ -695,3 +699,88 @@ namespace PowerLanguage
 		public ITrendLineObject Create(ChartPoint begin, ChartPoint end, int dataStream) { return null; }
 	}
 }
+
+
+// MC_CUSTOM_DRAW: only the projects that compile the custom-draw indicators define it (the staged SandboxLib with System.Drawing.Common,
+// tests/IndicatorDrawTests with GdiShim.cs), so other suites that link this file need no GDI+ reference.
+#if MC_CUSTOM_DRAW
+// IND-00 custom-draw harness (specs/indicators/00-custom-draw-foundation.md §2, §10.1). The member names and shapes are the ones verified
+// in PLTypes.dll 3.0.30203.400 / PLStudiesProxy.dll 1.0.30203.400 on EttienneMiniPC (spec §2 table). This is not the MultiCharts API;
+// the drawer and registrator stubs record calls so tests can drive an indicator off MultiCharts. System.Drawing.Graphics / Font come from
+// System.Drawing.Common in the staged SandboxLib compile and from tests/IndicatorDrawTests/GdiShim.cs in the off-MC test run.
+namespace PowerLanguage
+{
+	[AttributeUsage(AttributeTargets.Class)]
+	public class SameAsSymbolAttribute : Attribute { public SameAsSymbolAttribute(bool value) { } }
+
+	[AttributeUsage(AttributeTargets.Class)]
+	public class UpdateOnEveryTickAttribute : Attribute { public UpdateOnEveryTickAttribute(bool value) { } }
+
+	public enum EDrawPhases { AfterBGFill = 0, BeforeBGShapes = 1, BeforeSeries = 2, BeforeFGShapes = 3, Final = 4 }
+
+	public interface IChartCustomDrawer
+	{
+		void Draw(DrawContext context, EDrawPhases phase);
+	}
+
+	public interface IChartCustomDrawRegistrator
+	{
+		void Register(IChartCustomDrawer drawer);
+		void Unregister(IChartCustomDrawer drawer);
+		void ReDraw();
+	}
+
+	/// <summary>Recording registrator for tests (counts calls).</summary>
+	public class ChartCustomDrawStub : IChartCustomDrawRegistrator
+	{
+		public int Registers, Unregisters, ReDraws;
+		public IChartCustomDrawer Current;
+		public void Register(IChartCustomDrawer drawer) { Registers++; Current = drawer; }
+		public void Unregister(IChartCustomDrawer drawer) { Unregisters++; if (Current == drawer) Current = null; }
+		public void ReDraw() { ReDraws++; }
+	}
+
+	public interface IDrawDataEnviroment
+	{
+		ChartPoint Point2ChartPoint(System.Drawing.PointF point);
+		System.Drawing.PointF ChartPoint2Point(ChartPoint point);
+		int Price2Y(double price);
+		int BarIndex2PointX(uint barIndex);
+		uint PointX2BarIndex(int x);
+		bool IsAxisSemilog();
+		bool IsAxisInvert();
+		int ChartBarCloseDistance { get; }
+	}
+
+	public class DrawContext
+	{
+		public System.Drawing.Graphics graphics;
+		public System.Drawing.RectangleF FullRect, DrawRect, DirtyRect;
+		public bool ReDraw, FinalDraw;
+		public IDrawDataEnviroment Environment;
+		public System.Drawing.Color BackGround;
+		public System.Drawing.Font StatusLineFont;
+		public void Free() { }
+	}
+}
+
+namespace PowerLanguage.Indicator
+{
+	/// <summary>MC IndicatorObject: the members the IND-00 .. IND-03 indicators use (spec §2 table, §4.1 lifecycle).</summary>
+	public class IndicatorObject : CStudyControl
+	{
+		public IndicatorObject(object ctx) { }
+		protected PowerLanguage.BarsStub Bars = new PowerLanguage.BarsStub();
+		protected PowerLanguage.AppEnv Environment = new PowerLanguage.AppEnv();
+		protected IOutput Output { get; set; } = new OutputStub();
+		protected IChartCustomDrawRegistrator ChartCustomDraw { get; set; } = new ChartCustomDrawStub();
+		protected int MaxDataStream { get { return 1; } }
+		protected IInstrument BarsOfData(int ds) { return Bars; }
+		protected virtual void Create() { }
+		protected virtual void StartCalc() { }
+		protected virtual void CalcBar() { }
+		protected virtual void StopCalc() { }
+		protected virtual void Destroy() { }
+	}
+}
+#endif
