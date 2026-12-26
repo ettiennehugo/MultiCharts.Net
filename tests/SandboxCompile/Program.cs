@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 85, "gate hosts found: " + hosts);   // 85: PS-02, PS-01, VW-01 and AV-02 are full-spec rebuilds (no Gate input, Prog 7.9 item 12)
+		Check(hosts >= 84, "gate hosts found: " + hosts);   // 84: PS-02, PS-01, VW-01, AV-02 and AV-01 are full-spec rebuilds (no Gate input, Prog 7.9 item 12)
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -252,7 +252,7 @@ static class Program
 			Match gate = PosGateRx.Match(calc);
 			Check(book >= 0 && (!gate.Success || book < gate.Index), name + " calls sandboxBook() in CalcBar before any position early-return");
 		}
-		Check(books >= 37, "resting-book studies checked for sandboxBook order: " + books);   // 37: AV-02 full-spec rebuild re-sends its pending stops directly
+		Check(books >= 36, "resting-book studies checked for sandboxBook order: " + books);   // 36: AV-02 and AV-01 full-spec rebuilds re-send its pending stops directly
 	}
 
 	// Coder 2026-11-22 (bugfix batch on #147): pins for each fix so a later edit cannot quietly undo it.
@@ -435,7 +435,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 88, "sandboxBook windows on the GX cutoff: " + books);   // 88: AV-02 full-spec rebuild has no sandboxBook
+			Check(books >= 87, "sandboxBook windows on the GX cutoff: " + books);   // 87: AV-02 and AV-01 full-spec rebuilds have no sandboxBook
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -971,8 +971,8 @@ static class Program
 				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
-		Check(flatBy == 133, "futures studies that select GX FlatBy: " + flatBy);
-		Check(gx == 133, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec)");
+		Check(flatBy == 132, "futures studies that select GX FlatBy: " + flatBy);
+		Check(gx == 132, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold)");
 		Check(hold == HoldOvernightByOwner.Count && hold == 19 && gx == flatBy, "owner's multi-day studies set to HoldOvernight: " + hold + "; every FlatBy study calls exitBar()");
 		Check(own == 1, "own-order flat-by studies that select GX FlatBy (YV-11): " + own);
 		Check(mf >= 14, "mustFlatten studies found: " + mf);
@@ -1391,6 +1391,20 @@ static class Program
 			"VW_01 sizes through the #159 shared sizer");
 		Check(vw01.Contains("protected override string PortfolioFamily { get { return \"VW\"; } }"), "VW_01 sets PortfolioFamily = VW");
 		Check(vw01.Contains("PriceActionConfig.dataStream = m_sig;") && vw01.IndexOf("PriceActionConfig.dataStream = m_sig;", StringComparison.Ordinal) < vw01.IndexOf("base.StartCalc();", StringComparison.Ordinal), "VW_01 points PRICEACTION at the 5m signal stream before base.StartCalc");
+		// AV-01 full-spec rebuild (spec 05, batch-1 plan): typed nested inputs, 60m zigzag anchor AVWAP, 15m HL trigger, GX ScaleOutThenRunner + impulse-AVWAP trail, swing hold, optionalCostFloor(1), shared sizer
+		string av01 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_AV_01_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(!Regex.IsMatch(av01, @"\[Input\]\s*public\s+ESandbox(Gate|Exit|Side)\b") && Regex.IsMatch(av01, @"\[Input\]\s*public\s+ESide\s+Side\b")
+			&& Regex.IsMatch(av01, @"\[Input\]\s*public\s+ETargetMode\s+TargetMode\b") && Regex.IsMatch(av01, @"\[Input\]\s*public\s+ESignalTf\s+SignalTf\b")
+			&& Regex.IsMatch(av01, @"\[Input\]\s*public\s+EAddMode\s+AddMode\b") && av01.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && !av01.Contains("sandboxBook"), "AV_01 uses the spec's typed nested inputs (no ESandbox* inputs, no sandboxBook)");
+		Check(av01.Contains("skip(\"side-off\""), "AV_01 honours Side with a SKIP side-off line");
+		Check(av01.Contains("GxConfig.SessionExit = ESessionExit.HoldOvernight;") && av01.Contains("GxConfig.MaxHoldDays = MaxHoldSessions;") && !av01.Contains("ESessionExit.FlatBy"), "AV_01 is a swing hold: GX HoldOvernight, MaxHoldDays = MaxHoldSessions");
+		Check(av01.Contains("GxInvalidate = true") && av01.Contains("GxTrailLow = hostLvl") && av01.Contains("GxConfig.TrailMode = ETrailMode.BarExtreme")
+			&& av01.Contains("GxConfig.TargetMode = PowerLanguage.Function.ETargetMode.ScaleOutThenRunner") && av01.Contains("GxConfig.T1ScalePct = 0.5")
+			&& av01.Contains("GxConfig.BreakEven = EBreakEven.Off") && av01.Contains("m_hostExit = \"ROLL\""), "AV_01 exits: GX ScaleOutThenRunner 50%, BE Off, invalidation / trail-close / roll through GxInvalidate, EX-04 impulse AVWAP trail through GxTrailLow / GxTrailHigh");
+		Check(av01.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && !av01.Contains("requireCostFloor("), "AV_01 resolves the cost floor once per run through optionalCostFloor(1)");
+		Check(!Regex.IsMatch(av01, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts|q\s*=\s*Math\.Min"), "AV_01 has no arbitrary position-size cap (owner rule)");
+		Check(av01.Contains("int q = proposeSize(a.Side, a.Trigger, a.Structural, a.Widened);"), "AV_01 sizes through the #159 shared sizer");
+		Check(av01.Contains("protected override string PortfolioFamily { get { return \"AV\"; } }") && av01.Contains("RollDetection = ERollDetection.Table;"), "AV_01 sets PortfolioFamily = AV and Table roll detection");
 	}
 
 	// Runs the compiled skip-log pieces: the budget decision and its detail (the PS-23 IC 25,000 case), and the tally's rate limit, day summary and run total.
