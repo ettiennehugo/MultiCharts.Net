@@ -2,7 +2,9 @@
 
 > **Percent inputs are fractions (0–1), per PR #200.** Every percentage input in this spec is a fraction from 0 to 1 (1 = 100%): `RiskPct` 0.01, `AllocationPct` 0 = class default (0.5 futures), `MaxAdvPct` 0.2, M-PORT `TotalRiskCapPct` 0.1, `IbTierPct` 0.33 (the catalogue's "33rd percentile"). No 0–100 values and no /100 formulas. `StopInsideIb` and `TargetIb` are multiples of the IB range, not percentages.
 
-**Rev 1.0 (draft), Sunday 27 Dec 2026 (CT).** First Batch 3 spec for PS-08 (build-order row 11 on the *Strategy-planning phase* Page), written for Coder's technical review. Checked against `origin/main` @ `69fc5b1` (after PR #251 merged): `specs/trading-idea-catalogue.md` (PS-08 §3.1, merged A2-08 variant, §2.1–2.3), `specs/strategies/00-programme-overview.md` rev 1.24, `specs/strategies/07-ps-25-dvp-rail-continuation.md` rev 1.3 (format), `docs/engines-manual.md` §3.15 (example 15) and §3.17 (example 21, MT-03), and the live code (`_VolumeProfileFuturesBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_EntryGates.Function.CS`, `_GenericExit.Strategy.CS`, `sandbox/_PS_08_NarrowIbBreak.Strategy.CS`, `sandbox/_MT_03_CompositeValueGate.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `tests/SandboxCompile/Program.cs`). Every class, method, property and enum named below was read on that commit. Rules the sources do not settle are marked **PROPOSED** and listed in §14 for Ettienne. Docs only.
+**Rev 1.1 (locked), Sunday 27 Dec 2026 (CT).** Rev 1.1 locks all six §14 items with Ettienne's approval of 2026-12-27 ("Yes, the above looks good"): the higher-low entry as primary (`Close` = market on the 2nd close as the variant); the fixed 1.0 × IB target as primary, with the trail as the other cell; δ = 1 tick; entries end at the 15:30 ET cut-off; keep `[Input] public ETradeSide Side` for `_MT_03_CompositeValueGate`; rebuild `sandbox/_PS_08_NarrowIbBreak.Strategy.CS` in place, keeping the MT-03 hook. The body is aligned with these choices, and §14 now lists the locked decisions; 0 open questions remain. Pending Coder's technical review. Docs only.
+
+**Rev 1.0 (draft), Sunday 27 Dec 2026 (CT).** First Batch 3 spec for PS-08 (build-order row 11 on the *Strategy-planning phase* Page), written for Coder's technical review. Checked against `origin/main` @ `69fc5b1` (after PR #251 merged): `specs/trading-idea-catalogue.md` (PS-08 §3.1, merged A2-08 variant, §2.1–2.3), `specs/strategies/00-programme-overview.md` rev 1.24, `specs/strategies/07-ps-25-dvp-rail-continuation.md` rev 1.3 (format), `docs/engines-manual.md` §3.15 (example 15) and §3.17 (example 21, MT-03), and the live code (`_VolumeProfileFuturesBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_EntryGates.Function.CS`, `_GenericExit.Strategy.CS`, `sandbox/_PS_08_NarrowIbBreak.Strategy.CS`, `sandbox/_MT_03_CompositeValueGate.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `tests/SandboxCompile/Program.cs`). Every class, method, property and enum named below was read on that commit. Rules the sources did not settle were marked **PROPOSED** and listed in §14; rev 1.1 locks them with Ettienne's approval of 2026-12-27. Docs only.
 
 ## 1. Purpose and edge (with sources)
 - **Mechanism.** A narrow IB means other-timeframe participants haven't committed. Accepted range extension means they have, and responsive IB-edge faders are offside (Cat. PS-08).
@@ -24,17 +26,17 @@
 |---|---|---|
 | IB tier | IB range ≤ 33rd percentile of the last 20 IBs (sweep {33rd, 50th}) | `maxPercentile = 0.33`, `lookback = 20`; `percentileRank` = fraction of stored widths ≤ today's; today's width stored after the test |
 | Signal | 2 closed 5m bars beyond IB ± δ after 10:30 | 2 consecutive closed 5m closes beyond IB ± 1 tick |
-| Entry | first 5m HL above IBH (primary); market on the 2nd close (variant) | market on the 2nd close `PS08LE` / `PS08SE` |
+| Entry | first 5m HL above IBH (primary, locked §14 item 1); market on the 2nd close (variant) | market on the 2nd close `PS08LE` / `PS08SE` |
 | Stop | back inside the IB by 0.25 × IB range, floored | `edge − side × 0.25 × ib`, `optionalCostFloor(1)` |
-| Target | 1.0 × IB range beyond the IB; trail | limit at `edge + side × 1.0 × ib` |
-| Window end | 15:30 ET cut-off — **PROPOSED**, §14 item 4 | `Cfg.to` 15:00 |
+| Target | fixed 1.0 × IB range beyond the IB (primary, locked §14 item 2); trail (other cell) | limit at `edge + side × 1.0 × ib` |
+| Window end | 15:30 ET cut-off (locked, §14 item 4) | `Cfg.to` 15:00 |
 | Attempts | one attempt per session | `m_done = true` on signal |
-| Side | long and short | `[Input] public ETradeSide Side`, default `Both` |
+| Side | long and short; keep `ETradeSide Side` (locked, §14 item 5) | `[Input] public ETradeSide Side`, default `Both` |
 | Hook | keep MT-03 compiling | `protected virtual bool hostGate(int side, out string why)` |
 | Exits | embedded `_GenericExit` | local `sendExits()` |
 | PortfolioFamily | `"PS"` (MT-03 inherits) | no override |
 
-### Rebuild in place and MT-03 (PROPOSED, §14 item 6)
+### Rebuild in place and MT-03 (locked, §14 item 6)
 - Keep the file and class name and rebuild in place.
 - **Keep `protected virtual bool hostGate(int side, out string why)`** with its current signature and `protected` visibility, and keep `[Input] public ETradeSide Side` (type `ETradeSide { Long = 0, Short = 1, Both = 2 }`, `_EntryGates.Function.CS:23`), because MT-03 overrides the hook and assigns `Side`. Do not rename `Side` to a nested `ESide` without updating MT-03 in the same PR.
 - Keep `Cfg` members MT-03 does not use unchanged in name, and keep the constructor signature `_PS_08_NarrowIbBreak(object _ctx)`.
@@ -49,7 +51,7 @@
 ## 4. Entry rules (long shown; the short side is written out in §5a)
 1. **IB.** Once `Session.ibComplete` is true (after 10:30 ET), read `ibHigh`, `ibLow`, `ib = Session.IbRange`.
 2. **Narrow tier.** `narrow` = at least `IbLookback` (20) stored widths and `percentileRank(ib) ≤ IbTierPct` (0.33), where `percentileRank` is the fraction of the stored widths ≤ ib (port). Store today's width after the test, keep the last 20. `IbTierPct` 0.50 is the sweep cell.
-3. **Signal.** After 10:30, `ClosesNeeded` = 2 consecutive closed 5-minute closes > `ibHigh + δ`, δ = `DeltaTicks` ticks (1, port) — **PROPOSED** (§14 item 3).
+3. **Signal.** After 10:30, `ClosesNeeded` = 2 consecutive closed 5-minute closes > `ibHigh + δ`, δ = `DeltaTicks` ticks (1, port; locked, §14 item 3).
 4. **Entry (primary `HigherLow`, Cat. PS-08).** After the 2-close acceptance, the first confirmed 5-minute pivot low labelled `EPivotLabel.HL` above `ibHigh`; buy-stop `PS08LE` 1 tick above the high of the confirming bar (Cat. §2.2), valid `EntryValidBars` = 2 five-minute bars, re-sent on every closed Data1 bar while pending with `proposeSize` and `exitPlan` in the same `CalcBar`. Cancel if a 5-minute close falls back to or below `ibHigh`.
 5. **Entry variant `Close`.** Market next bar at the close of the second qualifying 5-minute bar (the port's entry).
 6. **Gates.** `hostGate(+1, out why)` (true in PS-08; MT-03's composite-value gate), roll-window day, `EventBlackout`, `NewsExitMinutes` window, `NoEntryMinutesBeforeFlat` window, entry window end (§7), open position, attempt used.
@@ -60,7 +62,7 @@
 |---|---|---|
 | **Initial stop** | Long stop = `ibHigh − StopInsideIb × ib` (0.25), widened to `optionalCostFloor(1)` ticks from the entry. `PS08LS`. | Cat. PS-08 |
 | **Cost floor / no-cost row** | `optionalCostFloor(1)` once per run; no cost row → one startup `Warning`, stop unchanged. | Ettienne 2026-12-20 |
-| **Target** | `ExitMode = IbTarget` (primary, PROPOSED §14 item 2): limit `PS08LT` at `ibHigh + TargetIb × ib` (1.0). `ExitMode = Trail`: EX-05 under confirmed 5-minute HLs through `GxTrailLow` with the PS-02 wiring. Whole position. | Cat. PS-08 |
+| **Target** | `ExitMode = IbTarget` (primary, locked §14 item 2): limit `PS08LT` at `ibHigh + TargetIb × ib` (1.0). `ExitMode = Trail`: EX-05 under confirmed 5-minute HLs through `GxTrailLow` with the PS-02 wiring. Whole position. | Cat. PS-08 |
 | **No target behind entry** | If the `IbTarget` price is not at least 1 tick above the entry (possible for a late HL entry), skip `no-target`. | spec 07 B6 |
 | **Session flatten** | 15:55 ET, early close RTH close − 5 min. | Cat. §2.1 |
 | **Attempts** | One attempt per session (port). | Port |
@@ -82,7 +84,7 @@
 - `protected override string PortfolioFamily { get { return "PS"; } }`; MT-03 inherits `"PS"` and gets no override of its own.
 
 ## 7. Session, news, holiday and roll handling
-- Entries only after the IB completes (10:30 ET) and before the entry window end: **PROPOSED** 15:30 ET through `NoEntryMinutesBeforeFlat` (§14 item 4); the port stops at 15:00.
+- Entries only after the IB completes (10:30 ET) and before the entry window end: the 15:30 ET cut-off through `NoEntryMinutesBeforeFlat` (default 25; locked, §14 item 4); the port's 15:00 end is not used.
 - Flat by 15:55 ET. News blackout −2/+10; `NewsExitMinutes` default 0. Early closes from `_CmeHolidays`.
 - Rolls: `RollDetection = ERollDetection.Table`; no entry on a roll-window day (`IsRollWindow`), replacing `rollOn(1)`. The IB history keeps widths across rolls (price ranges, not levels).
 
@@ -92,7 +94,7 @@
 |---|---|---|---|---|---|---|
 | `Side` | enum `ETradeSide { Long, Short, Both }` | Both | — | enum | Fixed | Direction filter; kept for MT-03 |
 | `EntryMode` | enum `EPs08Entry { HigherLow, Close }` | HigherLow | — | enum | Sweep axis | Entry trigger |
-| `ExitMode` | enum `EPs08Exit { IbTarget, Trail }` | IbTarget (PROPOSED) | — | enum | Sweep axis | Exit cell |
+| `ExitMode` | enum `EPs08Exit { IbTarget, Trail }` | IbTarget (locked) | — | enum | Sweep axis | Exit cell |
 | `IbTierPct` | double | 0.33 | percentile fraction | 0–1 | Sweep axis {0.33, 0.50} | Narrow-IB tier |
 | `IbLookback` | int | 20 | sessions | ≥ 1 | Fixed | IB width history |
 | `ClosesNeeded` | int | 2 | closes | ≥ 1 | Fixed | Acceptance closes |
@@ -106,7 +108,7 @@
 
 ```csharp
 public enum EPs08Entry { HigherLow, Close }     // default HigherLow
-public enum EPs08Exit { IbTarget, Trail }       // default IbTarget (PROPOSED)
+public enum EPs08Exit { IbTarget, Trail }       // default IbTarget (locked, Ettienne 2026-12-27)
 ```
 
 Registered sweep = IB tier ∈ {33rd, 50th} × entry ∈ {HL, close} → 4 cells (Cat. PS-08). The merged A2-08 AVWAP variant is not part of this build unless registered later.
@@ -142,13 +144,14 @@ Prog §6 plus the Cat. PS-08 kill. `catalogue-default`. Per-side reporting.
 ## 13. Header mapping
 Filter: IB range ≤ 33rd percentile of the last 20 IBs. Signal: 2 consecutive closed 5-minute closes beyond IB ± δ after 10:30 ET. Entry: first 5-minute HL above IBH, buy-stop 1 tick above the confirming bar (variant: market on the 2nd close). Stop: back inside the IB by 0.25 × IB range, floored. Target: IBH + 1.0 × IB range. Flat by 15:55 ET.
 
-## 14. Open questions for Ettienne
-1. **Primary entry.** Catalogue primary is the first 5m HL above IBH; the port enters at market on the 2nd close. **Recommended:** HL primary, `Close` as the variant.
-2. **Exit.** Catalogue: "Target: 1.0 × IB range beyond the IB; trail." **Recommended:** fixed 1.0 × IB target primary, trail as the other cell.
-3. **δ.** Catalogue writes "IB ± δ" without a value. **Recommended:** δ = 1 tick (port).
-4. **Entry window end.** Port stops new entries at 15:00 ET. **Recommended:** 15:30 ET cut-off (`NoEntryMinutesBeforeFlat` 25).
-5. **Side input type.** **Recommended:** keep `ETradeSide Side` so MT-03 compiles unchanged.
-6. **File.** **Recommended:** rebuild in place, keeping the MT-03 hook.
+## 14. Locked decisions (Ettienne, 2026-12-27)
+0 open questions remain. Ettienne approved all six recommended defaults on 2026-12-27 ("Yes, the above looks good").
+1. **Primary entry — locked: higher low.** The first 5-minute HL above IBH is primary; market on the 2nd close (`Close`) is the variant. (§4 steps 4–5, §5a.)
+2. **Exit — locked: fixed 1.0 × IB target.** `ExitMode = IbTarget` primary; `Trail` is the other cell. (§5, §8.1.)
+3. **δ — locked: 1 tick.** δ = 1 tick (port). (§4 step 3.)
+4. **Entry window end — locked: 15:30 ET.** New entries end at the 15:30 ET cut-off (`NoEntryMinutesBeforeFlat` 25), not the port's 15:00. (§7.)
+5. **Side input type — locked: keep `ETradeSide Side`.** So `_MT_03_CompositeValueGate` compiles unchanged. (Current code, §4 step 7.)
+6. **File — locked: rebuild in place.** Rebuild `sandbox/_PS_08_NarrowIbBreak.Strategy.CS` in place, keeping the `hostGate(int side, out string why)` hook MT-03 overrides. (Current code, §12.)
 
 ## 15. Sources
 Cat. PS-08 (§3.1, merged A2-08), §2.1–2.3; `docs/engines-manual.md` §3.15, §3.17; `specs/strategies/00-programme-overview.md` rev 1.24; `specs/m-port-spec.md`; code on `origin/main` @ `69fc5b1`: `_VolumeProfileFuturesBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_EntryGates.Function.CS`, `_GenericExit.Strategy.CS`, `sandbox/_PS_08_NarrowIbBreak.Strategy.CS`, `sandbox/_MT_03_CompositeValueGate.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `tests/SandboxCompile/Program.cs`, `results/sandbox/slot-results.csv`.

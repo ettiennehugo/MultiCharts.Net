@@ -2,7 +2,9 @@
 
 > **Percent inputs are fractions (0–1), per PR #200.** Every percentage input in this spec is a fraction from 0 to 1 (1 = 100%): `RiskPct` 0.01, `AllocationPct` 0 = class default (0.5 futures), `MaxAdvPct` 0.2, M-PORT `TotalRiskCapPct` 0.1, `WickRetestCloseLoc` 0.25. No 0–100 values and no /100 formulas. ATR multiples (`MinOutsideAtr`, `StopAtr`, `DeltaAtr`, `WickRetestTolAtr`) and the target multiple `TargetR` are multiples, not percentages.
 
-**Rev 1.0 (draft), Sunday 27 Dec 2026 (CT).** First Batch 3 spec for PS-24 (build-order row 9 on the *Strategy-planning phase* Page), written for Coder's technical review. Checked against `origin/main` @ `69fc5b1` (after PR #251 merged): `specs/trading-idea-catalogue.md` (PS-24 §3.1, §2.1–2.3), `specs/video-ideas-2026-11-10-additions.md` (PS-24 cited variant), `specs/strategies/00-programme-overview.md` rev 1.24, `specs/strategies/07-ps-25-dvp-rail-continuation.md` rev 1.3 (format), `docs/engines-manual.md` §3.14 (example 11), and the live code (`_VolumeProfileFuturesBase.Strategy.CS`, `_VolumeProfileBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_GenericExit.Strategy.CS`, `sandbox/_PS_24_OvernightBreak.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS`, `tests/SandboxCompile/Program.cs`). Every class, method, property and enum named below was read on that commit. Rules the sources do not settle are marked **PROPOSED** and listed in §14 for Ettienne. Docs only: no code, spec source or `PLStudies.csproj` is changed by this spec.
+**Rev 1.1 (locked), Sunday 27 Dec 2026 (CT).** Rev 1.1 locks all six §14 items with Ettienne's approval of 2026-12-27 ("Yes, the above looks good"): primary target `TargetR` = 1.5 (sweep {0.75, 1.5}); δ = max(2 ticks, 0.10 × ATR5); ATR5 = the port's simple mean of the last 14 closed 5-minute true ranges; one attempt per session, both sides together; the `WickRetest` wick candle read on the 5-minute signal bars; rebuild `sandbox/_PS_24_OvernightBreak.Strategy.CS` in place. The body is aligned with these choices, and §14 now lists the locked decisions; 0 open questions remain. Pending Coder's technical review. Docs only.
+
+**Rev 1.0 (draft), Sunday 27 Dec 2026 (CT).** First Batch 3 spec for PS-24 (build-order row 9 on the *Strategy-planning phase* Page), written for Coder's technical review. Checked against `origin/main` @ `69fc5b1` (after PR #251 merged): `specs/trading-idea-catalogue.md` (PS-24 §3.1, §2.1–2.3), `specs/video-ideas-2026-11-10-additions.md` (PS-24 cited variant), `specs/strategies/00-programme-overview.md` rev 1.24, `specs/strategies/07-ps-25-dvp-rail-continuation.md` rev 1.3 (format), `docs/engines-manual.md` §3.14 (example 11), and the live code (`_VolumeProfileFuturesBase.Strategy.CS`, `_VolumeProfileBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_GenericExit.Strategy.CS`, `sandbox/_PS_24_OvernightBreak.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS`, `tests/SandboxCompile/Program.cs`). Every class, method, property and enum named below was read on that commit. Rules the sources did not settle were marked **PROPOSED** and listed in §14; rev 1.1 locks them with Ettienne's approval of 2026-12-27. Docs only: no code, spec source or `PLStudies.csproj` is changed by this spec.
 
 ## 1. Purpose and edge (with sources)
 - **Mechanism.** Overnight extremes are thin-liquidity prices with resting stops. Once RTH participation takes price through them, stops and breakout orders add fuel (Cat. PS-24, "Why it might work"). Keller B3 §4.2: ON high/low are violated in RTH more often than RTH extremes.
@@ -25,21 +27,21 @@
 | Level | ON extreme (primary); `PriorRthExtreme` as cited-variant axis | `s.ethHigh` / `s.ethLow` only |
 | Window | 09:45–11:30 ET | `Cfg.from` 09:45, `Cfg.to` 11:30 |
 | Filter | ON extreme ≥ 0.5 × ATR5 outside the RTH open; V-score not opposed | same; V unknown or opposed resets the run and logs `logSignal(…, false)` |
-| δ | max(2 ticks, 0.10 × ATR5) (Cat. §2.1 units) — **PROPOSED**, §14 item 2 | `deltaTicks = 1` |
+| δ | max(2 ticks, 0.10 × ATR5) (Cat. §2.1 units) — locked, §14 item 2 | `deltaTicks = 1` |
 | Signal | 2 consecutive closed 5m closes beyond level ± δ | `closesNeeded = 2`, consecutive (`m_runUp`/`m_runDn` reset on a non-qualifying close) |
 | Entry | market next bar (primary); HL and WickRetest variants | market next bar `PS24LE` / `PS24SE` |
 | Stop | 0.5 × ATR5 back inside the level, floored | `level − side × 0.5 × atr`, widened by `optionalCostFloor(1)` |
-| Target | b sweep {0.75, 1.5} — primary **PROPOSED**, §14 item 1 | `Cfg.targetR = 1.0` (not a sweep value) |
-| ATR5 | ATR(14) on closed 5m bars | simple mean of the last 14 closed-5m true ranges (`atr5()`), length 14 although named "ATR5" |
+| Target | primary 1.5 R (locked, §14 item 1); sweep {0.75, 1.5} | `Cfg.targetR = 1.0` (not a sweep value) |
+| ATR5 | simple mean of the last 14 closed 5m true ranges (locked, §14 item 3) | simple mean of the last 14 closed-5m true ranges (`atr5()`), length 14 although named "ATR5" |
 | Exits | embedded `_GenericExit` (`exitPlan` / `exitBar`) | local `sendExits()` stop + limit + 15:55 flat |
-| Attempts | one attempt per session (port) — **PROPOSED**, §14 item 4 | `m_tradedToday` set on arm or size-0 skip |
+| Attempts | one attempt per session, both sides together (locked, §14 item 4) | `m_tradedToday` set on arm or size-0 skip |
 | Side | long and short, `Side` input | long and short, no `Side` input |
 | Rolls | no entry on a roll-window day | `rollOn(1)` sets `m_tradedToday` (roll day only) |
 | Sizing | #159 ThreeCap | `sizerNeeds(...)` in `StartCalc`, `proposeSize(side, entry, stop)` |
 | PortfolioFamily | `"PS"` | no override (publishes `""`) |
 | IOG | `[IOGMode(IOGMode.Disabled)]` | present |
 
-### Rebuild in place (PROPOSED, §14 item 6)
+### Rebuild in place (locked, §14 item 6)
 - Keep the file and class name `sandbox/_PS_24_OvernightBreak.Strategy.CS` / `_PS_24_OvernightBreak` and rebuild it in place, as PS-25 did (spec 07 rev 1.2 item 1). No derived class depends on it, but the name is keyed by `SandboxCompile` `SizerBatch2` and by `results/sandbox/slot-results.csv`.
 - Replace the local `sendExits()` with the embedded `_GenericExit`, drop nothing that `SandboxCompile` requires of a `SizerBatch2` host (sizer inputs, `sizerNeeds` first in `StartCalc`, `Contracts.UserSpecified` entries).
 
@@ -48,6 +50,7 @@
 - **F-PROF V-score:** `int? ValueMigrationScore(int stream, int n = 3, double minChangeAtrFraction = 0.10, int atrLen = 20, bool includeDeveloping = true, double dailyAtr = 0)` (`_VolumeProfileBase.Strategy.CS:1237`); null = unknown. The port calls `ValueMigrationScore(1)` and sets `DevelopingSource = EDevelopingSource.Own`, `OwnProfileWindow = EOwnProfileWindow.Rth` in `Create()` and again in `StartCalc` (saved chart inputs replace `Create()` values). Keep both.
 - **M-MTF:** `HtfClosedBar(int ds, int ago, …)` (`_CustomSignal.Strategy.CS:4037`) for closed 5-minute bars; the port sets `HtfStreams = new[] { 2 }`.
 - **PRICEACTION** only for the `HigherLow` entry variant (layer-0 confirmed pivots on Data1: `PriceActionConfig.enabled = true`, `PriceActionConfig.dataStream = 1`, `PriceActionEngine`, `NewPivotLow` / `LastLow(0)`, `NewPivotHigh` / `LastHigh(0)`, `EPivotLabel.HL` / `EPivotLabel.LH`, `IsWarm`). Not enabled for the primary `CloseBeyond` entry (engines run only when used).
+- **ATR5 (locked, §14 item 3).** Every ATR5 in this spec (δ, the distance filter, the stop, the WickRetest tolerance) is the port's simple mean of the last 14 closed 5-minute Data2 true ranges (`atr5()` in `sandbox/_PS_24_OvernightBreak.Strategy.CS`), not Wilder ATR(14).
 - **M-EVENT** for the tier-1 blackout and `NewsExitMinutes`; **M-INSTR** for the cost floor and margin rows.
 - **Generic exit:** embedded `_GenericExit` (`GxConfig`, `exitPlan`, `exitBar`) for the stop, target and session exit. `_GenericExit` is not changed.
 - **IOG:** keep `[IOGMode(IOGMode.Disabled)]`; closed-bar evaluation only.
@@ -57,13 +60,13 @@ All checks run on a closed Data1 bar; the signal logic runs once per new closed 
 1. **Level.** `Level = OvernightExtreme` (primary): `L` = `Session.ethHigh`. `Level = PriorRthExtreme` (cited variant): `L` = `Session.priorRthHigh`. Skip while the level or `Session.rthOpen` is not positive.
 2. **Window.** The 5-minute bar's ET close time is in [09:45, 11:30) (Cat. PS-24). Outside it the consecutive-close counters reset. The 09:45 start already satisfies the shared 09:30–09:45 block.
 3. **Signal.** `ClosesNeeded` = 2 consecutive closed 5-minute closes > `L + δ`. A close that is not beyond resets the count.
-4. **δ (PROPOSED, §14 item 2).** δ = max(`DeltaMinTicks` × tick, `DeltaAtr` × ATR5) = max(2 ticks, 0.10 × ATR5), the catalogue §2.1 definition of δ. The port's fixed 1 tick is not used unless Ettienne prefers it.
+4. **δ (locked, §14 item 2).** δ = max(`DeltaMinTicks` × tick, `DeltaAtr` × ATR5) = max(2 ticks, 0.10 × ATR5), the catalogue §2.1 definition of δ. The port's fixed 1 tick is not used.
 5. **Distance filter.** `L − Session.rthOpen ≥ MinOutsideAtr × ATR5` (0.5). Otherwise the run is reset (port behaviour) and the skip is logged `level-too-close`.
 6. **V-score filter.** `vs = ValueMigrationScore(1)`; long allowed when `vs` has a value and `vs ≥ 0` ("V-score not opposed"). Unknown or negative: skip `vscore` (unknown logged as `vscore-unknown`).
 7. **Gates.** No entry on a roll-window day (`IsRollWindow(tradingDayKey(Bars.Time[0]))`, G0-c), during `EventBlackout`, inside the `NewsExitMinutes` window, or inside the `NoEntryMinutesBeforeFlat` window; while a position is open; or when the session's attempt is used (§5).
 8. **Entry (primary `CloseBeyond`).** Market next bar `PS24LE` at the close of the second qualifying 5-minute bar (Cat. PS-24 "Entry: market"). `exitPlan` is called in the same `CalcBar` as the entry `Send`.
 9. **Entry variant `HigherLow` (Cat. PS-24 sweep axis).** After the 2-close acceptance, wait for the first confirmed 1-minute pivot low labelled `EPivotLabel.HL` that holds above `L`; buy-stop 1 tick above the high of the confirming bar (Cat. §2.2 "Higher low (HL) entry"), valid `EntryValidBars` = 2 bars, re-sent on every closed Data1 bar while pending with `proposeSize` on every pending bar. Cancel if a 5-minute close falls back below `L`.
-10. **Entry variant `WickRetest` (cited variant, with `Level = PriorRthExtreme`).** After 2 closes beyond PDH + δ, a pullback to PDH ± `WickRetestTolAtr` × ATR5 (0.10) that prints a lower-wick candle (lower wick ≥ `WickFraction` 0.5 × range, close in the top `WickRetestCloseLoc` = 0.25 of the range) → buy-stop at its high + 1 tick; stop at the wick low − 1 tick, floored (`specs/video-ideas-2026-11-10-additions.md`). PROPOSED: the wick candle is read on the 5-minute signal bars (§14 item 5).
+10. **Entry variant `WickRetest` (cited variant, with `Level = PriorRthExtreme`).** After 2 closes beyond PDH + δ, a pullback to PDH ± `WickRetestTolAtr` × ATR5 (0.10) that prints a lower-wick candle (lower wick ≥ `WickFraction` 0.5 × range, close in the top `WickRetestCloseLoc` = 0.25 of the range) → buy-stop at its high + 1 tick; stop at the wick low − 1 tick, floored (`specs/video-ideas-2026-11-10-additions.md`). The wick candle is read on the 5-minute signal bars (locked, §14 item 5).
 11. **Side.** `Side` (`ESide { Both, LongOnly, ShortOnly }`, default `Both`); a blocked side is skipped `side-off`.
 
 ## 5. Trade management and exits (dedicated)
@@ -71,10 +74,10 @@ All checks run on a closed Data1 bar; the signal logic runs once per new closed 
 |---|---|---|
 | **Initial stop** | Long stop = `L − StopAtr × ATR5` (0.5), i.e. 0.5 × ATR5 back inside the broken level; widened to `optionalCostFloor(1)` ticks from the entry when shorter. `PS24LS`. | Cat. PS-24 |
 | **Cost floor / no-cost row** | `optionalCostFloor(1)`, resolved once per run. A symbol with no row in `InstrumentConfig.costs` logs **one startup `Warning`** and keeps running with the stop unchanged; a symbol with a cost row keeps its floor (ES 14 ticks). | Ettienne 2026-12-20 |
-| **Target** | Limit `PS24LT` at entry + `TargetR` × R, R = entry − stop. Catalogue sweep b ∈ {0.75, 1.5}; primary **PROPOSED** `TargetR` = 1.5 (§14 item 1). Whole position, no partial. | Cat. PS-24 |
+| **Target** | Limit `PS24LT` at entry + `TargetR` × R, R = entry − stop. Catalogue sweep b ∈ {0.75, 1.5}; primary `TargetR` = 1.5 (locked, §14 item 1). Whole position, no partial. | Cat. PS-24 |
 | **Break-even / trail** | None in the catalogue rule. | Cat. PS-24 |
 | **Time exit** | Flat by **15:55 ET** (`GxConfig.SessionExit = ESessionExit.FlatBy`), early close RTH close − 5 min. No overnight hold. | Cat. §2.1 |
-| **Attempts** | One attempt per session (the port's `m_tradedToday`), both sides together — **PROPOSED** (§14 item 4). | Port; Prog §7.7 |
+| **Attempts** | One attempt per session (the port's `m_tradedToday`), both sides together (locked, §14 item 4). | Port; Prog §7.7 |
 | **Adds** | None. | Prog §7.7 |
 | **GX configuration** | `mkt.BarKind = EGxBarKind.Minute`, `mkt.BarMinutes` = Data1 minutes (`barMinutes(1)`). `GxConfig.TargetMode = ETargetMode.SingleTarget`, `FinalTargetValue` = `TargetR` × R, `GxConfig.BreakEven = EBreakEven.Off`, `GxConfig.TrailMode = ETrailMode.None`, `GxConfig.SessionExit = ESessionExit.FlatBy`, `GxConfig.TimeStopBars = 0`, `GxConfig.NewsExitMinutes = NewsExitMinutes`. Order prefix `GxOrderPrefix = "PS24"`. | Prog §7.1; spec 07 §5 |
 | **Orders** | `PS24LE` market (primary) or buy-stop (variants); `PS24LS` stop; `PS24LT` target; `PS24LX` market exits. Bar Magnifier off by default. | Prog §7.1 |
@@ -118,7 +121,7 @@ Individual native `[Input]` properties only. Multi-value choices are typed neste
 | `DeltaAtr` / `DeltaAtrShort` | double | 0.10 | × ATR5 | ≥ 0 | Fixed (Cat. §2.1) | δ ATR term |
 | `MinOutsideAtr` / `MinOutsideAtrShort` | double | 0.5 | × ATR5 | ≥ 0 | Fixed | Level distance from the RTH open |
 | `StopAtr` / `StopAtrShort` | double | 0.5 | × ATR5 | > 0 | Fixed | Stop back inside the level |
-| `TargetR` / `TargetRShort` | double | 1.5 (PROPOSED) | × R | > 0 | Sweep axis {0.75, 1.5} | Target multiple |
+| `TargetR` / `TargetRShort` | double | 1.5 (locked) | × R | > 0 | Sweep axis {0.75, 1.5} | Target multiple |
 | `EntryValidBars` | int | 2 | bars | ≥ 1 | Fixed | Life of variant stop entries |
 | `WickRetestTolAtr` | double | 0.10 | × ATR5 | ≥ 0 | Fixed | Pullback tolerance to the level |
 | `WickFraction` | double | 0.5 | fraction of range | 0–1 | Fixed | Wick length test |
@@ -167,15 +170,16 @@ Prog §6 plus the Cat. PS-24 kill: ON ≤ RTH-extreme version. `catalogue-defaul
 - [ ] Header §17 per input; off-MC tests; native compile and smoke run.
 
 ## 13. Header mapping
-Trigger: 2 consecutive closed 5-minute closes beyond the overnight high (short: low) + δ between 09:45 and 11:30 ET, the extreme ≥ 0.5 × ATR5 outside the RTH open, V-score not opposed. Entry: market next bar. Stop: 0.5 × ATR5 back inside the extreme, cost-floored. Target: `TargetR` × R. Flat by 15:55 ET.
+Trigger: 2 consecutive closed 5-minute closes beyond the overnight high (short: low) + δ between 09:45 and 11:30 ET, the extreme ≥ 0.5 × ATR5 outside the RTH open, V-score not opposed. Entry: market next bar. Stop: 0.5 × ATR5 back inside the extreme, cost-floored. Target: `TargetR` × R (primary 1.5). Flat by 15:55 ET.
 
-## 14. Open questions for Ettienne
-1. **Target multiple.** The catalogue sweep is b ∈ {0.75, 1.5} and names no primary; the port uses 1.0. **Recommended:** primary `TargetR` = 1.5, with 0.75 as the sweep cell.
-2. **δ.** **Recommended:** δ = max(2 ticks, 0.10 × ATR5) (Cat. §2.1), instead of the port's fixed 1 tick.
-3. **ATR5.** **Recommended:** keep the port's simple mean of the last 14 closed 5-minute true ranges, so the rebuild stays comparable with the port; alternatively Wilder ATR(14).
-4. **Attempts.** **Recommended:** one attempt per session, both sides together (port).
-5. **WickRetest bars.** The video shows 1m. **Recommended:** read the wick candle on the 5-minute signal bars; 1-minute as a later sensitivity.
-6. **File.** **Recommended:** rebuild `sandbox/_PS_24_OvernightBreak.Strategy.CS` in place.
+## 14. Locked decisions (Ettienne, 2026-12-27)
+0 open questions remain. Ettienne approved all six recommended defaults on 2026-12-27 ("Yes, the above looks good").
+1. **Target multiple — locked: primary 1.5 R.** Primary `TargetR` = 1.5; 0.75 is the other sweep cell (sweep {0.75, 1.5}). (§5, §8.1.)
+2. **δ — locked: catalogue δ.** δ = max(2 ticks, 0.10 × ATR5) (Cat. §2.1), not the port's fixed 1 tick. (§4 step 4.)
+3. **ATR5 — locked: simple mean.** ATR5 is the port's simple mean of the last 14 closed 5-minute true ranges, not Wilder ATR(14). (§3 ATR5 bullet, current-code table.)
+4. **Attempts — locked: one per session.** One attempt per session, both sides together (port). (§5.)
+5. **WickRetest bars — locked: 5-minute.** The `WickRetest` wick candle is read on the 5-minute signal bars; 1-minute only as a later sensitivity. (§4 step 10.)
+6. **File — locked: rebuild in place.** Rebuild `sandbox/_PS_24_OvernightBreak.Strategy.CS` in place, keeping the file and class name. (Current code.)
 
 ## 15. Sources
 Cat. PS-24 (§3.1), §2.1–2.3, §5.1; `specs/video-ideas-2026-11-10-additions.md` (SMB setup 3); `docs/engines-manual.md` §3.14; `specs/strategies/00-programme-overview.md` rev 1.24 §3–§8; `specs/m-port-spec.md`; code on `origin/main` @ `69fc5b1`: `_VolumeProfileFuturesBase.Strategy.CS`, `_VolumeProfileBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_GenericExit.Strategy.CS`, `sandbox/_PS_24_OvernightBreak.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS`, `tests/SandboxCompile/Program.cs`.
