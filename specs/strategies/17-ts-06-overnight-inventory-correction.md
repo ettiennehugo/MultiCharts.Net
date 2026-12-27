@@ -2,11 +2,13 @@
 
 > **Percent inputs are fractions (0–1), per PR #200.** Every percentage input in this spec is a fraction from 0 to 1 (1 = 100%): `RiskPct` 0.01, `AllocationPct` 0 = class default (0.5 futures), `MaxAdvPct` 0.2, M-PORT `TotalRiskCapPct` 0.1. No 0–100 values and no /100 formulas. `InventoryAtrLong` / `InventoryAtrShort` (0.3) and `StopAtrLong` / `StopAtrShort` (0.5) are ATR multiples, not percentages.
 
+**Rev 1.3 (locked), Sunday 27 Dec 2026 (CT).** Rev 1.3 locks the Batch 5 scope and all eight §14 recommended defaults with Ettienne's confirmation of 2026-12-27 ("Yes this looks good"): every §14 item is marked **Locked (Ettienne, 2026-12-27)** with the confirmed default, and the body's locked markers for those items now read locked; **0 open questions remain.** Docs only.
+
 **Rev 1.2 (draft), Sunday 27 Dec 2026 (CT).** Rev 1.2 applies Coder's conditional-pass re-check of Rev 1.1 (`de97e5a`): R1, the `bad-stop` skip applies to `StopMode = OvernightExtreme` only, not `Atr5` (§5, §5a); R2, the Data2 `IsExist(2)` / `logMissingData("Data2")` guard sits after `exitBar()` in the entry path, as in PS-22 / AV-11 (§2, §12); nit, intra-bar step (1) reads ATR5 with `averageTrueRange(BarsOfData(2), 14)`, as §3 (§4). Docs only.
 
 **Rev 1.1 (draft), Sunday 27 Dec 2026 (CT).** Rev 1.1 folds in Coder's read-only technical review of Draft PR #255 (`cursor/batch5-specs` @ `8f1c644`), checked against the live code on `origin/main` @ `a3cd555`. **B2:** TS-06 counts in the `:255` resting-book check (`books >= 35`, live 35; files with `m_resting.Step(` and `m_resting.On = true`), so dropping `sandboxBook()` lowers it: in build order the TS-06 PR lowers `:255` to `>= 33` (§12). **B5:** ATR5 is the 5-minute ATR, not the 1-minute ATR: the rebuild adds a 5-minute Data2 (`BarsOfData(2)`, continuous, overnight bars included, `logMissingData` guard, `d2Hosts + 1`), moves the daily ADV series to Data3 (`AdvDataStream = 3`), and defines `ATR5 = averageTrueRange(BarsOfData(2), 14)`, as A2-15 (`sandbox/_A2_15_LegSkew.Strategy.CS:179`) (§2, §5, §8.1, §12). **B6:** the `:203` target after PS-19, DV-23, PS-22 and TS-06 is `>= 79`, not `>= 80` (§12). **I1:** `Create()` enables the event calendar as `PS-24:650`, with a `newsWindow()` helper as `PS-25:1069–1074` (§3, §7). **I6:** the 10:15 time stop sets `GxInvalidate` before `exitBar()` on that Data1 bar (§4, §5). **I7:** the ETH VWAP includes the 09:30 bar (`<=` RTH open, as `Session.ethHigh` / `ethLow`); a stop resent on the 09:45 bar may fill on 09:46; `target-passed` consumes the day (§3, §4, §5). **Nits:** the §5 order list names `LT1`, `ST1`, `LF` and `SF`; input validation requires `EntryEndHHMM < TimeStopHHMM`; an overnight extreme on the wrong side of the planned entry skips `bad-stop` instead of shrinking to the cost floor. The §14 recommended defaults are unchanged. Docs only.
 
-**Rev 1.0 (draft), Sunday 27 Dec 2026 (CT).** First Batch 5 spec for TS-06 (build-order row 17 on the *Strategy-planning phase* Page, "Full catalogue implementation queue"), written for Coder's technical review and Ettienne's §14 decisions. Checked against `origin/main` @ `a3cd555` (after PR #253 merged the Batch 4 specs and PR #254 merged the PS-24 rebuild): `specs/trading-idea-catalogue.md` (TS-06, TS-07, §2.1–2.3), `specs/strategies/00-programme-overview.md` rev 1.34 (§7.6a opening block), `specs/strategies/10-ps-07-open-drive-first-pullback.md` rev 1.4 (clock time stop through `GxInvalidate`, pending stop-entry lifecycle), `specs/strategies/12-a2-12-vwap-twap-divergence.md` rev 1.4 (format), and the live code (`_VolumeProfileFuturesBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_GenericExit.Strategy.CS`, `_DailyContext.Function.CS`, `sandbox/_TS_06_OvernightInventoryCorrection.Strategy.CS`, `sandbox/_PS_01_BalanceBreakPullback.Strategy.CS`, `sandbox/_PS_24_OvernightBreak.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `tests/SandboxCompile/Program.cs`, `tests/RepoLintTests/Program.cs`). Every class, method, property and enum named below was read on that commit. The Batch 3 and Batch 4 review lessons are built in. Rules the sources did not settle are marked **PROPOSED** and listed in §14 for Ettienne. Docs only: no code, spec source or `PLStudies.csproj` is changed by this spec.
+**Rev 1.0 (draft), Sunday 27 Dec 2026 (CT).** First Batch 5 spec for TS-06 (build-order row 17 on the *Strategy-planning phase* Page, "Full catalogue implementation queue"), written for Coder's technical review and Ettienne's §14 decisions. Checked against `origin/main` @ `a3cd555` (after PR #253 merged the Batch 4 specs and PR #254 merged the PS-24 rebuild): `specs/trading-idea-catalogue.md` (TS-06, TS-07, §2.1–2.3), `specs/strategies/00-programme-overview.md` rev 1.34 (§7.6a opening block), `specs/strategies/10-ps-07-open-drive-first-pullback.md` rev 1.4 (clock time stop through `GxInvalidate`, pending stop-entry lifecycle), `specs/strategies/12-a2-12-vwap-twap-divergence.md` rev 1.4 (format), and the live code (`_VolumeProfileFuturesBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_GenericExit.Strategy.CS`, `_DailyContext.Function.CS`, `sandbox/_TS_06_OvernightInventoryCorrection.Strategy.CS`, `sandbox/_PS_01_BalanceBreakPullback.Strategy.CS`, `sandbox/_PS_24_OvernightBreak.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `tests/SandboxCompile/Program.cs`, `tests/RepoLintTests/Program.cs`). Every class, method, property and enum named below was read on that commit. The Batch 3 and Batch 4 review lessons are built in. Rules the sources did not settle were marked **PROPOSED** and listed in §14; Rev 1.3 locks them (Ettienne, 2026-12-27). Docs only: no code, spec source or `PLStudies.csproj` is changed by this spec.
 
 ## 1. Purpose and edge (with sources)
 - **Mechanism.** When the overnight session is heavily one-sided (inventory long) but the RTH open is still inside prior value, the overnight longs are early. Their partial liquidation in the first 30 minutes pulls price back toward the ETH VWAP (Cat. TS-06, "Why it might work").
@@ -29,22 +31,22 @@
 | Item | Target (this spec) | Code on `main` |
 |---|---|---|
 | ETH VWAP | Volume-weighted typical price of Data1 bars from the Globex open to the RTH open, frozen at the open | same (`m_pv / m_vv`, volume `Math.Max(1, Bars.Volume[0])`) |
-| Overnight extreme | ON high / ON low from `Session.ethHigh` / `Session.ethLow` (PROPOSED, §14 item 6) | host-kept `m_onHigh` |
+| Overnight extreme | ON high / ON low from `Session.ethHigh` / `Session.ethLow` (locked, §14 item 6) | host-kept `m_onHigh` |
 | Inventory filter (short) | `Session.rthOpen − ETH VWAP >= InventoryAtrShort × ATR20d` (0.3) | same, 0.3 |
 | Open location | `prior.val <= Session.rthOpen <= prior.vah`, `prior = PriorRthProfile()` | same |
 | Window | 1-minute close time in [09:35, 09:45] ET | `tod` in [`m_rthStart` + 5, `m_rthStart` + 15] |
-| Signal (short) | First 1-minute lower high: `High[0] < High[1]` (PROPOSED, §14 item 4) | same |
+| Signal (short) | First 1-minute lower high: `High[0] < High[1]` (locked, §14 item 4) | same |
 | Entry | Sell-stop 1 tick below the signal bar's low | `TS06SE` stop through `hostGate(false)` |
-| Stop | ON high, cost-floored; variant 0.5 × ATR5 above the entry (PROPOSED, §14 item 5) | `widen(false, entry, m_onHigh)` |
+| Stop | ON high, cost-floored; variant 0.5 × ATR5 above the entry (locked, §14 item 5) | `widen(false, entry, m_onHigh)` |
 | Target | ETH VWAP frozen at the open; skip if not below the entry | `av`, `!(av < entry)` skip |
-| Time stop | 10:15 ET through `GxInvalidate` (PROPOSED, §14 item 7) | `GxConfig.TimeStopMinutes = 40` (40 minutes after the fill) |
-| Long side | Mechanical mirror (PROPOSED, §14 item 3) | none |
+| Time stop | 10:15 ET through `GxInvalidate` (locked, §14 item 7) | `GxConfig.TimeStopMinutes = 40` (40 minutes after the fill) |
+| Long side | Mechanical mirror (locked, §14 item 3) | none |
 | Side | `Side` input, default `Both` | none |
 | Rolls | No entry on a roll-window day (`IsRollWindow(day) || rollOn(1)`) | `rollOn(1)` |
 | PortfolioFamily | `"TS"` | no override (publishes `""`) |
 | IOG | `[IOGMode(IOGMode.Disabled)]` | present |
 
-### Rebuild in place (PROPOSED, §14 item 8)
+### Rebuild in place (locked, §14 item 8)
 - Keep the file and class name `sandbox/_TS_06_OvernightInventoryCorrection.Strategy.CS` / `_TS_06_OvernightInventoryCorrection` and rebuild it in place. No derived class depends on it.
 - Replace the `hostGate(bool buy)` / `entryCutoff()` entry path with the own-entry `entryOpen()` pattern, replace `sandboxBook()` with the direct pending-stop lifecycle (§5), drop `Gate` and `ExitMode`, and add the long mirror.
 
@@ -65,11 +67,11 @@ All checks run on a closed Data1 bar.
 1. **Overnight accumulation.** On each closed Data1 bar of the overnight session, including the bar stamped 09:30 (ET close time `<=` RTH open, §3), add to the ETH VWAP sums. The ETH VWAP is frozen once the 09:30 bar has been added, giving `V`.
 2. **Filters (short, overnight inventory long).** `prior = PriorRthProfile()` is not null and `!prior.crossesRoll`; `DailyContext.Atr20d > 0`; `Session.rthOpen − V >= InventoryAtrShort × ATR20d` (0.3; sweep {0.3, 0.5}); `prior.val <= Session.rthOpen <= prior.vah` (Cat. TS-06). Otherwise skip once (`no-inventory`, `open-outside-value`, `warmup`).
 3. **Window.** The Data1 bar's ET close time is in [`EntryStartHHMM` 09:35, `EntryEndHHMM` 09:45], inclusive (Cat. TS-06 "09:35–09:45").
-4. **Signal.** The first 1-minute bar in the window with `High[0] < High[1]` (a lower high; PROPOSED, §14 item 4).
+4. **Signal.** The first 1-minute bar in the window with `High[0] < High[1]` (a lower high; locked, §14 item 4).
 5. **Entry.** Sell-stop `TS06SE` (`m_seStp`) 1 tick below the signal bar's low, re-sent on every closed Data1 bar while pending (§5). Skip (`target-passed`) when `V` is not below the planned entry; `target-passed` consumes the day's attempt, as the port does (`m_done = true`, `sandbox/_TS_06_OvernightInventoryCorrection.Strategy.CS:201`).
 6. **Gates.** No entry on a roll-window day (`IsRollWindow(day) || rollOn(1)`, `day` = `tradingDayKey(Bars.Time[0])`, as `sandbox/_PS_02_BalanceBreakClose.Strategy.CS:893`), during `EventBlackout`, or inside the `NewsExitMinutes` window (`newsWindow()`, §3); while a position is open; when the day's attempt is used; or when `Side` blocks the side (`side-off`).
 7. **Attempts.** One attempt per day, both sides together. The attempt is consumed when the stop is first armed, or when the sizer returns q = 0.
-8. **Side.** `Side` (nested `ESide { Both, LongOnly, ShortOnly }`, default `Both`; PROPOSED, §14 item 3).
+8. **Side.** `Side` (nested `ESide { Both, LongOnly, ShortOnly }`, default `Both`; locked, §14 item 3).
 
 ## 5. Trade management and exits (dedicated)
 | Item | Rule | Source |
@@ -78,7 +80,7 @@ All checks run on a closed Data1 bar.
 | **Cost floor / no-cost row** | `optionalCostFloor(1)`, resolved once per run. A symbol with no row in `InstrumentConfig.costs` logs **one startup `Warning`** and keeps running with the stop unchanged; a symbol with a cost row keeps its floor. Opening-bar slippage of 2 ticks is a fill-model assumption (Prog §7.6a), not a stop change. | Ettienne 2026-12-20 |
 | **Target** | Limit `TS06ST` at the frozen ETH VWAP `V`. `GxConfig.FinalTargetUnit = ETriggerUnit.Points`, `GxConfig.FinalTargetValue = \|V − plannedEntry\|`. | Cat. TS-06 |
 | **Break-even / trail** | None. `GxConfig.BreakEven = EBreakEven.Off`, `GxConfig.TrailMode = ETrailMode.None`. | Coder Batch 3 review B3 |
-| **Time stop** | Exit at **10:15 ET** (Cat. TS-06). On the first closed Data1 bar at or after `TimeStopHHMM` (10:15) ET while in position, the host sets `GxInvalidate = true`; GX exits at market next bar with reason `INVALIDATE` (`_CustomSignal.Strategy.CS:7534–7536`); the `TS-06 EXIT` line labels it `TIME`. `GxInvalidate = false` whenever flat (`sandbox/_PS_02_BalanceBreakClose.Strategy.CS:823`). Do **not** set `GxConfig.FlatByHHMM = 1015`: the entry cut-off resolves the flat-by from GX, so that would move it. The port's `TimeStopMinutes = 40` counts from the fill (`_GenericExit.Strategy.CS:1267–1270`), so it is not a 10:15 clock exit (PROPOSED, §14 item 7). | Cat. TS-06; PS-07 B1 pattern |
+| **Time stop** | Exit at **10:15 ET** (Cat. TS-06). On the first closed Data1 bar at or after `TimeStopHHMM` (10:15) ET while in position, the host sets `GxInvalidate = true`; GX exits at market next bar with reason `INVALIDATE` (`_CustomSignal.Strategy.CS:7534–7536`); the `TS-06 EXIT` line labels it `TIME`. `GxInvalidate = false` whenever flat (`sandbox/_PS_02_BalanceBreakClose.Strategy.CS:823`). Do **not** set `GxConfig.FlatByHHMM = 1015`: the entry cut-off resolves the flat-by from GX, so that would move it. The port's `TimeStopMinutes = 40` counts from the fill (`_GenericExit.Strategy.CS:1267–1270`), so it is not a 10:15 clock exit (locked, §14 item 7). | Cat. TS-06; PS-07 B1 pattern |
 | **Session flatten** | 15:55 ET safety net (GX `FlatBy`, `GxConfig.FlatByHHMM = -1`); the 10:15 exit comes first. | Cat. §2.1 |
 | **Pending stop-entry lifecycle** | On each pending bar, first run the fill check: while flat, `armed && !GxArmed` means the resting stop filled and was stopped out on the same bar (`PS-01:837`): the attempt is used. Then `proposeSize` runs. `exitPlan` is called with the first stop `Send`, and on a pending resend again whenever `q != m_restQty \|\| !GxArmed` (`PS-01:1075`). Re-send through `(entryOpen() ? m_seStp : null)?.Send(trigger, q)`. The stop may be sent or resent on the bar stamped `EntryEndHHMM` (09:45), and that order may fill on the next bar (09:46); no new send or resend happens after the 09:45 bar. Cancel when the Data1 ET close time passes `EntryEndHHMM` (09:45) unfilled, or when a gate blocks the resend: stop re-sending and call `exitDisarm()` when `GxArmed`, logged `expired`. The first signal locks the trigger. | Coder Batch 3 review I4, R1 |
 | **Adds** | None. | Prog §7.7 |
@@ -86,7 +88,7 @@ All checks run on a closed Data1 bar.
 | **Orders** | Entry: sell-stop `TS06SE` (`m_seStp`) / buy-stop `TS06LE` (`m_leStp`). Exits belong to GX (`createGxOrders`, `_CustomSignal.Strategy.CS:7561–7570`): `TS06LS` / `TS06SS` stop, `TS06LT1` / `TS06ST1` first-target limits, `TS06LT` / `TS06ST` final-target limits, `TS06LX` / `TS06SX` market exits (time stop via `GxInvalidate`, flat-by, news), and the `TS06LF` / `TS06SF` protective stops (`Contracts.Default`, `OrderExit.FromAll`); `createGxOrders` creates `LT1`, `ST1`, `LF` and `SF` as well (`_CustomSignal.Strategy.CS:7563–7570`), and with `SingleTarget` the `LT1` / `ST1` orders are not used. The host creates no exit orders. Every entry order is `Contracts.UserSpecified` and its `Send` carries the quantity. Bar Magnifier off by default. | Prog §7.1 |
 | **Same-bar precedence** | Prog §7.4. | Prog §7.4 |
 
-### 5a. Long side, rule by rule (PROPOSED mirror, §14 item 3)
+### 5a. Long side, rule by rule (locked mirror, §14 item 3)
 | Item | Long rule |
 |---|---|
 | Filters | `V − Session.rthOpen >= InventoryAtrLong × ATR20d` (overnight inventory short) and the open inside the prior VA. |
@@ -103,7 +105,7 @@ All checks run on a closed Data1 bar.
 - **M-PORT.** `protected override string PortfolioFamily { get { return "TS"; } }`. TS-06 never adds.
 
 ## 7. Session, news, holiday and roll handling
-- **Window.** 09:35–09:45 ET (§4 step 3). TS-06 is an opening idea, so the shared 09:30–09:45 block does not apply (Prog §7.6a; PROPOSED, §14 item 1). No `OpenWindow` input is needed, because the window itself starts at 09:35.
+- **Window.** 09:35–09:45 ET (§4 step 3). TS-06 is an opening idea, so the shared 09:30–09:45 block does not apply (Prog §7.6a; locked, §14 item 1). No `OpenWindow` input is needed, because the window itself starts at 09:35.
 - **Entry cut-off.** The rebuild uses the own-entry pattern `bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }` and sends every entry through `(entryOpen() ? m_x : null)?.Send(`, replacing `hostGate(bool)` / `entryCutoff()`.
 - **Flatten.** 10:15 ET time stop; 15:55 ET safety net.
 - **News.** Tier-1 `EventBlackout` −2/+10 min blocks new entries, with the calendar enabled in `Create()` (`EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1; EventConfig.blackoutPreMin = 2; EventConfig.blackoutPostMin = 10; EventConfig.blackoutFlatten = false;`, `PS-24:650`); the `NewsExitMinutes` window is `newsWindow()` (`PS-25:1069–1074`) (§3). `NewsExitMinutes` (default 0 = off).
@@ -128,7 +130,7 @@ Individual native `[Input]` properties only. Multi-value choices are typed neste
 | `SizingMode`, `AllocationPct`, `RiskPct`, `MaxAdvPct`, `FixedContracts`, `AdvDataStream` | as Prog §7.8.1 | ThreeCap, 0, 0.01, 0.2, 2, 0 | fractions / contracts / Data index | as Prog §7.8.1 | Fixed | #159 shared sizer |
 
 ```csharp
-public enum ESide { Both, LongOnly, ShortOnly }                 // default Both (PROPOSED mirror)
+public enum ESide { Both, LongOnly, ShortOnly }                 // default Both (locked mirror)
 public enum ETs06Stop { OvernightExtreme, Atr5 }                // default OvernightExtreme
 ```
 
@@ -171,16 +173,16 @@ Prog §6 plus the Cat. TS-06 kill: ≤ K-RT. `catalogue-default`. Per-side repor
 ## 13. Header mapping
 Filter: 09:30 price − ETH VWAP ≥ 0.3 × ATR20d and the open inside the prior VA. Entry: 09:35–09:45, first 1-minute lower high, sell-stop 1 tick below it. Stop: ON high, cost-floored. Target: ETH VWAP. Time stop 10:15 ET. Long mirror for overnight inventory short.
 
-## 14. Open questions for Ettienne
-Eight decisions are open. Each has a recommended default; "all defaults" accepts items 1–8 as recommended.
-1. **Opening window — recommended: allow 09:35–09:45 entries.** TS-06 is an opening idea, which the shared 09:30–09:45 block exempts (Prog §7.6a). Alternative: start at 09:45. (§4 step 3, §7.)
-2. **ETH VWAP — recommended: the port's overnight VWAP,** volume-weighted typical price from the Globex open to the RTH open, frozen at the open. (§3.)
-3. **Long side — recommended: mechanical mirror,** `Side` default `Both`, flagged "long side unconfirmed" until reviewed. Alternative: short only, as the port and the catalogue wording. (§5a.)
-4. **Lower high — recommended: the port's `High[0] < High[1]`** on 1-minute bars. Alternative: a confirmed PA pivot high labelled LH. (§4 step 4.)
-5. **Stop — recommended: the overnight extreme** (ON high for shorts, ON low for longs), cost-floored, with `StopMode = Atr5` (0.5 × ATR5 from the entry) as a selectable variant. (§5.)
-6. **Overnight extreme source — recommended: `Session.ethHigh` / `Session.ethLow`.** Alternative: the port's host-kept `m_onHigh`. (§3.)
-7. **Time stop — recommended: 10:15 ET clock exit through `GxInvalidate`,** not the port's 40 minutes from the fill. (§5.)
-8. **File — recommended: rebuild in place.** Rebuild `sandbox/_TS_06_OvernightInventoryCorrection.Strategy.CS` in place, keeping the file and class name. (Current code.)
+## 14. Locked decisions (Ettienne, 2026-12-27)
+**0 open questions remain.** All eight items are **Locked (Ettienne, 2026-12-27)** with the recommended default, by Ettienne's confirmation of 2026-12-27 ("Yes this looks good"), which also confirmed the Batch 5 scope (PS-22, AV-11, TS-06, build-order rows 15–17).
+1. **Opening window — Locked (Ettienne, 2026-12-27): allow 09:35–09:45 entries.** TS-06 is an opening idea, which the shared 09:30–09:45 block exempts (Prog §7.6a). (§4 step 3, §7.)
+2. **ETH VWAP — Locked (Ettienne, 2026-12-27): the port's overnight VWAP,** volume-weighted typical price from the Globex open to the RTH open, including the 09:30 bar (§3, Rev 1.1 I7), frozen at the open. (§3.)
+3. **Long side — Locked (Ettienne, 2026-12-27): mechanical mirror,** `Side` default `Both`, flagged "long side unconfirmed" until reviewed. (§5a.)
+4. **Lower high — Locked (Ettienne, 2026-12-27): the port's `High[0] < High[1]`** on 1-minute bars. (§4 step 4.)
+5. **Stop — Locked (Ettienne, 2026-12-27): the overnight extreme** (ON high for shorts, ON low for longs), cost-floored, with `StopMode = Atr5` (0.5 × ATR5 from the entry) as a selectable variant. (§5.)
+6. **Overnight extreme source — Locked (Ettienne, 2026-12-27): `Session.ethHigh` / `Session.ethLow`.** (§3.)
+7. **Time stop — Locked (Ettienne, 2026-12-27): 10:15 ET clock exit through `GxInvalidate`,** not the port's 40 minutes from the fill. (§5.)
+8. **File — Locked (Ettienne, 2026-12-27): rebuild in place.** Rebuild `sandbox/_TS_06_OvernightInventoryCorrection.Strategy.CS` in place, keeping the file and class name. (Current code.)
 
 ## 15. Sources
 Cat. TS-06, TS-07, §2.1–2.3; `specs/strategies/00-programme-overview.md` rev 1.34 §3–§8, §7.6a; `specs/strategies/10-ps-07-open-drive-first-pullback.md` rev 1.4; `specs/m-port-spec.md`; code on `origin/main` @ `a3cd555`: `_VolumeProfileFuturesBase.Strategy.CS`, `_VolumeProfileBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_GenericExit.Strategy.CS`, `_DailyContext.Function.CS`, `sandbox/_TS_06_OvernightInventoryCorrection.Strategy.CS`, `sandbox/_PS_01_BalanceBreakPullback.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS`, `tests/SandboxCompile/Program.cs`, `tests/RepoLintTests/Program.cs`.
