@@ -12,7 +12,7 @@
 // ## 2. Provenance
 // Source: specs/trading-idea-catalogue.md heading for MT-03. The code is the engines-manual worked example, renamed to the catalogue file stem.
 // Taken from the source: the example's core arm, including its labelled assumptions.
-// Research assumption: where the example labels an assumption, that label still applies. GX is not built, so the example's own exit orders remain. The control-arm exit is pending _GenericExit.
+// Research assumption: where the example labels an assumption, that label still applies. The exits are the embedded _GenericExit inherited from _PS_08_NarrowIbBreak (spec 11 Rev 1.4); this file stays on EntryMode = EPs08Entry.Close (spec 11 section 14 item 7, locked by Ettienne 2026-12-27).
 //
 // ## 3. Hypothesis
 // Mechanism: the catalogue entry. This file does not add a claim beyond that entry and the example.
@@ -20,8 +20,8 @@
 //
 // ## 4. Trade walkthrough
 // Trigger: the worked example's entry, on a closed bar.
-// Management: the example's stop, if it has one, re-sent while the position is open. Size stays 1 contract where the example fixes size.
-// Exit: the example's target, stop or time exit. Not the GX wrapper. GX is specified and not yet in the build.
+// Management: inherited from _PS_08_NarrowIbBreak: GX holds the stop, the target (ExitMode IbTarget) or the EX-05 trail (ExitMode Trail) and the flat-by exit; size from the #159 shared sizer.
+// Exit: the embedded GX exits inherited from _PS_08_NarrowIbBreak: stop PS08LS / PS08SS, target PS08LT / PS08ST, flat by 15:55 ET PS08LX / PS08SX.
 //
 // ## 5. Timing
 // Signal evaluated: closed bar only. CalcBar returns unless Bars.Status is EBarState.Close, after base.CalcBar.
@@ -55,7 +55,7 @@
 //
 // ## 11. Orders, execution, and costs
 // Entry order: the example's entry order name.
-// Exit orders: the example's exit order names.
+// Exit orders: GX only, inherited from _PS_08_NarrowIbBreak (prefix PS08): PS08LS / PS08SS, PS08LT / PS08ST, PS08LX / PS08SX. Entry: PS08LE / PS08SE (market, EntryMode Close set in the constructor).
 // Fill assumption: next bar for a market order. A stop or limit rests until filled. IOG is off.
 // Costs: MultiCharts commission and slippage. This file does not set a fee or a slippage number. Not yet verified
 //
@@ -63,10 +63,10 @@
 // While open: the example re-sends its stop or target. Nothing else is added.
 //
 // ## 13. Exits
-// Exit orders: this file sends none. Not applicable. The host, when this class extends one, sends its own from sendExits.
+// Exit orders: this file sends none. The host _PS_08_NarrowIbBreak arms the embedded GX (exitPlan / exitBar); there is no sendExits.
 // Hard stop: the example's stop, or Not applicable when the example has none.
 // Target: the example's target, or Not applicable.
-// Time exit: the example's flat time, or Not applicable.
+// Time exit: inherited GX flat-by at 15:55 ET (early close RTH close - 5 min); entries end at the 15:30 ET cut-off (NoEntryMinutesBeforeFlat 25).
 // Invalidation: the example's skip rules.
 //
 // ## 14. Regimes
@@ -119,7 +119,7 @@
 // Warning: Not yet verified
 // Pause: Not yet verified
 // Review: Not yet verified
-// Uncertainty: no run yet; the example's assumptions; GX is not in the build; the holdout still sealed.
+// Uncertainty: no run yet; the example's assumptions; native re-validation pending after the spec 11 PS-08 rebuild; the holdout still sealed.
 // No automatic retune. No autonomous live trading. A later parameter change is a new set, written offline.
 //
 // ## 21. Log diagnostics
@@ -132,7 +132,7 @@
 // Slot copy: rename the public class, its constructor, and any ArgumentException text that names the class, to _TestNN. Order names stay.
 // Slot copy: this class extends _PS_08_NarrowIbBreak. That file must be in the same compile or the slot does not build.
 // The worked example class was _Ex21CompositeValueGate.
-// IOG is disabled. GX exitPlan is not called because _GenericExit is not in this build. The example's own exits remain.
+// IOG is disabled. GX exitPlan / exitBar run in the inherited _PS_08_NarrowIbBreak code; this file adds only the composite-value hostGate, called once per attempt (at the acceptance on Close). The constructor sets EntryMode = EPs08Entry.Close (no new [Input]).
 
 // Manual v4 example 21 - MT-03 composite-value gate on the example 15 host (PS-08 narrow-IB breakout).
 // Rule: long only if price >= the 20-session composite POC and the 20-session V-score >= 0; short mirrors (price <= POC, V-score <= 0).
@@ -148,7 +148,7 @@ namespace PowerLanguage.Strategy
 	public class _MT_03_CompositeValueGate : _PS_08_NarrowIbBreak
 	{
 		private const int N = 20;
-		public _MT_03_CompositeValueGate(object _ctx) : base(_ctx) { Side = ETradeSide.Both; }   // T-SR2: sizes through _PS_08 (sizerNeeds / proposeSize; batch 2)
+		public _MT_03_CompositeValueGate(object _ctx) : base(_ctx) { Side = ETradeSide.Both; EntryMode = EPs08Entry.Close; }   /* spec 11 section 14 item 7 (Ettienne 2026-12-27): MT-03 stays on the Close market entry */   // T-SR2: sizes through _PS_08 (sizerNeeds / proposeSize; batch 2)
 
 		protected override void Create()
 		{

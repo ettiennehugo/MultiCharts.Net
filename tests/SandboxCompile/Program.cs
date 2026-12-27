@@ -978,8 +978,8 @@ static class Program
 				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
-		Check(flatBy == 135, "futures studies that select GX FlatBy: " + flatBy);
-		Check(gx == 135, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold, +1 OF-01 full-spec, +1 PS-24 full-spec, +1 PS-07 full-spec)");
+		Check(flatBy == 136, "futures studies that select GX FlatBy: " + flatBy);
+		Check(gx == 136, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold, +1 OF-01 full-spec, +1 PS-24 full-spec, +1 PS-07 full-spec, +1 PS-08 full-spec)");
 		Check(hold == HoldOvernightByOwner.Count && hold == 19 && gx == flatBy, "owner's multi-day studies set to HoldOvernight: " + hold + "; every FlatBy study calls exitBar()");
 		Check(own == 1, "own-order flat-by studies that select GX FlatBy (YV-11): " + own);
 		Check(mf >= 13, "mustFlatten studies found: " + mf);   // 13: OF-01 full-spec rebuild flattens through GX FlatBy only
@@ -1411,6 +1411,53 @@ static class Program
 		int ps24If = ps24.IndexOf("#if !PS24_OFFMC", StringComparison.Ordinal), ps24RulesAt = ps24.IndexOf("internal static class _Ps24Rules", StringComparison.Ordinal), ps24AttAt = ps24.IndexOf("internal sealed class _Ps24Attempt", StringComparison.Ordinal), ps24ClassAt = ps24.IndexOf("public class _PS_24_OvernightBreak", StringComparison.Ordinal);
 		Check(ps24If > 0 && ps24RulesAt > 0 && ps24RulesAt < ps24If && ps24AttAt > 0 && ps24AttAt < ps24If && ps24ClassAt > ps24If && ps24.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "PS_24 the internal _Ps24Rules / _Ps24Attempt sit outside #if !PS24_OFFMC and the strategy class inside it");
 		Check(Regex.IsMatch(ps24, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps24, @"\.ToString\(\s*""[hH]{2}:mm"), "PS_24 escapes the colon in TimeSpan formats");
+		// PS-08 full-spec rebuild (spec 11 Rev 1.4, Batch 3 PR 3 of 3): in place, keeping MT-03's hook (hostGate(int side, out string why), [Input] ETradeSide Side,
+		// the (object _ctx) constructor, the _VolumeProfileFuturesBase base), embedded GX with FinalTargetUnit Points / the EX-05 trail, the HL pending stop lifecycle,
+		// optionalCostFloor(1) once per run, PortfolioFamily = PS (MT-03 inherits it), and the internal _Ps08Rules / _Ps08IbHistory / _Ps08Attempt outside #if !PS08_OFFMC.
+		string ps08 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_08_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(ps08.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }"), "PS_08 sets PortfolioFamily = PS (m-port pm.family; MT-03 inherits it)");
+		Check(ps08.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(ps08, @"\boptionalCostFloor\(").Count == 1 && !ps08.Contains("requireCostFloor(")
+			&& ps08.Contains("m_floorResolved = false;") && Regex.IsMatch(ps08, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "PS_08 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw)");
+		Check(Regex.IsMatch(ps08, @"public class _PS_08_NarrowIbBreak : _VolumeProfileFuturesBase\b") && ps08.Contains("public _PS_08_NarrowIbBreak(object _ctx) : base(_ctx)")
+			&& Regex.IsMatch(ps08, @"protected virtual bool hostGate\(int side, out string why\)") && Regex.IsMatch(ps08, @"\[Input\]\s*public\s+ETradeSide\s+Side\s*\{") && ps08.Contains("if (!sideAllows(Side, side > 0))")
+			&& ps08.Contains("[IOGMode(IOGMode.Disabled)]"), "PS_08 keeps MT-03's hook: hostGate(int side, out string why), [Input] ETradeSide Side honoured via sideAllows, (object _ctx), _VolumeProfileFuturesBase, IOG disabled");
+		Check(Regex.IsMatch(ps08, @"\[Input\]\s*public\s+EPs08Entry\s+EntryMode\b") && Regex.IsMatch(ps08, @"\[Input\]\s*public\s+EPs08Exit\s+ExitMode\b") && ps08.Contains("public enum EPs08Entry { HigherLow, Close }") && ps08.Contains("public enum EPs08Exit { IbTarget, Trail }")
+			&& ps08.Contains("Side = ETradeSide.Both; EntryMode = EPs08Entry.HigherLow; ExitMode = EPs08Exit.IbTarget;") && ps08.Contains("IbTierPct = 0.33; IbLookback = 20;") && ps08.Contains("DeltaTicksLong = 1; DeltaTicksShort = 1;")
+			&& ps08.Contains("StopInsideIbLong = 0.25; StopInsideIbShort = 0.25;") && ps08.Contains("TargetIbLong = 1.0; TargetIbShort = 1.0;") && ps08.Contains("EntryValidBarsLong = 2; EntryValidBarsShort = 2;") && ps08.Contains("ClosesNeededLong = 2; ClosesNeededShort = 2;"),
+			"PS_08 typed nested EPs08Entry / EPs08Exit inputs with the locked defaults (HigherLow, IbTarget, 0.33, 20, 1 tick, 0.25 / 1.0 x IB, 2 bars, 2 closes)");
+		foreach (string pair in new[] { "ClosesNeeded", "DeltaTicks", "StopInsideIb", "TargetIb", "EntryValidBars" })
+			Check(Regex.IsMatch(ps08, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Long\b") && Regex.IsMatch(ps08, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Short\b"), "PS_08 " + pair + " is a Long / Short input pair (spec 11 section 8.2)");
+		Check(!ps08.Contains("class Ps08Config") && !ps08.Contains("Cfg.") && !Regex.IsMatch(ps08, @"/\s*100\b"), "PS_08 drops the port's Cfg class; IbTierPct is a 0..1 fraction (no /100)");
+		Check(ps08.Contains("\"PS08LE\", EOrderAction.Buy") && ps08.Contains("\"PS08SE\", EOrderAction.SellShort") && ps08.Contains("\"PS08LESTP\", EOrderAction.Buy") && ps08.Contains("\"PS08SESTP\", EOrderAction.SellShort")
+			&& ps08.Contains("m_le = OrderCreator.MarketNextBar(") && ps08.Contains("m_leStp = OrderCreator.Stop(") && ps08.Contains("GxOrderPrefix = \"PS08\"; createGxOrders();") && !Regex.IsMatch(ps08, @"EOrderAction\.(Sell|BuyToCover)\b") && !ps08.Contains("sendExits"),
+			"PS_08 orders: PS08LE / PS08SE market (Close), PS08LESTP / PS08SESTP stop (HigherLow); exits are GX only (PS08LS / PS08LT / PS08LX), no local sendExits");
+		Check(ps08.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && ps08.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;") && ps08.Contains("GxConfig.FinalTargetValue = Math.Abs(target - entry);")
+			&& ps08.Contains("GxConfig.TargetMode = ETargetMode.None;") && ps08.Contains("GxConfig.TrailMode = ETrailMode.BarExtreme; GxConfig.TrailStart = ETrailStart.Immediately;") && ps08.Contains("GxConfig.BreakEven = EBreakEven.Off;") && !ps08.Contains("EBreakEven.On")
+			&& ps08.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && ps08.Contains("GxConfig.FlatByHHMM = flatByExchangeHhmm(-1);") && ps08.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;") && ps08.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);"),
+			"PS_08 GX: IbTarget SingleTarget with FinalTargetUnit Points = |target - entry|, Trail = BarExtreme from the first bar, BreakEven Off in every cell, flat by 15:55 ET, NewsExitMinutes, BarMinutes = Data1");
+		Check(Regex.IsMatch(ps08, @"GxMinutesToNews = minutesToNews\(\);\s*exitBar\(\);") && !ps08.Contains("GxMinutesToNews = double.NaN") && ps08.Contains("if (NewsExitMinutes <= 0) return double.NaN;"), "PS_08 sets GxMinutesToNews = minutesToNews() before exitBar (R2)");
+		Check(Regex.Matches(ps08, @"GxTrailLow = double\.NegativeInfinity; GxTrailHigh = double\.PositiveInfinity;").Count >= 3 && ps08.Contains("if (double.IsNaN(GxTrailLow)) {") && ps08.Contains("_Ps08Rules.Ex05Level(m_side, pv.price, out lo, out hi);") && ps08.Contains("GxTrailLow = lo; GxTrailHigh = hi;"),
+			"PS_08 EX-05 trail: +/-inf at exitPlan, NaN guard in position, the raw pivot price only for pivots after the fill (PS-25 wiring)");
+		Check(ps08.Contains("return IsRollWindow(day) || rollOn(1);") && !ps08.Contains("sandboxBook(") && ps08.IndexOf("ibBar(day);", StringComparison.Ordinal) < ps08.IndexOf("exitBar();", StringComparison.Ordinal), "PS_08 roll gate IsRollWindow(day) || rollOn(1); the IB width is recorded every session before the gates (I12); no sandboxBook");
+		Check(ps08.Contains("if (m_armed && !GxArmed) {") && ps08.Contains("if (q != m_restQty || !GxArmed)") && ps08.Contains("if (GxArmed) exitDisarm();") && ps08.Contains("(entryOpen() ? m_leStp : null)?.Send(trigger, q);") && ps08.Contains("(entryOpen() ? m_le : null)?.Send(q);")
+			&& ps08.IndexOf("if (m_armed && !GxArmed) {", StringComparison.Ordinal) < ps08.IndexOf("pendingBar(day, fresh);", StringComparison.Ordinal), "PS_08 HL pending stop: armed && !GxArmed fill check first, exitPlan again when q != m_restQty || !GxArmed (R1), exitDisarm on cancel / expiry");
+		Check(Regex.Matches(ps08, @"\bhostGate\(side, out why\)").Count == 2 && !MethodBody(ps08, @"private\s+void\s+pendingBar\s*\(").Contains("hostGate(") && !MethodBody(ps08, @"void\s+CalcBar\s*\(\s*\)").Contains("hostGate("),
+			"PS_08 calls hostGate once per attempt: at the Close acceptance and at the HL arm, never on a resend (I2)");
+		Check(Regex.IsMatch(ps08, @"sizerNeeds\([^;]*\);[^;]*;\s*PriceActionConfig\.enabled = true;\s*PriceActionConfig\.dataStream = 2;[\s\S]*base\.StartCalc\(\);") && !ps08.Contains("portfolioArm(") && !Regex.IsMatch(ps08, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts"),
+			"PS_08 StartCalc: sizerNeeds first, PRICEACTION on Data2 (5-minute pivots), no position-size cap");
+		int ps08If = ps08.IndexOf("#if !PS08_OFFMC", StringComparison.Ordinal), ps08RulesAt = ps08.IndexOf("internal static class _Ps08Rules", StringComparison.Ordinal), ps08HistAt = ps08.IndexOf("internal sealed class _Ps08IbHistory", StringComparison.Ordinal),
+			ps08AttAt = ps08.IndexOf("internal sealed class _Ps08Attempt", StringComparison.Ordinal), ps08ClassAt = ps08.IndexOf("public class _PS_08_NarrowIbBreak", StringComparison.Ordinal);
+		Check(ps08If > 0 && ps08RulesAt > 0 && ps08RulesAt < ps08If && ps08HistAt > 0 && ps08HistAt < ps08If && ps08AttAt > 0 && ps08AttAt < ps08If && ps08ClassAt > ps08If && ps08.TrimEnd().EndsWith("#endif", StringComparison.Ordinal),
+			"PS_08 the internal _Ps08Rules / _Ps08IbHistory / _Ps08Attempt sit outside #if !PS08_OFFMC and the strategy class inside it (tests/Ps08Tests)");
+		Check(Regex.IsMatch(ps08, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps08, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(ps08, @"\$"""), "PS_08 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
+		// MT-03 on the rebuilt host (spec 11 section 14 item 7, locked by Ettienne 2026-12-27): stays on the Close market entry, its constructor sets it, no input or orders of its own.
+		string mt03raw = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_MT_03_", StringComparison.Ordinal))), mt03 = Regex.Replace(Regex.Replace(mt03raw, @"/\*[\s\S]*?\*/", ""), @"//[^\n]*", "");
+		Check(Regex.IsMatch(mt03, @"public class _MT_03_CompositeValueGate : _PS_08_NarrowIbBreak\b") && Regex.IsMatch(mt03, @"protected override bool hostGate\(int side, out string why\)")
+			&& Regex.IsMatch(mt03, @"public _MT_03_CompositeValueGate\(object _ctx\) : base\(_ctx\) \{ Side = ETradeSide\.Both; EntryMode = EPs08Entry\.Close; \}"), "MT_03 derives from PS_08, overrides hostGate(int side, out string why) and its constructor sets Side = Both and EntryMode = EPs08Entry.Close (item 7)");
+		Check(!mt03.Contains("[Input]") && !mt03.Contains("OrderCreator.") && !mt03.Contains("PortfolioFamily") && !mt03.Contains("optionalCostFloor(") && !mt03.Contains("sizerNeeds(") && !mt03.Contains("proposeSize("),
+			"MT_03 declares no [Input], orders, PortfolioFamily override, cost floor or sizer of its own (inherits PS from PS_08)");
+		Check(!mt03raw.Contains("GX is not built") && !mt03raw.Contains("GX is specified and not yet in the build") && !mt03raw.Contains("_GenericExit is not in this build") && mt03raw.Contains("// Size: inherited from _PS_08_NarrowIbBreak: the #159 shared sizer"),
+			"MT_03 header describes the embedded GX exits inherited from PS_08 (no stale 'GX is not built' lines) and keeps the inherited-sizer line");
 		// PS-07 full-spec rebuild (spec 10 Rev 1.4, Batch 3): typed nested inputs and Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once
 		// (optionalCostFloor(1) resolved once per run), distinct stop entry order names, GX SingleTarget in R multiples / EX-05 trail with BreakEven Off in every
 		// cell, the 11:30 time stop through GxInvalidate (no host PS07LX / PS07SX, FlatByHHMM never 1130), the pending-stop lifecycle, the 20-session ring,
