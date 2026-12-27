@@ -978,8 +978,8 @@ static class Program
 				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
-		Check(flatBy == 133, "futures studies that select GX FlatBy: " + flatBy);
-		Check(gx == 133, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold, +1 OF-01 full-spec)");
+		Check(flatBy == 134, "futures studies that select GX FlatBy: " + flatBy);
+		Check(gx == 134, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold, +1 OF-01 full-spec, +1 PS-24 full-spec)");
 		Check(hold == HoldOvernightByOwner.Count && hold == 19 && gx == flatBy, "owner's multi-day studies set to HoldOvernight: " + hold + "; every FlatBy study calls exitBar()");
 		Check(own == 1, "own-order flat-by studies that select GX FlatBy (YV-11): " + own);
 		Check(mf >= 13, "mustFlatten studies found: " + mf);   // 13: OF-01 full-spec rebuild flattens through GX FlatBy only
@@ -1383,6 +1383,34 @@ static class Program
 		Check(Regex.IsMatch(ps25, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps25, @"\.ToString\(\s*""[hH]{2}:mm"), "PS_25 escapes the colon in TimeSpan formats");
 		Check(ps25.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }") && ps02.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }")
 			&& Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_01_", StringComparison.Ordinal))), @"//[^\n]*", "").Contains("protected override string PortfolioFamily { get { return \"PS\"; } }"), "PS_25, PS_02 and PS_01 set PortfolioFamily = PS (Batch 1 Portfolio Trader run published an empty family)");
+		// PS-24 full-spec rebuild (spec 09 Rev 1.3, Batch 3): typed nested inputs and Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once
+		// (optionalCostFloor(1) resolved once per run), distinct market / stop entry order names, GX SingleTarget in R multiples, the pending-stop lifecycle,
+		// the roll gate IsRollWindow(day) || rollOn(1), GxMinutesToNews = minutesToNews() before exitBar, and _Ps24Rules outside #if !PS24_OFFMC.
+		string ps24 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_24_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(ps24.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }"), "PS_24 sets PortfolioFamily = PS (m-port pm.family)");
+		Check(ps24.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(ps24, @"\boptionalCostFloor\(").Count == 1 && !ps24.Contains("requireCostFloor(")
+			&& ps24.Contains("m_floorResolved = false;") && Regex.IsMatch(ps24, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "PS_24 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw)");
+		Check(Regex.IsMatch(ps24, @"\[Input\]\s*public\s+ESide\s+Side\b") && Regex.IsMatch(ps24, @"\[Input\]\s*public\s+EPs24Level\s+Level\b") && Regex.IsMatch(ps24, @"\[Input\]\s*public\s+EPs24Entry\s+EntryMode\b")
+			&& ps24.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && ps24.Contains("public enum EPs24Level { OvernightExtreme, PriorRthExtreme }") && ps24.Contains("public enum EPs24Entry { CloseBeyond, HigherLow, WickRetest }")
+			&& ps24.Contains("Side = ESide.Both; Level = EPs24Level.OvernightExtreme; EntryMode = EPs24Entry.CloseBeyond;") && ps24.Contains("TargetRLong = 1.5; TargetRShort = 1.5;") && ps24.Contains("DeltaMinTicksLong = 2; DeltaMinTicksShort = 2;"),
+			"PS_24 uses the spec's typed nested inputs; defaults Both, OvernightExtreme, CloseBeyond, TargetR 1.5, delta floor 2 ticks");
+		foreach (string pair in new[] { "ClosesNeeded", "DeltaMinTicks", "DeltaAtr", "MinOutsideAtr", "StopAtr", "TargetR", "EntryValidBars", "WickRetestTolAtr", "WickFraction", "WickRetestCloseLoc" })
+			Check(Regex.IsMatch(ps24, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Long\b") && Regex.IsMatch(ps24, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Short\b"), "PS_24 " + pair + " is a Long / Short input pair (spec 09 section 8.2)");
+		Check(ps24.Contains("\"PS24LE\", EOrderAction.Buy") && ps24.Contains("\"PS24SE\", EOrderAction.SellShort") && ps24.Contains("\"PS24LESTP\", EOrderAction.Buy") && ps24.Contains("\"PS24SESTP\", EOrderAction.SellShort")
+			&& ps24.Contains("m_le = OrderCreator.MarketNextBar(") && ps24.Contains("m_leStp = OrderCreator.Stop(") && ps24.Contains("GxOrderPrefix = \"PS24\"; createGxOrders();") && !Regex.IsMatch(ps24, @"EOrderAction\.(Sell|BuyToCover)\b"),
+			"PS_24 order names: PS24LE / PS24SE market, PS24LESTP / PS24SESTP stop; exits are GX's (PS24LS / LT / LX), the host creates no exit order");
+		Check(ps24.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && ps24.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple;") && ps24.Contains("GxConfig.FinalTargetValue = side > 0 ? TargetRLong : TargetRShort;")
+			&& ps24.Contains("GxConfig.BreakEven = EBreakEven.Off;") && ps24.Contains("GxConfig.TrailMode = ETrailMode.None;") && ps24.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && ps24.Contains("GxConfig.FlatByHHMM = flatByExchangeHhmm(-1);")
+			&& ps24.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;") && ps24.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);"), "PS_24 GX: SingleTarget, FinalTargetUnit RMultiple = TargetRLong / TargetRShort, no BE / trail, flat by 15:55 ET, Data1 bar minutes");
+		Check(Regex.IsMatch(ps24, @"GxMinutesToNews = minutesToNews\(\);\s*exitBar\(\);") && !ps24.Contains("GxMinutesToNews = double.NaN") && ps24.Contains("if (NewsExitMinutes <= 0) return double.NaN;"), "PS_24 sets GxMinutesToNews = minutesToNews() before exitBar (R2)");
+		Check(ps24.Contains("return IsRollWindow(day) || rollOn(1);") && !ps24.Contains("sandboxBook(") && !ps24.Contains("sendExits"), "PS_24 roll gate IsRollWindow(day) || rollOn(1); no sandboxBook, no local sendExits");
+		Check(ps24.Contains("if (m_armed && !GxArmed) {") && ps24.Contains("if (q != m_restQty || !GxArmed)") && ps24.Contains("if (GxArmed) exitDisarm();") && ps24.Contains("(entryOpen() ? m_leStp : null)?.Send(trigger, q);") && ps24.Contains("(entryOpen() ? m_le : null)?.Send(q);")
+			&& ps24.IndexOf("if (m_armed && !GxArmed) {", StringComparison.Ordinal) < ps24.IndexOf("pendingBar(day, fresh);", StringComparison.Ordinal), "PS_24 pending stop: armed && !GxArmed fill check first, exitPlan again when q != m_restQty || !GxArmed (R1), exitDisarm on cancel");
+		Check(Regex.IsMatch(ps24, @"sizerNeeds\([^;]*\);[^;]*;[^;]*;\s*PriceActionConfig\.enabled = EntryMode == EPs24Entry\.HigherLow;[\s\S]*base\.StartCalc\(\);") && !ps24.Contains("portfolioArm(") && !Regex.IsMatch(ps24, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts"),
+			"PS_24 PriceActionConfig.enabled from EntryMode after sizerNeeds and before base.StartCalc; no portfolioArm, no position-size cap");
+		int ps24If = ps24.IndexOf("#if !PS24_OFFMC", StringComparison.Ordinal), ps24RulesAt = ps24.IndexOf("internal static class _Ps24Rules", StringComparison.Ordinal), ps24AttAt = ps24.IndexOf("internal sealed class _Ps24Attempt", StringComparison.Ordinal), ps24ClassAt = ps24.IndexOf("public class _PS_24_OvernightBreak", StringComparison.Ordinal);
+		Check(ps24If > 0 && ps24RulesAt > 0 && ps24RulesAt < ps24If && ps24AttAt > 0 && ps24AttAt < ps24If && ps24ClassAt > ps24If && ps24.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "PS_24 the internal _Ps24Rules / _Ps24Attempt sit outside #if !PS24_OFFMC and the strategy class inside it");
+		Check(Regex.IsMatch(ps24, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps24, @"\.ToString\(\s*""[hH]{2}:mm"), "PS_24 escapes the colon in TimeSpan formats");
 		string of01 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_OF_01_", StringComparison.Ordinal))), @"//[^\n]*", "");
 		Check(Regex.IsMatch(of01, @"\[Input\]\s*public\s+ESide\s+Side\b") && of01.Contains("public enum ESide { Both, LongOnly, ShortOnly }")
 			&& of01.Contains("if ((Side == ESide.LongOnly && z.Side < 0) || (Side == ESide.ShortOnly && z.Side > 0))") && of01.Contains("skip(\"side-off\""), "OF_01 honours its nested ESide Side with a SKIP side-off line");
