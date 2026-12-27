@@ -77,7 +77,7 @@
 // Unsuitable: unbalanced or high-entropy composites, roll-window days, news blackouts.
 //
 // ## 15. Dependencies
-// Base class: _VolumeProfileFuturesBase
+// Base class: _VolumeProfileFuturesBase (PortfolioFamily = "PS").
 // Engines enabled: F-COMP / F-VP (Own RTH profile), F-PSTAT (ProfileStats.enabled, entropy), PRICEACTION on the 5m stream, M-DAILY (NeedsDaily, Atr20d for BookSpec), M-EVENT (tier-1 blackout -2/+10), M-INSTR M7 cost floor, GX embedded exits.
 // Engine settings enabled: RollDetection = Table (the CME roll-date table from the Data1 profile, RollTableFromProfile; Off on a non-futures symbol), TrackNakedPoc. They are not strategy inputs.
 //
@@ -653,6 +653,8 @@ namespace PowerLanguage.Strategy
 		public enum EAcceptancePolicy { CatalogueDefault, BigWinnerTrend }
 
 		private const string ID = "PS-02";
+		// M-PORT: the portfolio family (Batch 1 Portfolio Trader run published family() empty); PS = the profile-structure family.
+		protected override string PortfolioFamily { get { return "PS"; } }
 		private const string RulesVersion = "spec01-rev1.6";
 		private const double BookSpecStopW = 0.30;       // A2-41
 		private const string SizeZeroReason = "size 0 (sizer)";

@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 84, "gate hosts found: " + hosts);   // 84: PS-02, PS-01, VW-01, AV-02 and AV-01 are full-spec rebuilds (no Gate input, Prog 7.9 item 12)
+		Check(hosts >= 83, "gate hosts found: " + hosts);   // 83: PS-02, PS-01, VW-01, AV-02, AV-01 and PS-25 are full-spec rebuilds (no Gate input, Prog 7.9 item 12)
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -252,7 +252,7 @@ static class Program
 			Match gate = PosGateRx.Match(calc);
 			Check(book >= 0 && (!gate.Success || book < gate.Index), name + " calls sandboxBook() in CalcBar before any position early-return");
 		}
-		Check(books >= 36, "resting-book studies checked for sandboxBook order: " + books);   // 36: AV-02 and AV-01 full-spec rebuilds re-send its pending stops directly
+		Check(books >= 35, "resting-book studies checked for sandboxBook order: " + books);   // 35: AV-02, AV-01 and PS-25 full-spec rebuilds re-send their pending stops directly
 	}
 
 	// Coder 2026-11-22 (bugfix batch on #147): pins for each fix so a later edit cannot quietly undo it.
@@ -410,17 +410,22 @@ static class Program
 		Check(code("MT_07").Contains("private const int HtfDs = 3;") && code("MT_07").Contains("dvpRailPrice(HtfDs, ELevelKind.DvpVah, 0)") && code("MT_07").Contains("HtfClosedBar(HtfDs, 0,") && Regex.IsMatch(code("MT_07"), @"DvpConfig\.streams\s*=\s*new\[\]\s*\{\s*2\s*,\s*3\s*\}") && code("PS_25").Contains("htfStep();"), "MT_07 tests the 60m (Data3) close against the 60m DVP stream's VAH after the engines step");
 		// Analyst MT-07 retest (22 of 36 on the +2 sigma target, 13 on the bar after entry): PS-25 runs on the 15m Data2 stream in MT-07.
 		Check(Regex.IsMatch(code("MT_07"), @"override\s+int\s+signalDs\(\)\s*\{\s*return\s+2;\s*\}") && code("PS_25").Contains("protected virtual int signalDs() { return 1; }")
-			&& code("PS_25").Contains("dvpRailPrice(ds, ELevelKind.DvpVah, 0)") && code("PS_25").Contains("dvpRailPrice(ds, ELevelKind.DvpSigma, 2)") && code("PS_25").Contains("HtfClosedBar(ds, ago,")
-			&& code("PS_25").Contains("if (ds > 1 && !newSignalBar(ds)) return;") && code("PS_25").Contains("double atr = ds == 1 ? averageTrueRange(Bars, 14) : sigAtr(ds, 14);")
-			&& code("PS_25").Contains("GxConfig.FinalTargetValue = has ? Math.Abs(target - entry) : 0;") && code("PS_25").Contains("arm(true, entry, stop, up2, \"PS25LE\", 0)"), "MT_07 PS-25 rails, ATR, acceptance closes and +2 sigma target come from the 15m Data2 stream; the target is the rail price, in points from the entry");
-		Check(code("PS_25").Contains("GxConfig.TimeStopBars = ds == 1 ? 41 : 0; m_timeStop = ds == 1 ? 0 : 41 * sigMin;"), "PS_25 41-bar time stop counts signal-stream bars (MT-07: 41 x 15 minutes)");
-		Check(Regex.IsMatch(MethodBody(code("MT_07"), @"override\s+string\s+targetBlock\s*\(\s*double\s+target\s*\)"), @"dvpHtfNextRailDistAtr\(HtfDs, 1\)[\s\S]*target <= htfRail \? null"), "MT_07 the 15m target rail lies inside the 60m next-rail distance (catalogue MT-07)");
+			&& code("PS_25").Contains("IReadOnlyList<LevelRef> rails = dvpRails(ds);") && code("PS_25").Contains("dvpAccepted(ds, rl, side, AcceptN, true, 0.0)") && code("PS_25").Contains("dvpRailPrice(ds, ELevelKind.DvpSigma, 2 * side)") && code("PS_25").Contains("HtfClosedBar(ds, ago,")
+			&& code("PS_25").Contains("if (ds > 1 && !newSignalBar(ds)) return;") && code("PS_25").Contains("DvpSnapshot s = dvpSnapshot(ds);") && code("PS_25").Contains("double atr = s.atr;") && code("PS_25").Contains("PriceActionConfig.dataStream = ds;")
+			&& code("PS_25").Contains("GxConfig.FinalTargetValue = Math.Abs(target - entry);") && code("PS_25").Contains("double rail = dvpRailPrice(ds, m_tradeKind, 0);"), "MT_07 PS-25 rails, ATR (dvpSnapshot(ds).atr), acceptance, PRICEACTION and the +2 sigma target come from the signal stream ds (15m Data2 in MT-07); the target is the rail price, in points from the entry (spec 07 rev 1.2 B1)");
+		Check(code("PS_25").Contains("GxConfig.TimeStopBars = ds == 1 ? tsb : 0; m_timeStop = ds == 1 ? 0 : tsb * sigMin;") && code("PS_25").Contains("int sigMin = ds == 1 ? 1 : barMinutes(ds);") && code("PS_25").Contains("TimeStopBarsLong = 41; TimeStopBarsShort = 41;"), "PS_25 41-bar time stop counts signal-stream bars (MT-07: 41 x 15 minutes)");
+		Check(Regex.IsMatch(MethodBody(code("MT_07"), @"override\s+string\s+targetBlock\s*\(\s*int\s+dir\s*,\s*double\s+target\s*\)"), @"if \(dir < 0\) return[\s\S]*dvpHtfNextRailDistAtr\(HtfDs, 1\)[\s\S]*target <= htfRail \? null"), "MT_07 the 15m target rail lies inside the 60m next-rail distance (catalogue MT-07); shorts are blocked");
+		// Spec 07 rev 1.2 section 3a: MT-07 stays long-only in code (a virtual, not an input default) and pins the Sigma2Rail exit in code; the base hooks carry the direction.
+		Check(code("PS_25").Contains("protected virtual bool htfAccepted(int dir) { return true; }") && code("PS_25").Contains("protected virtual string targetBlock(int dir, double target) { return null; }")
+			&& code("PS_25").Contains("protected virtual bool allowShort() { return true; }") && code("PS_25").Contains("protected virtual EPs25Exit exitMode() { return ExitMode; }") && code("PS_25").Contains("protected virtual void htfStep() { }")
+			&& code("MT_07").Contains("protected override bool htfAccepted(int dir) { return dir > 0 && m_htf >= 2; }") && code("MT_07").Contains("protected override bool allowShort() { return false; }")
+			&& code("MT_07").Contains("protected override EPs25Exit exitMode() { return EPs25Exit.Sigma2Rail; }") && !Regex.IsMatch(code("MT_07"), @"\[Input\]"), "MT_07 overrides the directional hooks, is long-only through allowShort() and pins Sigma2Rail in code (no inputs of its own)");
 		Check(raw["MT_07"].Contains("// Chart: Data1 = 1-minute. Data2 = 15-minute (the PS-25 signal stream). Data3 = 60-minute (the HTF stream)."), "MT_07 header: Data2 15m, Data3 60m");
 		// KD-05 is MT-07 (it inherits the code): same 1m / 15m / 60m chart, no override of the streams it reads.
 		Check(Regex.IsMatch(code("KD_05"), @"class\s+_KD_05_HTFDetrendedRail\s*:\s*_MT_07_HtfDetrendedRail") && raw["KD_05"].Contains("// Chart: Data1 = 1-minute. Data2 = 15-minute (the PS-25 signal stream). Data3 = 60-minute (the HTF stream).")
 			&& raw["KD_05"].Contains("// Data2: the same instrument on 15-minute bars") && raw["KD_05"].Contains("// Further series: Data3 = the same instrument on 60-minute bars") && !raw["KD_05"].Contains("Data2 = 60-minute"), "KD_05 header: the MT-07 chart, Data2 15m, Data3 60m");
 		Check(!Regex.IsMatch(code("KD_05"), @"signalDs|targetBlock|htfStep|htfAccepted|DvpConfig\.streams|HtfClosedBar|dvpRailPrice") && code("KD_05").Contains("if (!IsExist(2) || !IsExist(3))"), "KD_05 reads Data2 / Data3 exactly as MT-07 (no override), and requires both");
-		Check(code("PS_25").Contains("+ \" time stop 41 bars = \" + (41 * sigMin) + \" min\")"), "PS_25 plan line shows the time stop (41 bars = 41 min on Data1, 615 min for MT-07 / KD-05)");
+		Check(code("PS_25").Contains("ID + \" ARM side(\" + side + \") entry(\"") && code("PS_25").Contains("\") widenedStop(\"") && code("PS_25").Contains("\") R$(\""), "PS_25 ARM line shows the entry, the structural and widened stop, the target, q and R$ (spec 07 section 9)");
 		// Analyst LE-01 recheck: 'days' is ring occupancy (cap 253); the journal prints the uncapped count and the ring.
 		Check(code("LE_01").Contains("DailyContext.DaysSeen + \" (ring \" + DailyContext.Days + \"/\" + DailyContext.Capacity"), "LE_01 journals the uncapped day count and the ring occupancy");
 		// Resting-order windows use the GX date-aware cutoff (#146), not a duplicate clock.
@@ -436,7 +441,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 86, "sandboxBook windows on the GX cutoff: " + books);   // 86: AV-02, AV-01 and OF-01 full-spec rebuilds have no sandboxBook
+			Check(books >= 85, "sandboxBook windows on the GX cutoff: " + books);   // 85: AV-02, AV-01, OF-01 and PS-25 full-spec rebuilds have no sandboxBook
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -792,6 +797,7 @@ static class Program
 	{
 		{ "_A2_58_FastInSlowFade.Strategy.CS", @"\bslow\s*=\s*(\d+)" },        // sma(Cfg.slow) on Data2; Cfg.fast is smaller
 		{ "_AV_08_PeriodAvwapLayer.Strategy.CS", @"\bhostLookback\s*=\s*(\d+)" }, // Bars.High/Low[1..Cfg.hostLookback] on Data1
+		{ "_PS_25_AcceptBeyondRail.Strategy.CS", @"\bMaxAcceptN\s*=\s*(\d+)" },  // Bars.High/Low/Close/Time[0..AcceptN] on Data1; AcceptN is validated 1..MaxAcceptN in StartCalc (spec 07 rev 1.2)
 	};
 	static void LookbackChecks(List<string> files)
 	{
@@ -1350,6 +1356,33 @@ static class Program
 		Check(!Regex.IsMatch(ps02, @"\[Input\]\s*public\s+ESandbox(Gate|Exit|Side)\b") && Regex.IsMatch(ps02, @"\[Input\]\s*public\s+ESide\s+Side\b") && Regex.IsMatch(ps02, @"\[Input\]\s*public\s+EVariant\s+Variant\b")
 			&& Regex.IsMatch(ps02, @"\[Input\]\s*public\s+ESingleLotMode\s+SingleLotMode\b") && ps02.Contains("public enum ESide { Both, LongOnly, ShortOnly }"), "PS_02 uses the spec's typed nested inputs (no ESandbox* inputs)");
 		Check(ps02.Contains("if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { skip(\"side-off\""), "PS_02 honours Side with a SKIP side-off line");
+		// PS-25 full-spec rebuild (spec 07 Rev 1.2 + spec 08 Rev 1.2, Batch 2): typed nested inputs (no Gate / EGxPreset), the nested ESide honoured with a
+		// side-off skip, the internal _Kd09Gate / _Ps25Rules outside #if !PS25_OFFMC, EX-05 through GxTrailLow / GxTrailHigh (PS-02 wiring), optionalCostFloor(1) once per run.
+		string ps25 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_25_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(!Regex.IsMatch(ps25, @"\[Input\]\s*public\s+(EEntryGate|EGxPreset|ESandbox\w*)\s") && Regex.IsMatch(ps25, @"\[Input\]\s*public\s+ESide\s+Side\b") && Regex.IsMatch(ps25, @"\[Input\]\s*public\s+EPs25EventRail\s+EventRail\b")
+			&& Regex.IsMatch(ps25, @"\[Input\]\s*public\s+EPs25Exit\s+ExitMode\b") && Regex.IsMatch(ps25, @"\[Input\]\s*public\s+EAttemptScope\s+AttemptScope\b") && Regex.IsMatch(ps25, @"\[Input\]\s*public\s+EKd09Arm\s+Kd09Arm\b")
+			&& Regex.IsMatch(ps25, @"\[Input\]\s*public\s+ESingleLotMode\s+SingleLotMode\b") && ps25.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && ps25.Contains("public enum EAttemptScope { PerSetup, PerSession }")
+			&& ps25.Contains("public enum EKd09Arm { Off, FamGe3, FamLe1, VetoOnly }") && ps25.Contains("AttemptScope = EAttemptScope.PerSetup;") && ps25.Contains("Kd09Arm = EKd09Arm.Off;") && ps25.Contains("ExitMode = EPs25Exit.TrailEx05;") && ps25.Contains("AcceptN = 2;"),
+			"PS_25 uses the spec's typed nested inputs (no Gate / EGxPreset inputs); defaults AcceptN 2, TrailEx05, PerSetup, Kd09Arm Off");
+		foreach (string pair in new[] { "DeltaAtr", "StopRailAtr", "TimeStopBars" })
+			Check(Regex.IsMatch(ps25, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Long\b") && Regex.IsMatch(ps25, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Short\b"), "PS_25 " + pair + " is a Long / Short input pair (spec 07 section 8.2)");
+		Check(ps25.Contains("if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0 || side < 0 && !allowShort()) { logSkip(\"side-off\""), "PS_25 honours its nested ESide Side (and MT-07's allowShort) with a SKIP side-off line");
+		int ps25If = ps25.IndexOf("#if !PS25_OFFMC", StringComparison.Ordinal), kd09At = ps25.IndexOf("internal static class _Kd09Gate", StringComparison.Ordinal), ps25RulesAt = ps25.IndexOf("internal static class _Ps25Rules", StringComparison.Ordinal), ps25ClassAt = ps25.IndexOf("public class _PS_25_AcceptBeyondRail", StringComparison.Ordinal);
+		Check(ps25If > 0 && kd09At > 0 && kd09At < ps25If && ps25RulesAt > 0 && ps25RulesAt < ps25If && ps25ClassAt > ps25If && ps25.TrimEnd().EndsWith("#endif", StringComparison.Ordinal) && !Regex.IsMatch(ps25, @"public\s+(static\s+)?class\s+_Kd09Gate"),
+			"PS_25 the internal _Kd09Gate / _Ps25Rules sit outside #if !PS25_OFFMC and the strategy class inside it (spec 08 B4)");
+		Check(ps25.Contains("internal const double Kd09TolAtr = 0.3;") && ps25.Contains("internal const int Kd09MinRanges = 2;") && ps25.Contains("internal const double Kd09DisagreeMaxAtr = 1.0;") && ps25.Contains("dvpFamiliesAt(ds, rail, _Kd09Gate.Kd09TolAtr, out famEngine, out nRanges);")
+			&& ps25.Contains("m_fibRanges.Add(_Kd09Gate.RangeFromTag(r.tag));"), "PS_25 KD-09: the constants, the event-rail family query on ds and the range id parsed from the DvpFib tag");
+		Check(ps25.Contains("GxTrailLow = double.NegativeInfinity; GxTrailHigh = double.PositiveInfinity;") && ps25.Contains("_Ps25Rules.Ex05Level(m_side, pv.price, out lo, out hi);") && !Regex.IsMatch(ps25, @"GxTrail(Low|High)\s*=\s*[^;]*[-+]\s*tick") && !ps25.Contains("GxTrailLow = double.NaN; }")
+			&& ps25.Contains("GxConfig.TrailMode = ETrailMode.BarExtreme;") && ps25.Contains("GxInvalidate = true;"), "PS_25 EX-05 follows the PS-02 wiring: -inf / +inf on the arm and fill, the raw pivot price (GX adds the tick), invalidation through GxInvalidate");
+		Check(ps25.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && !ps25.Contains("requireCostFloor(") && ps25.Contains("m_floorResolved = false;"), "PS_25 resolves the cost floor once per run through optionalCostFloor(1), reset in resetRun");
+		Check(!Regex.IsMatch(ps25, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts|q\s*=\s*Math\.Min") && ps25.Contains("int q = proposeSize(side, entry, structural, widened);") && !ps25.Contains("portfolioArm("), "PS_25 sizes through the 4-argument proposeSize, no separate portfolioArm, no position-size cap");
+		Check(!ps25.Contains("sandboxBook(") && !ps25.Contains("RestingEntry") && !ps25.Contains("rollSkip()") && ps25.Contains("if (IsRollWindow(day))") && ps25.Contains("_Ps25Rules.InOpeningBlock(et)") && ps25.Contains("gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat)")
+			&& ps25.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && ps25.Contains("GxConfig.FlatByHHMM = flatByExchangeHhmm(-1);"), "PS_25 session: roll window, RTH, 09:30-09:45 ET block, 15:30 cut-off, flat by 15:55 ET; no sandboxBook / rollSkip");
+		Check(Regex.IsMatch(ps25, @"base\.StartCalc\(\);[\s\S]*string an = _Ps25Rules\.AcceptNProblem\(AcceptN, ds\);") && ps25.Contains("m_attempts.Blocked(perSession, side, (int)kind, trig, day)") && ps25.Contains("m_attempts.Spend(side, (int)kind, trig, day);"), "PS_25 validates AcceptN in StartCalc and applies the AttemptScope record");
+		Check(Regex.Matches(ps25, @"IReadOnlyList<LevelRef> rails = dvpRails\(ds\);").Count == 2 && Regex.Matches(ps25, @"\bdvpRails\(").Count == 2, "PS_25 calls dvpRails(ds) once per closed signal bar (the setup or the in-position path) and copies the pooled values");
+		Check(Regex.IsMatch(ps25, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps25, @"\.ToString\(\s*""[hH]{2}:mm"), "PS_25 escapes the colon in TimeSpan formats");
+		Check(ps25.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }") && ps02.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }")
+			&& Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_01_", StringComparison.Ordinal))), @"//[^\n]*", "").Contains("protected override string PortfolioFamily { get { return \"PS\"; } }"), "PS_25, PS_02 and PS_01 set PortfolioFamily = PS (Batch 1 Portfolio Trader run published an empty family)");
 		string of01 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_OF_01_", StringComparison.Ordinal))), @"//[^\n]*", "");
 		Check(Regex.IsMatch(of01, @"\[Input\]\s*public\s+ESide\s+Side\b") && of01.Contains("public enum ESide { Both, LongOnly, ShortOnly }")
 			&& of01.Contains("if ((Side == ESide.LongOnly && z.Side < 0) || (Side == ESide.ShortOnly && z.Side > 0))") && of01.Contains("skip(\"side-off\""), "OF_01 honours its nested ESide Side with a SKIP side-off line");
