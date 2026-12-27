@@ -1,6 +1,8 @@
 # PS-07 · Open-drive / one-way open: first-pullback continuation — implementation spec
 
-> **Percent inputs are fractions (0–1), per PR #200.** Every percentage input in this spec is a fraction from 0 to 1 (1 = 100%): `RiskPct` 0.01, `AllocationPct` 0 = class default (0.5 futures), `MaxAdvPct` 0.2, M-PORT `TotalRiskCapPct` 0.1, `OpenExtremePct` 0.10 (the catalogue's "within 10% of the range extreme"), `PullbackPct` 0.30 (the catalogue's "pullback of ≥ 30% of the drive"). No 0–100 values and no /100 formulas. `DriveMult` and `TargetR` are multiples, not percentages.
+> **Percent inputs are fractions (0–1), per PR #200.** Every percentage input in this spec is a fraction from 0 to 1 (1 = 100%): `RiskPct` 0.01, `AllocationPct` 0 = class default (0.5 futures), `MaxAdvPct` 0.2, M-PORT `TotalRiskCapPct` 0.1, `OpenExtremePctLong` / `OpenExtremePctShort` 0.10 (the catalogue's "within 10% of the range extreme"), `PullbackPctLong` / `PullbackPctShort` 0.30 (the catalogue's "pullback of ≥ 30% of the drive"). No 0–100 values and no /100 formulas. `DriveMultLong` / `DriveMultShort` and the target multiples are multiples, not percentages.
+
+**Rev 1.2, Sunday 27 Dec 2026 (CT).** Rev 1.2 folds in Coder's read-only technical review of Draft PR #252 (B1–B6, I1–I12 and nits 1–10, checked against the live code on this branch). For PS-07: the 11:30 ET time stop is `GxInvalidate = true` on the first closed Data1 bar at or after `TimeStopHHMM`, not a host-sent `PS07LX` / `PS07SX`, and `FlatByHHMM = 1130` is forbidden (B1); `FinalTargetUnit = ETriggerUnit.RMultiple` with `FinalTargetValue` = 1.0 / 1.5 (B2); `BreakEven = EBreakEven.Off` in every cell (B3); Long/Short pairs are named `XLong` / `XShort` (B4); the median opening range is recommended as a 20-session ring of 09:30–09:45 high-low ranges, reopened as a new §14 confirmation (B5); §12 lists the `SandboxCompile` updates (`flatBy` / `gx` → 135, `books >= 85` → `84`) and keeps the own-entry `entryOpen()` pattern (B6); the pending stop-entry lifecycle is defined (I4); the EX-05 trail uses the PS-25 wiring (I5); `GxMinutesToNews` is set before `exitBar()` (I6); order names are distinct (I8); the four internal conflicts are settled: first HL locks, pullback-depth formula, drive-half close check, side first (I9); the off-MC layout follows PS-25 (I11); the roll gate is `IsRollWindow(day) || rollOn(1)` (I12); `barMinutes(1)` is a private helper (nit 1); `TargetMode` is renamed `ExitMode` (nit 3); enum and HHMM inputs get explicit ranges (nit 4); CL/GC replication takes its open clock from the M-INSTR session rows (nit 9); drive and pullback state lives in member variables, not deep `Bars[k]` reads (nit 10). Ettienne's Rev 1.1 decisions stay locked except §14 item 4, which B5 reopens, and §14 item 1, which gains a quick confirmation. Docs only.
 
 **Rev 1.1 (locked), Sunday 27 Dec 2026 (CT).** Rev 1.1 locks all six §14 items with Ettienne's approval of 2026-12-27 ("Yes, the above looks good"): the catalogue drive test (the open within 10% of the range extreme opposite the drive); the 30% pullback depth test; 5-minute pivots; the port's sum of the three 5-minute TOD Range slot medians as the median opening range; primary target 1.5 R, with the 11:30 ET time stop in every cell; rebuild `sandbox/_PS_07_OpenDrive.Strategy.CS` in place. The body is aligned with these choices, and §14 now lists the locked decisions; 0 open questions remain. Pending Coder's technical review. Docs only.
 
@@ -14,10 +16,11 @@
 - **Frequency (est.):** 3–6 per month per instrument. **Fails when:** the drive is news-driven and mean-reverts; low-volatility regimes.
 
 ## 2. Instruments and timeframes
-- **Markets.** ES/NQ, CL (09:00 open), GC (08:20 open); 1m/3m/5m (Cat. PS-07). ES first; CL/GC only as later replications (K-DR).
+- **Markets.** ES/NQ, CL (09:00 open), GC (08:20 open); 1m/3m/5m (Cat. PS-07). ES first; CL/GC only as later replications (K-DR). If PS-07 is replicated on CL/GC, the opening clock (the open, the 15-minute drive end and the times measured from the open) is taken from the M-INSTR regular-session rows, as `_TS_04_CLGCPit` does (SR-7: CL 09:00 ET, GC 08:20 ET), not hard-coded (`tests/SandboxCompile/Program.cs:334` checks that TS-04 has no hard-coded CL clock).
 - **Chart layout (sandbox port).** Data1 = @ES 1-minute, Data2 = @ES 5-minute, dxFeed continuous unadjusted, plus a separate **1-day** series named by `AdvDataStream`.
 - **Signal stream.** The drive is measured on closed Data1 1-minute bars from 09:30 to 09:45 ET. The pullback pivot is read on the 5-minute Data2 stream in the port (`PriceActionConfig.dataStream = 2`); the catalogue says "1m/3m HL". Locked: keep the 5-minute pivots (§14 item 3).
-- **GX `ExitMarket.BarMinutes`** = Data1 minutes (`barMinutes(1)`), not the pivot stream's minutes (spec 07 rev 1.3, PR #250).
+- **GX `ExitMarket.BarMinutes`** = Data1 minutes (`barMinutes(1)`), not the pivot stream's minutes (spec 07 rev 1.3, PR #250). `barMinutes(int ds)` is a private helper copied into each strategy, like `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS:1099`, not a base-class member.
+- **Lookback.** Data1 reads past `MaxBarsBack` 49 fail (Analyst MC17 note, e.g. `sandbox/_PS_16_LVNSlowApproach.Strategy.CS:175`). The drive range, the drive extreme `D`, the pullback low / high and the 20-session opening-range ring are kept in member variables updated bar by bar, never rebuilt from deep `Bars[k]` reads.
 
 ## Current code on `main` (checked on `origin/main` @ `69fc5b1`)
 `sandbox/_PS_07_OpenDrive.Strategy.CS` (class `_PS_07_OpenDrive`, base `_VolumeProfileFuturesBase`, 312 lines) is the 2026-11-15 port of engines-manual example 19 plus shared fixes. Not a full-spec build. No sandbox file derives from it. It is in `SizerBatch2` (`tests/SandboxCompile/Program.cs:486`).
@@ -36,18 +39,18 @@
 | IOG | disabled | present |
 
 ## 3. Engines
-- **M-TOD:** `TodMetrics = ETodMetric.Range`, `TodSessions = 20`, `TodMinSessions = 10`, `TodBucketMinutes = 5` (port). `TodNormaliser` is `internal` on `_CustomSignal` (`_CustomSignal.Strategy.CS:1402`); `bool Valid(ETodMetric m)` and `double Median(ETodMetric m)` (`_TodNormaliser.Function.CS:96–99`).
+- **M-TOD (port only; rev 1.2 recommends replacing it):** the port sets `TodMetrics = ETodMetric.Range`, `TodSessions = 20`, `TodMinSessions = 10`, `TodBucketMinutes = 5`. `TodNormaliser` is `internal` on `_CustomSignal` (`_CustomSignal.Strategy.CS:1402`); `bool Valid(ETodMetric m)` and `double Median(ETodMetric m)` (`_TodNormaliser.Function.CS:96–99`). M-TOD `Range` is the **sum** of the 1-minute bar ranges in a bucket (`_TodNormaliser.Function.CS:5,41,147–149`), so the port's `m_medSum` is a median sum of fifteen 1-minute ranges, while `range` is the 15-minute high-low, which is always smaller; `0.6 ×` that median would be much stricter than the catalogue's "median 15-min opening range". **Rev 1.2 recommendation (B5):** the host keeps its own 20-session ring of completed 09:30–09:45 high-low ranges (like PS-08's `m_ibHist`, `sandbox/_PS_08_NarrowIbBreak.Strategy.CS:174`) and uses their median; see §4 step 2 and §14 item 4. M-TOD is then not needed by PS-07.
 - **PRICEACTION:** `PriceActionConfig.enabled = true`, `PriceActionConfig.dataStream = 2` (port); `PriceActionEngine`, `IsWarm`, `NewPivotLow` / `LastLow(0)`, `NewPivotHigh` / `LastHigh(0)`, `_Pivot.price`, `_Pivot.label`, `EPivotLabel.HL` / `EPivotLabel.LH`.
 - **F-SESS:** `IsRth()`, `ToEastern`, `GlobexDate`, `tradingDayKey`. The RTH open is `Session.rthOpen`.
 - **M-EVENT**, **M-INSTR**, embedded `_GenericExit`. Keep `[IOGMode(IOGMode.Disabled)]`.
 
 ## 4. Entry rules (long shown; the short side is written out in §5a)
 1. **Opening range.** From closed Data1 bars with ET close time in (09:30, 09:45]: `hi`, `lo`, `range = hi − lo`; the RTH open `O = Session.rthOpen`.
-2. **Range test (classified at 09:45).** `range ≥ DriveMult × median15`, `DriveMult` 0.6 (sweep {0.6, 1.0}). `median15` = the port's sum of the three same-slot 5-minute TOD Range medians, the locked operationalisation of "median 15-min opening range" (§14 item 4). Not classified when fewer than 3 slots are valid.
-3. **Drive test (locked, §14 item 1).** Up drive when `(O − lo) / range ≤ OpenExtremePct` (0.10): the open is within 10% of the range low (Cat. PS-07). The port's "09:45 close in the outer third" is not used.
-4. **Pullback (depth locked, §14 item 2).** After 09:45, track the drive extreme `D` = highest high since 09:30 (updated while no pullback pivot is armed). A pullback qualifies when `(D − pullback low) / (D − O) ≥ PullbackPct` (0.30). The first confirmed 5-minute pivot low labelled `EPivotLabel.HL` after a qualifying pullback, confirmed before 11:30, is the trigger.
-5. **Entry.** Buy-stop `PS07LE` 1 tick above the high of the confirming 5-minute bar, re-sent on every closed Data1 bar while pending, with `proposeSize` on every pending bar and `exitPlan` in the same `CalcBar`. Cancel at 11:30 if unfilled. A newer qualifying HL replaces the trigger and stop (as PS-01).
-6. **Gates.** Roll-window day (`IsRollWindow(tradingDayKey(Bars.Time[0]))`), `EventBlackout`, `NewsExitMinutes` window, `NoEntryMinutesBeforeFlat` window, open position, attempt used.
+2. **Range test (classified at 09:45).** `range ≥ DriveMultLong × median15`, `DriveMultLong` 0.6 (sweep {0.6, 1.0}). **Rev 1.2 (B5, recommended, §14 item 4 open):** `median15` = the median of the host's ring of the last 20 completed sessions' 09:30–09:45 high-low ranges (prior sessions only; today's range is stored after the test, as PS-08 stores its IB width). Fewer than 20 stored ranges: not classified, skip `tod-warmup`. This replaces the Rev 1.1 choice of the port's sum of the three same-slot 5-minute TOD Range medians, which is in different units from `range`. Roll-window sessions are still stored (ranges, not levels).
+3. **Side first, then drive test (locked, §14 item 1; I9).** Determine the direction first: `close0945 > O` → long candidate; `close0945 < O` → short candidate; `close0945 = O` → no drive (skip `no-drive`). Only the candidate side's inputs apply, so there is no tie between the long and short tests. Up drive when `(O − lo) / range ≤ OpenExtremePctLong` (0.10) — the open is within 10% of the range low (Cat. PS-07) — **and** the 09:45 close is in the drive (upper) half of the 09:30–09:45 range, `close0945 ≥ (hi + lo) / 2` (rev 1.2 addition, quick confirmation in §14 item 1). The port's "09:45 close in the outer third" is not used.
+4. **Pullback (depth locked, §14 item 2).** After 09:45, track the drive extreme `D` = highest high since 09:30 (updated while no pullback pivot is armed), kept in a member variable. For a confirmed 5-minute pivot low `p`, the pullback depth is `depth = (D − p.price) / (D − O)` (I9). A pullback qualifies when `depth ≥ PullbackPctLong` (0.30) and `D > O`. The first confirmed 5-minute pivot low labelled `EPivotLabel.HL` with a qualifying depth, confirmed before 11:30, is the trigger; it locks, and later HLs do not replace it (port behaviour).
+5. **Entry.** Buy-stop `PS07LE` (`m_leStp`) 1 tick above the high of the confirming 5-minute bar, re-sent on every closed Data1 bar while pending, with `proposeSize` on every pending bar and `exitPlan` in the same `CalcBar` as the first `Send`. Cancel at `EntryValidUntilHHMM` (11:30) if unfilled. The first qualifying HL locks the trigger and stop; a newer HL does not replace it (port; I9). The pending-stop lifecycle is in §5.
+6. **Gates.** Roll-window day (`IsRollWindow(day) || rollOn(1)`, `day` = `tradingDayKey(Bars.Time[0])`, as `sandbox/_PS_02_BalanceBreakClose.Strategy.CS:893`; `IsRollWindow` returns `false` when no roll window is built, `_CustomSignal.Strategy.CS:3502`), `EventBlackout`, `NewsExitMinutes` window, `NoEntryMinutesBeforeFlat` window, open position, attempt used.
 7. **Side.** `Side` (`ESide { Both, LongOnly, ShortOnly }`, default `Both`); blocked side skipped `side-off`.
 
 ## 5. Trade management and exits (dedicated)
@@ -55,23 +58,25 @@
 |---|---|---|
 | **Initial stop** | HL pivot price − 1 tick (`p.price − tick`), widened to `optionalCostFloor(1)` ticks from the entry. `PS07LS`. | Cat. PS-07 |
 | **Cost floor / no-cost row** | `optionalCostFloor(1)` once per run; no cost row → one startup `Warning`, stop unchanged. | Ettienne 2026-12-20 |
-| **Target** | `TargetMode` ∈ {R1, R15, Trail}; primary `R15` = limit at entry + 1.5 × R (locked, §14 item 5). `R1` = 1.0 × R. `Trail`: EX-05 under confirmed HLs through `GxTrailLow` with the PS-02 wiring (`GxTrailLow = double.NegativeInfinity` on the fill; raw pivot price on a new HL after entry). | Cat. PS-07 sweep |
-| **Time stop** | Exit at **11:30 ET** (`PS07LX` market next bar, reason `TIME`), whichever comes first with stop and target. | Cat. PS-07 |
+| **Target** | `ExitMode` ∈ {R1, R15, Trail} (rev 1.2 rename from `TargetMode`, as spec 11); primary `R15` = limit at entry + 1.5 × R (locked, §14 item 5). `R1` = 1.0 × R. `Trail`: EX-05 under confirmed HLs through `GxTrailLow`, with the **PS-25 wiring** (I5): set `GxTrailLow = double.NegativeInfinity` and `GxTrailHigh = double.PositiveInfinity` at `exitPlan` (`PS-25:822`), not on the fill; while in position, if `GxTrailLow` is `NaN`, reset both to `±∞` (`PS-25:953`); write the raw `pivot.price` only for a confirmed HL whose extreme is after the fill (`PS-25:976–988`); no extra tick, because GX `BarExtreme` already subtracts one (`_GenericExit.Strategy.CS:1330`). `NaN` would trail the bar low (`_CustomSignal.Strategy.CS:8209`). | Cat. PS-07 sweep; Coder review I5 |
+| **Time stop** | Exit at **11:30 ET**, whichever comes first with stop and target (B1). On the first closed Data1 bar at or after `TimeStopHHMM` ET while in position, the host sets `GxInvalidate = true`; GX exits at market next bar with reason `INVALIDATE` (`_CustomSignal.Strategy.CS:7534–7536`, in GX's precedence after stop and target); the `PS-07 EXIT` line labels an `INVALIDATE` close at or after `TimeStopHHMM` as `TIME`. The host does **not** send `PS07LX` / `PS07SX`: `createGxOrders` already creates those names when `GxOrderPrefix = "PS07"` (`_CustomSignal.Strategy.CS:7567–7568`), and a host exit would bypass GX state. `GxInvalidate` is cleared when flat. Do **not** set `GxConfig.FlatByHHMM = 1130`: `gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat)` resolves the flat-by from GX (`_CustomSignal.Strategy.CS:7939–7941`), so that would pull the entry cut-off back to 11:05. | Cat. PS-07; Coder review B1 |
+| **Orders** | Entry: buy-stop `PS07LE` (`m_leStp`) / sell-stop `PS07SE` (`m_seStp`), `Contracts.UserSpecified` with the quantity in `Send` (`tests/SandboxCompile/Program.cs:609–621`). Exits belong to GX (`createGxOrders`, `_CustomSignal.Strategy.CS:7561–7568`): `PS07LS` / `PS07SS` stop, `PS07LT` / `PS07ST` target, `PS07LX` / `PS07SX` market exits (time stop via `GxInvalidate`, flat-by). The host creates no exit orders and sends no `PS07LX` / `PS07SX` of its own (B1, I8). | Prog §7.1 |
 | **Session flatten** | 15:55 ET safety net (GX `FlatBy`); the 11:30 exit comes first. | Cat. §2.1 |
-| **Attempts** | One trade per day (port `m_done`). | Port |
+| **Attempts** | One trade per day (port `m_done`). The attempt is consumed when the HL stop entry is first armed (`exitPlan` + first `Send`), or when the sizer returns q = 0 at that point; a cancelled or expired stop does not give it back. | Port; Coder review I4 |
+| **Pending stop-entry lifecycle (I4)** | `exitPlan` once, with the first stop `Send`; resends do not call it again. While pending, re-send on each closed Data1 bar through `(entryOpen() ? m_leStp : null)?.Send(trigger, m_q)`. Cancel at `EntryValidUntilHHMM` (11:30) or when a gate blocks the resend: stop re-sending and call `exitDisarm()` when `GxArmed` (`sandbox/_PS_01_BalanceBreakPullback.Strategy.CS:788,1048`), logged `expired`. While flat, `armed && !GxArmed` means the stop filled and was stopped out on the same bar (`PS-01:837`): the attempt is used. PS-07 has no back-inside cancel; if the stop is cancelled unfilled at 11:30, no later HL is armed that day, because the attempt is used and entries end at 11:30. | Coder review I4; PS-01 |
 | **Adds** | None. | Prog §7.7 |
-| **GX configuration** | `mkt.BarKind = EGxBarKind.Minute`, `mkt.BarMinutes = barMinutes(1)`. `R1`/`R15`: `TargetMode = ETargetMode.SingleTarget`, `FinalTargetValue` = multiple × R, `BreakEven = Off`, `TrailMode = None`. `Trail`: `TargetMode = ETargetMode.None`, `TrailMode = ETrailMode.BarExtreme`, `TrailStart = ETrailStart.Immediately`. `SessionExit = ESessionExit.FlatBy`. `GxOrderPrefix = "PS07"`. The 11:30 exit is host-sent. | Prog §7.1; spec 07 §5 |
+| **GX configuration** | The exit settings are `protected ExitConfig GxConfig` (`_CustomSignal.Strategy.CS:7526`); `mkt` is the `ExitMarket` passed to `exitPlan`. `mkt.BarKind = EGxBarKind.Minute`, `mkt.BarMinutes = barMinutes(1)`. `R1`/`R15`: `GxConfig.TargetMode = ETargetMode.SingleTarget`, `GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple` (the default, `_GenericExit.Strategy.CS:53`, set explicitly), `GxConfig.FinalTargetValue` = 1.0 (`R1`) or 1.5 (`R15`) — GX measures R from the planned entry to the widened stop (`PlannedRPrice`, `_GenericExit.Strategy.CS:835`), so the value is the multiple itself (B2); `GxConfig.TrailMode = ETrailMode.None`. `Trail`: `GxConfig.TargetMode = ETargetMode.None`, `GxConfig.TrailMode = ETrailMode.BarExtreme`, `GxConfig.TrailStart = ETrailStart.Immediately`. **Every cell:** `GxConfig.BreakEven = EBreakEven.Off` (B3): the default `AfterT1` (`_GenericExit.Strategy.CS:58`) with no T1 falls back to `AtTrigger` at +1 R (`:610–611`). `GxConfig.SessionExit = ESessionExit.FlatBy`; `GxConfig.FlatByHHMM` stays at its default (never 1130, B1). `GxOrderPrefix = "PS07"`. The 11:30 exit is `GxInvalidate` (time-stop row). Before every `exitBar()`, set `GxMinutesToNews = double.NaN` (no news exit, `_CustomSignal.Strategy.CS:7532`; I6). | Prog §7.1; spec 07 §5 |
 | **Same-bar precedence** | Prog §7.4. | Prog §7.4 |
 
 ### 5a. Short side, rule by rule
 | Item | Short rule |
 |---|---|
-| Drive | Down drive when `(hi − O) / range ≤ OpenExtremePctShort`: the open is within 10% of the range high. |
-| Pullback | `(pullback high − D) / (O − D) ≥ PullbackPctShort`, `D` = lowest low since 09:30; first confirmed 5-minute pivot high labelled `EPivotLabel.LH` before 11:30. |
-| Entry | Sell-stop `PS07SE` 1 tick below the confirming bar's low. |
+| Drive | Short candidate when `close0945 < O`. Down drive when `(hi − O) / range ≤ OpenExtremePctShort` (the open is within 10% of the range high) and `close0945 ≤ (hi + lo) / 2` (close in the lower half). |
+| Pullback | `depth = (p.price − D) / (O − D) ≥ PullbackPctShort` for a confirmed pivot high `p`, `D` = lowest low since 09:30, `O > D`; first confirmed 5-minute pivot high labelled `EPivotLabel.LH` before 11:30; it locks. |
+| Entry | Sell-stop `PS07SE` (`m_seStp`) 1 tick below the confirming bar's low. |
 | Stop | LH pivot price + 1 tick, widened upward by the cost floor. `PS07SS`. |
 | Target | `R1`/`R15` below the entry; `Trail` above confirmed LHs through `GxTrailHigh`. |
-| Time stop | 11:30 ET, `PS07SX`. |
+| Time stop | 11:30 ET, `GxInvalidate = true`; GX exits with `PS07SX`. |
 
 ## 6. Sizing, risk and M-PORT
 - #159 `ThreeCap` as Prog §7.8.1 (`SizingMode`, `AllocationPct` 0 = 0.5 futures, `RiskPct` 0.01, `MaxAdvPct` 0.2, `FixedContracts` 2, `AdvDataStream`); `sizerNeeds` first in `StartCalc`; futures runs $100,000 capital, `AllocationPct` 0.50.
@@ -79,47 +84,47 @@
 - `protected override string PortfolioFamily { get { return "PS"; } }`.
 
 ## 7. Session, news, holiday and roll handling
-- Opening idea, but classification ends at 09:45, so no entry can be armed inside 09:30–09:45. Entries only after 09:45 and before 11:30 ET.
+- Opening idea, but classification ends at 09:45, so no entry can be armed inside 09:30–09:45. Entries only after 09:45 and before 11:30 ET. The flat-by cut-off keeps the port's own-entry pattern: `bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }` and every entry `Send` through `(entryOpen() ? m_x : null)?.Send(` (§12, B6).
 - News blackout −2/+10; `NewsExitMinutes` default 0. Early closes from `_CmeHolidays`.
-- Rolls: `RollDetection = ERollDetection.Table`; no entry on a roll-window day (`IsRollWindow`), replacing the port's `rollOn(1)`.
+- Rolls: `RollDetection = ERollDetection.Table`; no entry on a roll-window day (`IsRollWindow(day) || rollOn(1)`, `PS-02:893`), replacing the port's `rollOn(1)`.
 
 ## 8. Native inputs (header §17)
 ### 8.1 Target inputs
 | Input | Type | Default | Units | Range | Fixed/Tuned | Purpose / effect |
 |---|---|---|---|---|---|---|
-| `Side` | enum `ESide { Both, LongOnly, ShortOnly }` | Both | — | enum | Fixed | Direction filter |
-| `DriveMult` / `DriveMultShort` | double | 0.6 | × median range | > 0 | Sweep axis {0.6, 1.0} | Opening-range size test |
-| `OpenExtremePct` / `OpenExtremePctShort` | double | 0.10 | fraction of range | 0–1 | Fixed (Cat. PS-07) | Open within this fraction of the opposite extreme |
-| `PullbackPct` / `PullbackPctShort` | double | 0.30 | fraction of drive | 0–1 | Fixed (Cat. PS-07) | Minimum pullback depth |
-| `TargetMode` | enum `EPs07Target { R1, R15, Trail }` | R15 (locked) | — | enum | Sweep axis | Exit cell |
-| `EntryValidUntilHHMM` | int | 1130 | ET HHMM | — | Fixed | Unfilled entry cancelled at 11:30 |
-| `TimeStopHHMM` | int | 1130 | ET HHMM | — | Fixed (Cat. PS-07) | Time exit |
+| `Side` | enum `ESide { Both, LongOnly, ShortOnly }` | Both | — | Both, LongOnly, ShortOnly | Fixed | Direction filter |
+| `DriveMultLong` / `DriveMultShort` | double | 0.6 | × median range | > 0 | Sweep axis {0.6, 1.0} | Opening-range size test |
+| `OpenExtremePctLong` / `OpenExtremePctShort` | double | 0.10 | fraction of range | 0–1 | Fixed (Cat. PS-07) | Open within this fraction of the opposite extreme |
+| `PullbackPctLong` / `PullbackPctShort` | double | 0.30 | fraction of drive | 0–1 | Fixed (Cat. PS-07) | Minimum pullback depth |
+| `ExitMode` | enum `EPs07Exit { R1, R15, Trail }` | R15 (locked) | — | R1, R15, Trail | Sweep axis | Exit cell (rev 1.2 rename from `TargetMode`) |
+| `EntryValidUntilHHMM` | int | 1130 | ET HHMM | valid HHMM, 0945 < value ≤ 1530 | Fixed | Unfilled entry cancelled at 11:30 |
+| `TimeStopHHMM` | int | 1130 | ET HHMM | valid HHMM, 0945 < value < 1555 | Fixed (Cat. PS-07) | Time exit (`GxInvalidate`) |
 | `NewsExitMinutes` | int | 0 | minutes | 0–120 | Fixed | Pre-release exit |
 | `NoEntryMinutesBeforeFlat` | int | 25 | minutes | ≥ 0 | Fixed | Entry cut-off before flat-by |
 | `SizingMode`, `AllocationPct`, `RiskPct`, `MaxAdvPct`, `FixedContracts`, `AdvDataStream` | as Prog §7.8.1 | ThreeCap, 0, 0.01, 0.2, 2, 0 | fractions / contracts / Data index | as Prog §7.8.1 | Fixed | #159 shared sizer |
 
 ```csharp
 public enum ESide { Both, LongOnly, ShortOnly }          // default Both
-public enum EPs07Target { R1, R15, Trail }               // default R15 (locked, Ettienne 2026-12-27)
+public enum EPs07Exit { R1, R15, Trail }                 // default R15 (locked, Ettienne 2026-12-27); rev 1.2 rename from EPs07Target
 ```
 
-Registered sweep = `DriveMult` ∈ {0.6, 1.0} × target ∈ {1, 1.5, trail} → 6 cells (Cat. PS-07).
+Registered sweep = `DriveMultLong` / `DriveMultShort` ∈ {0.6, 1.0} × `ExitMode` ∈ {R1, R15, Trail} → 6 cells (Cat. PS-07).
 
 ### 8.2 Long / Short input pairs
-`DriveMult`, `OpenExtremePct`, `PullbackPct` are Long/Short pairs with equal defaults (Prog §7.9 item 12).
+`DriveMultLong` / `DriveMultShort`, `OpenExtremePctLong` / `OpenExtremePctShort` and `PullbackPctLong` / `PullbackPctShort` are Long/Short pairs named `XLong` / `XShort`, with equal defaults (Prog §7.9 item 12; naming as `PS-25:552–559` and `PS-02:667–706`). PS-07 has no `ClosesNeeded` or `EntryValidBars` input (its stop lives until `EntryValidUntilHHMM`), so I10 adds no pair here. `Side`, `ExitMode` and the HHMM inputs are shared by both sides.
 
 ## 9. Logging
 Prefix `PS-07`.
-- `PS-07 CFG …` including `floorTicks`, `DriveMult`, `TargetMode`.
+- `PS-07 CFG …` including `floorTicks`, `DriveMultLong`, `DriveMultShort`, `ExitMode`.
 - `PS-07 DRIVE day() side() open() hi() lo() range() median() openFrac()` at 09:45 (side 0 when not a drive).
 - `PS-07 PULLBACK side() depth() pivot() confirmHigh()` and `journalArm` / `logSignal("PS-07", …)`.
-- `logSkip(reason, detail)` keys: `no-drive`, `tod-warmup`, `shallow-pullback`, `roll-window`, `news`, `event-blackout`, `cutoff`, `side-off`, `size-0`, `attempt-used`, `expired`.
-- `PS-07 EXIT reason() px() R() mfe() mae()`.
+- `logSkip(reason, detail)` keys: `no-drive`, `tod-warmup` (fewer than 20 stored opening ranges), `shallow-pullback`, `roll-window`, `news`, `event-blackout`, `cutoff`, `side-off`, `size-0`, `attempt-used`, `expired`.
+- `PS-07 EXIT reason() px() R() mfe() mae()`; an `INVALIDATE` close at or after `TimeStopHHMM` is logged with reason `TIME`.
 
 ## 10. Test plan
 - **Windows.** W-M; holdout from 2025-01-01 unseen.
 - **Test (Cat. PS-07).** K-RT (random pullback entries on drive days only), K-DR (shorts and CL/GC). **Kill:** lift over "enter at 09:45 market in the drive direction" < 0.05 R.
-- **Off-MC tests** (`tests/Ps07Tests`): range test, open-extreme test both sides, 30% pullback depth, HL/LH label, 11:30 cancel and exit, target cells, short mirror, no-cost-row Warning once, `PortfolioFamily` = PS.
+- **Off-MC tests** (`tests/Ps07Tests`, PS-25 layout): the sandbox file holds a pure `internal static class _Ps07Rules` outside `#if !PS07_OFFMC` and the strategy class inside it (`PS-25:525`); `tests/Ps07Tests/gen.sh` copies the sandbox file into `Generated/`, so no csproj `Compile Include` points at `sandbox/` (`tests/RepoLintTests/Program.cs:305`). Cases: 20-session high-low median and `tod-warmup`; side from the 09:45 close; open-extreme and drive-half test both sides; 30% pullback depth formula; HL/LH label and first-HL lock; 11:30 cancel and `GxInvalidate` time exit; exit cells; short mirror; pending stop lifecycle. The `PortfolioFamily` = PS and no-cost-row Warning-once checks are source checks in `tests/SandboxCompile/Program.cs`.
 - **Native.** EttienneMiniPC, @ES 1-minute + 5-minute + daily, data through 2024 only.
 
 ## 11. Acceptance criteria
@@ -127,26 +132,29 @@ Prog §6 plus the Cat. PS-07 kill. `catalogue-default`. Per-side reporting.
 
 ## 12. Implementation checklist
 - [ ] Rebuild `sandbox/_PS_07_OpenDrive.Strategy.CS` in place (§14 item 6); keep `[IOGMode(IOGMode.Disabled)]`; drop `sandboxBook()` / `RestingEntry` and re-send the pending stop entry directly.
-- [ ] Drive classification per §4; pullback depth; HL/LH trigger; buy-stop re-sent each closed bar.
-- [ ] Stop HL − 1 tick, `optionalCostFloor(1)`; target cells; 11:30 time exit; `mkt.BarMinutes = barMinutes(1)`.
-- [ ] `Side`; Long/Short pairs; `PortfolioFamily` = `"PS"`.
-- [ ] `SizerBatch2` requirements kept; dedicated PS-07 block in `SandboxCompile`.
+- [ ] Drive classification per §4 (side first from the 09:45 close; open-extreme and drive-half tests); 20-session 09:30–09:45 high-low ring and median (§14 item 4); pullback depth formula; first HL/LH locks; buy-stop re-sent each closed bar; pending-stop lifecycle per §5 (I4). Keep drive / pullback state in member variables (Data1 `MaxBarsBack` 49).
+- [ ] Stop HL − 1 tick, `optionalCostFloor(1)`; exit cells with `GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple` and `GxConfig.FinalTargetValue` = 1.0 / 1.5; `GxConfig.BreakEven = EBreakEven.Off` in every cell; PS-25 EX-05 trail wiring in the `Trail` cell; 11:30 time exit by `GxInvalidate = true`, no host `PS07LX` / `PS07SX`, `FlatByHHMM` not 1130; `GxMinutesToNews = double.NaN` before `exitBar()`; `mkt.BarMinutes = barMinutes(1)`.
+- [ ] `Side` (nested `ESide`); Long/Short pairs named `XLong` / `XShort`; `ExitMode` input; `PortfolioFamily` = `"PS"`; roll gate `IsRollWindow(day) || rollOn(1)`.
+- [ ] `SizerBatch2` requirements kept (`tests/SandboxCompile/Program.cs`): `sizerNeeds(...)` first statement in `StartCalc` (`:594`); all six sizer `[Input]`s with the `_PortSize` defaults (`:596–603`); `proposeSize` on the entry path (`:606`); no `[Obsolete]` or `ESandbox` members (`:607`); every entry order `Contracts.UserSpecified` with the quantity in `Send` (`:613–621`); the DVP `Verbose` line before `base.StartCalc()` (`:389`); `RollDetection = ERollDetection.Table` (`:1232`); `optionalCostFloor(1)` (`:1254`). `McStubs` needs no additions.
+- [ ] Keep the own-entry cut-off pattern exactly `bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }` and send the stop entries through `(entryOpen() ? m_leStp : null)?.Send(` / `(entryOpen() ? m_seStp : null)?.Send(`, so the study stays in `cutOwn` and `cutOwn >= 35` (`:372–380`; 38 today) needs no change.
+- [ ] `SandboxCompile` counts to update in the PS-07 PR (after the PS-24 PR): `:981` `flatBy == 134` → `135` and `:982` `gx == 134` → `135` (with the `:982` message), because the rebuild selects `ESessionExit.FlatBy` and calls `exitBar()`; `:444` `books >= 85` → `books >= 84`, because the rebuild drops PS-07's `sandboxBook()` (`sandbox/_PS_07_OpenDrive.Strategy.CS:250,292`).
+- [ ] Dedicated PS-07 block in `SandboxCompile`.
 - [ ] Header §17; off-MC tests; native compile and smoke run.
 
 ## 13. Header mapping
-Classify at 09:45: 09:30–09:45 range ≥ `DriveMult` × median opening range, and the open within 10% of the extreme opposite the drive. Entry: first pullback ≥ 30% of the drive that prints a confirmed HL, buy-stop 1 tick above the confirming bar. Stop: HL − 1 tick, floored. Exit: 1.5 R target (primary, locked), or the 11:30 ET time stop, which applies in every cell. One trade per day.
+Classify at 09:45: 09:30–09:45 range ≥ `DriveMultLong` × median opening range, and the open within 10% of the extreme opposite the drive. Entry: first pullback ≥ 30% of the drive that prints a confirmed HL, buy-stop 1 tick above the confirming bar. Stop: HL − 1 tick, floored. Exit: 1.5 R target (primary, locked), or the 11:30 ET time stop (`GxInvalidate`), which applies in every cell. One trade per day.
 
-## 14. Locked decisions (Ettienne, 2026-12-27)
-0 open questions remain. Ettienne approved all six recommended defaults on 2026-12-27 ("Yes, the above looks good").
-1. **Drive direction test — locked: catalogue rule.** Up drive when the open is within 10% of the range low (`(O − lo) / range ≤ OpenExtremePct`, 0.10); down drive mirrored. The port's "09:45 close in the outer third" is not used. (§4 step 3, §5a.)
-2. **Pullback depth — locked: apply the 30% test.** A pullback qualifies only when it retraces ≥ 30% of the drive (`PullbackPct` 0.30). (§4 step 4, §5a.)
+## 14. Decisions (Ettienne, 2026-12-27) and rev 1.2 confirmations
+Ettienne approved all six recommended defaults on 2026-12-27 ("Yes, the above looks good"). Rev 1.2 (Coder's technical review) reopens item 4 and adds a quick confirmation to item 1: **2 open confirmations for Ettienne**.
+1. **Drive direction test — locked: catalogue rule.** Up drive when the open is within 10% of the range low (`(O − lo) / range ≤ OpenExtremePctLong`, 0.10); down drive mirrored. The port's "09:45 close in the outer third" is not used. (§4 step 3, §5a.) **Rev 1.2 quick confirmation (from Coder's technical review):** also require the 09:45 close in the drive half of the 09:30–09:45 range (`close0945 ≥ (hi + lo) / 2` long, `≤` short), with the side decided first from `close0945` vs the open. Recommended: yes.
+2. **Pullback depth — locked: apply the 30% test.** A pullback qualifies only when it retraces ≥ 30% of the drive (`PullbackPctLong` / `PullbackPctShort` 0.30). (§4 step 4, §5a.)
 3. **Pivot timeframe — locked: 5-minute.** Keep the port's 5-minute Data2 pivots; 1-minute only as a later sensitivity. (§2, §4 step 4.)
-4. **Median opening range — locked: port median.** Keep the port's sum of the three 5-minute TOD Range slot medians. (§4 step 2.)
-5. **Primary target — locked: 1.5 R.** `TargetMode = R15` primary; the 11:30 ET time stop applies in every cell (R1, R15, Trail). (§5, §8.1.)
+4. **Median opening range — Rev 1.1 locked the port median; reopened in Rev 1.2 (new open confirmation for Ettienne, from Coder's technical review, B5).** Rev 1.1 kept the port's sum of the three 5-minute TOD Range slot medians. Coder found that M-TOD `Range` is the sum of the 1-minute bar ranges in each bucket (`_TodNormaliser.Function.CS:5,41,147–149`), so that median is a median sum of fifteen 1-minute ranges, while `range` is the 15-minute high-low; `0.6 ×` it is much stricter than the catalogue. **Recommended:** switch to the median of a host-kept 20-session ring of 09:30–09:45 high-low ranges, with a `tod-warmup` skip until 20 ranges are stored. Please confirm switching away from the port's 1-minute-sum TOD median, or keep it. (§4 step 2.)
+5. **Primary target — locked: 1.5 R.** `ExitMode = R15` primary; the 11:30 ET time stop applies in every cell (R1, R15, Trail). (§5, §8.1.)
 6. **File — locked: rebuild in place.** Rebuild `sandbox/_PS_07_OpenDrive.Strategy.CS` in place, keeping the file and class name. (Current code, §12.)
 
 ## 15. Sources
-Cat. PS-07 (§3.1), §2.1–2.3; `docs/engines-manual.md` §3.16; `specs/strategies/00-programme-overview.md` rev 1.24; `specs/m-port-spec.md`; code on `origin/main` @ `69fc5b1`: `_VolumeProfileFuturesBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_TodNormaliser.Function.CS`, `_PriceActionEngine.Function.CS`, `_GenericExit.Strategy.CS`, `sandbox/_PS_07_OpenDrive.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `tests/SandboxCompile/Program.cs`.
+Cat. PS-07 (§3.1), §2.1–2.3; `docs/engines-manual.md` §3.16; `specs/strategies/00-programme-overview.md` rev 1.24; `specs/m-port-spec.md`; code on `origin/main` @ `69fc5b1`: `_VolumeProfileFuturesBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_TodNormaliser.Function.CS`, `_PriceActionEngine.Function.CS`, `_GenericExit.Strategy.CS`, `sandbox/_PS_07_OpenDrive.Strategy.CS`, `sandbox/_PS_01_BalanceBreakPullback.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS`, `sandbox/_PS_08_NarrowIbBreak.Strategy.CS`, `tests/SandboxCompile/Program.cs`, `tests/RepoLintTests/Program.cs`; rev 1.2 re-checked these on `cursor/batch3-specs` @ `ced0f33` for Coder's technical review.
 
 ## 16. Traceability
 | Rule | Where specified |
@@ -156,5 +164,6 @@ Cat. PS-07 (§3.1), §2.1–2.3; `docs/engines-manual.md` §3.16; `specs/strateg
 | Pullback ≥ 30% with HL; buy-stop above it | §4 steps 4–5; §14 items 2–3 |
 | Stop HL − 1 tick, floored | §5 |
 | Target 1.0 R / 1.5 R / trail; time stop 11:30 | §5; §14 item 5 |
+| Pending stop lifecycle; EX-05 wiring; `SandboxCompile` counts | §5; §12 |
 | Sweep 6 cells | §8.1 |
 | K-RT, K-DR; kill vs 09:45 market entry | §10; §11 |
