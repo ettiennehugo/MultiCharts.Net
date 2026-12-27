@@ -441,7 +441,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 85, "sandboxBook windows on the GX cutoff: " + books);   // 85: AV-02, AV-01, OF-01 and PS-25 full-spec rebuilds have no sandboxBook
+			Check(books >= 84, "sandboxBook windows on the GX cutoff: " + books);   // 84: AV-02, AV-01, OF-01, PS-25 and PS-07 full-spec rebuilds have no sandboxBook
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -978,8 +978,8 @@ static class Program
 				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
-		Check(flatBy == 134, "futures studies that select GX FlatBy: " + flatBy);
-		Check(gx == 134, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold, +1 OF-01 full-spec, +1 PS-24 full-spec)");
+		Check(flatBy == 135, "futures studies that select GX FlatBy: " + flatBy);
+		Check(gx == 135, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold, +1 OF-01 full-spec, +1 PS-24 full-spec, +1 PS-07 full-spec)");
 		Check(hold == HoldOvernightByOwner.Count && hold == 19 && gx == flatBy, "owner's multi-day studies set to HoldOvernight: " + hold + "; every FlatBy study calls exitBar()");
 		Check(own == 1, "own-order flat-by studies that select GX FlatBy (YV-11): " + own);
 		Check(mf >= 13, "mustFlatten studies found: " + mf);   // 13: OF-01 full-spec rebuild flattens through GX FlatBy only
@@ -1411,6 +1411,41 @@ static class Program
 		int ps24If = ps24.IndexOf("#if !PS24_OFFMC", StringComparison.Ordinal), ps24RulesAt = ps24.IndexOf("internal static class _Ps24Rules", StringComparison.Ordinal), ps24AttAt = ps24.IndexOf("internal sealed class _Ps24Attempt", StringComparison.Ordinal), ps24ClassAt = ps24.IndexOf("public class _PS_24_OvernightBreak", StringComparison.Ordinal);
 		Check(ps24If > 0 && ps24RulesAt > 0 && ps24RulesAt < ps24If && ps24AttAt > 0 && ps24AttAt < ps24If && ps24ClassAt > ps24If && ps24.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "PS_24 the internal _Ps24Rules / _Ps24Attempt sit outside #if !PS24_OFFMC and the strategy class inside it");
 		Check(Regex.IsMatch(ps24, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps24, @"\.ToString\(\s*""[hH]{2}:mm"), "PS_24 escapes the colon in TimeSpan formats");
+		// PS-07 full-spec rebuild (spec 10 Rev 1.4, Batch 3): typed nested inputs and Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once
+		// (optionalCostFloor(1) resolved once per run), distinct stop entry order names, GX SingleTarget in R multiples / EX-05 trail with BreakEven Off in every
+		// cell, the 11:30 time stop through GxInvalidate (no host PS07LX / PS07SX, FlatByHHMM never 1130), the pending-stop lifecycle, the 20-session ring,
+		// the roll gate IsRollWindow(day) || rollOn(1), GxMinutesToNews = minutesToNews() before exitBar, and _Ps07Rules outside #if !PS07_OFFMC.
+		string ps07 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_07_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(ps07.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }"), "PS_07 sets PortfolioFamily = PS (m-port pm.family)");
+		Check(ps07.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(ps07, @"\boptionalCostFloor\(").Count == 1 && !ps07.Contains("requireCostFloor(")
+			&& ps07.Contains("m_floorResolved = false;") && Regex.IsMatch(ps07, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "PS_07 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw)");
+		Check(Regex.IsMatch(ps07, @"\[Input\]\s*public\s+ESide\s+Side\b") && Regex.IsMatch(ps07, @"\[Input\]\s*public\s+EPs07Exit\s+ExitMode\b")
+			&& ps07.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && ps07.Contains("public enum EPs07Exit { R1, R15, Trail }")
+			&& ps07.Contains("Side = ESide.Both; ExitMode = EPs07Exit.R15;") && ps07.Contains("EntryValidUntilHHMM = 1130; TimeStopHHMM = 1130;") && !Regex.IsMatch(ps07, @"\bTargetMode\s*\{"),
+			"PS_07 uses the spec's typed nested inputs; defaults Both, ExitMode R15, entry valid until and time stop 11:30 ET");
+		foreach (string pair in new[] { "DriveMult", "OpenExtremePct", "PullbackPct" })
+			Check(Regex.IsMatch(ps07, @"\[Input\]\s*public\s+double\s+" + pair + @"Long\b") && Regex.IsMatch(ps07, @"\[Input\]\s*public\s+double\s+" + pair + @"Short\b") && Regex.IsMatch(ps07, pair + @"Long = ([\d.]+); " + pair + @"Short = \1;"), "PS_07 " + pair + " is a Long / Short input pair with equal defaults (spec 10 section 8.2)");
+		Check(ps07.Contains("\"PS07LE\", EOrderAction.Buy") && ps07.Contains("\"PS07SE\", EOrderAction.SellShort") && ps07.Contains("m_leStp = OrderCreator.Stop(") && ps07.Contains("GxOrderPrefix = \"PS07\"; createGxOrders();")
+			&& !Regex.IsMatch(ps07, @"EOrderAction\.(Sell|BuyToCover)\b") && !ps07.Contains("\"PS07LX\"") && !ps07.Contains("\"PS07SX\"") && !ps07.Contains("OrderCreator.MarketNextBar("),
+			"PS_07 order names: PS07LE / PS07SE stop entries only; exits are GX's (PS07LS / LT / LX), the host creates no exit order");
+		Check(ps07.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && ps07.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple;") && ps07.Contains("GxConfig.FinalTargetValue = targetR();")
+			&& ps07.Contains("ExitMode == EPs07Exit.R1 ? _Ps07Rules.TargetR1 : ExitMode == EPs07Exit.R15 ? _Ps07Rules.TargetR15 : double.NaN") && Regex.Matches(ps07, @"GxConfig\.BreakEven = EBreakEven\.Off;").Count == 1 && !Regex.IsMatch(ps07, @"GxConfig\.BreakEven = EBreakEven\.(?!Off)")
+			&& ps07.Contains("GxConfig.TargetMode = ETargetMode.None;") && ps07.Contains("GxConfig.TrailMode = ETrailMode.BarExtreme; GxConfig.TrailStart = ETrailStart.Immediately;")
+			&& ps07.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && ps07.Contains("GxConfig.FlatByHHMM = flatByExchangeHhmm(-1);") && !Regex.IsMatch(ps07, @"FlatByHHMM\s*=\s*1130")
+			&& ps07.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;") && ps07.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);"),
+			"PS_07 GX: R1 / R15 SingleTarget in R multiples, Trail = no target + BarExtreme, BreakEven Off in every cell, flat by 15:55 ET (never 1130), Data1 bar minutes");
+		Check(ps07.Contains("GxInvalidate = true; m_timeStopped = true;") && ps07.Contains("_Ps07Rules.TimeStopDue(et, TimeStopHHMM)") && ps07.Contains("else if (GxInvalidate) GxInvalidate = false;"), "PS_07 11:30 ET time stop: GxInvalidate = true on the first closed Data1 bar at or after TimeStopHHMM, cleared when flat (B1)");
+		Check(ps07.Contains("GxTrailLow = double.NegativeInfinity; GxTrailHigh = double.PositiveInfinity;") && ps07.Contains("if (double.IsNaN(GxTrailLow)) { GxTrailLow = double.NegativeInfinity; GxTrailHigh = double.PositiveInfinity; }")
+			&& ps07.Contains("_Ps07Rules.Ex05Pivot(m_side, !pv.isHigh, labelOf(pv), pv.extremeTime, m_fillTime)") && ps07.Contains("GxTrailLow = lo; GxTrailHigh = hi;"), "PS_07 EX-05 trail: +/- infinity at exitPlan, NaN guard in position, raw pivot price only after the fill (I5)");
+		Check(Regex.IsMatch(ps07, @"GxMinutesToNews = minutesToNews\(\);\s*exitBar\(\);") && !ps07.Contains("GxMinutesToNews = double.NaN") && ps07.Contains("if (NewsExitMinutes <= 0) return double.NaN;"), "PS_07 sets GxMinutesToNews = minutesToNews() before exitBar (R2)");
+		Check(ps07.Contains("return IsRollWindow(day) || rollOn(1);") && !ps07.Contains("sandboxBook(") && !ps07.Contains("RestingEntry") && !ps07.Contains("sendExits") && !ps07.Contains("TodMetrics"), "PS_07 roll gate IsRollWindow(day) || rollOn(1); no sandboxBook / RestingEntry, no local sendExits, no M-TOD");
+		Check(ps07.Contains("if (m_armed && !GxArmed) {") && ps07.Contains("if (q != m_restQty || !GxArmed)") && ps07.Contains("if (GxArmed) exitDisarm();") && ps07.Contains("(entryOpen() ? m_leStp : null)?.Send(trigger, q);") && ps07.Contains("(entryOpen() ? m_seStp : null)?.Send(trigger, q);")
+			&& ps07.IndexOf("if (m_armed && !GxArmed) {", StringComparison.Ordinal) < ps07.IndexOf("pendingBar(day, et);", StringComparison.Ordinal), "PS_07 pending stop: armed && !GxArmed fill check first, exitPlan again when q != m_restQty || !GxArmed (R1), exitDisarm on cancel");
+		Check(ps07.Contains("private readonly _Ps07RangeRing m_ring = new _Ps07RangeRing();") && ps07.Contains("public const int RingSessions = 20;") && Regex.IsMatch(ps07, @"_Ps07Rules\.Classify\([^;]*\);\s*m_ring\.Add\(range\);"), "PS_07 20-session 09:30-09:45 high-low ring: today's range stored after the test (section 14 item 4)");
+		Check(ps07.Contains("PriceActionConfig.dataStream = 2;") && !ps07.Contains("portfolioArm(") && !Regex.IsMatch(ps07, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts"), "PS_07 5-minute Data2 pivots; no portfolioArm, no position-size cap");
+		int ps07If = ps07.IndexOf("#if !PS07_OFFMC", StringComparison.Ordinal), ps07RulesAt = ps07.IndexOf("internal static class _Ps07Rules", StringComparison.Ordinal), ps07DayAt = ps07.IndexOf("internal sealed class _Ps07Day", StringComparison.Ordinal), ps07ClassAt = ps07.IndexOf("public class _PS_07_OpenDrive", StringComparison.Ordinal);
+		Check(ps07If > 0 && ps07RulesAt > 0 && ps07RulesAt < ps07If && ps07DayAt > 0 && ps07DayAt < ps07If && ps07ClassAt > ps07If && ps07.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "PS_07 the internal _Ps07Rules / _Ps07RangeRing / _Ps07Day sit outside #if !PS07_OFFMC and the strategy class inside it");
+		Check(Regex.IsMatch(ps07, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps07, @"\.ToString\(\s*""[hH]{2}:mm"), "PS_07 escapes the colon in TimeSpan formats");
 		string of01 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_OF_01_", StringComparison.Ordinal))), @"//[^\n]*", "");
 		Check(Regex.IsMatch(of01, @"\[Input\]\s*public\s+ESide\s+Side\b") && of01.Contains("public enum ESide { Both, LongOnly, ShortOnly }")
 			&& of01.Contains("if ((Side == ESide.LongOnly && z.Side < 0) || (Side == ESide.ShortOnly && z.Side > 0))") && of01.Contains("skip(\"side-off\""), "OF_01 honours its nested ESide Side with a SKIP side-off line");
