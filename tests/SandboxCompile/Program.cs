@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 81, "gate hosts found: " + hosts);   // 81: PS-02, PS-01, VW-01, AV-02, AV-01, PS-25, PS-19 and DV-23 are full-spec rebuilds (no Gate input, Prog 7.9 item 12); PS-19 (spec 13 Rev 1.2 B1) and DV-23 (spec 14 Rev 1.3 B1) use the own-entry entryOpen() pattern, no hostGate(bool) / entryCutoff()
+		Check(hosts >= 80, "gate hosts found: " + hosts);   // 80: PS-02, PS-01, VW-01, AV-02, AV-01, PS-25, PS-19, DV-23 and PS-22 are full-spec rebuilds (no Gate input, Prog 7.9 item 12); PS-19 (spec 13 Rev 1.2 B1), DV-23 (spec 14 Rev 1.3 B1) and PS-22 (spec 15 Rev 1.2 section 12) use the own-entry entryOpen() pattern, no hostGate(bool) / entryCutoff()
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -229,8 +229,8 @@ static class Program
 			sends += n;
 			Check(n > 0 && bad == 0, name + " calls hostGate(" + string.Join("/", new List<string>(side.Values).ToArray()) + ") before each of its " + n + " entry order calls");
 		}
-		// 88: PS-19 and DV-23 full-spec rebuilds (spec 13 Rev 1.2 / spec 14 Rev 1.3 B1) have no Gate input and send through the own-entry entryOpen() pattern, no hostGate(bool)
-		Check(hosts >= 88, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
+		// 87: PS-19, DV-23 and PS-22 full-spec rebuilds (spec 13 Rev 1.2 / spec 14 Rev 1.3 B1 / spec 15 Rev 1.2 section 12) have no Gate input and send through the own-entry entryOpen() pattern, no hostGate(bool)
+		Check(hosts >= 87, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
 	}
 
 	// Coder 2026-11-22 (owner rule: one attempt per anchor per day). RestingEntry.Step only sees a fill if it runs on the
@@ -1313,8 +1313,8 @@ static class Program
 		}
 		foreach (string b in bad) Console.WriteLine("FAIL " + b);
 		Check(bad.Count == 0, "skip log: every host routes budget, gate, entry window and missing-data skips through the shared helpers (" + bad.Count + " problems)");
-		// gate 88 / entry window 75: PS-19 and DV-23 full-spec rebuilds (no Gate input, own-entry entryOpen(), no hostGate / entryCutoff); missing data 102: A2-12 and DV-23 need no Data2 (spec 14 N8)
-		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 88 && cutHosts >= 75 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
+		// gate 87 / entry window 74: PS-19, DV-23 and PS-22 full-spec rebuilds (no Gate input, own-entry entryOpen(), no hostGate / entryCutoff); missing data 102: A2-12 and DV-23 need no Data2 (spec 14 N8)
+		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 87 && cutHosts >= 74 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
 		// T-SR2 complete: no sandbox source uses the retired enums or ScaleQty (comments aside); the enum homes are ETradeSide / EEntryGate / EGxPreset / ERestStep.
 		var oldRefs = new List<string>();
 		foreach (string f in files)
@@ -1349,7 +1349,7 @@ static class Program
 			else sideBad.Add(name);
 		}
 		foreach (string b in sideBad) Console.WriteLine("FAIL " + b + " declares Side and sends an entry but never calls sideAllows");
-		Check(sideBad.Count == 0 && sideWired >= 12 && sideHosts >= 14,   /* PS-02, PS-01 & OF-01 full spec: nested ESide inputs, checked below */ "Side input honoured via sideAllows: " + sideWired + " entry hosts, " + sideHosts + " declarations (" + sideBad.Count + " omissions)");
+		Check(sideBad.Count == 0 && sideWired >= 11 && sideHosts >= 13,   /* PS-02, PS-01, OF-01 & PS-22 (spec 15 Rev 1.1 B1) full spec: nested ESide inputs, checked below */ "Side input honoured via sideAllows: " + sideWired + " entry hosts, " + sideHosts + " declarations (" + sideBad.Count + " omissions)");
 		string a213src = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_A2_13_", StringComparison.Ordinal)));
 		Check(Regex.Matches(a213src, @"if \(!sideAllows\(Side, side > 0\)\) return;").Count == 2, "A2_13 hold() and fail() both honour Side via sideAllows");
 		// PS-02 full-spec rebuild (spec 01 Rev 1.6, batch-1 plan): typed nested inputs instead of the sandbox enums, Side honoured
@@ -1523,6 +1523,57 @@ static class Program
 		int dv23If = dv23.IndexOf("#if !DV23_OFFMC", StringComparison.Ordinal), dv23RulesAt = dv23.IndexOf("internal static class _Dv23Rules", StringComparison.Ordinal), dv23DayAt = dv23.IndexOf("internal sealed class _Dv23Day", StringComparison.Ordinal), dv23ClassAt = dv23.IndexOf("public class _DV_23_InitialBalanceDraw", StringComparison.Ordinal);
 		Check(dv23If > 0 && dv23RulesAt > 0 && dv23RulesAt < dv23If && dv23DayAt > 0 && dv23DayAt < dv23If && dv23ClassAt > dv23If && dv23.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "DV_23 the internal _Dv23Rules / _Dv23Day sit outside #if !DV23_OFFMC and the strategy class inside it (tests/Dv23Tests)");
 		Check(Regex.IsMatch(dv23, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(dv23, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(dv23, @"\$"""), "DV_23 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
+		// PS-22 full-spec rebuild (spec 15 Rev 1.2, Batch 5 PR 1 of 3): rebuilt in place (file and class kept), typed nested ESide (no ETradeSide Side) and
+		// Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), PS22LE / PS22SE market entries
+		// through entryOpen() (no Gate / ExitMode / Cfg / hostGate / entryCutoff), GX exits only (PS22LS / LT / LX; no host exit orders) with SingleTarget in
+		// R multiples, FlatByHHMM -1, TimeStopMinutes / MaxHoldDays 0, the event calendar on in Create (I1), the composite warm-up count before Composite() (I2),
+		// the roll gate, GxMinutesToNews = minutesToNews() before exitBar, the side-off skip honouring Side, _Ps22Rules / _Ps22Attempt outside #if !PS22_OFFMC.
+		string ps22raw = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_22_", StringComparison.Ordinal)));
+		string ps22 = Regex.Replace(ps22raw, @"//[^\n]*", "");
+		Check(Regex.IsMatch(ps22, @"public class _PS_22_LvnEdgeRejection : _VolumeProfileFuturesBase\b") && ps22.Contains("public _PS_22_LvnEdgeRejection(object _ctx) : base(_ctx)") && ps22.Contains("[IOGMode(IOGMode.Disabled)]"),
+			"PS_22 rebuilt in place: class _PS_22_LvnEdgeRejection on _VolumeProfileFuturesBase, IOG disabled (spec 15 section 14 item 7)");
+		Check(ps22.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }"), "PS_22 sets PortfolioFamily = PS (m-port pm.family)");
+		Check(ps22.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(ps22, @"\boptionalCostFloor\(").Count == 1 && !ps22.Contains("requireCostFloor(")
+			&& ps22.Contains("m_floorResolved = false;") && Regex.IsMatch(ps22, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "PS_22 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw)");
+		Check(Regex.IsMatch(ps22, @"\[Input\]\s*public\s+ESide\s+Side\b") && ps22.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && !Regex.IsMatch(ps22, @"\[Input\]\s*public\s+ETradeSide\s+Side\b") && !ps22.Contains("sideAllows("),
+			"PS_22 uses the nested ESide input (no [Input] ETradeSide Side, no sideAllows; spec 15 Rev 1.1 B1)");
+		Check(ps22.Contains("if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { logSkip(\"side-off\""), "PS_22 honours Side with a side-off skip");
+		Check(ps22.Contains("Side = ESide.Both; CompositeSessions = 20; HvnVeto = false;") && ps22.Contains("DeltaTicksLong = 1; DeltaTicksShort = 1;") && ps22.Contains("CloseHalfFracLong = 0.5; CloseHalfFracShort = 0.5;")
+			&& ps22.Contains("StopBufferTicksLong = 1; StopBufferTicksShort = 1;") && ps22.Contains("TargetRLong = 1.0; TargetRShort = 1.0;") && ps22.Contains("WindowStartHHMM = 945; WindowEndHHMM = 1500;"),
+			"PS_22 typed inputs with the locked defaults: Both, 20 sessions, HvnVeto off, delta 1 tick, upper / lower half, stop buffer 1 tick, TargetR 1.0, window 09:45-15:00");
+		foreach (string pair in new[] { "DeltaTicks", "CloseHalfFrac", "StopBufferTicks", "TargetR" })
+			Check(Regex.IsMatch(ps22, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Long\b") && Regex.IsMatch(ps22, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Short\b"), "PS_22 " + pair + " is a Long / Short input pair (spec 15 section 8.2)");
+		Check(!Regex.IsMatch(ps22, @"\bEEntryGate\b|\bEGxPreset\b|\bhostGate\(|\bentryCutoff\(|\bentryGateNeeds\(|\bhonorExit\(") && !ps22.Contains("Cfg.") && !ps22.Contains("class Ps22Config") && !Regex.IsMatch(ps22, @"\bFlatBy\s*=|\bMaxTradesPerDay\s*="),
+			"PS_22 drops the port's Cfg, Gate, ExitMode, FlatBy and MaxTradesPerDay (no hostGate / entryCutoff)");
+		Check(ps22.Contains("\"PS22LE\", EOrderAction.Buy") && ps22.Contains("\"PS22SE\", EOrderAction.SellShort") && Regex.Matches(ps22, @"OrderCreator\.").Count == 2 && ps22.Contains("GxOrderPrefix = \"PS22\"; createGxOrders();")
+			&& !Regex.IsMatch(ps22, @"EOrderAction\.(Sell|BuyToCover)\b") && !Regex.IsMatch(ps22, @"""PS22(LX|SX|LS|SS|LT|ST)""") && ps22.Contains("(entryOpen() ? m_le : null)?.Send(q);") && ps22.Contains("(entryOpen() ? m_se : null)?.Send(q);")
+			&& ps22.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }"), "PS_22 orders: PS22LE / PS22SE market through entryOpen(); exits are GX's (PS22LS / PS22LT / PS22LX), the host creates no exit order");
+		Check(ps22.Contains("GxConfig.InitialStop = EInitialStop.EntryProvided;") && ps22.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && ps22.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple;") && ps22.Contains("GxConfig.FinalTargetValue = side > 0 ? TargetRLong : TargetRShort;")
+			&& ps22.Contains("GxConfig.BreakEven = EBreakEven.Off;") && ps22.Contains("GxConfig.TrailMode = ETrailMode.None;") && ps22.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && ps22.Contains("GxConfig.FlatByHHMM = -1;")
+			&& ps22.Contains("GxConfig.TimeStopBars = 0; GxConfig.TimeStopMinutes = 0;") && ps22.Contains("GxConfig.MaxHoldDays = 0;") && ps22.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;") && ps22.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);")
+			&& !ps22.Contains("GxInvalidate"),
+			"PS_22 GX: EntryProvided, SingleTarget, FinalTargetUnit RMultiple = TargetRLong / TargetRShort, no BE / trail, FlatByHHMM -1 (15:55 ET), TimeStop / MaxHoldDays 0, Data1 bar minutes, GxInvalidate unused");
+		string ps22entry = Regex.Match(ps22, @"private void marketEntry\([\s\S]*?private void configureGx\(").Value;
+		int ps22Prop = ps22entry.IndexOf("proposeSize(side, entry, structural, widened)", StringComparison.Ordinal), ps22Open = ps22entry.IndexOf("!entryOpen()", StringComparison.Ordinal), ps22Plan = ps22entry.IndexOf("exitPlan(side > 0, entry, structural, q, mkt, name)", StringComparison.Ordinal), ps22Send = ps22entry.IndexOf("?.Send(q);", StringComparison.Ordinal);
+		Check(ps22Prop > 0 && ps22Open > ps22Prop && ps22Plan > ps22Open && ps22Send > ps22Plan && Regex.Matches(ps22entry, @"exitDisarm\(\);").Count >= 2 && ps22.Contains("double entry = m_c5;"),
+			"PS_22 checks the sizer (q > 0) and entryOpen() before exitPlan, plans from the qualifying 5-minute close, then sends in the same CalcBar; an entry not sent drops the GX arm (I3)");
+		Check(Regex.IsMatch(ps22, @"GxMinutesToNews = minutesToNews\(\);\s*exitBar\(\);") && !ps22.Contains("GxMinutesToNews = double.NaN") && ps22.Contains("if (NewsExitMinutes <= 0) return double.NaN;")
+			&& ps22.Contains("return !double.IsNaN(m) && m > 0 && m < NewsExitMinutes + barMinutes(1);"), "PS_22 sets GxMinutesToNews = minutesToNews() before exitBar and tests the NewsExitMinutes window with newsWindow() (PS-25:1069-1074)");
+		Check(ps22.Contains("EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1; EventConfig.blackoutPreMin = 2; EventConfig.blackoutPostMin = 10; EventConfig.blackoutFlatten = false;"),
+			"PS_22 enables the event calendar in Create (tier-1 -2/+10, no flatten; spec 15 Rev 1.1 I1)");
+		Check(ps22.Contains("m_completed = migrationProfiles(1, CompositeSessions).Count;") && ps22.Contains("if (m_completed >= CompositeSessions) { try { comp = Composite(1, CompositeSessions); }") && ps22.Contains("comp.crossesRoll")
+			&& ps22.Contains("if (completed < sessions) return \"warmup\";") && ps22.Contains("\"no-composite\"") && ps22.Contains("\"composite-crosses-roll\""),
+			"PS_22 reads Composite(1, CompositeSessions) only after CompositeSessions completed non-partial Own RTH profiles exist (warmup, no-composite, composite-crosses-roll; spec 15 Rev 1.1 I2)");
+		Check(ps22.Contains("return IsRollWindow(day) || rollOn(1);") && ps22.Contains("RollDetection = ERollDetection.Table; RollTableFromProfile = true;") && !ps22.Contains("sandboxBook(") && !ps22.Contains("portfolioArm(") && !Regex.IsMatch(ps22, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts"),
+			"PS_22 roll gate IsRollWindow(day) || rollOn(1); no sandboxBook, no portfolioArm, no position-size cap");
+		foreach (string key in new[] { "warmup", "no-composite", "composite-crosses-roll", "hvn-veto", "roll-window", "news", "event-blackout", "cutoff", "side-off", "size-0", "attempt-used" })
+			Check(ps22.Contains("\"" + key + "\""), "PS_22 logs the " + key + " skip key (spec 15 section 9)");
+		Check(ps22.Contains("ID + \" CFG v(\"") && ps22.Contains("floorTicks(\" + m_floorTicks") && ps22.Contains("roll(\" + RollDetection") && ps22.Contains("compositeSessions(\" + CompositeSessions") && ps22.Contains("hvnVeto(\" + HvnVeto")
+			&& ps22.Contains("ID + \" LEVEL day(\"") && ps22.Contains("ID + \" SIGNAL side(\"") && ps22.Contains("ID + \" EXIT side(\"") && ps22.Contains("logSignal(ID, side,"), "PS_22 logging: CFG (floorTicks, roll, CompositeSessions, HvnVeto, Side), LEVEL, SIGNAL, EXIT and logSignal lines");
+		int ps22If = ps22.IndexOf("#if !PS22_OFFMC", StringComparison.Ordinal), ps22RulesAt = ps22.IndexOf("internal static class _Ps22Rules", StringComparison.Ordinal), ps22AttAt = ps22.IndexOf("internal sealed class _Ps22Attempt", StringComparison.Ordinal), ps22ClassAt = ps22.IndexOf("public class _PS_22_LvnEdgeRejection", StringComparison.Ordinal);
+		Check(ps22If > 0 && ps22RulesAt > 0 && ps22RulesAt < ps22If && ps22AttAt > 0 && ps22AttAt < ps22If && ps22ClassAt > ps22If && ps22.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "PS_22 the internal _Ps22Rules / _Ps22Attempt sit outside #if !PS22_OFFMC and the strategy class inside it (tests/Ps22Tests)");
+		Check(Regex.IsMatch(ps22, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps22, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(ps22, @"\$"""), "PS_22 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
+		Check(!ps22raw.Contains("GX is not built") && !ps22raw.Contains("GX is specified and not yet in the build") && ps22raw.Contains("// Rules version: specs/strategies/15-ps-22-composite-lvn-edge-rejection.md Rev 1.2"), "PS_22 header names spec 15 Rev 1.2 (no stale 'GX is not built' lines)");
 		// PS-07 full-spec rebuild (spec 10 Rev 1.4, Batch 3): typed nested inputs and Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once
 		// (optionalCostFloor(1) resolved once per run), distinct stop entry order names, GX SingleTarget in R multiples / EX-05 trail with BreakEven Off in every
 		// cell, the 11:30 time stop through GxInvalidate (no host PS07LX / PS07SX, FlatByHHMM never 1130), the pending-stop lifecycle, the 20-session ring,
