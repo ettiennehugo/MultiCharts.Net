@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 83, "gate hosts found: " + hosts);   // 83: PS-02, PS-01, VW-01, AV-02, AV-01 and PS-25 are full-spec rebuilds (no Gate input, Prog 7.9 item 12)
+		Check(hosts >= 82, "gate hosts found: " + hosts);   // 82: PS-02, PS-01, VW-01, AV-02, AV-01, PS-25 and PS-19 are full-spec rebuilds (no Gate input, Prog 7.9 item 12); PS-19 (spec 13 Rev 1.2 B1) uses the own-entry entryOpen() pattern, no hostGate(bool) / entryCutoff()
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -1458,6 +1458,36 @@ static class Program
 			"MT_03 declares no [Input], orders, PortfolioFamily override, cost floor or sizer of its own (inherits PS from PS_08)");
 		Check(!mt03raw.Contains("GX is not built") && !mt03raw.Contains("GX is specified and not yet in the build") && !mt03raw.Contains("_GenericExit is not in this build") && mt03raw.Contains("// Size: inherited from _PS_08_NarrowIbBreak: the #159 shared sizer"),
 			"MT_03 header describes the embedded GX exits inherited from PS_08 (no stale 'GX is not built' lines) and keeps the inherited-sizer line");
+		// PS-19 full-spec rebuild (spec 13 Rev 1.2, Batch 4): rebuilt in place (file and class kept), typed nested ESide / EPs19Level (PoorOnly, AnyPriorExtreme,
+		// NonPoorOnly) and Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), PS19LE / PS19SE
+		// market entries through entryOpen() (no Gate / hostGate / entryCutoff), GX exits only (PS19LS / LT / LX) with SingleTarget in R multiples, FlatByHHMM -1,
+		// TimeStopMinutes / MaxHoldDays 0 (N6), the roll gate IsRollWindow(day) || rollOn(1), GxMinutesToNews = minutesToNews() before exitBar, _Ps19Rules outside #if !PS19_OFFMC.
+		string ps19 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_19_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(Regex.IsMatch(ps19, @"public class _PS_19_PoorHighRun : _VolumeProfileFuturesBase\b") && ps19.Contains("public _PS_19_PoorHighRun(object _ctx) : base(_ctx)") && ps19.Contains("[IOGMode(IOGMode.Disabled)]"),
+			"PS_19 rebuilt in place: class _PS_19_PoorHighRun on _VolumeProfileFuturesBase, IOG disabled (spec 13 section 14 item 6)");
+		Check(ps19.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }"), "PS_19 sets PortfolioFamily = PS (m-port pm.family)");
+		Check(ps19.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(ps19, @"\boptionalCostFloor\(").Count == 1 && !ps19.Contains("requireCostFloor(")
+			&& ps19.Contains("m_floorResolved = false;") && Regex.IsMatch(ps19, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "PS_19 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw)");
+		Check(Regex.IsMatch(ps19, @"\[Input\]\s*public\s+ESide\s+Side\b") && Regex.IsMatch(ps19, @"\[Input\]\s*public\s+EPs19Level\s+LevelMode\b") && ps19.Contains("public enum ESide { Both, LongOnly, ShortOnly }")
+			&& ps19.Contains("public enum EPs19Level { PoorOnly, AnyPriorExtreme, NonPoorOnly }") && ps19.Contains("Side = ESide.Both; LevelMode = EPs19Level.PoorOnly;") && ps19.Contains("TargetRLong = 1.0; TargetRShort = 1.0;")
+			&& ps19.Contains("DeltaMinTicksLong = 2; DeltaMinTicksShort = 2;") && ps19.Contains("DeltaAtrLong = 0.10; DeltaAtrShort = 0.10;") && ps19.Contains("WindowStartHHMM = 945; WindowEndHHMM = 1430;"),
+			"PS_19 typed nested inputs with the locked defaults: Both, PoorOnly (NonPoorOnly = K-FL control), TargetR 1.0, delta max(2 ticks, 0.10 x ATR5), window 09:45-14:30");
+		foreach (string pair in new[] { "PoorFraction", "PoorMinRows", "DeltaMinTicks", "DeltaAtr", "StopAtr", "TargetR" })
+			Check(Regex.IsMatch(ps19, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Long\b") && Regex.IsMatch(ps19, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Short\b"), "PS_19 " + pair + " is a Long / Short input pair (spec 13 section 8.2)");
+		Check(!Regex.IsMatch(ps19, @"\bEEntryGate\b|\bEGxPreset\b|\bhostGate\(|\bentryCutoff\(|\bentryGateNeeds\(") && !ps19.Contains("Cfg.") && !ps19.Contains("class Ps19Config"), "PS_19 drops the port's Cfg, Gate and ExitMode (no hostGate / entryCutoff)");
+		Check(ps19.Contains("\"PS19LE\", EOrderAction.Buy") && ps19.Contains("\"PS19SE\", EOrderAction.SellShort") && Regex.Matches(ps19, @"OrderCreator\.").Count == 2 && ps19.Contains("GxOrderPrefix = \"PS19\"; createGxOrders();")
+			&& !Regex.IsMatch(ps19, @"EOrderAction\.(Sell|BuyToCover)\b") && ps19.Contains("(entryOpen() ? m_le : null)?.Send(q);") && ps19.Contains("(entryOpen() ? m_se : null)?.Send(q);")
+			&& ps19.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }"), "PS_19 orders: PS19LE / PS19SE market through entryOpen(); exits are GX's (PS19LS / PS19LT / PS19LX), the host creates no exit order");
+		Check(ps19.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && ps19.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple;") && ps19.Contains("GxConfig.FinalTargetValue = side > 0 ? TargetRLong : TargetRShort;")
+			&& ps19.Contains("GxConfig.BreakEven = EBreakEven.Off;") && ps19.Contains("GxConfig.TrailMode = ETrailMode.None;") && ps19.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && ps19.Contains("GxConfig.FlatByHHMM = -1;")
+			&& ps19.Contains("GxConfig.TimeStopMinutes = 0;") && ps19.Contains("GxConfig.MaxHoldDays = 0;") && ps19.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;") && ps19.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);"),
+			"PS_19 GX: SingleTarget, FinalTargetUnit RMultiple = TargetRLong / TargetRShort, no BE / trail, FlatByHHMM -1 (15:55 ET), TimeStopMinutes / MaxHoldDays 0 (N6), Data1 bar minutes");
+		Check(Regex.IsMatch(ps19, @"double gxStop = exitPlan\(side > 0, entry, structural, q, mkt, name\);") && ps19.Contains("double tick = tickSize(), entry = m_c5;"), "PS_19 exitPlan takes the qualifying 5-minute close as the planned entry (N3)");
+		Check(Regex.IsMatch(ps19, @"GxMinutesToNews = minutesToNews\(\);\s*exitBar\(\);") && !ps19.Contains("GxMinutesToNews = double.NaN") && ps19.Contains("if (NewsExitMinutes <= 0) return double.NaN;"), "PS_19 sets GxMinutesToNews = minutesToNews() before exitBar (R2)");
+		Check(ps19.Contains("return IsRollWindow(day) || rollOn(1);") && !ps19.Contains("sandboxBook(") && !ps19.Contains("portfolioArm(") && !Regex.IsMatch(ps19, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts"), "PS_19 roll gate IsRollWindow(day) || rollOn(1); no sandboxBook, no portfolioArm, no position-size cap");
+		int ps19If = ps19.IndexOf("#if !PS19_OFFMC", StringComparison.Ordinal), ps19RulesAt = ps19.IndexOf("internal static class _Ps19Rules", StringComparison.Ordinal), ps19AttAt = ps19.IndexOf("internal sealed class _Ps19Attempt", StringComparison.Ordinal), ps19ClassAt = ps19.IndexOf("public class _PS_19_PoorHighRun", StringComparison.Ordinal);
+		Check(ps19If > 0 && ps19RulesAt > 0 && ps19RulesAt < ps19If && ps19AttAt > 0 && ps19AttAt < ps19If && ps19ClassAt > ps19If && ps19.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "PS_19 the internal _Ps19Rules / _Ps19Attempt sit outside #if !PS19_OFFMC and the strategy class inside it (tests/Ps19Tests)");
+		Check(Regex.IsMatch(ps19, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps19, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(ps19, @"\$"""), "PS_19 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
 		// PS-07 full-spec rebuild (spec 10 Rev 1.4, Batch 3): typed nested inputs and Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once
 		// (optionalCostFloor(1) resolved once per run), distinct stop entry order names, GX SingleTarget in R multiples / EX-05 trail with BreakEven Off in every
 		// cell, the 11:30 time stop through GxInvalidate (no host PS07LX / PS07SX, FlatByHHMM never 1130), the pending-stop lifecycle, the 20-session ring,
