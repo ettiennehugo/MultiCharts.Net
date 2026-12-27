@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 82, "gate hosts found: " + hosts);   // 82: PS-02, PS-01, VW-01, AV-02, AV-01, PS-25 and PS-19 are full-spec rebuilds (no Gate input, Prog 7.9 item 12); PS-19 (spec 13 Rev 1.2 B1) uses the own-entry entryOpen() pattern, no hostGate(bool) / entryCutoff()
+		Check(hosts >= 81, "gate hosts found: " + hosts);   // 81: PS-02, PS-01, VW-01, AV-02, AV-01, PS-25, PS-19 and DV-23 are full-spec rebuilds (no Gate input, Prog 7.9 item 12); PS-19 (spec 13 Rev 1.2 B1) and DV-23 (spec 14 Rev 1.3 B1) use the own-entry entryOpen() pattern, no hostGate(bool) / entryCutoff()
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -229,7 +229,8 @@ static class Program
 			sends += n;
 			Check(n > 0 && bad == 0, name + " calls hostGate(" + string.Join("/", new List<string>(side.Values).ToArray()) + ") before each of its " + n + " entry order calls");
 		}
-		Check(hosts >= 89, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
+		// 88: PS-19 and DV-23 full-spec rebuilds (spec 13 Rev 1.2 / spec 14 Rev 1.3 B1) have no Gate input and send through the own-entry entryOpen() pattern, no hostGate(bool)
+		Check(hosts >= 88, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
 	}
 
 	// Coder 2026-11-22 (owner rule: one attempt per anchor per day). RestingEntry.Step only sees a fill if it runs on the
@@ -441,7 +442,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 84, "sandboxBook windows on the GX cutoff: " + books);   // 84: AV-02, AV-01, OF-01, PS-25 and PS-07 full-spec rebuilds have no sandboxBook
+			Check(books >= 83, "sandboxBook windows on the GX cutoff: " + books);   // 83: AV-02, AV-01, OF-01, PS-25, PS-07 and DV-23 full-spec rebuilds have no sandboxBook
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -1312,7 +1313,8 @@ static class Program
 		}
 		foreach (string b in bad) Console.WriteLine("FAIL " + b);
 		Check(bad.Count == 0, "skip log: every host routes budget, gate, entry window and missing-data skips through the shared helpers (" + bad.Count + " problems)");
-		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 89 && cutHosts >= 76 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
+		// gate 88 / entry window 75: PS-19 and DV-23 full-spec rebuilds (no Gate input, own-entry entryOpen(), no hostGate / entryCutoff); missing data 102: A2-12 and DV-23 need no Data2 (spec 14 N8)
+		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 88 && cutHosts >= 75 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
 		// T-SR2 complete: no sandbox source uses the retired enums or ScaleQty (comments aside); the enum homes are ETradeSide / EEntryGate / EGxPreset / ERestStep.
 		var oldRefs = new List<string>();
 		foreach (string f in files)
@@ -1488,6 +1490,39 @@ static class Program
 		int ps19If = ps19.IndexOf("#if !PS19_OFFMC", StringComparison.Ordinal), ps19RulesAt = ps19.IndexOf("internal static class _Ps19Rules", StringComparison.Ordinal), ps19AttAt = ps19.IndexOf("internal sealed class _Ps19Attempt", StringComparison.Ordinal), ps19ClassAt = ps19.IndexOf("public class _PS_19_PoorHighRun", StringComparison.Ordinal);
 		Check(ps19If > 0 && ps19RulesAt > 0 && ps19RulesAt < ps19If && ps19AttAt > 0 && ps19AttAt < ps19If && ps19ClassAt > ps19If && ps19.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "PS_19 the internal _Ps19Rules / _Ps19Attempt sit outside #if !PS19_OFFMC and the strategy class inside it (tests/Ps19Tests)");
 		Check(Regex.IsMatch(ps19, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps19, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(ps19, @"\$"""), "PS_19 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
+		// DV-23 full-spec rebuild (spec 14 Rev 1.3, Batch 4 PR 3 of 3): rebuilt in place (file and class kept), typed nested ESide and Long / Short pairs,
+		// PortfolioFamily = PS, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), DV23LE / DV23SE market entries through entryOpen()
+		// (no Gate / ExitMode / hostGate / entryCutoff / sandboxBook), GX exits only (DV23LS / LT / LX) with SingleTarget in Points (FinalTargetValue = |target - entry|),
+		// FlatByHHMM -1, TimeStopMinutes / MaxHoldDays 0 (N6), the roll gate, GxMinutesToNews = minutesToNews() before exitBar, no Data2, _Dv23Rules outside #if !DV23_OFFMC.
+		string dv23 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_DV_23_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(Regex.IsMatch(dv23, @"public class _DV_23_InitialBalanceDraw : _VolumeProfileFuturesBase\b") && dv23.Contains("public _DV_23_InitialBalanceDraw(object _ctx) : base(_ctx)") && dv23.Contains("[IOGMode(IOGMode.Disabled)]"),
+			"DV_23 rebuilt in place: class _DV_23_InitialBalanceDraw on _VolumeProfileFuturesBase, IOG disabled (spec 14 section 14 item 7)");
+		Check(dv23.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }"), "DV_23 sets PortfolioFamily = PS (m-port pm.family; catalogue family PS)");
+		Check(dv23.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(dv23, @"\boptionalCostFloor\(").Count == 1 && !dv23.Contains("requireCostFloor(")
+			&& dv23.Contains("m_floorResolved = false;") && Regex.IsMatch(dv23, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "DV_23 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw)");
+		Check(Regex.IsMatch(dv23, @"\[Input\]\s*public\s+ESide\s+Side\b") && dv23.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && dv23.Contains("Side = ESide.Both; TouchInclusive = true;") && dv23.Contains("DecisionHHMM = 1030;")
+			&& dv23.Contains("StopIbLong = 0.25; StopIbShort = 0.25;") && dv23.Contains("TargetOffsetTicksLong = 1; TargetOffsetTicksShort = 1;") && Regex.IsMatch(dv23, @"\[Input\]\s*public\s+bool\s+TouchInclusive\b"),
+			"DV_23 typed nested inputs with the locked defaults: Both, decision 10:30 ET, StopIb 0.25, target offset 1 tick, inclusive touch");
+		foreach (string pair in new[] { "StopIb", "TargetOffsetTicks" })
+			Check(Regex.IsMatch(dv23, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Long\b") && Regex.IsMatch(dv23, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Short\b"), "DV_23 " + pair + " is a Long / Short input pair (spec 14 section 8.2)");
+		Check(!Regex.IsMatch(dv23, @"\bEEntryGate\b|\bEGxPreset\b|\bhostGate\(|\bentryCutoff\(|\bentryGateNeeds\(|\bsandboxBook\(|\bRestingEntry\b|m_resting") && !dv23.Contains("IsExist(2)") && !dv23.Contains("logMissingData(") && !dv23.Contains("BarsOfData(2)"),
+			"DV_23 drops the port's Gate, ExitMode, hostGate / entryCutoff, sandboxBook / RestingEntry and the Data2 requirement (locked item 6)");
+		Check(dv23.Contains("\"DV23LE\", EOrderAction.Buy") && dv23.Contains("\"DV23SE\", EOrderAction.SellShort") && Regex.Matches(dv23, @"OrderCreator\.").Count == 2 && Regex.Matches(dv23, @"Contracts\.UserSpecified").Count == 2
+			&& dv23.Contains("GxOrderPrefix = \"DV23\"; createGxOrders();") && !Regex.IsMatch(dv23, @"EOrderAction\.(Sell|BuyToCover)\b") && !dv23.Contains("\"DV23LX\"") && !dv23.Contains("\"DV23LT\"") && !dv23.Contains("\"DV23LS\"")
+			&& dv23.Contains("(entryOpen() ? m_le : null)?.Send(q);") && dv23.Contains("(entryOpen() ? m_se : null)?.Send(q);") && dv23.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }"),
+			"DV_23 orders: DV23LE / DV23SE market through entryOpen(); exits are GX's (DV23LS / DV23LT / DV23LX), the host creates no exit order");
+		Check(dv23.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && dv23.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;") && dv23.Contains("GxConfig.FinalTargetValue = Math.Abs(target - entry);")
+			&& dv23.Contains("GxConfig.BreakEven = EBreakEven.Off;") && dv23.Contains("GxConfig.TrailMode = ETrailMode.None;") && dv23.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && dv23.Contains("GxConfig.FlatByHHMM = -1;")
+			&& dv23.Contains("GxConfig.TimeStopMinutes = 0;") && dv23.Contains("GxConfig.MaxHoldDays = 0;") && dv23.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;") && dv23.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);"),
+			"DV_23 GX: SingleTarget, FinalTargetUnit Points = |target - planned entry|, no BE / trail, FlatByHHMM -1 (15:55 ET), TimeStopMinutes / MaxHoldDays 0 (N6), Data1 bar minutes");
+		Check(Regex.IsMatch(dv23, @"GxMinutesToNews = minutesToNews\(\);\s*exitBar\(\);") && !dv23.Contains("GxMinutesToNews = double.NaN") && dv23.Contains("if (NewsExitMinutes <= 0) return double.NaN;"), "DV_23 sets GxMinutesToNews = minutesToNews() before exitBar (R2)");
+		Check(dv23.Contains("return IsRollWindow(day) || rollOn(1);") && !dv23.Contains("portfolioArm(") && !Regex.IsMatch(dv23, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts"), "DV_23 roll gate IsRollWindow(day) || rollOn(1); no portfolioArm, no position-size cap");
+		Check(dv23.Contains("public static bool IsDecisionBar(TimeSpan closeEt, int decisionHhmm) { return closeEt > Hhmm(decisionHhmm) && closeEt <= RthEnd && FiveMinuteClose(closeEt); }")
+			&& dv23.Contains("return inclusive ? high >= ibHigh : high > ibHigh;") && dv23.Contains("if (side == 0) return \"at-mid\";") && dv23.Contains("m_st.Decide(side);"),
+			"DV_23 decides on the first 5-minute close strictly after DecisionHHMM, inclusive touch, at-mid no trade, one decision per session (locked items 1-4, 8)");
+		int dv23If = dv23.IndexOf("#if !DV23_OFFMC", StringComparison.Ordinal), dv23RulesAt = dv23.IndexOf("internal static class _Dv23Rules", StringComparison.Ordinal), dv23DayAt = dv23.IndexOf("internal sealed class _Dv23Day", StringComparison.Ordinal), dv23ClassAt = dv23.IndexOf("public class _DV_23_InitialBalanceDraw", StringComparison.Ordinal);
+		Check(dv23If > 0 && dv23RulesAt > 0 && dv23RulesAt < dv23If && dv23DayAt > 0 && dv23DayAt < dv23If && dv23ClassAt > dv23If && dv23.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "DV_23 the internal _Dv23Rules / _Dv23Day sit outside #if !DV23_OFFMC and the strategy class inside it (tests/Dv23Tests)");
+		Check(Regex.IsMatch(dv23, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(dv23, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(dv23, @"\$"""), "DV_23 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
 		// PS-07 full-spec rebuild (spec 10 Rev 1.4, Batch 3): typed nested inputs and Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once
 		// (optionalCostFloor(1) resolved once per run), distinct stop entry order names, GX SingleTarget in R multiples / EX-05 trail with BreakEven Off in every
 		// cell, the 11:30 time stop through GxInvalidate (no host PS07LX / PS07SX, FlatByHHMM never 1130), the pending-stop lifecycle, the 20-session ring,
