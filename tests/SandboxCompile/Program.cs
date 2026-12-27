@@ -978,11 +978,11 @@ static class Program
 				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
-		Check(flatBy == 136, "futures studies that select GX FlatBy: " + flatBy);
-		Check(gx == 136, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold, +1 OF-01 full-spec, +1 PS-24 full-spec, +1 PS-07 full-spec, +1 PS-08 full-spec)");
+		Check(flatBy == 137, "futures studies that select GX FlatBy: " + flatBy);
+		Check(gx == 137, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold, +1 OF-01 full-spec, +1 PS-24 full-spec, +1 PS-07 full-spec, +1 PS-08 full-spec, +1 A2-12 full-spec)");
 		Check(hold == HoldOvernightByOwner.Count && hold == 19 && gx == flatBy, "owner's multi-day studies set to HoldOvernight: " + hold + "; every FlatBy study calls exitBar()");
 		Check(own == 1, "own-order flat-by studies that select GX FlatBy (YV-11): " + own);
-		Check(mf >= 13, "mustFlatten studies found: " + mf);   // 13: OF-01 full-spec rebuild flattens through GX FlatBy only
+		Check(mf >= 12, "mustFlatten studies found: " + mf);   // 12: OF-01 and A2-12 full-spec rebuilds flatten through GX FlatBy only
 	}
 
 	// Owner 2026-11-22 11:48 CT ("Keep all 5 holding overnight"): holds approved although the catalogue entry window is intraday.
@@ -1493,6 +1493,43 @@ static class Program
 		int ps07If = ps07.IndexOf("#if !PS07_OFFMC", StringComparison.Ordinal), ps07RulesAt = ps07.IndexOf("internal static class _Ps07Rules", StringComparison.Ordinal), ps07DayAt = ps07.IndexOf("internal sealed class _Ps07Day", StringComparison.Ordinal), ps07ClassAt = ps07.IndexOf("public class _PS_07_OpenDrive", StringComparison.Ordinal);
 		Check(ps07If > 0 && ps07RulesAt > 0 && ps07RulesAt < ps07If && ps07DayAt > 0 && ps07DayAt < ps07If && ps07ClassAt > ps07If && ps07.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "PS_07 the internal _Ps07Rules / _Ps07RangeRing / _Ps07Day sit outside #if !PS07_OFFMC and the strategy class inside it");
 		Check(Regex.IsMatch(ps07, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps07, @"\.ToString\(\s*""[hH]{2}:mm"), "PS_07 escapes the colon in TimeSpan formats");
+		// A2-12 full-spec rebuild (spec 12 Rev 1.4, Batch 4 PR 1 of 3): in place; typed nested ESide / EA212VwapAnchor and Long / Short pairs, PortfolioFamily = VW,
+		// the no-cost-row Warning once, market entries A212LE / A212SE only (GX owns A212LS / SS / LX / SX), the VWAP-cross exit through GxInvalidate,
+		// flat by 15:55 ET, the RTH sVWAP / sTWAP / RTH-only ATR30 in _A212Rules outside #if !A212_OFFMC, no Data2 requirement.
+		string a212 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_A2_12_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(a212.Contains("protected override string PortfolioFamily { get { return \"VW\"; } }"), "A2_12 sets PortfolioFamily = VW (m-port pm.family; catalogue family VW)");
+		Check(a212.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(a212, @"optionalCostFloor\(").Count == 1 && !a212.Contains("requireCostFloor(")
+			&& a212.Contains("m_floorResolved = false;") && Regex.IsMatch(a212, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "A2_12 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw)");
+		Check(Regex.IsMatch(a212, @"\[Input\]\s*public\s+ESide\s+Side\b") && Regex.IsMatch(a212, @"\[Input\]\s*public\s+EA212VwapAnchor\s+VwapAnchor\b") && Regex.IsMatch(a212, @"\[Input\]\s*public\s+bool\s+VwapCrossExit\b")
+			&& a212.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && a212.Contains("public enum EA212VwapAnchor { RthLocal, ChartSession }")
+			&& a212.Contains("Side = ESide.Both; VwapAnchor = EA212VwapAnchor.RthLocal; VwapCrossExit = true;") && a212.Contains("DecisionHHMM = 1100; AtrLength = 14;") && !a212.Contains("EDeltaMin"),
+			"A2_12 uses the spec's typed nested inputs; defaults Both, RthLocal, VWAP-cross exit on, decision 11:00 ET, AtrLength 14 (the port's EDeltaMin is gone)");
+		foreach (string pair in new[] { "DeltaMin", "StopAtr" })
+			Check(Regex.IsMatch(a212, @"\[Input\]\s*public\s+double\s+" + pair + @"Long\b") && Regex.IsMatch(a212, @"\[Input\]\s*public\s+double\s+" + pair + @"Short\b") && Regex.IsMatch(a212, pair + @"Long = ([\d.]+); " + pair + @"Short = \1;"), "A2_12 " + pair + " is a Long / Short input pair with equal defaults (spec 12 section 8.2)");
+		Check(a212.Contains("\"A212LE\", EOrderAction.Buy") && a212.Contains("\"A212SE\", EOrderAction.SellShort") && Regex.Matches(a212, @"OrderCreator\.").Count == 2 && Regex.Matches(a212, @"Contracts\.UserSpecified").Count == 2
+			&& !a212.Contains("\"A212LX\"") && !a212.Contains("\"A212SX\"") && !a212.Contains("\"A212LS\"") && !a212.Contains("\"A212SS\"") && !Regex.IsMatch(a212, @"EOrderAction\.(Sell|BuyToCover)\b")
+			&& a212.Contains("GxOrderPrefix = \"A212\"; createGxOrders();") && !a212.Contains("sendExits") && !a212.Contains("mustFlatten()"),
+			"A2_12 order names: A212LE / A212SE market entries only; exits are GX's (A212LS / SS / LX / SX), the host creates no exit order and has no local sendExits / mustFlatten");
+		string a212Gx = a212.Substring(Math.Max(0, a212.IndexOf("private void configureGx()", StringComparison.Ordinal)));
+		Check(a212Gx.Contains("GxConfig.InitialStop = EInitialStop.EntryProvided;") && a212Gx.Contains("GxConfig.TargetMode = ETargetMode.None;") && a212Gx.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.RMultiple;")
+			&& a212Gx.Contains("GxConfig.BreakEven = EBreakEven.Off;") && a212Gx.Contains("GxConfig.TrailMode = ETrailMode.None;") && a212Gx.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;")
+			&& a212Gx.Contains("GxConfig.TimeStopBars = 0;") && a212Gx.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;") && !Regex.IsMatch(a212, @"GxConfig\.FlatByHHMM\s*=") && a212.Contains("mkt.BarMinutes = barMinutes(1);"),
+			"A2_12 GX: EntryProvided stop, no target, BreakEven Off, no trail, flat by 15:55 ET (FlatByHHMM default), NewsExitMinutes, BarMinutes = Data1");
+		Check(a212.Contains("GxInvalidate = true; m_crossed = true;") && a212.Contains("_A212Rules.VwapCrossDue(m_side, close, vw, _A212Rules.InRth(et) && _A212Rules.BucketEnd(etClose))") && a212.Contains("else if (GxInvalidate) GxInvalidate = false;")
+			&& a212.Contains("return gxReason == \"INVALIDATE\" ? \"VWAP-CROSS\" : gxReason;"), "A2_12 VWAP-cross exit: GxInvalidate on a bucket-ending RTH bar whose close is across sVWAP, cleared when flat, logged as VWAP-CROSS");
+		Check(Regex.IsMatch(a212, @"GxMinutesToNews = minutesToNews\(\);\s*exitBar\(\);") && !a212.Contains("GxMinutesToNews = double.NaN") && a212.Contains("if (NewsExitMinutes <= 0) return double.NaN;"), "A2_12 sets GxMinutesToNews = minutesToNews() before exitBar (R2)");
+		Check(a212.Contains("return IsRollWindow(day) || rollOn(1);") && !a212.Contains("sandboxBook(") && !a212.Contains("RestingEntry") && !a212.Contains("portfolioArm(") && !Regex.IsMatch(a212, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts"),
+			"A2_12 roll gate IsRollWindow(day) || rollOn(1); no sandboxBook / RestingEntry / portfolioArm, no position-size cap");
+		Check(!a212.Contains("IsExist(2)") && !a212.Contains("logMissingData(") && !a212.Contains("BarsOfData(2)") && !a212.Contains("Vw01RthVwapAccumulator") && a212.Contains("internal sealed class A212RthVwapAccumulator"),
+			"A2_12 needs no Data2 (locked item 6) and keeps its own A212RthVwapAccumulator (no VW-01 reference, I4)");
+		Check(a212.Contains("double w = volume > 0 ? volume : ticks > 0 ? ticks : 0;") && a212.Contains("_A212Rules.Accumulate(m_st, m_atr30, etClose, Bars.High[0], Bars.Low[0], Bars.Close[0], Bars.VolumeValue, Bars.TicksValue);") && a212.Contains("return closeEt > RthFrom && closeEt <= RthEnd;")
+			&& a212.Contains("return !decided && InRth(closeEt);") && a212.Contains("day.Bar(et, high, low, close, volume, ticks);") && a212.Contains("atr30.Add(closeEt, high, low, close);") && a212.Contains("DateTime t = closeEt.AddMinutes(-1);"),
+			"A2_12 sVWAP (Ticks fallback) through 16:00 ET and sTWAP through the decision bar on ET close time > 09:30; ATR30 buckets on RTH-only bars keyed on close time - 1 minute (I1-I3, R1, item 8)");
+		Check(a212.Contains("public bool Roll(DateTime day)") && a212.Contains("public void Reset() { Day = DateTime.MinValue; Vwap.Reset(); TwapSum = 0; TwapN = 0; Decided = false; }") && Regex.Matches(a212, @"m_atr30\.Clear\(").Count == 1
+			&& a212.Contains("m_st.Reset(); m_atr30.Clear(AtrLength);"), "A2_12 resets only sVWAP / sTWAP / the decision daily; the ATR30 buckets are cleared once per run in StartCalc (carried across sessions, B2)");
+		int a212If = a212.IndexOf("#if !A212_OFFMC", StringComparison.Ordinal), a212RulesAt = a212.IndexOf("internal static class _A212Rules", StringComparison.Ordinal), a212DayAt = a212.IndexOf("internal sealed class _A212Day", StringComparison.Ordinal), a212ClassAt = a212.IndexOf("public class _A2_12_VwapTwapDivergence", StringComparison.Ordinal);
+		Check(a212If > 0 && a212RulesAt > 0 && a212RulesAt < a212If && a212DayAt > 0 && a212DayAt < a212If && a212ClassAt > a212If && a212.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "A2_12 the internal _A212Rules / A212RthVwapAccumulator / A212Atr30 / _A212Day sit outside #if !A212_OFFMC and the strategy class inside it (tests/A212Tests)");
+		Check(Regex.IsMatch(a212, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(a212, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(a212, @"\$""") && a212.Contains("[IOGMode(IOGMode.Disabled)]"), "A2_12 escapes the colon in TimeSpan formats; no interpolated strings; IOG disabled");
 		string of01 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_OF_01_", StringComparison.Ordinal))), @"//[^\n]*", "");
 		Check(Regex.IsMatch(of01, @"\[Input\]\s*public\s+ESide\s+Side\b") && of01.Contains("public enum ESide { Both, LongOnly, ShortOnly }")
 			&& of01.Contains("if ((Side == ESide.LongOnly && z.Side < 0) || (Side == ESide.ShortOnly && z.Side > 0))") && of01.Contains("skip(\"side-off\""), "OF_01 honours its nested ESide Side with a SKIP side-off line");
