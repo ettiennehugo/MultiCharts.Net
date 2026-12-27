@@ -581,6 +581,8 @@ namespace PowerLanguage.Strategy
 		public enum EAcceptancePolicy { CatalogueDefault, BigWinnerTrend }
 
 		private const string ID = "PS-01";
+		// M-PORT: the portfolio family (Batch 1 Portfolio Trader run published family() empty); PS = the profile-structure family.
+		protected override string PortfolioFamily { get { return "PS"; } }
 		private const string RulesVersion = "spec02-rev1.7";
 		private const string SizeZeroReason = "size 0 (sizer)";
 

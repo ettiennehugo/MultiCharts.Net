@@ -64,7 +64,8 @@
 // While open: exitBar when section 13 says GX, otherwise sendExits.
 //
 // ## 13. Exits
-// Exit orders: GX, inherited from PS-25. Stop and the 15m +2 sigma target (rail price minus entry, in points). Time stop 41 Data2 bars (41 x 15 = 615 minutes). Flat at the session value end.
+// Exit orders: GX, inherited from PS-25 (rebuilt to spec 07 Rev 1.2, 2026-12-26). MT-07 pins the Sigma2Rail exit in code (exitMode): the 15m +2 sigma target strictly beyond the entry (rail price minus entry, in points). Time stop 41 Data2 bars (41 x 15 = 615 minutes). Flat by 15:55 ET.
+// Long-only in code (allowShort false; htfAccepted(dir) and targetBlock(dir, target) refuse shorts), whatever the inherited Side input says. Entries, stops and acceptance come from the rebuilt base: dvpAccepted on the 15m VAH rail, the farther stop, AttemptScope; MT-07 / KD-05 need native re-validation.
 // Hard stop: the catalogue stop, widened to the instrument cost floor.
 // Target: the catalogue target when it is a price known at the signal.
 // Time exit: the catalogue clock, taken from the session API when the rule says the session end.
@@ -75,7 +76,7 @@
 // Unsuitable: outside that session, and a roll day when the rule skips rolls.
 //
 // ## 15. Dependencies
-// Base class: _PS_25_AcceptBeyondRail
+// Base class: _PS_25_AcceptBeyondRail (PortfolioFamily inherited: "PS").
 // Engines enabled: set in Create.
 // Engine settings enabled: set in code. They are not strategy inputs.
 //
@@ -194,14 +195,20 @@ namespace PowerLanguage.Strategy
 			int st = double.IsNaN(vah) ? 0 : m_htf >= 2 ? 2 : 1;
 			if (st != m_htfLogState) { m_htfLogState = st; if (journalOn()) trace(ETraceLevel.Journal, "MT-07 60m DVP " + (st == 0 ? "no fit (warm-up or the window crosses a roll)" : st == 2 ? "accepted above VAH " + vah.ToString("0.00") : "not accepted, VAH " + vah.ToString("0.00"))); }
 		}
-		protected override bool htfAccepted() { return m_htf >= 2; }
+		// Spec 07 section 3a (rev 1.1 B2): the hooks carry the direction. MT-07 stays long-only in code (allowShort false, not an input default):
+		// the 60m acceptance exists only above the VAH, so a short is never HTF-accepted and its target is blocked.
+		protected override bool htfAccepted(int dir) { return dir > 0 && m_htf >= 2; }
+		protected override bool allowShort() { return false; }
+		// Spec 07 section 3a: the base's primary TrailEx05 cell has no target, so targetBlock would never run; MT-07 pins its +2 sigma exit in code.
+		protected override EPs25Exit exitMode() { return EPs25Exit.Sigma2Rail; }
 		// Coder 2026-11-22 (Analyst MT-07 retest: 22 of 36 trades on the +2 sigma target, 13 filled on the bar after entry): the PS-25
 		// rule now runs on the 15m stream (signalDs), not on 1-minute bars whose 240-bar fit made sigma a few points; and the catalogue's
 		// "the 15m target rail lies inside the HTF next-rail distance" is applied: the target may not sit beyond the nearest 60m rail
 		// above Data1 C(t-1). No 60m rail above (NaN distance) leaves the target free.
 		protected override int signalDs() { return 2; }
-		protected override string targetBlock(double target)
+		protected override string targetBlock(int dir, double target)
 		{
+			if (dir < 0) return "MT-07 is long-only: no short target";
 			double dist = dvpHtfNextRailDistAtr(HtfDs, 1);
 			DvpSnapshot s = dvpSnapshot(HtfDs);
 			if (double.IsNaN(dist) || s == null || !(s.atr > 0)) return null;
