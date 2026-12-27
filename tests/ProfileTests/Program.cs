@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using PM = Extracted.ProfileMath;
 
 // Spec VPB-1 / VPB-2 / VPB-6 / VPB-7 unit tests on synthetic histograms with hand-computed results.
-static class Program
+static partial class Program
 {
 	static int s_fail, s_pass;
 	static void Check(bool ok, string what) { if (ok) s_pass++; else { s_fail++; Console.WriteLine("FAIL " + what); } }
@@ -166,6 +166,7 @@ static class Program
 			Check(PM.Prominence(new double[] { 1, 3, 3, 1 }, 0.12, hv, lv) && hv.Count == 1 && hv[0][0] == 1, "DV-T12b plateau: left edge of a flat top is the peak (strict left, >= right)");
 		}
 
+		TestPercentileNodes();
 		Console.WriteLine($"ProfileTests: {s_pass} passed, {s_fail} failed");
 		return s_fail == 0 ? 0 : 1;
 	}

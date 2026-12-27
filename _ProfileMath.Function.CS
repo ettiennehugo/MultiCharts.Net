@@ -304,6 +304,57 @@ namespace PowerLanguage.Function
 			return true;
 		}
 
+		/// <summary>VPB-10 percentile HVN / LVN spans of _VolumeProfileBase on smoothed rows (prices ascending, vols the smoothed
+		/// row volumes; the sparse fallback rows need not be evenly spaced). HVN = a maximal run of rows with vols &gt;= hvnFloor
+		/// whose price span is at least minWidth; entry {a, b, peak}, peak = the first highest row of the run. LVN = a local minimum
+		/// with vols &lt;= lvnCeil, expanded over the adjacent rows &lt;= lvnCeil, whose span is at least minWidth and at most
+		/// maxLvnWidth, and that is an interior valley: an HVN ends at or below its low row and another starts at or above its high
+		/// row. Entry {a, b, trough}. There is no distance cap between the valley and those HVNs: on a smooth multi-session
+		/// composite the shoulders from an HVN (&gt;= the high percentile) down to the trough (&lt;= the low percentile) are tens of
+		/// ticks wide, so a cap of a few ticks dropped every real LVN. The profile tails (rows below the lowest HVN or above the
+		/// highest HVN) never form an LVN. Both lists are cleared and refilled in ascending row order.</summary>
+		public static void PercentileNodes(double[] prices, double[] vols, double hvnFloor, double lvnCeil, double minWidth, double maxLvnWidth,
+			List<int[]> hvn, List<int[]> lvn)
+		{
+			hvn.Clear(); lvn.Clear();
+			int n = prices == null || vols == null ? 0 : Math.Min(prices.Length, vols.Length);
+			int i = 0;
+			while (i < n)
+			{
+				if (vols[i] < hvnFloor) { i++; continue; }
+				int a = i;
+				while (i < n && vols[i] >= hvnFloor) i++;
+				int b = i - 1;
+				if (!spanAtLeast(prices, a, b, minWidth)) continue;
+				int peak = a;
+				for (int k = a + 1; k <= b; k++) if (vols[k] > vols[peak]) peak = k;
+				hvn.Add(new[] { a, b, peak });
+			}
+			if (hvn.Count == 0) return;
+			int lowestHvnEnd = hvn[0][1], highestHvnStart = hvn[hvn.Count - 1][0];
+			for (int t = 0; t < n; t++)
+			{
+				if (vols[t] > lvnCeil) continue;
+				if (!((t == 0 || vols[t] <= vols[t - 1]) && (t == n - 1 || vols[t] <= vols[t + 1]))) continue;   // local minimum
+				int a = t;
+				while (a > 0 && vols[a - 1] <= lvnCeil) a--;
+				int b = t;
+				while (b < n - 1 && vols[b + 1] <= lvnCeil) b++;
+				if (!spanAtLeast(prices, a, b, minWidth)) continue;
+				if (lowestHvnEnd > a || highestHvnStart < b) continue;   // a tail: no HVN below or none above
+				if (prices[b] - prices[a] > maxLvnWidth) continue;       // one LVN must not swallow the profile
+				lvn.Add(new[] { a, b, t });
+				t = b;   // skip the rest of this valley
+			}
+		}
+
+		private const double NODE_SPAN_EPSILON = 1e-12;   // same tolerance as _VolumeProfileBase.PRICE_EPSILON
+
+		private static bool spanAtLeast(double[] prices, int a, int b, double minWidth)
+		{
+			return minWidth <= 0 || (prices[b] - prices[a]) + NODE_SPAN_EPSILON >= minWidth;
+		}
+
 		private static void putNode(List<double[]> list, int at, int index, double prominence)
 		{
 			if (at < list.Count) { double[] e = list[at]; if (e != null && e.Length >= 2) { e[0] = index; e[1] = prominence; return; } list[at] = new double[] { index, prominence }; return; }
