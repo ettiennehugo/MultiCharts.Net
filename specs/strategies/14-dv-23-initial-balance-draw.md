@@ -2,7 +2,9 @@
 
 > **Percent inputs are fractions (0–1), per PR #200.** Every percentage input in this spec is a fraction from 0 to 1 (1 = 100%): `RiskPct` 0.01, `AllocationPct` 0 = class default (0.5 futures), `MaxAdvPct` 0.2, M-PORT `TotalRiskCapPct` 0.1. No 0–100 values and no /100 formulas. `StopIbLong` / `StopIbShort` (0.25 / 0.4) are IB-range multiples, not percentages.
 
-**Rev 1.0 (draft), Sunday 27 Dec 2026 (CT).** First Batch 4 spec for DV-23 (build-order row 14 on the *Strategy-planning phase* Page, "Full catalogue implementation queue"), written for Coder's technical review and Ettienne's §14 decisions. Checked against `origin/main` @ `21621c5` (after PR #252 merged the Batch 3 specs): `specs/trading-idea-catalogue.md` (DV-23, §2.1–2.3), `specs/strategies/00-programme-overview.md` rev 1.29, `specs/strategies/11-ps-08-narrow-ib-extension.md` rev 1.4 (format; IB host), and the live code (`_VolumeProfileFuturesBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_GenericExit.Strategy.CS`, `sandbox/_DV_23_InitialBalanceDraw.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS`, `tests/SandboxCompile/Program.cs`). Every class, method, property and enum named below was read on that commit. The Batch 3 review lessons (Coder's B1–B6, I1–I12, nits 1–10, and the conditional-pass re-check R1 / R2) are built in. Rules the sources did not settle are marked **PROPOSED** and listed in §14. Docs only: no code, spec source or `PLStudies.csproj` is changed by this spec.
+**Rev 1.1 (locked), Sunday 27 Dec 2026 (CT).** Rev 1.1 locks all seven §14 items with Ettienne's approval of 2026-12-27 ("Looks good"), which also confirmed the Batch 4 scope (A2-12, PS-19, DV-23, build-order rows 12–14): the decision is the first 5-minute close strictly after the decision time; a touch of an IB extreme counts as traded; a close exactly at the IB midpoint is no trade; one decision per session; for the 11:00 cell the untouched test still runs from 10:30; Data1 only; rebuild `sandbox/_DV_23_InitialBalanceDraw.Strategy.CS` in place. The body is aligned with these choices, and §14 now lists the locked decisions; 0 open questions remain. Awaiting Coder's technical review on Draft PR #253. Docs only.
+
+**Rev 1.0 (draft), Sunday 27 Dec 2026 (CT).** First Batch 4 spec for DV-23 (build-order row 14 on the *Strategy-planning phase* Page, "Full catalogue implementation queue"), written for Coder's technical review and Ettienne's §14 decisions. Checked against `origin/main` @ `21621c5` (after PR #252 merged the Batch 3 specs): `specs/trading-idea-catalogue.md` (DV-23, §2.1–2.3), `specs/strategies/00-programme-overview.md` rev 1.29, `specs/strategies/11-ps-08-narrow-ib-extension.md` rev 1.4 (format; IB host), and the live code (`_VolumeProfileFuturesBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_GenericExit.Strategy.CS`, `sandbox/_DV_23_InitialBalanceDraw.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS`, `tests/SandboxCompile/Program.cs`). Every class, method, property and enum named below was read on that commit. The Batch 3 review lessons (Coder's B1–B6, I1–I12, nits 1–10, and the conditional-pass re-check R1 / R2) are built in. Rules the sources did not settle were marked **PROPOSED** and listed in §14; Rev 1.1 locks them with Ettienne's approval of 2026-12-27. Docs only: no code, spec source or `PLStudies.csproj` is changed by this spec.
 
 ## 1. Purpose and edge (with sources)
 - **Mechanism.** When neither IB extreme has been traded after the IB completes, price inside the IB is drawn toward the IB extreme on its side of the IB midpoint (guest claim: a 96.4% chance that the day hits either the IB low or the IB high). A high touch rate does not imply edge: the target is near and the stop is wide, so the payoff decides (Cat. DV-23).
@@ -13,7 +15,7 @@
 
 ## 2. Instruments and timeframes
 - **Markets.** ES/NQ; IB 09:30–10:30, 5m (Cat. DV-23). ES first; NQ as correlated replication (Prog §6 item 8).
-- **Chart layout (as the sandbox port).** Data1 = @ES 1-minute (24h Globex template), dxFeed continuous unadjusted, plus a separate **1-day** series named by `AdvDataStream` for `ThreeCap` (§6). The port requires Data2 (`IsExist(2)`) but reads only Data1; it treats a Data1 bar as a 5-minute close when `((int)tod.TotalMinutes) % 5 == 0`. **PROPOSED (§14 item 6):** keep Data1 1-minute and detect 5-minute closes by the ET minute modulo 5 on the bar end time, with no Data2 required; or add Data2 = 5-minute and read closed Data2 bars with `HtfClosedBar(2, …)`.
+- **Chart layout (as the sandbox port).** Data1 = @ES 1-minute (24h Globex template), dxFeed continuous unadjusted, plus a separate **1-day** series named by `AdvDataStream` for `ThreeCap` (§6). The port requires Data2 (`IsExist(2)`) but reads only Data1; it treats a Data1 bar as a 5-minute close when `((int)tod.TotalMinutes) % 5 == 0`. **Locked (§14 item 6):** keep Data1 1-minute and detect 5-minute closes by the ET minute modulo 5 on the bar end time, with no Data2 required; or add Data2 = 5-minute and read closed Data2 bars with `HtfClosedBar(2, …)`.
 - **Bar time.** MultiCharts stamps a minute bar with its end time; the IB is the RTH bars closing in (09:30, 10:30] (`_VolumeProfileFuturesBase.Strategy.CS:385`).
 - **GX `ExitMarket.BarMinutes`.** Data1 minutes, `barMinutes(1)` (`barMinutes(int ds)` is a private helper copied into each strategy, like `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS:1099`, not a base-class member).
 - **Data.** 1m · W-M (Cat. DV-23).
@@ -24,13 +26,13 @@
 | Item | Target (this spec) | Code on `main` |
 |---|---|---|
 | IB | `Session.ibHigh` / `ibLow` once `Session.ibComplete` | same |
-| Untouched test | Since 10:30, no Data1 bar with high ≥ IBH or low ≤ IBL (**PROPOSED** inclusive touch, §14 item 2) | `Bars.High[0] > Session.ibHigh || Bars.Low[0] < Session.ibLow` sets `m_broke` (strict) |
-| Decision time | First 5-minute close after the decision time: 10:30 primary, 11:00 sweep (**PROPOSED**, §14 item 1) | `tod >= RthStart + 60 min` and minute % 5 == 0, so the 10:30 bar itself qualifies |
+| Untouched test | Since 10:30, no Data1 bar with high ≥ IBH or low ≤ IBL (locked inclusive touch, §14 item 2) | `Bars.High[0] > Session.ibHigh || Bars.Low[0] < Session.ibLow` sets `m_broke` (strict) |
+| Decision time | First 5-minute close after the decision time: 10:30 primary, 11:00 sweep (locked, §14 item 1) | `tod >= RthStart + 60 min` and minute % 5 == 0, so the 10:30 bar itself qualifies |
 | Side | close > IB mid → long; close < IB mid → short; close = mid → no trade | `buy = Close > mid`, otherwise short (a close at the mid sells) |
 | Entry | Market next bar | `DV23LE` / `DV23SE` through `hostGate(bool)` |
 | Stop | IB mid ∓ `StopIb` × IB range (0.25; sweep {0.25, 0.4}), cost-floored | `mid − 0.25 × w` / `mid + 0.25 × w`, `widen` |
 | Target | IBH − 1 tick (long) / IBL + 1 tick (short) | same |
-| Attempts | One decision per session (**PROPOSED**, §14 item 4) | `m_done` set only by a size-0 skip or `sandboxBook()` returning `Done`; `m_resting.On` is never set, so after an exit the port can enter again the same day |
+| Attempts | One decision per session (locked, §14 item 4) | `m_done` set only by a size-0 skip or `sandboxBook()` returning `Done`; `m_resting.On` is never set, so after an exit the port can enter again the same day |
 | Resting book | Drop `sandboxBook()` / `RestingEntry` (market entries only) | `sandboxBook()` called first in `CalcBar`; counted in `:444` `books` |
 | Exits | Embedded `_GenericExit` | GX (`arm`, `exitBar()`, `FinalTargetUnit = Points`) |
 | Inputs | Typed nested enums; no `Gate` / `ExitMode` preset inputs | `Gate`, `ExitMode` |
@@ -38,7 +40,7 @@
 | PortfolioFamily | `"PS"` (Cat. DV-23 "family PS") | no override |
 | IOG | `[IOGMode(IOGMode.Disabled)]` | present |
 
-### Rebuild in place (PROPOSED, §14 item 7)
+### Rebuild in place (locked, §14 item 7)
 - Keep the file and class name `sandbox/_DV_23_InitialBalanceDraw.Strategy.CS` / `_DV_23_InitialBalanceDraw` and rebuild it in place. No derived class depends on it.
 - Drop `sandboxBook()` and `RestingEntry`, replace `hostGate(bool)` / `entryCutoff()` with the own-entry `entryOpen()` pattern, and keep the GX exits.
 
@@ -51,9 +53,9 @@
 ## 4. Entry rules (long shown; the short side is written out in §5a)
 All checks run on a closed Data1 bar.
 1. **IB.** Wait until `Session.ibComplete` and `Session.IbRange > 0`. IBH = `Session.ibHigh`, IBL = `Session.ibLow`, mid = (IBH + IBL) / 2, w = IBH − IBL.
-2. **Untouched since 10:30.** From the first Data1 bar closing after 10:30 ET, set `touched` when a bar's high ≥ IBH or low ≤ IBL (**PROPOSED** inclusive, §14 item 2). Once touched, no DV-23 trade that session (skip `ib-touched`). Track this in a member variable.
-3. **Decision bar.** The first 5-minute close **after** `DecisionHHMM` (default 1030, so the 10:35 bar; sweep 1100, so the 11:05 bar) (**PROPOSED**, §14 item 1). The 10:30 bar is the last IB bar, so "after 10:30" excludes it. One decision per session.
-4. **Side.** Decision close > mid → long. Decision close < mid → short. Decision close = mid → no trade (skip `at-mid`) (**PROPOSED**, §14 item 3).
+2. **Untouched since 10:30.** From the first Data1 bar closing after 10:30 ET, set `touched` when a bar's high ≥ IBH or low ≤ IBL (locked inclusive, §14 item 2). Once touched, no DV-23 trade that session (skip `ib-touched`). Track this in a member variable.
+3. **Decision bar.** The first 5-minute close **after** `DecisionHHMM` (default 1030, so the 10:35 bar; sweep 1100, so the 11:05 bar) (locked, §14 item 1). The 10:30 bar is the last IB bar, so "after 10:30" excludes it. One decision per session.
+4. **Side.** Decision close > mid → long. Decision close < mid → short. Decision close = mid → no trade (skip `at-mid`) (locked, §14 item 3).
 5. **Target room.** Long target = IBH − `TargetOffsetTicksLong` × tick (1). If the target is not at least 1 tick above the decision close, skip `no-target`.
 6. **Gates.** No entry on a roll-window day (`IsRollWindow(day) || rollOn(1)`, `day` = `tradingDayKey(Bars.Time[0])`, as `sandbox/_PS_02_BalanceBreakClose.Strategy.CS:893`; `IsRollWindow` returns `false` when no roll window is built, `_CustomSignal.Strategy.CS:3502`), during `EventBlackout`, inside the `NewsExitMinutes` window, or inside the `NoEntryMinutesBeforeFlat` window; while a position is open; or when `Side` blocks the side (`side-off`).
 7. **Entry.** Market next bar `DV23LE` (`m_le`). `exitPlan` is called in the same `CalcBar` as the entry `Send`. The decision is consumed when the order is sent, or when the sizer returns q = 0, or on a `no-target` / `at-mid` skip at the decision bar.
@@ -69,7 +71,7 @@ All checks run on a closed Data1 bar.
 | **No target behind entry** | §4 step 5. A fill that gaps past the final target is not caught by the planned-entry check: GX skips the target and turns the trail on (`_GenericExit.Strategy.CS:862–866`); with `TrailMode = None` the position is then managed by the stop and the 15:55 flat-by. Log such a close with GX's reason. | Coder Batch 3 review nit 7 |
 | **Break-even / trail** | None. `GxConfig.BreakEven = EBreakEven.Off` (the default `AfterT1`, `_GenericExit.Strategy.CS:58`, with no T1 falls back to `AtTrigger` at +1 R, `:610–611`). `GxConfig.TrailMode = ETrailMode.None`. | Coder Batch 3 review B3 |
 | **Time exit** | Flat by **15:55 ET** (`GxConfig.SessionExit = ESessionExit.FlatBy`), early close RTH close − 5 min. | Cat. §2.1 |
-| **Attempts** | One decision per session (**PROPOSED**, §14 item 4). No re-entry after an exit. | Cat. DV-23 "first 5m close" |
+| **Attempts** | One decision per session (locked, §14 item 4). No re-entry after an exit. | Cat. DV-23 "first 5m close" |
 | **Pending entries** | None: the entry is a market order, so there is no pending stop-entry lifecycle. | — |
 | **Adds** | None. | Prog §7.7 |
 | **GX configuration** | The exit settings are `protected ExitConfig GxConfig` (`_CustomSignal.Strategy.CS:7526`). `mkt.BarKind = EGxBarKind.Minute`, `mkt.BarMinutes = barMinutes(1)`. `GxConfig.InitialStop = EInitialStop.EntryProvided`, `GxConfig.TargetMode = ETargetMode.SingleTarget`, `GxConfig.FinalTargetUnit = ETriggerUnit.Points` (the default is `RMultiple`, `_GenericExit.Strategy.CS:53`), `GxConfig.FinalTargetValue = Math.Abs(target − entry)`, `GxConfig.BreakEven = EBreakEven.Off`, `GxConfig.TrailMode = ETrailMode.None`, `GxConfig.SessionExit = ESessionExit.FlatBy`, `GxConfig.TimeStopBars = 0`, `GxConfig.NewsExitMinutes = NewsExitMinutes`. Order prefix `GxOrderPrefix = "DV23"`. Before every `exitBar()`, set `GxMinutesToNews = minutesToNews()`, with a private helper matching `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS:706,1062` and `sandbox/_PS_02_BalanceBreakClose.Strategy.CS:859,1173`: `minutesToNews()` returns `double.NaN` when `NewsExitMinutes <= 0` or no event calendar is available, otherwise `EventCalendar.MinutesTo(EEventTier.T1)`. `NaN` means no news exit (`_CustomSignal.Strategy.CS:7531–7532`), right only while `NewsExitMinutes` is 0; an unconditional `double.NaN` would make `NewsExitMinutes` (0–120) a no-op. `exitBar()` runs on every closed Data1 bar before any entry decision. | Prog §7.1; Coder Batch 3 review B2, B3; re-check R2 |
@@ -107,7 +109,7 @@ Individual native `[Input]` properties only. Multi-value choices are typed neste
 | `DecisionHHMM` | int | 1030 | ET HHMM | valid HHMM, 1030 ≤ value ≤ 1400 | Sweep axis {1030, 1100} | Decision time; entry on the first 5-minute close after it |
 | `StopIbLong` / `StopIbShort` | double | 0.25 | × IB range | > 0 | Sweep axis {0.25, 0.4} | Stop beyond the IB midpoint |
 | `TargetOffsetTicksLong` / `TargetOffsetTicksShort` | int | 1 | ticks | ≥ 0 | Fixed (Cat. DV-23) | Target inside the IB extreme |
-| `TouchInclusive` | bool | true (PROPOSED) | — | true, false | Fixed | true: high ≥ IBH or low ≤ IBL counts as touched; false: the port's strict > / < |
+| `TouchInclusive` | bool | true (locked) | — | true, false | Fixed | true: high ≥ IBH or low ≤ IBL counts as touched; false: the port's strict > / < |
 | `NewsExitMinutes` | int | 0 | minutes | 0–120 | Fixed | Pre-release exit |
 | `NoEntryMinutesBeforeFlat` | int | 25 | minutes | ≥ 0 | Fixed | Entry cut-off before flat-by |
 | `SizingMode`, `AllocationPct`, `RiskPct`, `MaxAdvPct`, `FixedContracts`, `AdvDataStream` | as Prog §7.8.1 | ThreeCap, 0, 0.01, 0.2, 2, 0 | fractions / contracts / Data index | as Prog §7.8.1 | Fixed | #159 shared sizer |
@@ -153,14 +155,15 @@ Prog §6 plus the Cat. DV-23 Gate-3 kill. `catalogue-default`. Per-side reportin
 ## 13. Header mapping
 After the IB (09:30–10:30 ET), if neither IB extreme has been traded since 10:30, the first 5-minute close after the decision time (10:30 primary, 11:00 sweep) above the IB midpoint buys (below it sells), market next bar. Stop: IB mid ∓ `StopIb` × IB range, cost-floored. Target: IBH − 1 tick (short: IBL + 1 tick). Flat by 15:55 ET. One decision per session.
 
-## 14. Open questions for Ettienne
-1. **Decision bar.** **Recommended:** the first 5-minute close strictly after the decision time (10:35 for 10:30; 11:05 for 11:00), because the 10:30 bar is the last IB bar. Alternative: the port, which allows the 10:30 bar itself.
-2. **"Traded" IB extreme.** **Recommended:** a touch counts (high ≥ IBH or low ≤ IBL), matching "hit". Alternative: the port's strict > / < (`TouchInclusive = false`).
-3. **Close at the midpoint.** **Recommended:** no trade (skip `at-mid`). The port sells when the close equals the mid.
-4. **Attempts.** **Recommended:** one decision per session, no re-entry after an exit. The port can re-enter after an exit because its resting book is never switched on.
-5. **Decision-time sweep at 11:00.** **Recommended:** the untouched test still runs from 10:30, and the decision is the first 5-minute close after 11:00.
-6. **Data2.** **Recommended:** Data1 1-minute only, 5-minute closes detected by the ET minute modulo 5. Alternative: add Data2 = 5-minute and read closed Data2 bars.
-7. **File.** **Recommended:** rebuild `sandbox/_DV_23_InitialBalanceDraw.Strategy.CS` in place, keeping the file and class name.
+## 14. Locked decisions (Ettienne, 2026-12-27)
+0 open questions remain. Ettienne approved all seven recommended defaults on 2026-12-27 ("Looks good"), and confirmed the Batch 4 scope.
+1. **Decision bar — locked: strictly after the decision time.** The first 5-minute close strictly after the decision time (10:35 for 10:30; 11:05 for 11:00), because the 10:30 bar is the last IB bar; not the port, which allows the 10:30 bar itself. (§4 step 3.)
+2. **"Traded" IB extreme — locked: a touch counts.** High ≥ IBH or low ≤ IBL counts as traded (`TouchInclusive` default true), matching "hit"; not the port's strict > / <. (§4 step 2.)
+3. **Close at the midpoint — locked: no trade.** A decision close equal to the IB midpoint is no trade (skip `at-mid`). The port sells in that case. (§4 step 4.)
+4. **Attempts — locked: one decision per session.** One decision per session, no re-entry after an exit. (§5.)
+5. **Decision-time sweep at 11:00 — locked: untouched test from 10:30.** The untouched test still runs from 10:30, and the decision is the first 5-minute close after 11:00. (§4 steps 2–3.)
+6. **Data2 — locked: Data1 only.** Data1 1-minute only, 5-minute closes detected by the ET minute modulo 5. (§2.)
+7. **File — locked: rebuild in place.** Rebuild `sandbox/_DV_23_InitialBalanceDraw.Strategy.CS` in place, keeping the file and class name. (Current code.)
 
 ## 15. Sources
 Cat. DV-23, §2.1–2.3; `specs/strategies/00-programme-overview.md` rev 1.29 §3–§8; `specs/strategies/11-ps-08-narrow-ib-extension.md` rev 1.4; `specs/m-port-spec.md`; code on `origin/main` @ `21621c5`: `_VolumeProfileFuturesBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_GenericExit.Strategy.CS`, `sandbox/_DV_23_InitialBalanceDraw.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS`, `tests/SandboxCompile/Program.cs`, `tests/RepoLintTests/Program.cs`.

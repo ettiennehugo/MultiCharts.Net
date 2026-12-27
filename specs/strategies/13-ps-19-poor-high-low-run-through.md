@@ -2,7 +2,9 @@
 
 > **Percent inputs are fractions (0–1), per PR #200.** Every percentage input in this spec is a fraction from 0 to 1 (1 = 100%): `RiskPct` 0.01, `AllocationPct` 0 = class default (0.5 futures), `MaxAdvPct` 0.2, M-PORT `TotalRiskCapPct` 0.1, `PoorFractionLong` / `PoorFractionShort` 0.5 (the `IsPoorHigh` / `IsPoorLow` fraction). No 0–100 values and no /100 formulas. `DeltaAtrLong` / `DeltaAtrShort` and `StopAtrLong` / `StopAtrShort` are ATR multiples, and `TargetRLong` / `TargetRShort` is an R multiple, not percentages.
 
-**Rev 1.0 (draft), Sunday 27 Dec 2026 (CT).** First Batch 4 spec for PS-19 (build-order row 13 on the *Strategy-planning phase* Page, "Full catalogue implementation queue"), written for Coder's technical review and Ettienne's §14 decisions. Checked against `origin/main` @ `21621c5` (after PR #252 merged the Batch 3 specs): `specs/trading-idea-catalogue.md` (PS-19, §2.1–2.3), `specs/strategies/00-programme-overview.md` rev 1.29, `specs/strategies/09-ps-24-overnight-break-and-go.md` rev 1.3 (format; same break-and-go shape), `docs/engines-manual.md` §3.25 (example 22), and the live code (`_VolumeProfileFuturesBase.Strategy.CS`, `_VolumeProfileBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_GenericExit.Strategy.CS`, `sandbox/_PS_19_PoorHighRun.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS`, `tests/SandboxCompile/Program.cs`). Every class, method, property and enum named below was read on that commit. The Batch 3 review lessons (Coder's B1–B6, I1–I12, nits 1–10, and the conditional-pass re-check R1 / R2) are built in. Rules the sources did not settle are marked **PROPOSED** and listed in §14. Docs only: no code, spec source or `PLStudies.csproj` is changed by this spec.
+**Rev 1.1 (locked), Sunday 27 Dec 2026 (CT).** Rev 1.1 locks all seven §14 items with Ettienne's approval of 2026-12-27 ("Looks good"), which also confirmed the Batch 4 scope (A2-12, PS-19, DV-23, build-order rows 12–14): catalogue δ = max(2 ticks, 0.10 × ATR5); primary target 1.0 R with the sweep {0.75, 1, 1.5}; simple-mean ATR5; the window tested on the 5-minute close time, inclusive of 14:30; a gate-blocked first qualifying close still uses the day's signal; rebuild `sandbox/_PS_19_PoorHighRun.Strategy.CS` in place; `LevelMode = AnyPriorExtreme` control input, default `PoorOnly`. The body is aligned with these choices, and §14 now lists the locked decisions; 0 open questions remain. Awaiting Coder's technical review on Draft PR #253. Docs only.
+
+**Rev 1.0 (draft), Sunday 27 Dec 2026 (CT).** First Batch 4 spec for PS-19 (build-order row 13 on the *Strategy-planning phase* Page, "Full catalogue implementation queue"), written for Coder's technical review and Ettienne's §14 decisions. Checked against `origin/main` @ `21621c5` (after PR #252 merged the Batch 3 specs): `specs/trading-idea-catalogue.md` (PS-19, §2.1–2.3), `specs/strategies/00-programme-overview.md` rev 1.29, `specs/strategies/09-ps-24-overnight-break-and-go.md` rev 1.3 (format; same break-and-go shape), `docs/engines-manual.md` §3.25 (example 22), and the live code (`_VolumeProfileFuturesBase.Strategy.CS`, `_VolumeProfileBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_GenericExit.Strategy.CS`, `sandbox/_PS_19_PoorHighRun.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS`, `tests/SandboxCompile/Program.cs`). Every class, method, property and enum named below was read on that commit. The Batch 3 review lessons (Coder's B1–B6, I1–I12, nits 1–10, and the conditional-pass re-check R1 / R2) are built in. Rules the sources did not settle were marked **PROPOSED** and listed in §14; Rev 1.1 locks them with Ettienne's approval of 2026-12-27. Docs only: no code, spec source or `PLStudies.csproj` is changed by this spec.
 
 ## 1. Purpose and edge (with sources)
 - **Mechanism.** A poor (flat, unfinished) high has resting buy stops above it. Once price trades through, those stops fill and add momentum. The *break*, not the magnet, is the edge (Cat. PS-19, "Why it might work").
@@ -24,13 +26,13 @@
 |---|---|---|
 | Level | Prior RTH profile high when `IsPoorHigh(prior)`; low when `IsPoorLow(prior)` | same (`PriorRthProfile()`, skipped when `prior.crossesRoll`) |
 | Poor test | `IsPoorHigh(e, fraction, minRows)` defaults 0.5 / 2, exposed as inputs | defaults (not exposed) |
-| Window | 5-minute bar close time in [09:45, 14:30] ET (**PROPOSED**, §14 item 4) | Data1 `tod` in [`Cfg.from` 09:45, `Cfg.to` 14:30] |
+| Window | 5-minute bar close time in [09:45, 14:30] ET (locked, §14 item 4) | Data1 `tod` in [`Cfg.from` 09:45, `Cfg.to` 14:30] |
 | Signal | First closed 5m close ≥ level + δ (long) | first qualifying close, `m_done = true` |
-| δ | max(2 ticks, 0.10 × ATR5) (**PROPOSED**, §14 item 1) | `deltaTicks = 2` |
+| δ | max(2 ticks, 0.10 × ATR5) (locked, §14 item 1) | `deltaTicks = 2` |
 | Entry | Market next bar | `PS19LE` / `PS19SE` through `hostGate(bool)` |
 | Stop | 0.5 × ATR5 back inside the level, cost-floored | `lvl − side × 0.5 × atr`, widened by `optionalCostFloor(1)` |
-| ATR5 | Simple mean of the last 14 closed 5-minute true ranges (**PROPOSED**, §14 item 3) | `averageTrueRange(BarsOfData(2), 14)` (simple mean, `_CustomSignal.Strategy.CS:6865–6876`) |
-| Target | b × R, primary 1.0 (**PROPOSED**, §14 item 2); sweep {0.75, 1, 1.5} | `Cfg.targetR = 1.0` |
+| ATR5 | Simple mean of the last 14 closed 5-minute true ranges (locked, §14 item 3) | `averageTrueRange(BarsOfData(2), 14)` (simple mean, `_CustomSignal.Strategy.CS:6865–6876`) |
+| Target | b × R, primary 1.0 (locked, §14 item 2); sweep {0.75, 1, 1.5} | `Cfg.targetR = 1.0` |
 | Exits | Embedded `_GenericExit` | GX already used (`takeGx`, `exitBar()`, `ESessionExit.FlatBy`) |
 | Attempts | One trade per day, both sides together | `m_done` |
 | Side | Long and short, `Side` input | long and short, no `Side` input |
@@ -39,7 +41,7 @@
 | PortfolioFamily | `"PS"` | no override (publishes `""`) |
 | IOG | `[IOGMode(IOGMode.Disabled)]` | present |
 
-### Rebuild in place (PROPOSED, §14 item 6)
+### Rebuild in place (locked, §14 item 6)
 - Keep the file and class name `sandbox/_PS_19_PoorHighRun.Strategy.CS` / `_PS_19_PoorHighRun` and rebuild it in place. No derived class depends on it.
 - Replace the `hostGate(bool buy)` / `entryCutoff()` entry path with the own-entry `entryOpen()` pattern used by the Batch 3 rebuilds (§7, §12), drop the `Cfg` class in favour of native inputs, and keep the GX exits.
 
@@ -47,7 +49,7 @@
 - **F-PROF.** `VpExtra PriorRthProfile()` (`_VolumeProfileFuturesBase.Strategy.CS:551`, last completed RTH Own profile, null unless `OwnProfileWindow == Rth`); `bool IsPoorHigh(VpExtra e, double fraction = 0.5, int minRows = 2)` and `IsPoorLow` (`_VolumeProfileBase.Strategy.CS:1125,1132`: the extreme row and at least `minRows` rows inside it each hold ≥ fraction × mean row volume). Keep `DevelopingSource = EDevelopingSource.Own` and `OwnProfileWindow = EOwnProfileWindow.Rth` in `Create()` and again in `StartCalc` (saved chart inputs replace `Create()` values), as the port does.
 - **F-SESS.** `IsRth()`, `ToEastern`, `GlobexDate`, `tradingDayKey`.
 - **M-MTF.** Closed 5-minute Data2 bars (§2).
-- **ATR5 (PROPOSED, §14 item 3).** `averageTrueRange(BarsOfData(2), 14)`, the simple mean of the last 14 closed 5-minute true ranges, as the port and Batch 3 (spec 09 §14 item 3).
+- **ATR5 (locked, §14 item 3).** `averageTrueRange(BarsOfData(2), 14)`, the simple mean of the last 14 closed 5-minute true ranges, as the port and Batch 3 (spec 09 §14 item 3).
 - **M-EVENT** for the tier-1 blackout and `NewsExitMinutes`; **M-INSTR** for the cost floor and margin rows.
 - **Generic exit:** embedded `_GenericExit`. `_GenericExit` is not changed.
 - **IOG:** keep `[IOGMode(IOGMode.Disabled)]`.
@@ -55,10 +57,10 @@
 ## 4. Entry rules (long shown; the short side is written out in §5a)
 All checks run on a closed Data1 bar; the signal logic runs once per new closed 5-minute Data2 bar.
 1. **Level.** At the first bar of each trading day, read `prior = PriorRthProfile()`. `L` = `prior.high` when `prior` is not null, `!prior.crossesRoll` and `IsPoorHigh(prior, PoorFractionLong, PoorMinRowsLong)`; otherwise there is no long level today (skip `no-poor-high` once). A prior profile that crosses a roll splice is skipped (Cat. PS-19 "skip the first session after a splice").
-2. **Window.** The 5-minute bar's ET close time is in [09:45, 14:30] (Cat. PS-19 "during 09:45–14:30"; **PROPOSED** inclusive end and 5-minute close time, §14 item 4). The port tests the Data1 bar's `tod`. The 09:45 start already satisfies the shared 09:30–09:45 block.
+2. **Window.** The 5-minute bar's ET close time is in [09:45, 14:30] (Cat. PS-19 "during 09:45–14:30"; locked inclusive end and 5-minute close time, §14 item 4). The port tests the Data1 bar's `tod`. The 09:45 start already satisfies the shared 09:30–09:45 block.
 3. **Signal.** The first closed 5-minute close ≥ `L + δ` inside the window (Cat. PS-19).
-4. **δ (PROPOSED, §14 item 1).** δ = max(`DeltaMinTicksLong` × tick, `DeltaAtrLong` × ATR5) = max(2 ticks, 0.10 × ATR5), the catalogue §2.1 definition of δ. The port's fixed 2 ticks equals only the floor.
-5. **Gates.** No entry on a roll-window day (`IsRollWindow(day) || rollOn(1)`, `day` = `tradingDayKey(Bars.Time[0])`, as `sandbox/_PS_02_BalanceBreakClose.Strategy.CS:893`; `IsRollWindow` returns `false` when no roll window is built, `_CustomSignal.Strategy.CS:3502`), during `EventBlackout`, inside the `NewsExitMinutes` window, or inside the `NoEntryMinutesBeforeFlat` window; while a position is open; when the day's attempt is used; or when `Side` blocks the side (`side-off`). **PROPOSED (§14 item 5):** a qualifying close that a gate blocks still uses the day's "first" signal, as the port's `m_done` does for rolls; the skip is logged with the gate's key.
+4. **δ (locked, §14 item 1).** δ = max(`DeltaMinTicksLong` × tick, `DeltaAtrLong` × ATR5) = max(2 ticks, 0.10 × ATR5), the catalogue §2.1 definition of δ. The port's fixed 2 ticks equals only the floor.
+5. **Gates.** No entry on a roll-window day (`IsRollWindow(day) || rollOn(1)`, `day` = `tradingDayKey(Bars.Time[0])`, as `sandbox/_PS_02_BalanceBreakClose.Strategy.CS:893`; `IsRollWindow` returns `false` when no roll window is built, `_CustomSignal.Strategy.CS:3502`), during `EventBlackout`, inside the `NewsExitMinutes` window, or inside the `NoEntryMinutesBeforeFlat` window; while a position is open; when the day's attempt is used; or when `Side` blocks the side (`side-off`). **Locked (§14 item 5):** a qualifying close that a gate blocks still uses the day's "first" signal, as the port's `m_done` does for rolls; the skip is logged with the gate's key.
 6. **Entry.** Market next bar `PS19LE` (`m_le`) at the close of the qualifying 5-minute bar. `exitPlan` is called in the same `CalcBar` as the entry `Send`. The attempt is consumed when the order is sent, or when the sizer returns q = 0.
 7. **Side.** `Side` (nested `ESide { Both, LongOnly, ShortOnly }`, default `Both`).
 
@@ -67,7 +69,7 @@ All checks run on a closed Data1 bar; the signal logic runs once per new closed 
 |---|---|---|
 | **Initial stop** | Long stop = `L − StopAtrLong × ATR5` (0.5), i.e. 0.5 × ATR5 back below the poor high; widened to `optionalCostFloor(1)` ticks from the entry when shorter. `PS19LS`. | Cat. PS-19 |
 | **Cost floor / no-cost row** | `optionalCostFloor(1)`, resolved once per run. A symbol with no row in `InstrumentConfig.costs` logs **one startup `Warning`** and keeps running with the stop unchanged; a symbol with a cost row keeps its floor. | Ettienne 2026-12-20 |
-| **Target** | Limit `PS19LT` at entry + `TargetRLong` × R, R = entry − stop. Catalogue sweep b ∈ {0.75, 1, 1.5}; primary 1.0 (**PROPOSED**, §14 item 2). Whole position. | Cat. PS-19 |
+| **Target** | Limit `PS19LT` at entry + `TargetRLong` × R, R = entry − stop. Catalogue sweep b ∈ {0.75, 1, 1.5}; primary 1.0 (locked, §14 item 2). Whole position. | Cat. PS-19 |
 | **Break-even / trail** | None. `GxConfig.BreakEven = EBreakEven.Off` (the default `AfterT1`, `_GenericExit.Strategy.CS:58`, with no T1 falls back to `AtTrigger` at +1 R, `:610–611`). `GxConfig.TrailMode = ETrailMode.None`. | Coder Batch 3 review B3 |
 | **Time exit** | Flat by **15:55 ET** (`GxConfig.SessionExit = ESessionExit.FlatBy`), early close RTH close − 5 min. | Cat. §2.1; port |
 | **Attempts** | One trade per day, both sides together (port `m_done`). | Port |
@@ -106,13 +108,13 @@ Individual native `[Input]` properties only. Multi-value choices are typed neste
 | Input | Type | Default | Units | Range | Fixed/Tuned | Purpose / effect |
 |---|---|---|---|---|---|---|
 | `Side` | enum `ESide { Both, LongOnly, ShortOnly }` | Both | — | Both, LongOnly, ShortOnly | Fixed | Direction filter |
-| `LevelMode` | enum `EPs19Level { PoorOnly, AnyPriorExtreme }` | PoorOnly | — | PoorOnly, AnyPriorExtreme | Control (PROPOSED, §14 item 7) | `AnyPriorExtreme` trades the same rule at the prior RTH high/low whether or not it is poor (the catalogue's control) |
+| `LevelMode` | enum `EPs19Level { PoorOnly, AnyPriorExtreme }` | PoorOnly | — | PoorOnly, AnyPriorExtreme | Control (locked, §14 item 7) | `AnyPriorExtreme` trades the same rule at the prior RTH high/low whether or not it is poor (the catalogue's control) |
 | `PoorFractionLong` / `PoorFractionShort` | double | 0.5 | fraction of mean row volume | 0–1 | Fixed (`IsPoorHigh` default) | Poor-extreme test |
 | `PoorMinRowsLong` / `PoorMinRowsShort` | int | 2 | rows | ≥ 1 | Fixed (`IsPoorHigh` default) | Rows inside the extreme |
 | `DeltaMinTicksLong` / `DeltaMinTicksShort` | int | 2 | ticks | ≥ 0 | Fixed (Cat. §2.1) | δ floor |
-| `DeltaAtrLong` / `DeltaAtrShort` | double | 0.10 (PROPOSED) | × ATR5 | ≥ 0 | Fixed (Cat. §2.1) | δ ATR term; 0 gives the port's fixed 2 ticks |
+| `DeltaAtrLong` / `DeltaAtrShort` | double | 0.10 (locked) | × ATR5 | ≥ 0 | Fixed (Cat. §2.1) | δ ATR term; 0 gives the port's fixed 2 ticks |
 | `StopAtrLong` / `StopAtrShort` | double | 0.5 | × ATR5 | > 0 | Fixed | Stop back inside the level |
-| `TargetRLong` / `TargetRShort` | double | 1.0 (PROPOSED) | × R | > 0 | Sweep axis {0.75, 1, 1.5} | Target multiple |
+| `TargetRLong` / `TargetRShort` | double | 1.0 (locked) | × R | > 0 | Sweep axis {0.75, 1, 1.5} | Target multiple |
 | `WindowStartHHMM` | int | 0945 | ET HHMM | valid HHMM, 0930 ≤ value < 1430 | Fixed (Cat. PS-19) | Window start |
 | `WindowEndHHMM` | int | 1430 | ET HHMM | valid HHMM, 0945 < value ≤ 1530 | Fixed (Cat. PS-19) | Window end (inclusive) |
 | `NewsExitMinutes` | int | 0 | minutes | 0–120 | Fixed | Pre-release exit |
@@ -121,7 +123,7 @@ Individual native `[Input]` properties only. Multi-value choices are typed neste
 
 ```csharp
 public enum ESide { Both, LongOnly, ShortOnly }                 // default Both
-public enum EPs19Level { PoorOnly, AnyPriorExtreme }            // default PoorOnly (PROPOSED control input)
+public enum EPs19Level { PoorOnly, AnyPriorExtreme }            // default PoorOnly (locked control input)
 ```
 
 Registered sweep = b ∈ {0.75, 1, 1.5} → 3 cells (Cat. PS-19).
@@ -161,14 +163,15 @@ Prog §6 plus the Cat. PS-19 kill: no lift over normal prior-day highs. `catalog
 ## 13. Header mapping
 Level: prior RTH poor high (short: poor low). Signal: the first closed 5-minute close ≥ δ beyond it (short: ≤), 09:45–14:30 ET. Entry: market next bar. Stop: 0.5 × ATR5 back inside the level, cost-floored. Target: `TargetRLong` × R (primary 1.0). Flat by 15:55 ET. One trade per day.
 
-## 14. Open questions for Ettienne
-1. **δ.** **Recommended:** catalogue δ = max(2 ticks, 0.10 × ATR5) (Cat. §2.1), as Batch 3 locked for PS-24. Alternative: the port's fixed 2 ticks (`DeltaAtrLong` = 0).
-2. **Primary target.** **Recommended:** 1.0 R (port and manual example 22), with the sweep {0.75, 1, 1.5}.
-3. **ATR5.** **Recommended:** the port's simple mean of the last 14 closed 5-minute true ranges (`averageTrueRange`), as Batch 3 locked for PS-24.
-4. **Window.** **Recommended:** test the 5-minute bar's close time, inclusive of 14:30 (catalogue "during 09:45–14:30"). Alternative: the port's Data1 `tod`.
-5. **Gate-blocked first signal.** **Recommended:** the first qualifying close uses the day's signal even when a gate blocks it (port behaviour for rolls). Alternative: a later qualifying close may still trade once the gate clears.
-6. **File.** **Recommended:** rebuild `sandbox/_PS_19_PoorHighRun.Strategy.CS` in place, keeping the file and class name.
-7. **Control input.** **Recommended:** add `LevelMode = AnyPriorExtreme` so the catalogue's control (normal prior-day highs) runs on the same code; default `PoorOnly`. Alternative: run the control offline only.
+## 14. Locked decisions (Ettienne, 2026-12-27)
+0 open questions remain. Ettienne approved all seven recommended defaults on 2026-12-27 ("Looks good"), and confirmed the Batch 4 scope.
+1. **δ — locked: catalogue δ.** δ = max(2 ticks, 0.10 × ATR5) (Cat. §2.1), as Batch 3 locked for PS-24; not the port's fixed 2 ticks. (§4 step 4.)
+2. **Primary target — locked: 1.0 R.** Primary `TargetRLong` / `TargetRShort` = 1.0 (port and manual example 22), sweep {0.75, 1, 1.5}. (§5, §8.1.)
+3. **ATR5 — locked: simple mean.** The port's simple mean of the last 14 closed 5-minute true ranges (`averageTrueRange`), as Batch 3 locked for PS-24. (§3.)
+4. **Window — locked: 5-minute close time, inclusive of 14:30.** Test the 5-minute bar's close time, inclusive of 14:30 (catalogue "during 09:45–14:30"), not the port's Data1 `tod`. (§4 step 2.)
+5. **Gate-blocked first signal — locked: uses the day.** The first qualifying close uses the day's signal even when a gate blocks it (port behaviour for rolls). (§4 step 5.)
+6. **File — locked: rebuild in place.** Rebuild `sandbox/_PS_19_PoorHighRun.Strategy.CS` in place, keeping the file and class name. (Current code.)
+7. **Control input — locked: `LevelMode`.** Add `LevelMode = AnyPriorExtreme` so the catalogue's control (normal prior-day highs) runs on the same code; default `PoorOnly`. (§8.1, §10.)
 
 ## 15. Sources
 Cat. PS-19, §2.1–2.3; `docs/engines-manual.md` §3.25 (example 22); `specs/strategies/00-programme-overview.md` rev 1.29 §3–§8; `specs/strategies/09-ps-24-overnight-break-and-go.md` rev 1.3; `specs/m-port-spec.md`; code on `origin/main` @ `21621c5`: `_VolumeProfileFuturesBase.Strategy.CS`, `_VolumeProfileBase.Strategy.CS`, `_CustomSignal.Strategy.CS`, `_GenericExit.Strategy.CS`, `sandbox/_PS_19_PoorHighRun.Strategy.CS`, `sandbox/_PS_02_BalanceBreakClose.Strategy.CS`, `sandbox/_PS_25_AcceptBeyondRail.Strategy.CS`, `tests/SandboxCompile/Program.cs`, `tests/RepoLintTests/Program.cs`.
