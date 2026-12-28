@@ -1,0 +1,6 @@
+#!/bin/bash
+# Usage: tests/Ps21Tests/run.sh   (needs the .NET 8 SDK; on Windows run the same steps in Git Bash or WSL)
+# Off-MC PS-21 rules, the naked-level tracker and the GX configuration PS-21 uses (spec 32 section 10).
+set -e
+here="$(cd "$(dirname "$0")" && pwd)"
+cd "$here" && bash gen.sh && dotnet run -c Release
