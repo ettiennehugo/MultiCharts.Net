@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 72, "gate hosts found: " + hosts);   // 72: A2-46 (spec 25 Rev 1.2 section 12) also drops Gate / hostGate for entryOpen(). 73: A2-45. 74: SW-01. 75: VW-03. 76: PS-20. 77: PS-02..PS-09
+		Check(hosts >= 71, "gate hosts found: " + hosts);   // 71: PS-15 (spec 26 Rev 1.2 section 12) also drops Gate / hostGate for entryOpen(). 72: A2-46. 73: A2-45. 74: SW-01. 75: VW-03. 76: PS-20. 77: PS-02..PS-09
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -229,8 +229,8 @@ static class Program
 			sends += n;
 			Check(n > 0 && bad == 0, name + " calls hostGate(" + string.Join("/", new List<string>(side.Values).ToArray()) + ") before each of its " + n + " entry order calls");
 		}
-		// 84: PS-19..PS-09; 83: PS-20; 82: VW-03; 81: SW-01; 80: A2-45; 79: A2-46 (spec 25 Rev 1.2 section 12) also sends through entryOpen(), no hostGate(bool)
-		Check(hosts >= 79, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
+		// 84: PS-19..PS-09; 83: PS-20; 82: VW-03; 81: SW-01; 80: A2-45; 79: A2-46; 78: PS-15 (spec 26 Rev 1.2 section 12) also sends through entryOpen(), no hostGate(bool)
+		Check(hosts >= 78, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
 	}
 
 	// Coder 2026-11-22 (owner rule: one attempt per anchor per day). RestingEntry.Step only sees a fill if it runs on the
@@ -384,7 +384,7 @@ static class Program
 				Check(!Regex.IsMatch(c, @"(?<![\w.?])" + e + @"\.Send\("), kv.Key + " " + e + " is sent only through entryOpen()");
 			cutOwn++;
 		}
-		Check(cutHosts >= 66 && cutOwn >= 45, "flat-by entry cutoff covers the hosts (" + cutHosts + ") and the own-entry studies (" + cutOwn + ")");
+		Check(cutHosts >= 65 && cutOwn >= 45, "flat-by entry cutoff covers the hosts (" + cutHosts + ") and the own-entry studies (" + cutOwn + ")");
 		// Item 7 (log volume): the per-bar DVP FIT / DVP RAIL journals are Verbose in the sandbox, and no CalcBar journals at Journal
 		// level on every bar. A top-level Journal statement in CalcBar must follow a once-per-day / on-change return guard.
 		foreach (var kv in src)
@@ -448,7 +448,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 74, "sandboxBook windows on the GX cutoff: " + books);   // 74: A2-46 (spec 25 Rev 1.2) drops sandboxBook too. 75: A2-45. 76: SW-01. 77: VW-03. 78: PS-20. 79: AV-02..PS-09
+			Check(books >= 73, "sandboxBook windows on the GX cutoff: " + books);   // 73: PS-15 (spec 26 Rev 1.2) drops sandboxBook too. 74: A2-46. 75: A2-45. 76: SW-01. 77: VW-03. 78: PS-20. 79: AV-02..PS-09
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -1322,8 +1322,8 @@ static class Program
 		// gate 87 / entry window 74: PS-19, DV-23 and PS-22 full-spec rebuilds (no Gate input, own-entry entryOpen(), no hostGate / entryCutoff); missing data 102: A2-12 and DV-23 need no Data2 (spec 14 N8)
 		// gate 84 / entry window 71: the SW-01 full-spec rebuild (spec 22 Rev 1.2 section 12) drops Gate / hostGate / entryCutoff for the own-entry entryOpen(); its Data2 logMissingData guard stays (d2Hosts unchanged)
 		// gate 85 / entry window 72: the PS-06 full-spec rebuild (spec 18 Rev 1.2 section 12) drops Gate / hostGate / entryCutoff for the own-entry entryOpen(); its Data2 logMissingData guard stays (d2Hosts unchanged)
-		// gate 84/71: PS-09; 83/70: PS-20; 82/69: VW-03; 81/68: SW-01; 80/67: A2-45; 79/66: A2-46 (spec 25 Rev 1.2 section 12) also drops Gate / hostGate / entryCutoff
-		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 79 && cutHosts >= 66 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
+		// gate 84/71: PS-09; 83/70: PS-20; 82/69: VW-03; 81/68: SW-01; 80/67: A2-45; 79/66: A2-46; 78/65: PS-15 (spec 26 Rev 1.2 section 12) also drops Gate / hostGate / entryCutoff
+		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 78 && cutHosts >= 65 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
 		// T-SR2 complete: no sandbox source uses the retired enums or ScaleQty (comments aside); the enum homes are ETradeSide / EEntryGate / EGxPreset / ERestStep.
 		var oldRefs = new List<string>();
 		foreach (string f in files)
@@ -2229,6 +2229,75 @@ static class Program
 		int a246If = a246.IndexOf("#if !A246_OFFMC", StringComparison.Ordinal), a246RulesAt = a246.IndexOf("internal static class _A246Rules", StringComparison.Ordinal), a246ClassAt = a246.IndexOf("public class _A2_46_VolumeGapCommitment", StringComparison.Ordinal);
 		Check(a246If > 0 && a246RulesAt > 0 && a246RulesAt < a246If && a246ClassAt > a246If && a246.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "A2_46 the internal _A246Rules compile off-MC (A246_OFFMC hides only the strategy class)");
 		Check(Regex.IsMatch(a246, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(a246, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(a246, @"\$"""), "A2_46 escapes the colon in TimeSpan formats and uses no interpolated strings");
+		// PS-15 full-spec rebuild (spec 26 Rev 1.2, Batch 8 PR 3 of 3): rebuilt in place (file and class kept), typed nested ESide and Long / Short pairs,
+		// PortfolioFamily = PS, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), PS15LE / PS15SE market entries through entryOpen()
+		// (no Gate / ExitMode / hostGate / entryCutoff / sandboxBook), GX exits only (PS15LS / LT / LX) with SingleTarget in Points (far edge - 2 ticks),
+		// Data2 5-minute closes and ATR5 read through HtfClosedBar(2, (no averageTrueRange), the IsExist(2) guard after exitBar() and before the first
+		// HtfClosedBar(2, call, the RTH test by IsRthValueBarEt (not IsRth()), the composite warm-up count, the event calendar on in Create, the roll gate.
+		string ps15raw = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_15_", StringComparison.Ordinal)));
+		string ps15 = Regex.Replace(ps15raw, @"//[^\n]*", "");
+		Check(Regex.IsMatch(ps15, @"public class _PS_15_LVNTraverseAfter : _VolumeProfileFuturesBase\b") && ps15.Contains("public _PS_15_LVNTraverseAfter(object _ctx) : base(_ctx)") && ps15.Contains("[IOGMode(IOGMode.Disabled)]"),
+			"PS_15 rebuilt in place: class _PS_15_LVNTraverseAfter on _VolumeProfileFuturesBase, IOG disabled (spec 26 section 14 item 8)");
+		Check(ps15.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }"), "PS_15 sets PortfolioFamily = PS (m-port pm.family)");
+		Check(ps15.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(ps15, @"\boptionalCostFloor\(").Count == 1 && !ps15.Contains("requireCostFloor(")
+			&& ps15.Contains("m_floorResolved = false;") && Regex.IsMatch(ps15, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);") && ps15.Contains("_Ps15Rules.Widen(side, entry, structural, m_floorTicks * tick)"),
+			"PS_15 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw) and widens with the stored m_floorTicks");
+		Check(Regex.IsMatch(ps15, @"\[Input\]\s*public\s+ESide\s+Side\b") && ps15.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && !Regex.IsMatch(ps15, @"\[Input\]\s*public\s+ETradeSide\s+Side\b") && !ps15.Contains("sideAllows(")
+			&& ps15.Contains("if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { logSkip(\"side-off\""), "PS_15 uses the nested ESide input and honours it with a side-off skip");
+		Check(ps15.Contains("Side = ESide.Both; CompositeSessions = 5;") && ps15.Contains("LvnWidthAtrLong = 0.5; LvnWidthAtrShort = 0.5;") && ps15.Contains("MidBarsLong = 3; MidBarsShort = 3;")
+			&& ps15.Contains("StopBufferTicksLong = 1; StopBufferTicksShort = 1;") && ps15.Contains("TargetOffsetTicksLong = 2; TargetOffsetTicksShort = 2;") && ps15.Contains("NewsExitMinutes = 0;") && ps15.Contains("NoEntryMinutesBeforeFlat = 25;"),
+			"PS_15 typed inputs with the locked defaults: Both, 5 sessions, width 0.5 x ATR5, 3 midpoint bars, stop buffer 1 tick, target offset 2 ticks, news exit off, cut-off 25 min");
+		foreach (string pair in new[] { "LvnWidthAtr", "MidBars", "StopBufferTicks", "TargetOffsetTicks" })
+			Check(Regex.IsMatch(ps15, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Long\b") && Regex.IsMatch(ps15, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Short\b"), "PS_15 " + pair + " is a Long / Short input pair (spec 26 section 8.2)");
+		Check(!Regex.IsMatch(ps15, @"\bEEntryGate\b|\bEGxPreset\b|\bhostGate\(|\bentryCutoff\(|\bentryGateNeeds\(|\bhonorExit\(|\bsandboxBook\(|\bRestingEntry\b|\brollSkip\(|\bIsRth\(\)") && !Regex.IsMatch(ps15, @"\[Obsolete"),
+			"PS_15 drops the port's Gate, ExitMode, hostGate / entryCutoff, sandboxBook / RestingEntry, rollSkip and IsRth() (no Obsolete members)");
+		Check(ps15.Contains("\"PS15LE\", EOrderAction.Buy") && ps15.Contains("\"PS15SE\", EOrderAction.SellShort") && Regex.Matches(ps15, @"OrderCreator\.").Count == 2 && ps15.Contains("GxOrderPrefix = \"PS15\"; createGxOrders();")
+			&& !Regex.IsMatch(ps15, @"EOrderAction\.(Sell|BuyToCover)\b") && !Regex.IsMatch(ps15, @"""PS15(LX|SX|LS|SS|LT|ST|LT1|ST1|LF|SF)""") && ps15.Contains("(entryOpen() ? m_le : null)?.Send(q);") && ps15.Contains("(entryOpen() ? m_se : null)?.Send(q);")
+			&& ps15.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }"), "PS_15 orders: PS15LE / PS15SE market through entryOpen(); exits are GX's (PS15LS / PS15LT / PS15LX), the host creates no exit order");
+		Check(ps15.Contains("GxConfig.InitialStop = EInitialStop.EntryProvided;") && ps15.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && ps15.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;") && ps15.Contains("GxConfig.FinalTargetValue = Math.Abs(target - plannedEntry);")
+			&& ps15.Contains("GxConfig.BreakEven = EBreakEven.Off;") && ps15.Contains("GxConfig.TrailMode = ETrailMode.None;") && ps15.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && ps15.Contains("GxConfig.FlatByHHMM = -1;")
+			&& ps15.Contains("GxConfig.TimeStopBars = 0; GxConfig.TimeStopMinutes = 0;") && ps15.Contains("GxConfig.MaxHoldDays = 0;") && ps15.Contains("GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;") && ps15.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;")
+			&& ps15.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);") && !ps15.Contains("GxInvalidate"),
+			"PS_15 GX: EntryProvided, SingleTarget, FinalTargetUnit Points = |target - planned entry|, no BE / trail, FlatByHHMM -1 (15:55 ET), TimeStop / MaxHoldDays 0, ExitAtT1, Data1 bar minutes, GxInvalidate unused");
+		string ps15entry = Regex.Match(ps15, @"private void marketEntry\([\s\S]*?private void configureGx\(").Value;
+		int ps15Prop = ps15entry.IndexOf("proposeSize(side, entry, structural, widened)", StringComparison.Ordinal), ps15Open = ps15entry.IndexOf("!entryOpen()", StringComparison.Ordinal), ps15Plan = ps15entry.IndexOf("exitPlan(side > 0, entry, structural, q, mkt, name)", StringComparison.Ordinal), ps15Send = ps15entry.IndexOf("?.Send(q);", StringComparison.Ordinal);
+		Check(ps15Prop > 0 && ps15Open > ps15Prop && ps15Plan > ps15Open && ps15Send > ps15Plan && Regex.Matches(ps15entry, @"exitDisarm\(\);").Count >= 2 && ps15.Contains("double entry = m_c5, mid = z.Mid;"),
+			"PS_15 checks the sizer (q > 0) and entryOpen() before exitPlan, plans from the 5-minute signal close, then sends in the same CalcBar; an entry not sent drops the GX arm");
+		string ps15calc = Regex.Match(ps15, @"protected override void CalcBar\(\)[\s\S]*?private void dropUnfilled\(").Value;
+		int ps15Exit = ps15calc.IndexOf("exitBar();", StringComparison.Ordinal), ps15Guard = ps15calc.IndexOf("if (!IsExist(2)) { logMissingData(\"Data2\"); return; }", StringComparison.Ordinal), ps15New = ps15calc.IndexOf("bool newBar = newSignalBar();", StringComparison.Ordinal);
+		Check(Regex.IsMatch(ps15calc, @"GxMinutesToNews = minutesToNews\(\);\s*exitBar\(\);") && ps15Exit > 0 && ps15Guard > ps15Exit && ps15New > ps15Guard && Regex.Matches(ps15calc, @"HtfClosedBar\(2,").Count == 0,
+			"PS_15 intra-bar order: GxMinutesToNews = minutesToNews(), exitBar(), the IsExist(2) guard, then one new 5-minute bar flag (spec 26 section 4)");
+		Check(Regex.Matches(ps15, @"HtfClosedBar\(2, ").Count == 2 && ps15.Contains("HtfStreams = new[] { 2 };") && !ps15.Contains("averageTrueRange(") && ps15.Contains("return _Ps15Rules.Atr(t, h, l, c, n, _Ps15Rules.SignalMinutes);")
+			&& ps15.Contains("if (BarsOfData(2).CurrentBar < n + 2) return double.NaN;") && ps15.Contains("(time - prevTime) != TimeSpan.FromMinutes(minutes)"),
+			"PS_15 reads the 5-minute closes and ATR5 from Data2 through HtfClosedBar(2, (14 closed true ranges, NaN in warm-up, the halt / missing-bar guard), never averageTrueRange");
+		Check(ps15.Contains("m_rth5 = IsRthValueBarEt(ToEastern(t5));") && ps15.Contains("if (!m_st.Sampled && IsRthValueBarEt(ToEastern(Bars.Time[0]))) sampleLevels(day);"),
+			"PS_15 tests RTH by the ET close (IsRthValueBarEt), not IsRth(), and samples the levels on the first RTH Data1 bar (09:31 ET; spec 26 I2)");
+		Check(Regex.IsMatch(ps15, @"GxMinutesToNews = minutesToNews\(\);\s*exitBar\(\);") && !ps15.Contains("GxMinutesToNews = double.NaN") && ps15.Contains("if (NewsExitMinutes <= 0) return double.NaN;")
+			&& ps15.Contains("return !double.IsNaN(m) && m > 0 && m < NewsExitMinutes + barMinutes(1);"), "PS_15 sets GxMinutesToNews = minutesToNews() before exitBar and tests the NewsExitMinutes window with newsWindow() (PS-25:1069-1074)");
+		Check(ps15.Contains("EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1; EventConfig.blackoutPreMin = 2; EventConfig.blackoutPostMin = 10; EventConfig.blackoutFlatten = false;"),
+			"PS_15 enables the event calendar in Create (tier-1 -2/+10, no flatten; spec 26 section 3)");
+		Check(ps15.Contains("m_completed = migrationProfiles(1, CompositeSessions).Count;") && ps15.Contains("if (m_completed >= CompositeSessions) { try { comp = Composite(1, CompositeSessions); }") && ps15.Contains("comp.crossesRoll")
+			&& ps15.Contains("if (completed < sessions) return \"warmup\";") && ps15.Contains("\"no-composite\"") && ps15.Contains("\"composite-crosses-roll\""),
+			"PS_15 reads Composite(1, CompositeSessions) only after CompositeSessions completed non-partial Own RTH profiles exist (warmup, no-composite, composite-crosses-roll)");
+		Check(ps15.Contains("return IsRollWindow(day) || rollOn(1);") && ps15.Contains("RollDetection = ERollDetection.Table; RollTableFromProfile = true;") && !ps15.Contains("portfolioArm(") && !Regex.IsMatch(ps15, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts")
+			&& !ps15.Contains("NeedsDaily = true"), "PS_15 roll gate IsRollWindow(day) || rollOn(1); no portfolioArm, no position-size cap, M-DAILY off");
+		foreach (string key in new[] { "warmup", "no-composite", "composite-crosses-roll", "traverse-expired", "traverse-failed", "through-far-edge", "opening-block", "no-target", "stop-beyond-entry", "roll-window", "news", "event-blackout", "side-off", "size-0", "attempt-used", "entry-cutoff" })
+			Check(ps15.Contains("\"" + key + "\""), "PS_15 logs the " + key + " skip key (spec 26 section 9)");
+		Check(ps15.Contains("ID + \" CFG v(\"") && ps15.Contains("floorTicks(\" + m_floorTicks") && ps15.Contains("roll(\" + RollDetection") && ps15.Contains("compositeSessions(\" + CompositeSessions") && ps15.Contains("lvnWidthAtr(\"") && ps15.Contains("side(\" + Side")
+			&& ps15.Contains("ID + \" LEVEL day(\"") && ps15.Contains("ID + \" STEP1 side(\"") && ps15.Contains("ID + \" SIGNAL side(\"") && ps15.Contains("ID + \" EXIT side(\"") && ps15.Contains("logSignal(ID, side,"), "PS_15 logging: CFG (floorTicks, roll, CompositeSessions, LvnWidthAtr, Side), LEVEL, STEP1, SIGNAL, EXIT and logSignal lines");
+		int ps15If = ps15.IndexOf("#if !PS15_OFFMC", StringComparison.Ordinal), ps15RulesAt = ps15.IndexOf("internal static class _Ps15Rules", StringComparison.Ordinal), ps15DayAt = ps15.IndexOf("internal sealed class _Ps15Day", StringComparison.Ordinal), ps15ClassAt = ps15.IndexOf("public class _PS_15_LVNTraverseAfter", StringComparison.Ordinal);
+		Check(ps15If > 0 && ps15RulesAt > 0 && ps15RulesAt < ps15If && ps15DayAt > 0 && ps15DayAt < ps15If && ps15ClassAt > ps15If && ps15.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "PS_15 the internal _Ps15Rules / _Ps15Day sit outside #if !PS15_OFFMC and the strategy class inside it (tests/Ps15Tests)");
+		Check(Regex.IsMatch(ps15, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps15, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(ps15, @"\$"""), "PS_15 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
+		Check(ps15raw.Contains("// Rules version: specs/strategies/26-ps-15-lvn-traverse-after-acceptance.md Rev 1.2") && !ps15raw.Contains("rewritten 2026-11-15"), "PS_15 header names spec 26 Rev 1.2 (no stale port lines)");
+		foreach (string inp in new[] { "Side", "CompositeSessions", "LvnWidthAtrLong / LvnWidthAtrShort", "MidBarsLong / MidBarsShort", "StopBufferTicksLong / StopBufferTicksShort", "TargetOffsetTicksLong / TargetOffsetTicksShort", "NewsExitMinutes", "NoEntryMinutesBeforeFlat" })
+		{
+			Match hm = Regex.Match(ps15raw, @"// Input: " + Regex.Escape(inp) + @"\r?\n");
+			int hi = hm.Success ? hm.Index : -1;
+			string blk = hi < 0 ? "" : ps15raw.Substring(hi, Math.Min(1600, ps15raw.Length - hi));
+			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
+			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
+				"PS_15 header section 17 documents " + inp + " with all seven fields and an explicit Range");
+		}
 		// PS-07 full-spec rebuild (spec 10 Rev 1.4, Batch 3): typed nested inputs and Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once
 		// (optionalCostFloor(1) resolved once per run), distinct stop entry order names, GX SingleTarget in R multiples / EX-05 trail with BreakEven Off in every
 		// cell, the 11:30 time stop through GxInvalidate (no host PS07LX / PS07SX, FlatByHHMM never 1130), the pending-stop lifecycle, the 20-session ring,
