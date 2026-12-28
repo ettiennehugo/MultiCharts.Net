@@ -985,11 +985,11 @@ static class Program
 				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
-		Check(flatBy == 138, "futures studies that select GX FlatBy: " + flatBy);   // 138: +1 A2-13 (spec 23 Rev 1.2), -1 SW-01 (spec 22 Rev 1.2 HoldOvernight), -1 SW-05 (spec 30 Rev 1.2 HoldOvernight), +1 PS-21 (spec 32 Rev 1.3 GX FlatBy)
-		Check(gx == 138, "GX FlatBy studies with exitBar: " + gx + " (+1 A2-13, -1 SW-01, -1 SW-05 swing hold, +1 PS-21 full-spec)");
+		Check(flatBy == 139, "futures studies that select GX FlatBy: " + flatBy);   // 139: +1 A2-30 (spec 36 Rev 1.2 moves the host flat-by to GX FlatBy). 138: +1 A2-13 (spec 23 Rev 1.2), -1 SW-01 (spec 22 Rev 1.2 HoldOvernight), -1 SW-05 (spec 30 Rev 1.2 HoldOvernight), +1 PS-21 (spec 32 Rev 1.3 GX FlatBy)
+		Check(gx == 139, "GX FlatBy studies with exitBar: " + gx + " (+1 A2-30, +1 A2-13, -1 SW-01, -1 SW-05 swing hold, +1 PS-21 full-spec)");
 		Check(hold == HoldOvernightByOwner.Count && hold == 19 && gx == flatBy, "owner's multi-day studies set to HoldOvernight: " + hold + "; every FlatBy study calls exitBar()");
 		Check(own == 1, "own-order flat-by studies that select GX FlatBy (YV-11): " + own);
-		Check(mf >= 10, "mustFlatten studies found: " + mf);   // 10: OF-01, A2-12, AV-11 and A2-13 (spec 23 Rev 1.2) full-spec rebuilds flatten through GX FlatBy only
+		Check(mf >= 9, "mustFlatten studies found: " + mf);   // 9: A2-30 (spec 36 Rev 1.2, B1) drops the host sendExits mustFlatten path and flattens through GX FlatBy only. 10: OF-01, A2-12, AV-11 and A2-13 (spec 23 Rev 1.2) full-spec rebuilds flatten through GX FlatBy only
 	}
 
 	// Owner 2026-11-22 11:48 CT ("Keep all 5 holding overnight"): holds approved although the catalogue entry window is intraday.
@@ -2917,6 +2917,71 @@ static class Program
 		Check(a211If > 0 && a211RulesAt > 0 && a211RulesAt < a211If && a211LevelAt > 0 && a211LevelAt < a211If && a211DayAt > 0 && a211DayAt < a211If && a211ClassAt > a211If && a211.TrimEnd().EndsWith("#endif", StringComparison.Ordinal),
 			"A2_11 the internal _A211Rules / _A211Level / _A211Day compile off-MC (A211_OFFMC hides only the strategy class)");
 		Check(Regex.IsMatch(a211, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(a211, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(a211, @"\$"""), "A2_11 escapes the colon in TimeSpan hh:mm formats and uses no C# 6 interpolation");
+		// A2-30 full-spec rebuild (spec 36 Rev 1.2, Batch 12 PR 1 of 3): rebuilt in place (file and class kept), typed nested ESide and Long / Short pairs,
+		// PortfolioFamily = A2, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), A230LE / A230SE market entries through entryOpen(),
+		// GX exits only (A230LS / SS, LT1 / ST1, LT / ST, LX / SX, LF / SF; no host exit orders, sendExits, mustFlatten or FlatBy), ScaleOutThenRunner with T1
+		// and the final target in Points, FlatByHHMM -1, the back-inside exit through GxInvalidate (cleared when flat), M-DAILY from Data3 (atrLength 14),
+		// the event calendar on in Create, Data2 read through HtfClosedBar(2, ...) after the IsExist(2) guard that follows exitBar() and the unfilled-entry
+		// disarm, m_slopes.Clear() in StartCalc, the no-RTH keying, RTH by ET close time (no IsRth()), and _A230Rules / _A230Entropy / _A230Atr30 / _A230Day
+		// outside #if !A230_OFFMC.
+		string a230raw = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_A2_30_", StringComparison.Ordinal)));
+		string a230 = Regex.Replace(a230raw, @"//[^\n]*", "");
+		int a230If = a230.IndexOf("#if !A230_OFFMC", StringComparison.Ordinal), a230ClassAt = a230.IndexOf("public class _A2_30_RisingEntropy", StringComparison.Ordinal);
+		bool a230Pure = true;
+		foreach (string pc in new[] { "internal static class _A230Rules", "internal sealed class _A230Entropy", "internal sealed class _A230Atr30", "internal sealed class _A230Day" })
+		{ int at = a230.IndexOf(pc, StringComparison.Ordinal); if (at < 0 || at > a230If) a230Pure = false; }
+		Check(a230If > 0 && a230Pure && a230ClassAt > a230If && a230.TrimEnd().EndsWith("#endif", StringComparison.Ordinal),
+			"A2_30 the internal _A230Rules / _A230Entropy / _A230Atr30 / _A230Day sit outside #if !A230_OFFMC and the strategy class inside it (tests/A230Tests)");
+		Check(Regex.IsMatch(a230, @"public class _A2_30_RisingEntropy : _VolumeProfileFuturesBase\b") && a230.Contains("[IOGMode(IOGMode.Disabled)]"),
+			"A2_30 rebuilt in place: class _A2_30_RisingEntropy on _VolumeProfileFuturesBase, IOG disabled (spec 36 section 14 item 9)");
+		Check(a230.Contains("protected override string PortfolioFamily { get { return \"A2\"; } }"), "A2_30 sets PortfolioFamily = A2 (m-port pm.family)");
+		Check(a230.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(a230, @"\boptionalCostFloor\(").Count == 1 && !a230.Contains("requireCostFloor(")
+			&& a230.Contains("m_floorResolved = false;") && Regex.IsMatch(a230, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "A2_30 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw)");
+		Check(Regex.IsMatch(a230, @"\[Input\]\s*public\s+ESide\s+Side\b") && a230.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && a230.Contains("Side = ESide.Both;"), "A2_30 uses the nested ESide input, default Both");
+		foreach (string pair in new[] { "StopInsideFrac", "StopCapAtr", "T1RangeFrac", "TargetRange" })
+			Check(Regex.IsMatch(a230, @"\[Input\]\s*public\s+double\s+" + pair + @"Long\b") && Regex.IsMatch(a230, @"\[Input\]\s*public\s+double\s+" + pair + @"Short\b"), "A2_30 " + pair + " is a Long / Short input pair (spec 36 section 8.2)");
+		Check(a230.Contains("BalanceAtrMult = 1.2; AlertWindowMinutes = 60;") && a230.Contains("StopInsideFracLong = 0.25; StopInsideFracShort = 0.25;") && a230.Contains("StopCapAtrLong = 1.0; StopCapAtrShort = 1.0;")
+			&& a230.Contains("T1RangeFracLong = 0.5; T1RangeFracShort = 0.5;") && a230.Contains("TargetRangeLong = 1.0; TargetRangeShort = 1.0;") && a230.Contains("NewsExitMinutes = 0;") && a230.Contains("NoEntryMinutesBeforeFlat = 25;"),
+			"A2_30 typed inputs with the locked defaults: Both, 1.2, 60, 0.25, 1.0, 0.5, 1.0, news off, cut-off 25");
+		Check(a230.Contains("\"A230LE\"") && a230.Contains("\"A230SE\"") && a230.Contains("GxOrderPrefix = \"A230\"; createGxOrders();") && a230.Contains("(entryOpen() ? m_le : null)?.Send(q)") && a230.Contains("(entryOpen() ? m_se : null)?.Send(q)")
+			&& a230.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }") && !a230.Contains("sendExits") && !a230.Contains("mustFlatten()") && !a230.Contains("flatByEarlyCloseDue")
+			&& !Regex.IsMatch(a230, @"\bFlatBy\s*=") && !Regex.IsMatch(a230, @"\bm_lx\b|\bm_sx\b|\bm_lxStp\b|\bm_sxStp\b|\bm_lxLmt\b|\bm_sxLmt\b|\bm_rest"),
+			"A2_30 orders: A230LE / A230SE market through entryOpen(); exits are GX's (A230LS / LT1 / LT / LX / LF), no host exit orders, sendExits, mustFlatten, flatByEarlyCloseDue, FlatBy or m_rest* fields");
+		Check(a230.Contains("GxConfig.InitialStop = EInitialStop.EntryProvided;") && a230.Contains("GxConfig.TargetMode = scale ? ETargetMode.ScaleOutThenRunner : ETargetMode.SingleTarget;")
+			&& a230.Contains("GxConfig.T1Unit = ETriggerUnit.Points;") && a230.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;") && a230.Contains("GxConfig.T1ScalePct = _A230Rules.T1Scale;")
+			&& a230.Contains("GxConfig.BreakEven = EBreakEven.Off;") && a230.Contains("GxConfig.TrailMode = ETrailMode.None;") && a230.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && a230.Contains("GxConfig.FlatByHHMM = -1;")
+			&& a230.Contains("GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;") && a230.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;") && a230.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);"),
+			"A2_30 GX: EntryProvided, ScaleOutThenRunner (SingleTarget fallback, G8), T1 / final target in Points, T1ScalePct 0.5, no BE / trail, FlatByHHMM -1 (15:55 ET), ExitAtT1, Data1 bar minutes");
+		string a230Calc = MethodBody(a230, @"void\s+CalcBar\s*\(\s*\)");
+		int a230Back = a230Calc.IndexOf("backInside(", StringComparison.Ordinal), a230Clear = a230Calc.IndexOf("if (pos == 0 && GxInvalidate) GxInvalidate = false;", StringComparison.Ordinal), a230News = a230Calc.IndexOf("GxMinutesToNews = minutesToNews();", StringComparison.Ordinal),
+			a230Exit = a230Calc.IndexOf("exitBar();", StringComparison.Ordinal), a230Drop = a230Calc.IndexOf("dropUnfilled();", StringComparison.Ordinal), a230Guard = a230Calc.IndexOf("if (!IsExist(2)) { logMissingData(\"Data2\"); return; }", StringComparison.Ordinal),
+			a230Fresh = a230Calc.IndexOf("bool fresh = newSignalBar();", StringComparison.Ordinal), a230Sig = a230Calc.IndexOf("signalBar(day, rthEnd)", StringComparison.Ordinal), a230Sample = a230Calc.IndexOf("sample(day, et)", StringComparison.Ordinal);
+		Check(a230Sample >= 0 && a230Sample < a230Back && a230Back < a230Clear && a230Clear < a230News && a230News < a230Exit && a230Exit < a230Drop && a230Drop < a230Guard && a230Guard < a230Fresh && a230Fresh < a230Sig,
+			"A2_30 intra-bar order: entropy sample, back-inside check, GxInvalidate cleared when flat, GxMinutesToNews, exitBar, unfilled disarm, the IsExist(2) guard, the new 5-minute bar, the setup (spec 36 section 4)");
+		Check(a230.Contains("if (!m_sent) return;") && a230.Contains("if (GxArmed) { exitDisarm(); logSkip(\"unfilled\""), "A2_30 m_sent next-bar guard: an unfilled market entry drops the GX arm while flat");
+		Check(a230.Contains("HtfClosedBar(2,") && a230.Contains("GxInvalidate = true;"), "A2_30 reads closed Data2 bars (HtfClosedBar(2, ...)) and exits on a 5-minute close back inside through GxInvalidate");
+		Check(a230.Contains("NeedsDaily = true; DailyConfig.dataStream = 3; DailyConfig.atrLength = 14; DailyConfig.atrRestartOnRoll = false;") && a230.Contains("NeedsDaily = true; DailyConfig.dataStream = 3; DailyConfig.atrRestartOnRoll = false; DailyConfig.atrLength = 14;")
+			&& a230.Contains("DailyContext.Atr20d"), "A2_30 M-DAILY from Data3, atrLength 14, atrRestartOnRoll false, in Create and re-applied in StartCalc");
+		Check(a230.Contains("EventConfig.enabled = true;") && a230.Contains("EventConfig.blackoutTier = EEventTier.T1;") && a230.Contains("private bool newsWindow()"), "A2_30 enables the event calendar in Create (tier-1 -2/+10) and tests the NewsExitMinutes window with newsWindow()");
+		Check(!Regex.IsMatch(a230, @"\bIsRth\(") && a230.Contains("closeEt > RthOpen && closeEt <= rthEnd"), "A2_30 tests RTH bars by ET close time, never IsRth()");
+		Check(a230.Contains("IsRollWindow(day) || rollOn(1)") && a230.Contains("_A230Rules.CrossesRoll(m_balFirstBar, Bars.FullSymbolData.Current, ResetBars)"), "A2_30 roll gate IsRollWindow(day) || rollOn(1); balance-crosses-roll through ResetBars");
+		string a230Start = MethodBody(a230, @"void\s+StartCalc\s*\(\s*\)").Trim(); int a230Brace = a230Start.IndexOf('{'); if (a230Brace >= 0) a230Start = a230Start.Substring(a230Brace + 1).TrimStart();
+		Check(a230Start.StartsWith("sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));", StringComparison.Ordinal), "A2_30 StartCalc: sizerNeeds is the first statement");
+		Check(Regex.IsMatch(a230, @"if \(IsNoRthDay\(day\)\) m_hi = m_lo = double\.NaN; else remember\(\);"), "A2_30 keeps the no-RTH keying (a no-RTH Globex date clears the balance)");
+		Check(Regex.IsMatch(a230, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(a230, @"\$""") && !a230.Contains("[Obsolete") && !a230.Contains("Enum.Parse"), "A2_30 escapes the colon in TimeSpan formats; no interpolated strings, Obsolete members or Enum.Parse");
+		Check(a230raw.Contains("// Rules version: specs/strategies/36-a2-30-rising-entropy-balance-break.md Rev 1.2") && a230.Contains("private const string RulesVersion = \"spec36-rev1.2\";")
+			&& a230raw.Contains("// Chart: Data1 = 1-minute. Data2 = 5-minute. Data3 = 1-day (daily ATR14 and ADV20, AdvDataStream)."), "A2_30 header and CFG name spec 36 Rev 1.2; header section 8 names Data3");
+		foreach (string key in new[] { "warmup", "not-balance", "not-inside-1030", "balance-crosses-roll", "stop-beyond-entry", "target-passed", "no-target", "roll-window", "news", "event-blackout", "side-off", "size-0", "attempt-used", "position-open", "unfilled", "entry-cutoff" })
+			Check(a230.Contains("\"" + key + "\""), "A2_30 logs the " + key + " skip key (spec 36 section 9)");
+		foreach (string inp in new[] { "Side", "BalanceAtrMult", "AlertWindowMinutes", "StopInsideFracLong / StopInsideFracShort", "StopCapAtrLong / StopCapAtrShort", "T1RangeFracLong / T1RangeFracShort", "TargetRangeLong / TargetRangeShort", "NewsExitMinutes", "NoEntryMinutesBeforeFlat", "SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream" })
+		{
+			Match hm = Regex.Match(a230raw, @"// Input: " + Regex.Escape(inp) + @"\r?\n");
+			int hi = hm.Success ? hm.Index : -1;
+			string blk = hi < 0 ? "" : a230raw.Substring(hi, Math.Min(1600, a230raw.Length - hi));
+			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
+			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
+				"A2_30 header section 17 documents " + inp + " with all seven fields and an explicit Range");
+		}
 		// PS-07 full-spec rebuild (spec 10 Rev 1.4, Batch 3): typed nested inputs and Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once
 		// (optionalCostFloor(1) resolved once per run), distinct stop entry order names, GX SingleTarget in R multiples / EX-05 trail with BreakEven Off in every
 		// cell, the 11:30 time stop through GxInvalidate (no host PS07LX / PS07SX, FlatByHHMM never 1130), the pending-stop lifecycle, the 20-session ring,
