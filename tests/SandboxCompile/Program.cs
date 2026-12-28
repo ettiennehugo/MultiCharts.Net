@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 63, "gate hosts found: " + hosts);   // 63: A2-32 (spec 37 Rev 1.2 section 12) also drops Gate / hostGate for entryOpen(). 64: A2-11. 65: SW-06. 66: VW-06. 67: SW-05. 68: PS-03. 69: PS-16. 70: PS-10. 71: PS-15. 72: A2-46. 73: A2-45. 74: SW-01. 75: VW-03. 76: PS-20. 77: PS-02..PS-09
+		Check(hosts >= 62, "gate hosts found: " + hosts);   // 62: AV-07 (spec 44 Rev 1.2 section 12) drops Gate / hostGate for entryOpen(). 63: A2-32 (spec 37 Rev 1.2 section 12) also drops Gate / hostGate for entryOpen(). 64: A2-11. 65: SW-06. 66: VW-06. 67: SW-05. 68: PS-03. 69: PS-16. 70: PS-10. 71: PS-15. 72: A2-46. 73: A2-45. 74: SW-01. 75: VW-03. 76: PS-20. 77: PS-02..PS-09
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -230,7 +230,7 @@ static class Program
 			Check(n > 0 && bad == 0, name + " calls hostGate(" + string.Join("/", new List<string>(side.Values).ToArray()) + ") before each of its " + n + " entry order calls");
 		}
 		// 84: PS-19..PS-09; 83: PS-20; 82: VW-03; 81: SW-01; 80: A2-45; 79: A2-46; 78: PS-15; 77: PS-10; 76: PS-16; 75: PS-03; 74: SW-05; 73: VW-06; 72: SW-06; 71: A2-11; 70: A2-32 (spec 37 Rev 1.2 section 12) also sends through entryOpen(), no hostGate(bool)
-		Check(hosts >= 70, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
+		Check(hosts >= 69, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
 	}
 
 	// Coder 2026-11-22 (owner rule: one attempt per anchor per day). RestingEntry.Step only sees a fill if it runs on the
@@ -386,7 +386,7 @@ static class Program
 				Check(!Regex.IsMatch(c, @"(?<![\w.?])" + e + @"\.Send\("), kv.Key + " " + e + " is sent only through entryOpen()");
 			cutOwn++;
 		}
-		Check(cutHosts >= 57 && cutOwn >= 48, "flat-by entry cutoff covers the hosts (" + cutHosts + ") and the own-entry studies (" + cutOwn + ")");
+		Check(cutHosts >= 56 && cutOwn >= 48, "flat-by entry cutoff covers the hosts (" + cutHosts + ") and the own-entry studies (" + cutOwn + ")");
 		// Item 7 (log volume): the per-bar DVP FIT / DVP RAIL journals are Verbose in the sandbox, and no CalcBar journals at Journal
 		// level on every bar. A top-level Journal statement in CalcBar must follow a once-per-day / on-change return guard.
 		foreach (var kv in src)
@@ -450,7 +450,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 65, "sandboxBook windows on the GX cutoff: " + books);   // 65: PS-12 (spec 38 Rev 1.2) drops sandboxBook for a direct pending-limit lifecycle. 66: A2-32. 67: SW-06. 68: VW-06. 69: SW-05. 70: PS-03. 71: PS-16. 72: PS-10. 73: PS-15. 74: A2-46. 75: A2-45. 76: SW-01. 77: VW-03. 78: PS-20. 79: AV-02..PS-09
+			Check(books >= 64, "sandboxBook windows on the GX cutoff: " + books);   // 64: AV-07 (spec 44 Rev 1.2 section 12) drops sandboxBook for a direct pending-stop lifecycle. 65: PS-12 (spec 38 Rev 1.2) drops sandboxBook for a direct pending-limit lifecycle. 66: A2-32. 67: SW-06. 68: VW-06. 69: SW-05. 70: PS-03. 71: PS-16. 72: PS-10. 73: PS-15. 74: A2-46. 75: A2-45. 76: SW-01. 77: VW-03. 78: PS-20. 79: AV-02..PS-09
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -1323,7 +1323,7 @@ static class Program
 		Check(bad.Count == 0, "skip log: every host routes budget, gate, entry window and missing-data skips through the shared helpers (" + bad.Count + " problems)");
 		// gate 87 / entry window 74: PS-19, DV-23 and PS-22 full-spec rebuilds (no Gate input, own-entry entryOpen(), no hostGate / entryCutoff); missing data 102: A2-12 and DV-23 need no Data2 (spec 14 N8)
 		// gate 84/71: PS-09; 83/70: PS-20; 82/69: VW-03; 81/68: SW-01; 80/67: A2-45; 79/66: A2-46; 78/65: PS-15; 77/64: PS-10; 76/63: PS-16; 75/62: PS-03; 74/61: SW-05; 73/60: VW-06; 72/59: SW-06; 71/58: A2-11; 70/57: A2-32 (spec 37 Rev 1.2 section 12) also drops Gate / hostGate / entryCutoff
-		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 70 && cutHosts >= 57 && ovHosts + sizerHosts >= 19 && d2Hosts >= 99, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
+		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 69 && cutHosts >= 56 && ovHosts + sizerHosts >= 19 && d2Hosts >= 99, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
 		// T-SR2 complete: no sandbox source uses the retired enums or ScaleQty (comments aside); the enum homes are ETradeSide / EEntryGate / EGxPreset / ERestStep.
 		var oldRefs = new List<string>();
 		foreach (string f in files)
@@ -1558,6 +1558,44 @@ static class Program
 		Check(Regex.IsMatch(ps12, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps12, @"\$"""), "PS_12 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
 		Check(ps12raw.Contains("// Rules version: specs/strategies/38-ps-12-trend-cluster-pullback.md Rev 1.2") && ps12.Contains("private const string RulesVersion = \"spec38-rev1.2\";") && !ps12raw.Contains("GX is not built")
 			&& ps12raw.Contains("// Chart: Data1 = 1-minute. Data2 = 30-minute. Data3 = 60-minute. Data4 = 1-day."), "PS_12 header and CFG name spec 38 Rev 1.2; header section 8 chart line (Rev 1.1 N2)");
+
+		// AV-07 full-spec rebuild (spec 44 Rev 1.2, Batch 14 PR 3 of 3): rebuilt in place (file and class kept), nested ESide and Long / Short pairs,
+		// PortfolioFamily = AV, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), AV07LE / AV07SE stop entries (Contracts.UserSpecified)
+		// through entryOpen(), GX exits only, no hostGate / sandboxBook / RestingEntry, no NeedsDaily / TodMetrics / AvwapEvents, no Data2 guard, the same-bar
+		// fill-and-exit check after exitBar(), exitDisarm() in the cancel helper, the pending stop cancelled at the cut-off, the event calendar enabled,
+		// RTH tested by ET close time (no IsRth()), _Av07Rules / _Av07Setup outside #if !AV07_OFFMC.
+		string av07raw = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_AV_07_", StringComparison.Ordinal)));
+		string av07 = Regex.Replace(av07raw, @"//[^\n]*", "");
+		Check(Regex.IsMatch(av07, @"public class _AV_07_ClimaxVolumeBar : _VolumeProfileFuturesBase\b") && av07.Contains("[IOGMode(IOGMode.Disabled)]"), "AV_07 rebuilt in place: class _AV_07_ClimaxVolumeBar on _VolumeProfileFuturesBase, IOG disabled (spec 44 section 14 item 13)");
+		Check(av07.Contains("protected override string PortfolioFamily { get { return \"AV\"; } }"), "AV_07 sets PortfolioFamily = AV");
+		Check(av07.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(av07, @"\boptionalCostFloor\(").Count == 1 && !av07.Contains("requireCostFloor(")
+			&& av07.Contains("m_floorResolved = false;") && Regex.IsMatch(av07, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "AV_07 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw)");
+		Check(av07.Contains("\"AV07LE\", EOrderAction.Buy") && av07.Contains("\"AV07SE\", EOrderAction.SellShort") && Regex.Matches(av07, @"OrderCreator\.Stop\(").Count == 2 && Regex.Matches(av07, @"OrderCreator\.").Count == 2
+			&& av07.Contains("GxOrderPrefix = \"AV07\"; createGxOrders();") && !av07.Contains("sendExits"), "AV_07 orders: AV07LE / AV07SE stop entries; exits are GX's");
+		Check(Regex.Matches(av07, @"Contracts\.UserSpecified").Count == 2 && av07.Contains("(entryOpen() ? m_le : null)?.Send(m_pTrigger, q);") && av07.Contains("(entryOpen() ? m_se : null)?.Send(m_pTrigger, q);")
+			&& av07.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }") && av07.Contains("proposeSize(side, trigger, structural, widened)"), "AV_07 entries: Contracts.UserSpecified, sent only through entryOpen(), sized by the 4-argument proposeSize");
+		Check(!Regex.IsMatch(av07, @"\bsandboxBook\(|\bRestingEntry\b|hostGate|entryCutoff\(\)|\bsized\(|\bwiden\(|\blbBar\b|requireRing|logMissingData\(") && !av07.Contains("[Obsolete") && !av07.Contains("Enum.Parse") && !av07.Contains("IsRth()")
+			&& av07.Contains("IsRthValueBarEt("), "AV_07 direct pending-stop lifecycle: no sandboxBook / RestingEntry / hostGate, no Data2 guard, no IsRth() (RTH by ET close time)");
+		Check(!av07.Contains("NeedsDaily") && !av07.Contains("TodMetrics") && !av07.Contains("AvwapEvents"), "AV_07 does not set NeedsDaily / TodMetrics / AvwapEvents");
+		{
+			string cb = MethodBody(av07, @"void\s+CalcBar\s*\(\s*\)");
+			int roll = cb.IndexOf("rollResetOn(1)", StringComparison.Ordinal), day = cb.IndexOf("m_st.BeginDay(", StringComparison.Ordinal), xb = cb.IndexOf("exitBar();", StringComparison.Ordinal);
+			int same = cb.IndexOf("if (m_armed && !GxArmed)", StringComparison.Ordinal), pend = cb.IndexOf("pendingBar(day, rth, closeEt, cancel);", StringComparison.Ordinal), news = cb.IndexOf("GxMinutesToNews = minutesToNews();", StringComparison.Ordinal);
+			Check(roll >= 0 && day > roll && xb > day && news >= 0 && news < xb, "AV_07 intra-bar order: rollResetOn(1) before the day reset, both before exitBar(); GxMinutesToNews before exitBar()");
+			Check(same > xb && pend > same, "AV_07 same-bar fill-and-exit check (m_armed && !GxArmed) and the pending-stop lifecycle run after exitBar()");
+			string cancel = MethodBody(av07, @"void\s+cancelPending\s*\(\s*string\s+key\s*,\s*string\s+detail\s*\)");
+			Check(cancel.Contains("if (GxArmed && StrategyInfo.MarketPosition == 0) exitDisarm();"), "AV_07 cancel helper disarms GX while flat");
+			Check(av07.Contains("cancelPending(\"entry-expired\""), "AV_07 pending stop cancelled at the entry cut-off (entry-expired)");
+		}
+		Check(av07.Contains("EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1;"), "AV_07 enables the event calendar in Create()");
+		Check(av07.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && av07.Contains("GxConfig.FlatByHHMM = -1;") && av07.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;") && av07.Contains("GxConfig.BreakEven = EBreakEven.Off;")
+			&& av07.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && av07.Contains("mkt.BarMinutes = barMinutes(1);"), "AV_07 GX: SingleTarget in Points, FlatBy -1, BreakEven Off, Data1 bar minutes");
+		Check(av07.Contains("rollResetOn(1)") && av07.Contains("IsRollWindow(day) || rollOn(1)") && av07.Contains("RollDetection = ERollDetection.Table; RollTableFromProfile = true;"), "AV_07 rolls: rollResetOn(1), roll gate IsRollWindow(day) || rollOn(1), Table");
+		Check(Regex.IsMatch(av07, @"\[Input\]\s*public\s+ESide\s+Side\b") && av07.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && av07.Contains("throw new ArgumentException(\"_AV_07_ClimaxVolumeBar: invalid inputs"), "AV_07 nested ESide; invalid inputs throw");
+		int av07If = av07.IndexOf("#if !AV07_OFFMC", StringComparison.Ordinal), av07RulesAt = av07.IndexOf("internal static class _Av07Rules", StringComparison.Ordinal), av07SetupAt = av07.IndexOf("internal sealed class _Av07Setup", StringComparison.Ordinal), av07ClassAt = av07.IndexOf("public class _AV_07_ClimaxVolumeBar", StringComparison.Ordinal);
+		Check(av07If > 0 && av07RulesAt > 0 && av07RulesAt < av07If && av07SetupAt > 0 && av07SetupAt < av07If && av07ClassAt > av07If && av07.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "AV_07 the internal _Av07Rules / _Av07Setup sit outside #if !AV07_OFFMC and the strategy class inside it (tests/Av07Tests)");
+		Check(av07raw.Contains("// Rules version: specs/strategies/44-av-07-climax-volume-bar-avwap.md Rev 1.2") && av07.Contains("private const string RulesVersion = \"spec44-rev1.2\";")
+			&& av07raw.Contains("// Chart: Data1 = 1-minute. Data2 = 1-day (ADV20, AdvDataStream)."), "AV_07 header names spec 44 Rev 1.2; header section 8 chart line");
 		foreach (string inp in new[] { "Side", "EntryMode", "ClusterMultLong / ClusterMultShort", "PauseAtrLong / PauseAtrShort", "DeltaTicksLong / DeltaTicksShort", "ValidCloses", "CompositeSessions", "NewsExitMinutes", "NoEntryMinutesBeforeFlat" })
 		{
 			Match hm = Regex.Match(ps12raw, @"// Input: " + Regex.Escape(inp) + @"\r?\n");
