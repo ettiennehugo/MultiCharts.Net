@@ -49,7 +49,6 @@ namespace PowerLanguage.Strategy
 		internal const double SHARE_FACTOR_MIN = 0.5;                // volume-share factor clamp
 		internal const double SHARE_FACTOR_MAX = 1.5;
 		internal const double LEVEL_MATCH_TICK_FRACTION = 0.51;      // > half a tick: neighbouring levels never match
-		public const int DEFAULT_LVN_HVN_MAX_GAP_TICKS = 4;   // an LVN edge must be within this many ticks of an HVN edge
 
 		//types
 		/// <summary>
@@ -497,7 +496,8 @@ namespace PowerLanguage.Strategy
 		[Input] public double HvnPercentile { get; set; }
 		/// <summary>
 		/// VPB-10: a local trough whose smoothed volume is at or below this percentile of the traded rows is an LVN candidate; it
-		/// is kept only between two HVNs (within DEFAULT_LVN_HVN_MAX_GAP_TICKS) and if no wider than MaxLvnFractionOfRange.
+		/// is kept only as an interior valley (an HVN below it and an HVN above it, at any distance; tails are not LVNs) and if no wider
+		/// than MaxLvnFractionOfRange. See ProfileMath.PercentileNodes.
 		/// </summary>
 		[Input] public double LvnPercentile { get; set; }
 		[Input] public int MinNodeTicks { get; set; }      // Drop HVN/LVN whose high-low span is under this many ticks. >= 1.
@@ -2625,14 +2625,6 @@ namespace PowerLanguage.Strategy
 
 		// tickSize() (VPB-20) lives in _CustomSignal since spec CS-1 (the journal needs ticks); same resolution and cache.
 
-		private bool nodeWideEnough(double low, double high)
-		{
-			int ticks = MinNodeTicks;
-			double need = ticks * tickSize();
-			if (need <= 0) return true;
-			return (high - low) + PRICE_EPSILON >= need;
-		}
-
 		// LELX no-profiles diagnosis: every hook outcome is logged; Data1 not connected is a Warning (it used to be silent).
 		private void hookStreams()
 		{
@@ -2922,6 +2914,9 @@ namespace PowerLanguage.Strategy
 			buildNodesFromLevels(extra);
 		}
 
+		private readonly List<int[]> m_hvnSpans = new List<int[]>();   // ProfileMath.PercentileNodes scratch
+		private readonly List<int[]> m_lvnSpans = new List<int[]>();
+
 		/// <summary>
 		/// POC fallback, pocVol and HVN/LVN nodes from extra.levels alone (no IProfile). Shared by the MultiCharts
 		/// fill and the own developing profile (VPB-1). extra.levels must be sorted by ascending price.
@@ -2968,40 +2963,15 @@ namespace PowerLanguage.Strategy
 
 			double range = rows[rows.Count - 1].price - rows[0].price;
 			if (range <= 0) return;
-			// HVN: contiguous runs above the high percentile that contain a peak
-			int i = 0;
-			while (i < rows.Count)
-			{
-				if (vols[i] < hvnFloor) { i++; continue; }
-				int a = i;
-				while (i < rows.Count && vols[i] >= hvnFloor) i++;
-				int b = i - 1;
-				if (!nodeWideEnough(rows[a].price, rows[b].price)) continue;
-				int peak = a;
-				for (int k = a + 1; k <= b; k++)
-					if (vols[k] > vols[peak]) peak = k;
-				extra.hvns.Add(makeNode(rows, vols, a, b, peak, pocVol, peak == pocIdx));
-			}
-			// LVN: local troughs under the low percentile, expanded, width-capped
-			for (int t = 0; t < rows.Count; t++)
-			{
-				if (vols[t] > lvnCeil) continue;
-				if (!isLocalMin(vols, t)) continue;
-				int a = t;
-				while (a > 0 && vols[a - 1] <= lvnCeil) a--;
-				int b = t;
-				while (b < rows.Count - 1 && vols[b + 1] <= lvnCeil) b++;
-				if (!nodeWideEnough(rows[a].price, rows[b].price)) continue;
-				// unused wings with no HVN on both sides are not nodes
-				double maxGap = DEFAULT_LVN_HVN_MAX_GAP_TICKS * tickSize();
-				bool hvnBelow = hasHvnAdjacent(extra.hvns, rows[a].price, true, maxGap);
-				bool hvnAbove = hasHvnAdjacent(extra.hvns, rows[b].price, false, maxGap);
-				if (!hvnBelow || !hvnAbove) continue;   // LVN = valley between two HVNs
-				double width = rows[b].price - rows[a].price;
-				if (width > range * MaxLvnFractionOfRange) continue;
-				extra.lvns.Add(makeNode(rows, vols, a, b, t, pocVol, false));
-				t = b;   // skip the rest of this valley
-			}
+			double[] prices = new double[rows.Count];
+			for (int j = 0; j < rows.Count; j++)
+				prices[j] = rows[j].price;
+			ProfileMath.PercentileNodes(prices, vols, hvnFloor, lvnCeil, MinNodeTicks * tickSize(), range * MaxLvnFractionOfRange,
+				m_hvnSpans, m_lvnSpans);
+			foreach (int[] h in m_hvnSpans)
+				extra.hvns.Add(makeNode(rows, vols, h[0], h[1], h[2], pocVol, h[2] == pocIdx));
+			foreach (int[] l in m_lvnSpans)
+				extra.lvns.Add(makeNode(rows, vols, l[0], l[1], l[2], pocVol, false));
 		}
 
 		// Extras are the source the rest of the class queries. Walking pack.Items rebuilt a

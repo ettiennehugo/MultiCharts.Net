@@ -160,31 +160,6 @@ namespace PowerLanguage.Function
 		return result;
 	}
 
-	internal static bool isLocalMin(double[] v, int i)
-	{
-		bool leLeft = i == 0 || v[i] <= v[i - 1];
-		bool leRight = i == v.Length - 1 || v[i] <= v[i + 1];
-		return leLeft && leRight;
-	}
-
-	internal static bool hasHvnAdjacent(List<Node> hvns, double edge, bool lookingDown, double maxGap)
-	{
-		for (int i = 0; i < hvns.Count; i++)
-		{
-			if (lookingDown)
-			{
-				double gap = edge - hvns[i].high;
-				if (gap >= -PRICE_EPSILON && gap <= maxGap + PRICE_EPSILON) return true;
-			}
-			else
-			{
-				double gap = hvns[i].low - edge;
-				if (gap >= -PRICE_EPSILON && gap <= maxGap + PRICE_EPSILON) return true;
-			}
-		}
-		return false;
-	}
-
 	internal static double[] smooth(double[] src, int window)
 	{
 		if (window < 3) return src;
