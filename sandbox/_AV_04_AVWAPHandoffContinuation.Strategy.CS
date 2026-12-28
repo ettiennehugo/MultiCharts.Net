@@ -913,6 +913,7 @@ namespace PowerLanguage.Strategy
 
 		// Market entry sent on the previous bar (section 4 intra-bar step (3)).
 		private bool m_sent;
+		private double m_sentRisk = double.NaN;   // risk$ per contract of the sent market entry (planned entry to the widened stop), for the unfilled skip line
 		private int m_q;
 
 		// Trade state; the trade's AV2 is a copy of the AV2 the entry was taken on, folded on every new 60-minute bar.
@@ -1108,7 +1109,7 @@ namespace PowerLanguage.Strategy
 			{
 				exitDisarm();
 				m_tradeAvHas = false;
-				logSkip("unfilled", "the market entry sent on the previous bar did not fill: GX arm dropped, the handoff's attempt stays used");
+				logSkip("unfilled", "the market entry sent on the previous bar did not fill: GX arm dropped risk$/ct(" + _Av04Rules.Num(m_sentRisk) + "), the handoff's attempt stays used");
 			}
 			else if (outcome == 2) m_tradeAvHas = false;   // filled and closed by GX on its fill bar: a completed trade, not unfilled
 		}
@@ -1196,10 +1197,11 @@ namespace PowerLanguage.Strategy
 			double tick = tickSize(), entry = Bars.Close[0], atr = m_s.Atr.Value, av2 = s.Av2.Value;
 			double structural = _Av04Rules.StructuralStop(side, s.PbExtreme, av2, atr, side > 0 ? StopAtrLong : StopAtrShort, tick);
 			double widened = _Av04Rules.Widen(side, entry, structural, m_floorTicks * tick);
+			string risk = " risk$/ct(" + _Av04Rules.Num(Math.Abs(entry - widened) * bpv()) + ")";   // the stop exists from here on: every skip line carries risk$
 			if (!_Av04Rules.StopBeyond(side, entry, structural, tick) || !_Av04Rules.StopBeyond(side, entry, widened, tick))
 			{
 				s.UseSetup();
-				logSkip("stop-beyond-entry", "side(" + side + ") structural(" + _Av04Rules.Num(structural) + ") or widened stop(" + _Av04Rules.Num(widened) + ") not at least 1 tick beyond the planned entry(" + _Av04Rules.Num(entry) + "): attempt used");
+				logSkip("stop-beyond-entry", "side(" + side + ") structural(" + _Av04Rules.Num(structural) + ") or widened stop(" + _Av04Rules.Num(widened) + ") not at least 1 tick beyond the planned entry(" + _Av04Rules.Num(entry) + ")" + risk + ": attempt used");
 				return;
 			}
 			int q = proposeSize(side, entry, structural, widened);
@@ -1215,12 +1217,12 @@ namespace PowerLanguage.Strategy
 			double gxStop = exitPlan(side > 0, entry, structural, q, market(s, structural), name);
 			double refHigh = s.RefHigh, refLow = s.RefLow, pbExtreme = s.PbExtreme;
 			s.UseSetup();   // the entry uses the handoff's attempt
-			if (double.IsNaN(gxStop)) { logSkip("plan-rejected", "side(" + side + ") GX exitPlan rejected the plan: attempt used"); return; }
+			if (double.IsNaN(gxStop)) { logSkip("plan-rejected", "side(" + side + ") GX exitPlan rejected the plan" + risk + ": attempt used"); return; }
 			m_q = q;
 			m_tradeAv.CopyFrom(s.Av2); m_tradeAvHas = true; m_tradeAvAnchor = s.Av2Anchor;
 			if (side > 0) (entryOpen() ? m_le : null)?.Send(m_q);
 			else (entryOpen() ? m_se : null)?.Send(m_q);
-			m_sent = true;
+			m_sent = true; m_sentRisk = Math.Abs(entry - widened) * bpv();
 			double t1 = side > 0 ? entry + t1Points : entry - t1Points;
 			if (traceOn(ETraceLevel.Info))
 				trace(ETraceLevel.Info, ID + " ARM side(" + side + ") entry(" + _Av04Rules.Num(entry) + ") stop(" + _Av04Rules.Num(gxStop) + ") t1(" + _Av04Rules.Num(t1) + ") R(" + _Av04Rules.Num(Math.Abs(entry - gxStop))

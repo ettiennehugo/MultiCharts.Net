@@ -93,5 +93,23 @@ static partial class Program
 		Check(code.Contains("TestAtrLong = 0.25; TestAtrShort = 0.25;") && code.Contains("PullbackAtrLong = 0.15; PullbackAtrShort = 0.15;") && code.Contains("FailAtrLong = 0.10; FailAtrShort = 0.10;") && code.Contains("StopAtrLong = 0.25; StopAtrShort = 0.25;") && code.Contains("T1RLong = 1.0; T1RShort = 1.0;")
 			&& code.Contains("NewsExitMinutes = 0; NoEntryMinutesBeforeFlat = 25;"), "Long / Short pair defaults per section 8.1");
 		Check(code.Contains("DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);"), "DVP journals at Verbose");
+		// risk$ on every skip line logged after the stop exists (spec 47 section 9: reason, risk$ when a stop exists, and the cap or rule).
+		string armR = Between(code, "private void arm(", "private static double av2Slope(");
+		int riskAt = armR.IndexOf("string risk = \" risk$/ct(\" + _Av04Rules.Num(Math.Abs(entry - widened) * bpv()) + \")\";", StringComparison.Ordinal);
+		Check(riskAt >= 0 && riskAt > armR.IndexOf("double widened = _Av04Rules.Widen(", StringComparison.Ordinal) && riskAt < armR.IndexOf("StopBeyond(", StringComparison.Ordinal), "arm computes risk$/ct from the planned entry and the widened stop once the stop exists");
+		foreach (string key in new[] { "stop-beyond-entry", "size-0", "plan-rejected" })
+		{
+			int at = armR.IndexOf("logSkip(\"" + key + "\"", StringComparison.Ordinal);
+			string line = at < 0 ? "" : armR.Substring(at, armR.IndexOf('\n', at) - at);
+			Check(at > riskAt && (line.Contains("risk$/ct(") || line.Contains(" + risk +")), "post-stop skip " + key + " carries risk$/ct");
+		}
+		string sentR = Between(code, "private void sentCheck(", "private void pollSwings(");
+		Check(armR.Contains("m_sent = true; m_sentRisk = Math.Abs(entry - widened) * bpv();") && sentR.Contains("logSkip(\"unfilled\"") && sentR.Contains("risk$/ct(\" + _Av04Rules.Num(m_sentRisk)"), "unfilled (after the sent entry's stop exists) carries risk$/ct from the arm");
+		string ttR = Between(code, "private void tryTrigger(", "private void arm(");
+		foreach (string key in new[] { "before-0945", "position-open", "roll-window", "roll-lead", "event-blackout", "news", "entry-expired", "side-off" })
+		{
+			int at = ttR.IndexOf("logSkip(\"" + key + "\"", StringComparison.Ordinal);
+			Check(at > 0 && !ttR.Substring(at, ttR.IndexOf('\n', at) - at).Contains("risk$"), "trigger gate " + key + " runs before the stop exists (no risk$ required)");
+		}
 	}
 }
