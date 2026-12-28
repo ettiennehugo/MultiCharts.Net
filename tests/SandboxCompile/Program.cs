@@ -349,7 +349,7 @@ static class Program
 		int cutHosts = 0, cutOwn = 0;
 		// Owner 2026-11-22 22:50 CT (catalogue 2.1 "no new entries after 15:30"): exempt from NoEntryMinutesBeforeFlat, derived from code.
 		var holdWindowExempt = new HashSet<string> { "A2_46", "AV_01", "AV_03", "AV_05", "AV_12", "MT_04", "MT_05", "SW_03", "YV_10" };   // every arm holds overnight (SW_01 spec 22, SW_05 spec 30 Rev 1.2, and SW_06 spec 33 Rev 1.3 left with own-entry entryOpen() passing NoEntryMinutesBeforeFlat)
-		var ownWindowExempt = new HashSet<string> { "A2_62", "TS_03", "VW_05" };   // next-session exit; catalogue entries at 15:50 / 15:30 ET
+		var ownWindowExempt = new HashSet<string> { "A2_62", "TS_03", "VW_05", "VW_08" };   // next-session exit; catalogue entries at 15:50 / 15:30 ET; VW-08 canary trades until the flat-by (spec 34 section 14 item 6, B3)
 		Action<string, string> checkWindowInput = (k, c) =>
 		{
 			Check(Regex.IsMatch(c, @"\[Input\] public int NoEntryMinutesBeforeFlat \{ get; set; \}") && Regex.IsMatch(c, @"\(object _ctx\)\s*:\s*base\(_ctx\)\s*\{[^}]*NoEntryMinutesBeforeFlat = 25;"), k + " declares NoEntryMinutesBeforeFlat with the constructor default 25");
@@ -482,7 +482,7 @@ static class Program
 		"_AV_01_SwingHighAVWAP", "_AV_02_ImpulseOriginAVWAP", "_AV_03_AVWAPPinchBreakout", "_AV_04_AVWAPHandoffContinuation", "_AV_05_GapAnchoredAVWAP",
 		"_AV_06_EventBarAVWAP", "_AV_07_ClimaxVolumeBar", "_AV_08_PeriodAvwapLayer", "_AV_09_RollAnchoredAVWAP", "_AV_11_BreakAvwapPullback",
 		"_AV_12_FailedAVWAPReclaim", "_VW_01_TrendDayFirst", "_VW_02_BalanceDay2", "_VW_03_BandExpansionContinuation", "_VW_04_FailedVWAPDefence",
-		"_VW_05_LateDayVwap", "_VW_06_POCVWAPSkew", "_MT_04_X60mSwingAVWAP", "_SW_03_QuarterlyMonthlyAVWAP", "_DV_09_WeeklyVWAP1",
+		"_VW_05_LateDayVwap", "_VW_06_POCVWAPSkew", "_VW_08_VwapCrossCanary", "_MT_04_X60mSwingAVWAP", "_SW_03_QuarterlyMonthlyAVWAP", "_DV_09_WeeklyVWAP1",
 		"_DV_11_VWAPTrendFailure", "_DV_15_EmaVwapPullback", "_A2_11_PriorDayVwap", "_A2_12_VwapTwapDivergence", "_A2_13_GapAvwapOpen",
 		"_A2_14_WeeklyAvwapReclaim", "_PS_01_BalanceBreakPullback", "_PS_02_BalanceBreakClose", "_OF_01_StackedImbalanceRetest" };
 
@@ -2108,6 +2108,55 @@ static class Program
 			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
 			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
 				"VW_03 header section 17 documents " + inp + " with all seven fields and an explicit Range");
+		}
+		// VW-08 new sandbox host (spec 34 Rev 1.3, Batch 11 PR 2 of 3; section 14 item 1: keep the Gate 0 canary and build the standalone host): own-entry, host-managed
+		// exits without GX (B2), entryOpen() = !gxPastFlatCutoff(-1) with no NoEntryMinutesBeforeFlat input (B3, VW_08 in ownWindowExempt), _PortSize constructor
+		// defaults and SizerBatch1 (B4), proposeSize with the 1-tick sizing-only reference stop (NB1), Verbose DVP journals (O1), roll latch on rollResetOn(1) (O4).
+		// Counts: cutOwn +1 (47 -> 48, floor 45 kept); flatBy / gx stay 138 (no ESessionExit.FlatBy literal); gate, resting-book, sandboxBook and d2Hosts unchanged.
+		string vw08raw = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_VW_08_", StringComparison.Ordinal)));
+		string vw08 = Regex.Replace(vw08raw, @"//[^\n]*", "");
+		Check(Regex.IsMatch(vw08, @"public class _VW_08_VwapCrossCanary : _VolumeProfileFuturesBase\b") && vw08.Contains("public _VW_08_VwapCrossCanary(object _ctx) : base(_ctx)") && vw08.Contains("[IOGMode(IOGMode.Disabled)]")
+			&& vw08.Contains("protected override string PortfolioFamily { get { return \"VW\"; } }"), "VW_08 class _VW_08_VwapCrossCanary on _VolumeProfileFuturesBase, IOG disabled, PortfolioFamily VW (spec 34 sections 2 and 6)");
+		Check(vw08raw.Contains("// Rules version: specs/strategies/34-vw-08-vwap-cross-holy-grail-canary.md Rev 1.3") && vw08.Contains("private const string RulesVersion = \"spec34-rev1.3\";"), "VW_08 header and CFG name spec 34 Rev 1.3");
+		Check(!vw08.Contains("exitBar(") && !vw08.Contains("exitPlan(") && !vw08.Contains("createGxOrders(") && !vw08.Contains("GxInvalidate") && !vw08.Contains("GxConfig.") && !vw08.Contains("ESessionExit.")
+			&& !vw08.Contains("sandboxBook(") && !Regex.IsMatch(vw08, @"\bhostGate\b") && !vw08.Contains("entryCutoff(") && !Regex.IsMatch(vw08, @"\[Input\]\s*public\s+ESandboxGate\b") && !vw08.Contains("NoEntryMinutesBeforeFlat"),
+			"VW_08 host-managed: no GX (exitBar / exitPlan / createGxOrders / GxInvalidate / GxConfig / ESessionExit), no sandboxBook / hostGate / entryCutoff / Gate, no NoEntryMinutesBeforeFlat (B2, B3)");
+		string vw08create = MethodBody(vw08, @"protected\s+override\s+void\s+Create\s*\(\s*\)"), vw08start = MethodBody(vw08, @"protected\s+override\s+void\s+StartCalc\s*\(\s*\)"), vw08calc = MethodBody(vw08, @"protected\s+override\s+void\s+CalcBar\s*\(\s*\)");
+		Check(vw08create.Contains("m_le = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, \"VW08LE\", EOrderAction.Buy));") && vw08create.Contains("m_se = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, \"VW08SE\", EOrderAction.SellShort));")
+			&& vw08create.Contains("m_lx = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, \"VW08LX\", EOrderAction.Sell));") && vw08create.Contains("m_sx = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, \"VW08SX\", EOrderAction.BuyToCover));")
+			&& vw08create.Contains("RollDetection = ERollDetection.Table; RollTableFromProfile = true;"), "VW_08 orders: market VW08LE / VW08SE entries and VW08LX / VW08SX host exits (Contracts.UserSpecified); RollDetection Table");
+		Check(vw08.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1); }") && vw08.Contains("(entryOpen() ? m_le : null)?.Send(q);") && vw08.Contains("(entryOpen() ? m_se : null)?.Send(q);")
+			&& vw08.Contains("if (posSide > 0) m_lx.Send(qty); else m_sx.Send(qty);"), "VW_08 entries only through entryOpen() (B3); host exits send the open quantity");
+		Check(vw08.Contains("return proposeSize(side, entry, entry - side * tickSize());") && Regex.Matches(vw08, @"proposeSize\(").Count == 1, "VW_08 sizes through proposeSize with the 1-tick sizing-only reference stop (NB1)");
+		int vw08Needs = vw08start.IndexOf("sizerNeeds(", StringComparison.Ordinal), vw08Nd = vw08start.IndexOf("NeedsDaily = false;", StringComparison.Ordinal), vw08Base = vw08start.IndexOf("base.StartCalc();", StringComparison.Ordinal),
+			vw08Reset = vw08start.IndexOf("resetRun();", StringComparison.Ordinal), vw08Floor = vw08start.IndexOf("ensureFloor();", StringComparison.Ordinal);
+		Check(vw08Needs >= 0 && vw08start.Substring(vw08start.IndexOf('{') + 1).TrimStart().StartsWith("sizerNeeds(", StringComparison.Ordinal) && vw08Nd > vw08Needs && vw08Base > vw08Nd && vw08Reset > vw08Base && vw08Floor > vw08Reset
+			&& !vw08.Contains("DailyConfig.") && !vw08.Contains("PriceActionConfig.") && !vw08.Contains("Vwap1Type"), "VW_08 StartCalc: sizerNeeds first, NeedsDaily = false before base.StartCalc (G1), resetRun, then ensureFloor; no DailyConfig / PRICEACTION / Session VWAP slot");
+		Check(Regex.Matches(vw08, @"optionalCostFloor\(").Count == 1 && vw08.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && MethodBody(vw08, @"private\s+void\s+resetRun\s*\(\s*\)").Contains("m_floorResolved = false;")
+			&& !vw08.Contains("requireCostFloor(") && !vw08.Contains("costFloorTicks("), "VW_08 cost floor: optionalCostFloor(1) resolved once per run (m_floorResolved reset in resetRun)");
+		int vw08Roll = vw08calc.IndexOf("if (m_day.Roll(day)) newDay();", StringComparison.Ordinal), vw08Latch = vw08calc.IndexOf("if (rollResetOn(1)) m_day.MarkRoll();", StringComparison.Ordinal),
+			vw08Add = vw08calc.IndexOf("if (rth) m_day.Vwap.Add(Bars.High[0], Bars.Low[0], Bars.Close[0], Bars.Volume[0]);", StringComparison.Ordinal), vw08Flat = vw08calc.IndexOf("bool flatDue = flatByDue(-1, out flatWhy);", StringComparison.Ordinal),
+			vw08Unf = vw08calc.IndexOf("if (m_day.Unfilled(posSide, out expected)) unfilled(posSide, expected);", StringComparison.Ordinal), vw08Fl = vw08calc.IndexOf("if (flatDue) { if (pos != 0) flatten(pos, flatWhy); return; }", StringComparison.Ordinal),
+			vw08Sig = vw08calc.IndexOf("signalBar(et, pos);", StringComparison.Ordinal), vw08FirstRet = vw08calc.IndexOf("return;", vw08calc.IndexOf("if (Bars.Status != EBarState.Close) return;", StringComparison.Ordinal) + 45, StringComparison.Ordinal);
+		Check(vw08Roll > 0 && vw08Latch > vw08Roll && vw08Add > vw08Latch && vw08Flat > vw08Add && vw08Unf > vw08Flat && vw08Fl > vw08Unf && vw08Sig > vw08Fl && vw08FirstRet > vw08Unf,
+			"VW_08 intra-bar order (spec 34 section 4): day reset, roll latch on rollResetOn(1) (O4), the RTH VWAP, flatByDue, the unfilled check before any early return, the host flat-by exit, then the signal");
+		Check(vw08.Contains("bool rth = IsRthValueBarEt(et);") && !Regex.IsMatch(vw08, @"\bIsRth\(\)") && !vw08.Contains("IsRollWindow(") && vw08.Contains("if (!(volume > 0) || double.IsInfinity(volume)) return false;")
+			&& vw08.Contains("public static double Typical(double high, double low, double close) { return (high + low + close) / 3.0; }"), "VW_08 the RTH VWAP on IsRthValueBarEt bars (never IsRth()), typical price, Volume <= 0 not added (G2a); roll gate without IsRollWindow (G2b)");
+		Check(vw08.Contains("if (rollBlocked) return \"roll-window\";") && vw08.Contains("if (!entryOpen) return \"entry-cutoff\";") && vw08.Contains("logSkip(\"warmup\"") && vw08.Contains("logSkip(\"size-0\"") && vw08.Contains("logSkip(\"unfilled\"")
+			&& vw08.Contains("if (d.Skip != null) logSkip(d.Skip, skipDetail(d, et));") && vw08.Contains("d.Action = EVw08Action.ExitOnly; d.Skip = gate;"), "VW_08 section 9 skip reasons (warmup / roll-window / entry-cutoff / size-0 / unfilled); a blocked reversal still exits (O4)");
+		int vw08If = vw08.IndexOf("#if !VW08_OFFMC", StringComparison.Ordinal), vw08RulesAt = vw08.IndexOf("internal static class _Vw08Rules", StringComparison.Ordinal), vw08DayAt = vw08.IndexOf("internal sealed class _Vw08Day", StringComparison.Ordinal),
+			vw08ClassAt = vw08.IndexOf("public class _VW_08_VwapCrossCanary", StringComparison.Ordinal);
+		Check(vw08If > 0 && vw08RulesAt > 0 && vw08RulesAt < vw08If && vw08DayAt > 0 && vw08DayAt < vw08If && vw08ClassAt > vw08If && vw08.TrimEnd().EndsWith("#endif", StringComparison.Ordinal),
+			"VW_08 the internal _Vw08Rules / _Vw08Day sit outside #if !VW08_OFFMC and the strategy class inside it (tests/Vw08Tests)");
+		Check(Regex.IsMatch(vw08, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(vw08, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(vw08, @"\$"""), "VW_08 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
+		foreach (string inp in new[] { "SizingMode", "AllocationPct", "RiskPct", "MaxAdvPct", "FixedContracts", "AdvDataStream" })
+		{
+			Match hm = Regex.Match(vw08raw, @"// Input: [^\n]*\b" + inp + @"\b[^\n]*\r?\n");
+			int hi = hm.Success ? hm.Index : -1;
+			string blk = hi < 0 ? "" : vw08raw.Substring(hi, Math.Min(2400, vw08raw.Length - hi));
+			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
+			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
+				"VW_08 header section 17 documents " + inp + " with all seven fields and an explicit Range");
 		}
 		// SW-01 full-spec rebuild (spec 22 Rev 1.2, Batch 7 PR 2 of 3): rebuilt in place (file and class kept), typed nested ESide and Long / Short pairs,
 		// PortfolioFamily = SW, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), SW01LE / SW01SE stops through entryOpen() with the
