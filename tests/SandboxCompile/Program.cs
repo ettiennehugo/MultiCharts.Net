@@ -307,7 +307,9 @@ static class Program
 		Check(MethodBody(a235, @"void\s+accept\s*\(\s*DateTime\s+et\s*\)").Contains("et.Minute % 5 != 0"), "A2_35 acceptance counts 5-minute closes only");
 		Check(a235.Contains("m_le.Send(m_q)") && a235.Contains("if (!sized(entry, stop))") && Regex.IsMatch(a235, @"exitPlan\([^;]*,\s*m_q,\s*mkt") && !Regex.IsMatch(a235, @"\.Send\(2\)"), "A2_35 (T-SR2) enters the sizer's q (was 2), sizes on its own stop and plans q lots (T1 50 percent)");
 		string a232 = code("A2_32");
-		Check(a232.Contains("m_le.Send(m_q)") && !Regex.IsMatch(a232, @"\.Send\([12]\)") && a232.Contains("if (!sized(entry, stop))") && Regex.IsMatch(a232, @"exitPlan\([^;]*,\s*m_q,\s*mkt") && a232.Contains("ETargetMode.ScaleOutThenRunner") && a232.Contains("Minute % 15 != 0"), "A2_32 (T-SR2) enters the sizer's q (was 2, owner 2026-11-22), plans q lots (T1 + runner), counts 15-minute closes");
+		// A2-32 full-spec rebuild (spec 37 Rev 1.2 section 12 pin, Rev 1.1 B2): own-entry sends through entryOpen(), the direct 4-argument proposeSize (no sized() helper),
+		// GX SingleTarget (the port's T1 + runner scale-out dropped), 15-minute closes from Data1.
+		Check(a232.Contains("(entryOpen() ? m_le : null)?.Send(m_q)") && a232.Contains("(entryOpen() ? m_se : null)?.Send(m_q)") && !Regex.IsMatch(a232, @"\.Send\([12]\)") && a232.Contains("proposeSize(") && !a232.Contains("sized(") && Regex.IsMatch(a232, @"exitPlan\([^;]*,\s*m_q,\s*mkt") && a232.Contains("ETargetMode.SingleTarget") && !a232.Contains("ETargetMode.ScaleOutThenRunner") && a232.Contains("Minute % 15 != 0"), "A2_32 (spec 37 Rev 1.2) enters the sizer's q through entryOpen(), sizes with proposeSize(side, entry, structuralStop, widenedStop), plans q lots on a single target, counts 15-minute closes");
 		// A study that sends 2 contracts plans 2 lots in GX (it planned 1 and left a contract without exits).
 		foreach (string k in src.Keys)
 			if (Regex.IsMatch(src[k], @"\.Send\(2\)") && src[k].Contains("exitPlan("))
@@ -2490,6 +2492,83 @@ static class Program
 			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
 			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
 				"VW_06 header section 17 documents " + inp + " with all seven fields and an explicit Range");
+		// A2-32 full-spec rebuild (spec 37 Rev 1.2, Batch 12 PR 2 of 3): rebuilt in place (file and class kept), nested ESide (no Gate / EGxPreset ExitMode /
+		// hostGate / entryCutoff / sandboxBook / RestingEntry / sized() / host backstop exits) and the StopAtr / MinTargetR Long / Short pairs, PortfolioFamily = A2,
+		// the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), A232LE / A232SE market entries through entryOpen(), GX exits only (A232LS / LT / LX;
+		// no host exit orders) with SingleTarget in points at the next component centre, FlatBy -1, component edges from mix.sd, the roll latch of rollResetOn(1)
+		// before the tracker feed, the daily series on Data2 (NeedsDaily, DailyConfig.dataStream = 2), the RTH test by ET close (IsRthValueBarEt, not IsRth()),
+		// the unfilled-entry disarm after exitBar before any early return, GxInvalidate cleared when flat, the event calendar on in Create, the roll gate.
+		string a232raw = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_A2_32_", StringComparison.Ordinal)));
+		string a232f = Regex.Replace(a232raw, @"//[^\n]*", "");
+		Check(Regex.IsMatch(a232f, @"public class _A2_32_SigmaMixture : _VolumeProfileFuturesBase\b") && a232f.Contains("public _A2_32_SigmaMixture(object _ctx) : base(_ctx)") && a232f.Contains("[IOGMode(IOGMode.Disabled)]"),
+			"A2_32 rebuilt in place: class _A2_32_SigmaMixture on _VolumeProfileFuturesBase, IOG disabled (spec 37 section 14 item 9)");
+		Check(a232f.Contains("protected override string PortfolioFamily { get { return \"A2\"; } }"), "A2_32 sets PortfolioFamily = A2 (m-port pm.family, spec 37 section 6)");
+		Check(a232f.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(a232f, @"\boptionalCostFloor\(").Count == 1 && !a232f.Contains("requireCostFloor(")
+			&& a232f.Contains("m_floorResolved = false;") && Regex.IsMatch(a232f, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "A2_32 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw)");
+		Check(Regex.IsMatch(a232f, @"\[Input\]\s*public\s+ESide\s+Side\b") && a232f.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && !Regex.IsMatch(a232f, @"\bETradeSide\b") && !a232f.Contains("sideAllows(")
+			&& a232f.Contains("Side = ESide.Both;") && a232f.Contains("StopAtrLong = 0.3; StopAtrShort = 0.3;") && a232f.Contains("MinTargetRLong = 1.2; MinTargetRShort = 1.2;") && a232f.Contains("NewsExitMinutes = 0;") && a232f.Contains("NoEntryMinutesBeforeFlat = 25;"),
+			"A2_32 nested ESide (default Both) and the locked defaults: stop 0.3 x ATR(14, 30m), MinTargetR 1.2, NewsExitMinutes 0, cut-off 25 (spec 37 section 8.1)");
+		foreach (string pair in new[] { "StopAtr", "MinTargetR" })
+			Check(Regex.IsMatch(a232f, @"\[Input\]\s*public\s+double\s+" + pair + @"Long\b") && Regex.IsMatch(a232f, @"\[Input\]\s*public\s+double\s+" + pair + @"Short\b"), "A2_32 " + pair + " is a Long / Short input pair (spec 37 section 8.2)");
+		Check(!a232f.Contains("hostGate(") && !a232f.Contains("entryCutoff(") && !a232f.Contains("sandboxBook(") && !a232f.Contains("RestingEntry") && !a232f.Contains("m_resting") && !a232f.Contains("entryGateNeeds(")
+			&& !a232f.Contains("EGxPreset") && !a232f.Contains("EEntryGate") && !a232f.Contains("honorExit(") && !a232f.Contains("sized(") && !a232f.Contains("m_lxFlat") && !a232f.Contains("m_sxFlat") && !a232f.Contains("A232FLX") && !a232f.Contains("A232FSX"),
+			"A2_32 drops the port's Gate / ExitMode / hostGate / entryCutoff / sandboxBook / RestingEntry / sized() and the host backstop exits A232FLX / A232FSX (spec 37 section 12)");
+		Check(a232f.Contains("OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, \"A232LE\", EOrderAction.Buy))") && a232f.Contains("OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, \"A232SE\", EOrderAction.SellShort))")
+			&& a232f.Contains("(entryOpen() ? m_le : null)?.Send(m_q);") && a232f.Contains("(entryOpen() ? m_se : null)?.Send(m_q);") && a232f.Contains("bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }")
+			&& a232f.Contains("GxOrderPrefix = \"A232\"; createGxOrders();") && Regex.Matches(a232f, @"OrderCreator\.").Count == 2 && !Regex.IsMatch(a232f, @"""A232[LS][SXTF]1?"""),
+			"A2_32 orders: A232LE / A232SE market entries (UserSpecified) through entryOpen(); exits are GX's (A232LS / LT / LX), the host creates no exit order");
+		Check(a232f.Contains("m_q = proposeSize(side, entry, structural, widened);") && a232f.Contains("exitPlan(side > 0, entry, structural, m_q, mkt, name)"),
+			"A2_32 sizes with the 4-argument proposeSize(side, entry, structuralStop, widenedStop) and plans the q lots (spec 37 section 6, Rev 1.1 B2)");
+		Check(a232f.Contains("GxConfig.InitialStop = EInitialStop.EntryProvided;") && a232f.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && a232f.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;")
+			&& a232f.Contains("GxConfig.FinalTargetValue = Math.Abs(target - entry);") && a232f.Contains("GxConfig.BreakEven = EBreakEven.Off;") && a232f.Contains("GxConfig.TrailMode = ETrailMode.None;")
+			&& a232f.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && a232f.Contains("GxConfig.FlatByHHMM = -1;") && a232f.Contains("GxConfig.MaxHoldDays = 0;")
+			&& a232f.Contains("GxConfig.TimeStopBars = 0; GxConfig.TimeStopMinutes = 0;") && a232f.Contains("GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;") && a232f.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;")
+			&& a232f.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);") && !a232f.Contains("ScaleOutThenRunner") && !a232f.Contains("EBreakEven.AfterT1"),
+			"A2_32 GX: EntryProvided, SingleTarget in points at the next component centre, no BE / trail, FlatBy -1 (15:55 ET), time stops 0, ExitAtT1, Data1 bar minutes (spec 37 section 5)");
+		Check(Regex.Matches(a232f, @"NeedsDaily = true; DailyConfig\.dataStream = 2;").Count == 2 && Regex.IsMatch(a232f, @"NeedsDaily = true; DailyConfig\.dataStream = 2;[^\n]*\n(\s*ProfileStats\.enabled = true;\n)?[^\n]*base\.StartCalc\(\);")
+			&& a232f.Contains("ProfileStats.enabled = true;") && a232f.Contains("m_gmm = new _GmmProfileTracker(tickSize());") && !a232f.Contains("logMissingData(") && !a232f.Contains("HtfStreams"),
+			"A2_32 daily series on Data2: NeedsDaily = true, DailyConfig.dataStream = 2 in Create and re-applied before base.StartCalc; ProfileStats on; tracker created in StartCalc (spec 37 section 2, G11)");
+		Check(a232f.Contains("priorVwap + (mu[i] + sd[i]) * sigmaHat") && a232f.Contains("priorVwap + (mu[i] - sd[i]) * sigmaHat") && a232f.Contains("Centres[i] = priorVwap + mu[i] * sigmaHat;") && a232f.Contains("r.mix.sd"),
+			"A2_32 component edges priorVwap + (mu_k +/- sd_k) x sigmaHat from LastSigma.mix, centres priorVwap + mu_k x sigmaHat (spec 37 section 3, section 14 item 1)");
+		string a232calc = MethodBody(a232f, @"void\s+CalcBar\s*\(\s*\)");
+		int a232Day = a232calc.IndexOf("m_day.Roll(day)", StringComparison.Ordinal), a232Latch = a232calc.IndexOf("m_rollLatch.Observe(rollResetOn(1));", StringComparison.Ordinal),
+			a232Feed = a232calc.IndexOf("feedTracker(day);", StringComparison.Ordinal), a232Inv = a232calc.IndexOf("else if (GxInvalidate) GxInvalidate = false;", StringComparison.Ordinal),
+			a232News = a232calc.IndexOf("GxMinutesToNews = minutesToNews();", StringComparison.Ordinal), a232Ex = a232calc.IndexOf("exitBar();", StringComparison.Ordinal),
+			a232Unf = a232calc.IndexOf("if (m_sent) { m_sent = false; if (GxArmed) { exitDisarm(); logSkip(\"unfilled\"", StringComparison.Ordinal),
+			a232Early = a232calc.IndexOf("if (!counted15 || m_invalid) return;", StringComparison.Ordinal), a232Setup = a232calc.IndexOf("fifteenClose(day, closeEt, Bars.Close[0], pos);", StringComparison.Ordinal);
+		Check(a232Day >= 0 && a232Latch > a232Day && a232Feed > a232Latch && a232Inv > a232Feed && a232News > a232Inv && a232Ex > a232News && a232Unf > a232Ex && a232Early > a232Unf && a232Setup > a232Early && !a232calc.Contains("GxInvalidate = true"),
+			"A2_32 intra-bar order: day reset, the roll latch (0a), the tracker feed, GxInvalidate cleared when flat, GxMinutesToNews, exitBar, the unfilled-entry disarm before any early return, then the 15-minute setup (spec 37 section 4, Rev 1.2 R1)");
+		string a232feed = MethodBody(a232f, @"void\s+feedTracker\s*\(\s*DateTime\s+day\s*\)");
+		Check(a232feed.Contains("!s.rthComplete || m_day.Fed") && a232feed.Contains("bool roll = m_rollLatch.TakeForFeed();") && a232feed.Contains("m_gmm.OnSessionClose(day, bars, roll);") && a232feed.Contains("SessionBars(day, true)")
+			&& !a232f.Contains("rollOn(1));") && a232feed.IndexOf("bars.Count == 0) return;", StringComparison.Ordinal) < a232feed.IndexOf("TakeForFeed()", StringComparison.Ordinal),
+			"A2_32 feeds the tracker at the RTH value end with the latched rollResetOn(1) flag (cleared by the feed), not rollOn(1) (spec 37 section 3, Rev 1.1 B3)");
+		Check(a232f.Contains("bool rthBar = IsRthValueBarEt(et);") && !Regex.IsMatch(a232f, @"\bIsRth\(\)") && a232f.Contains("_A232Rules.RthBar(rthBar, closeEt, m_rthStart, _A232Rules.FifteenMinutes)") && a232f.Contains("return rthValueEnd && endEt - TimeSpan.FromMinutes(minutes) >= rthStart;"),
+			"A2_32 RTH test by ET close time (IsRthValueBarEt) and the 15-minute start at or after the RTH start, never IsRth() (spec 37 section 2)");
+		Check(a232f.Contains("EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1; EventConfig.blackoutPreMin = 2; EventConfig.blackoutPostMin = 10; EventConfig.blackoutFlatten = false;")
+			&& a232f.Contains("return !double.IsNaN(m) && m > 0 && m < NewsExitMinutes + barMinutes(1);") && a232f.Contains("return IsRollWindow(day) || rollOn(1);") && a232f.Contains("RollDetection = ERollDetection.Table; RollTableFromProfile = true;")
+			&& !a232f.Contains("portfolioArm(") && !Regex.IsMatch(a232f, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts"),
+			"A2_32 event calendar on in Create (T1 -2/+10, no flatten), the NewsExitMinutes window, the roll gate IsRollWindow(day) || rollOn(1), RollDetection Table; no position-size cap");
+		foreach (string key in new[] { "warmup", "insufficient-window", "fit-failed", "no-target", "stop-beyond-entry", "roll-window", "news", "event-blackout", "side-off", "size-0", "attempt-used", "position-open", "unfilled", "entry-cutoff" })
+			Check(a232f.Contains("\"" + key + "\""), "A2_32 logs the " + key + " skip key (spec 37 section 9)");
+		Check(a232f.Contains("ID + \" CFG v(\"") && a232f.Contains("floorTicks(") && a232f.Contains("roll(\" + RollDetection") && a232f.Contains("side(\" + Side") && a232f.Contains("ID + \" LEVELS day(\"") && a232f.Contains(" none(\"")
+			&& a232f.Contains("ID + \" EXIT side(\"") && a232f.Contains("logSignal(ID, side,") && a232f.Contains("journalArm(name, entry, widened, target, ctx);"),
+			"A2_32 logging: CFG (floorTicks, roll, Side), LEVELS (or none(reason)), EXIT and logSignal / journalArm (spec 37 section 9)");
+		int a232If = a232f.IndexOf("#if !A232_OFFMC", StringComparison.Ordinal), a232RulesAt = a232f.IndexOf("internal static class _A232Rules", StringComparison.Ordinal), a232LevAt = a232f.IndexOf("internal sealed class _A232Levels", StringComparison.Ordinal),
+			a232DayAt = a232f.IndexOf("internal sealed class _A232Day", StringComparison.Ordinal), a232AtrAt = a232f.IndexOf("internal sealed class _A232Atr", StringComparison.Ordinal), a232LatAt = a232f.IndexOf("internal sealed class _A232RollLatch", StringComparison.Ordinal),
+			a232ClassAt = a232f.IndexOf("public class _A2_32_SigmaMixture", StringComparison.Ordinal);
+		Check(a232If > 0 && a232RulesAt > 0 && a232RulesAt < a232If && a232LevAt > 0 && a232LevAt < a232If && a232DayAt > 0 && a232DayAt < a232If && a232AtrAt > 0 && a232AtrAt < a232If && a232LatAt > 0 && a232LatAt < a232If
+			&& a232ClassAt > a232If && a232f.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "A2_32 the internal _A232Rules / _A232Levels / _A232Day / _A232Atr / _A232RollLatch sit outside #if !A232_OFFMC and the strategy class inside it (tests/A232Tests)");
+		Check(Regex.IsMatch(a232f, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(a232f, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(a232f, @"\$"""), "A2_32 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
+		Check(a232raw.Contains("// Rules version: specs/strategies/37-a2-32-sigma-mixture-composite-levels.md Rev 1.2") && a232raw.Contains("// Further series: Data2 = 1-day (AdvDataStream).") && !a232raw.Contains("// Further series: Not applicable")
+			&& !a232raw.Contains("ScaleOutThenRunner"), "A2_32 header names spec 37 Rev 1.2 and section 8 says Data2 = 1-day (AdvDataStream) (no stale port lines)");
+		foreach (string inp in new[] { "Side", "StopAtrLong / StopAtrShort", "MinTargetRLong / MinTargetRShort", "NewsExitMinutes", "NoEntryMinutesBeforeFlat", "SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream" })
+		{
+			Match hm = Regex.Match(a232raw, @"// Input: " + Regex.Escape(inp) + @"\r?\n");
+			int hi = hm.Success ? hm.Index : -1;
+			string blk = hi < 0 ? "" : a232raw.Substring(hi, Math.Min(1600, a232raw.Length - hi));
+			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
+			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
+				"A2_32 header section 17 documents " + inp + " with all seven fields and an explicit Range");
 		}
 		// PS-22 full-spec rebuild (spec 15 Rev 1.2, Batch 5 PR 1 of 3): rebuilt in place (file and class kept), typed nested ESide (no ETradeSide Side) and
 		// Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), PS22LE / PS22SE market entries
