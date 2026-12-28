@@ -219,6 +219,21 @@ static partial class Program
 			q0.Run(q0.Bar(11, 6, 3, 0, 1));
 			Check(q0.Bk.State == _PS12Book.None && q0.Has("touch-while-size-0"), S(side) + " touch on a bar where q == 0 left the limit unsent -> touch-while-size-0, cluster cleared");
 
+			// Same-bar fill and stop-out (Analyst audit of #295): the book consumes the attempt and clears the setup; a later validation the same day is attempt-used.
+			var rt = new Sim(side); rt.ToArmed();
+			Check(rt.Bk.Working, S(side) + " limit working after the arm");
+			rt.Bk.Filled(); rt.Bk.Exited();   // filled and stopped out on the fill bar
+			Check(rt.Bk.AttemptUsed && rt.Bk.State == _PS12Book.None && !rt.Bk.Working, S(side) + " limit same-bar fill and stop-out: attempt used, cluster cleared");
+			rt.Run(rt.ClusterBar()); rt.Run(rt.VBar(10, 30, 1)); rt.Run(rt.VBar(11, 0, 1));
+			Check(rt.Has("attempt-used") && rt.Bk.State == _PS12Book.None && !rt.Sent, S(side) + " no second entry after a same-bar fill and stop-out");
+			var mr = new Sim(side, true); mr.ToArmed();
+			mr.Run(mr.Bar(11, 2, 3, -0.25, 0.5));
+			mr.Run(mr.Five(mr.Bar(11, 10, 3, 0, 1)));
+			Check(mr.Market && mr.Bk.MarketSent, S(side) + " HL / LH market entry sent");
+			mr.Bk.AttemptUsed = true; mr.Bk.MarketSent = false; mr.Bk.ClearCluster();   // strategy: MarketSent && flat && !GxArmed after exitBar()
+			mr.Run(mr.ClusterBar()); mr.Run(mr.VBar(10, 30, 1)); mr.Run(mr.VBar(11, 0, 1));
+			Check(mr.Has("attempt-used") && !mr.Market && mr.Bk.State == _PS12Book.None, S(side) + " no second entry after an HL / LH same-bar fill and stop-out");
+
 			var sr = new Sim(side); sr.ToArmed(); sr.Bk.AttemptUsed = true;
 			sr.Bk.ResetRun();
 			Check(sr.Bk.State == _PS12Book.None && !sr.Bk.AttemptUsed && double.IsNaN(sr.Bk.Cluster), S(side) + " StartCalc reset clears all cluster state");

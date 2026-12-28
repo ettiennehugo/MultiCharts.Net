@@ -25,6 +25,19 @@ static partial class Program
 		string cb = Between(code, "protected override void CalcBar()", "private void syncBook()");
 		int life = cb.IndexOf("m_bk.Step(b, sizeFor, planFor);", StringComparison.Ordinal), xb = cb.IndexOf("exitBar();", StringComparison.Ordinal), guard = cb.IndexOf("logMissingData(\"Data2 or Data3\")", StringComparison.Ordinal);
 		Check(life >= 0 && xb > life && guard > xb, "pending-limit lifecycle before exitBar(); Data2 or Data3 guard after exitBar()");
+		// Analyst audit of #295: same-bar fill and stop-out, judged after exitBar() where GX drops the arm.
+		int xbAll = cb.IndexOf("exitBar();", StringComparison.Ordinal);
+		int defer = cb.IndexOf("m_deferTouch = m_bk.State == _PS12Book.Pending && m_bk.Working && _PS12Rules.Touched(m_bk.Side, b.High, b.Low, m_bk.Cluster);", StringComparison.Ordinal);
+		int skipPend = cb.IndexOf("if (pend && !m_deferTouch) { m_bk.Step(b, sizeFor, planFor); act(b); }", StringComparison.Ordinal);
+		int limRt = cb.IndexOf("limitRoundTrip = true;", StringComparison.Ordinal);
+		int limFill = cb.IndexOf("m_bk.Filled(); m_bk.Exited();", StringComparison.Ordinal);
+		int mkt = cb.IndexOf("if (m_bk.MarketSent && pos == 0)", StringComparison.Ordinal);
+		int mktRt = cb.IndexOf("m_bk.AttemptUsed = true; m_bk.ClearCluster();", StringComparison.Ordinal);
+		Check(defer >= 0 && defer < xbAll && skipPend > defer && skipPend < xbAll, "a working limit's touch is deferred past exitBar() (not judged as touch-unfilled before it)");
+		Check(limRt > xbAll && limFill > limRt && limFill > xbAll, "primary limit same-bar fill and stop-out (!GxArmed) is handled after exitBar() and consumes the attempt");
+		Check(cb.Contains("if (limitRoundTrip) return;"), "primary limit same-bar fill and stop-out returns before the setup (no resend, no new setup)");
+		Check(mkt > xbAll && mktRt > mkt && cb.IndexOf("if (!GxArmed)", mkt, StringComparison.Ordinal) < mktRt, "HL / LH market same-bar fill and stop-out (!GxArmed) consumes the attempt after exitBar()");
+		Check(!cb.Contains("sameBarRoundTrip = pos == 0"), "the old pre-exitBar same-bar check is gone");
 		Check(cb.IndexOf("GxMinutesToNews = minutesToNews();", StringComparison.Ordinal) < xb && cb.Contains("else if (GxInvalidate) GxInvalidate = false;"), "GxMinutesToNews and GxInvalidate cleared when flat before exitBar()");
 		Check(cb.Contains("rollResetOn(1)") && code.Contains("IsRollWindow(day) || rollOn(1)"), "rollResetOn(1) and the roll-window gate");
 		Check(code.Contains("HtfClosedIndex(Ds30, 0)") && code.Contains("i0 + _PS12Rules.AtrLength"), "closed Data2 bar reads through HtfClosedIndex (G3 / R4)");

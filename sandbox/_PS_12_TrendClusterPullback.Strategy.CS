@@ -702,6 +702,7 @@ namespace PowerLanguage.Strategy
 		private bool m_invalid, m_cfgLogged, m_floorResolved;
 		private int m_floorTicks;
 		private DateTime m_seen30 = DateTime.MinValue;
+		private bool m_deferTouch;   // a working limit's touch deferred until after exitBar() (same-bar fill and stop-out)
 		private bool m_inTrade;
 		private int m_side, m_tradeQty;
 		private double m_fill, m_mfe, m_mae, m_netAtEntry, m_oneR;
@@ -777,22 +778,24 @@ namespace PowerLanguage.Strategy
 			bool rollReset = rollResetOn(1);
 			bool wasPending = m_bk.State == _PS12Book.Pending;
 			m_bk.Begin(day, rollReset);
+			m_deferTouch = false;
 			if (rollReset && wasPending && pos == 0 && GxArmed) exitDisarm();
 			syncBook();
 
 			// fills
 			if (pos != 0 && !m_inTrade) onFill(pos);
-			bool sameBarRoundTrip = pos == 0 && !m_inTrade && m_bk.State == _PS12Book.Pending && m_bk.Working && !GxArmed;
-			if (sameBarRoundTrip) { m_bk.Filled(); m_bk.Exited(); logSkip("touch-unfilled", "the limit filled and the trade closed on the same bar: attempt used, cluster cleared"); }
 
 			// (1) pending-limit lifecycle and (5) setup run before exitBar only for the lifecycle? Spec: lifecycle before exitBar.
 			_PS12Bar b = null;
 			bool dataOk = IsExist(Ds30) && IsExist(Ds60);
-			if (!m_invalid && dataOk && pos == 0 && !m_inTrade && !sameBarRoundTrip)
+			if (!m_invalid && dataOk && pos == 0 && !m_inTrade)
 			{
 				b = readBar(day, et, closeEt, rth);
 				bool pend = m_bk.State == _PS12Book.Pending || m_bk.State == _PS12Book.WaitTouch || m_bk.State == _PS12Book.HlWait;
-				if (pend) { m_bk.Step(b, sizeFor, planFor); act(b); }
+				// A working limit whose bar trades at or through the cluster may have filled and been stopped out on this bar: GX only drops the arm inside
+				// exitBar(), so that touch is judged after exitBar() (Analyst audit of #295), not here as touch-unfilled.
+				m_deferTouch = m_bk.State == _PS12Book.Pending && m_bk.Working && _PS12Rules.Touched(m_bk.Side, b.High, b.Low, m_bk.Cluster);
+				if (pend && !m_deferTouch) { m_bk.Step(b, sizeFor, planFor); act(b); }
 			}
 
 			// (2)
@@ -802,15 +805,36 @@ namespace PowerLanguage.Strategy
 			exitBar();
 			if (pos != 0) { afterExitBar(); return; }
 			if (m_inTrade) onFlat();
+			// Same-bar fill and stop-out (Analyst audit of #295): checked after exitBar(), where GX has dropped the arm (gxNoteEmbeddedFillStop).
+			bool limitRoundTrip = false;
+			if (m_deferTouch)
+			{
+				m_deferTouch = false;
+				if (pos == 0 && !m_inTrade && m_bk.State == _PS12Book.Pending)
+				{
+					if (!GxArmed)
+					{
+						limitRoundTrip = true;
+						m_bk.Filled(); m_bk.Exited();   // the attempt is used and the cluster cleared; the limit is not re-sent
+						logSkip("touch-unfilled", "the limit filled and the trade closed on the same bar: attempt used, cluster cleared, no resend");
+					}
+					else { m_bk.Step(b, sizeFor, planFor); act(b); }   // not filled: the deferred touch is judged now (touch-unfilled, or the lifecycle)
+				}
+			}
 			if (m_bk.MarketSent && pos == 0)
 			{
 				m_bk.MarketUnfilled();
-				if (GxArmed) { exitDisarm(); logSkip("touch-unfilled", "the HL / LH market entry sent on the previous bar did not fill: GX arm dropped"); }
+				if (!GxArmed)
+				{
+					m_bk.AttemptUsed = true; m_bk.ClearCluster();   // the HL / LH market entry filled and was stopped out on its fill bar
+					logSkip("touch-unfilled", "the HL / LH market entry filled and the trade closed on the same bar: attempt used, setup cleared");
+				}
+				else { exitDisarm(); logSkip("touch-unfilled", "the HL / LH market entry sent on the previous bar did not fill: GX arm dropped"); }
 			}
 			if (m_invalid) return;
 			// (3)
 			if (!dataOk) { logMissingData("Data2 or Data3"); return; }
-			if (sameBarRoundTrip) return;
+			if (limitRoundTrip) return;
 			// (4) new closed 30-minute detection is inside readBar (once per Data1 bar)
 			// (5)
 			if (b == null) b = readBar(day, et, closeEt, rth);

@@ -1537,6 +1537,12 @@ static class Program
 			Check(life >= 0 && xb > life && guard > xb, "PS_12 pending-limit lifecycle runs before exitBar(); the Data2 or Data3 guard follows exitBar()");
 			int news = cb.IndexOf("GxMinutesToNews = minutesToNews();", StringComparison.Ordinal), inv = cb.IndexOf("else if (GxInvalidate) GxInvalidate = false;", StringComparison.Ordinal);
 			Check(news >= 0 && news < xb && inv >= 0 && inv < xb, "PS_12 sets GxMinutesToNews = minutesToNews() and clears GxInvalidate when flat before exitBar()");
+			// Analyst audit of #295: same-bar fill and stop-out is judged after exitBar(), where GX drops the arm (gxNoteEmbeddedFillStop).
+			int ps12Defer = cb.IndexOf("m_deferTouch = m_bk.State == _PS12Book.Pending && m_bk.Working", StringComparison.Ordinal), ps12Lim = cb.IndexOf("limitRoundTrip = true;", StringComparison.Ordinal);
+			int ps12Mkt = cb.IndexOf("if (m_bk.MarketSent && pos == 0)", StringComparison.Ordinal), ps12MktRt = cb.IndexOf("m_bk.AttemptUsed = true; m_bk.ClearCluster();", StringComparison.Ordinal);
+			Check(ps12Defer >= 0 && ps12Defer < xb && cb.Contains("if (pend && !m_deferTouch)") && ps12Lim > xb && cb.Contains("if (limitRoundTrip) return;") && !cb.Contains("sameBarRoundTrip"),
+				"PS_12 primary limit same-bar fill and stop-out: the touch of a working limit is deferred past exitBar(), then consumes the attempt and returns (no resend)");
+			Check(ps12Mkt > xb && ps12MktRt > ps12Mkt, "PS_12 HL / LH market same-bar fill and stop-out consumes the day's attempt after exitBar()");
 		}
 		Check(ps12.Contains("EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1;"), "PS_12 enables the event calendar in Create()");
 		Check(ps12.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && ps12.Contains("GxConfig.FlatByHHMM = -1;") && ps12.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;") && ps12.Contains("GxConfig.BreakEven = EBreakEven.Off;")
