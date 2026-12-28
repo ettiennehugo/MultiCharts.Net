@@ -982,11 +982,11 @@ static class Program
 				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
-		Check(flatBy == 138, "futures studies that select GX FlatBy: " + flatBy);
-		Check(gx == 138, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold, +1 OF-01 full-spec, +1 PS-24 full-spec, +1 PS-07 full-spec, +1 PS-08 full-spec, +1 A2-12 full-spec, +1 AV-11 full-spec)");
+		Check(flatBy == 139, "futures studies that select GX FlatBy: " + flatBy);   // 139: +1 A2-13 full-spec rebuild (spec 23 Rev 1.2, GX FlatBy with exitBar)
+		Check(gx == 139, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold, +1 OF-01 full-spec, +1 PS-24 full-spec, +1 PS-07 full-spec, +1 PS-08 full-spec, +1 A2-12 full-spec, +1 AV-11 full-spec, +1 A2-13 full-spec)");
 		Check(hold == HoldOvernightByOwner.Count && hold == 19 && gx == flatBy, "owner's multi-day studies set to HoldOvernight: " + hold + "; every FlatBy study calls exitBar()");
 		Check(own == 1, "own-order flat-by studies that select GX FlatBy (YV-11): " + own);
-		Check(mf >= 11, "mustFlatten studies found: " + mf);   // 11: OF-01, A2-12 and AV-11 full-spec rebuilds flatten through GX FlatBy only
+		Check(mf >= 10, "mustFlatten studies found: " + mf);   // 10: OF-01, A2-12, AV-11 and A2-13 (spec 23 Rev 1.2) full-spec rebuilds flatten through GX FlatBy only
 	}
 
 	// Owner 2026-11-22 11:48 CT ("Keep all 5 holding overnight"): holds approved although the catalogue entry window is intraday.
@@ -1353,9 +1353,48 @@ static class Program
 			else sideBad.Add(name);
 		}
 		foreach (string b in sideBad) Console.WriteLine("FAIL " + b + " declares Side and sends an entry but never calls sideAllows");
-		Check(sideBad.Count == 0 && sideWired >= 10 && sideHosts >= 12,   /* PS-02, PS-01, OF-01, PS-22 (spec 15 Rev 1.1 B1) & AV-11 (spec 16 Rev 1.1 B1) full spec: nested ESide inputs, checked below */ "Side input honoured via sideAllows: " + sideWired + " entry hosts, " + sideHosts + " declarations (" + sideBad.Count + " omissions)");
-		string a213src = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_A2_13_", StringComparison.Ordinal)));
-		Check(Regex.Matches(a213src, @"if \(!sideAllows\(Side, side > 0\)\) return;").Count == 2, "A2_13 hold() and fail() both honour Side via sideAllows");
+		Check(sideBad.Count == 0 && sideWired >= 9 && sideHosts >= 11,   /* PS-02, PS-01, OF-01, PS-22 (spec 15 Rev 1.1 B1), AV-11 (spec 16 Rev 1.1 B1) & A2-13 (spec 23 Rev 1.2) full spec: nested ESide inputs, checked below */ "Side input honoured via sideAllows: " + sideWired + " entry hosts, " + sideHosts + " declarations (" + sideBad.Count + " omissions)");
+		// A2-13 full-spec rebuild (spec 23 Rev 1.2, Batch 7 PR 3 of 3): rebuilt in place (file and class kept), nested ESide (replaces ETradeSide + sideAllows: a blocked
+		// signal logs side-off and uses the day), PortfolioFamily = AV, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), A213LE / A213SE market
+		// entries through entryOpen(), GX exits only (A213LS / LT / LX; no host sendExits / mustFlatten / flatByEarlyCloseDue / FlatBy), Data2 5-minute closes through
+		// HtfClosedBar with the Data2 guard after exitBar (B2), the closed-bar atr5() (B1), DailyConfig.dataStream = 3 re-applied before base.StartCalc, the roll gate,
+		// GxMinutesToNews = minutesToNews() before exitBar, the AvwapTrail GxInvalidate, the HHMM ArgumentException (N4), _A213Rules / _A213Day outside #if !A213_OFFMC.
+		string a213 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_A2_13_", StringComparison.Ordinal))), @"//[^\n]*", "");
+		Check(Regex.IsMatch(a213, @"public class _A2_13_GapAvwapOpen : _VolumeProfileFuturesBase\b") && a213.Contains("public _A2_13_GapAvwapOpen(object _ctx) : base(_ctx)") && a213.Contains("[IOGMode(IOGMode.Disabled)]"),
+			"A2_13 rebuilt in place: class _A2_13_GapAvwapOpen on _VolumeProfileFuturesBase, IOG disabled (spec 23 section 14 item 9)");
+		Check(a213.Contains("protected override string PortfolioFamily { get { return \"AV\"; } }"), "A2_13 sets PortfolioFamily = AV (m-port pm.family, spec 23 section 14 item 8)");
+		Check(Regex.IsMatch(a213, @"\[Input\]\s*public\s+ESide\s+Side\b") && a213.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && !Regex.IsMatch(a213, @"\bETradeSide\b") && !a213.Contains("sideAllows(")
+			&& a213.Contains("logSkip(\"side-off\"") && a213.Contains("_A213Rules.SideAllows(sideRule(), side)"), "A2_13 nested ESide (no ETradeSide / sideAllows): a blocked signal logs side-off and uses the day (spec 23 section 4 steps 6, 8)");
+		Check(a213.Contains("public enum EBranch { Hold, Fail }") && a213.Contains("public enum EA213HoldExit { OneR, AvwapTrail }") && a213.Contains("Branch = EBranch.Hold; Side = ESide.Both; HoldExit = EA213HoldExit.OneR;")
+			&& a213.Contains("GapMinAtrLong = 0.50; GapMinAtrShort = 0.50;") && a213.Contains("PullbackAtrLong = 0.10; PullbackAtrShort = 0.10;") && a213.Contains("StopAtrLong = 0.30; StopAtrShort = 0.30;") && a213.Contains("HoldCheckHHMM = 1015; FailDeadlineHHMM = 1030;"),
+			"A2_13 typed nested inputs with the locked defaults: Hold, Both, OneR, gap 0.50 x ATR20d, pullback 0.10 x ATR5, stop 0.30 x ATR5, 10:15 / 10:30");
+		foreach (string pair in new[] { "GapMinAtr", "PullbackAtr", "StopAtr" })
+			Check(Regex.IsMatch(a213, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Long\b") && Regex.IsMatch(a213, @"\[Input\]\s*public\s+\w+\s+" + pair + @"Short\b"), "A2_13 " + pair + " is a Long / Short input pair keyed by gap direction (spec 23 section 8.2, I7)");
+		Check(a213.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(a213, @"\boptionalCostFloor\(").Count == 1 && !a213.Contains("requireCostFloor(")
+			&& a213.Contains("m_floorResolved = false;") && Regex.IsMatch(a213, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "A2_13 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw; N6)");
+		Check(a213.Contains("\"A213LE\", EOrderAction.Buy") && a213.Contains("\"A213SE\", EOrderAction.SellShort") && Regex.Matches(a213, @"OrderCreator\.").Count == 2 && a213.Contains("GxOrderPrefix = \"A213\"; createGxOrders();")
+			&& !Regex.IsMatch(a213, @"EOrderAction\.(Sell|BuyToCover)\b") && a213.Contains("(entryOpen() ? m_le : null)?.Send(q);") && a213.Contains("(entryOpen() ? m_se : null)?.Send(q);")
+			&& a213.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }") && !a213.Contains("sendExits") && !a213.Contains("mustFlatten()") && !a213.Contains("flatByEarlyCloseDue") && !Regex.IsMatch(a213, @"\bFlatBy\s*="),
+			"A2_13 orders: A213LE / A213SE market through entryOpen(); exits are GX's (A213LS / LT / LX), no host exit orders, sendExits, mustFlatten, flatByEarlyCloseDue or FlatBy");
+		Check(a213.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && a213.Contains("GxConfig.TargetMode = ETargetMode.None;") && a213.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;") && a213.Contains("GxConfig.FinalTargetValue = Math.Abs(target - entry);")
+			&& a213.Contains("GxConfig.FinalTargetValue = 1.0;") && a213.Contains("GxConfig.BreakEven = EBreakEven.Off;") && a213.Contains("GxConfig.TrailMode = ETrailMode.None;") && a213.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && a213.Contains("GxConfig.FlatByHHMM = -1;")
+			&& a213.Contains("GxConfig.TimeStopMinutes = 0;") && a213.Contains("GxConfig.MaxHoldDays = 0;") && a213.Contains("GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;") && a213.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;") && a213.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);"),
+			"A2_13 GX: OneR SingleTarget 1 R / AvwapTrail TargetMode None / Fail Points target, no BE / trail, FlatByHHMM -1 (15:55 ET), time stops 0, ExitAtT1, Data1 bar minutes (spec 23 section 5)");
+		string a213calc = a213.Substring(Math.Max(0, a213.IndexOf("protected override void CalcBar()", StringComparison.Ordinal)));
+		int a213Av = a213calc.IndexOf("m_day.AddBar(", StringComparison.Ordinal), a213News = a213calc.IndexOf("GxMinutesToNews = minutesToNews();", StringComparison.Ordinal), a213Exit = a213calc.IndexOf("exitBar();", StringComparison.Ordinal),
+			a213Guard = a213calc.IndexOf("if (!IsExist(2)) { logMissingData(\"Data2\"); return; }", StringComparison.Ordinal), a213New5 = a213calc.IndexOf("bool new5 = readData2();", StringComparison.Ordinal),
+			a213Trail = a213calc.IndexOf("trailCheck();", StringComparison.Ordinal), a213Setup = a213calc.IndexOf("setupBar(day, et, closeEt, new5);", StringComparison.Ordinal);
+		Check(a213Av > 0 && a213News > a213Av && a213Exit > a213News && a213Guard > a213Exit && a213New5 > a213Guard && a213Trail > a213New5 && a213Setup > a213Trail,
+			"A2_13 intra-bar order (B2): AVWAP_open, GxMinutesToNews, exitBar, the Data2 guard, the 5-minute flag, the AvwapTrail check, then the setup");
+		Check(a213.Contains("HtfClosedBar(2, k, out t, out o, out h, out l, out c, out v);") && a213.Contains("if (BarsOfData(2).CurrentBar < n + 2) return double.NaN;") && !a213.Contains("averageTrueRange("), "A2_13 ATR5 = the closed-bar atr5() loop over HtfClosedBar(2, k) / (2, k + 1), NaN in warm-up (B1)");
+		Check(Regex.IsMatch(a213, @"NeedsDaily = true; DailyConfig\.dataStream = 3;[\s\S]*?DvpConfig\.journalFits[^;]*;\s*(/\*[\s\S]*?\*/)?\s*base\.StartCalc\(\);") && a213.Contains("HtfStreams = new[] { 2 };")
+			&& a213.Contains("throw new ArgumentException(\"_A2_13_GapAvwapOpen: \" + hhmm);"), "A2_13 StartCalc: NeedsDaily / DailyConfig.dataStream = 3 and Own RTH re-applied before base.StartCalc, HtfStreams Data2, the HHMM ArgumentException (N4)");
+		Check(a213.Contains("IsRollWindow(day) || rollOn(1)") && a213.Contains("if (rollOn(1)) m_day.MarkRoll();") && a213.Contains("prior.crossesRoll || profileCrossesRoll(prior)") && !a213.Contains("sandboxBook(") && !Regex.IsMatch(a213, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts"),
+			"A2_13 roll gate IsRollWindow(day) || rollOn(1) (latched per day), prior splice test also asks profileCrossesRoll; no sandboxBook, no position-size cap");
+		Check(Regex.IsMatch(a213, @"GxMinutesToNews = minutesToNews\(\);\s*exitBar\(\);") && a213.Contains("GxInvalidate = true; m_trailFired = true;") && a213.Contains("_A213Rules.OneRReached(m_side, m_fill, m_frozenStop, m_best)"), "A2_13 GxMinutesToNews before exitBar; AvwapTrail sets GxInvalidate after +1 R from the fill (I8)");
+		int a213If = a213.IndexOf("#if !A213_OFFMC", StringComparison.Ordinal), a213RulesAt = a213.IndexOf("internal static class _A213Rules", StringComparison.Ordinal), a213DayAt = a213.IndexOf("internal sealed class _A213Day", StringComparison.Ordinal), a213ClassAt = a213.IndexOf("public class _A2_13_GapAvwapOpen", StringComparison.Ordinal);
+		Check(a213If > 0 && a213RulesAt > 0 && a213RulesAt < a213If && a213DayAt > 0 && a213DayAt < a213If && a213ClassAt > a213If && a213.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "A2_13 the internal _A213Rules / _A213Day sit outside #if !A213_OFFMC and the strategy class inside it (tests/A213Tests)");
+		Check(Regex.IsMatch(a213, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(a213, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(a213, @"\$"""), "A2_13 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
 		// PS-02 full-spec rebuild (spec 01 Rev 1.6, batch-1 plan): typed nested inputs instead of the sandbox enums, Side honoured
 		// with a SKIP side-off line, GX failed-break / EX-05 hooks, the cost floor that fails loudly, and no position-size cap.
 		string ps02 = Regex.Replace(File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_02_", StringComparison.Ordinal))), @"//[^\n]*", "");
