@@ -1061,7 +1061,7 @@ static class Program
 		Check(maxHold1 == 3, "MaxHoldDays 1 hold headers (A2-46, SW-05, YV-10): " + maxHold1);
 		string av2 = Src(files, "_AV_02_");
 		Check(av2.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && !av2.Contains("ESessionExit.HoldOvernight;") && av2.Contains("GxConfig.MaxHoldDays = 0;"), "AV-02 is intraday: GX FlatBy, no overnight hold");
-		Check(holds == 35 && byHeader == 11 && approved == HoldApprovedByOwner.Count, "hold studies: " + holds + " (19 owner multi-day, " + byHeader + " multi-day by header, " + approved + " intraday-window holds approved by the owner)");
+		Check(holds == 36 && byHeader == 12 && approved == HoldApprovedByOwner.Count, "hold studies: " + holds + " (19 owner multi-day, " + byHeader + " multi-day by header, " + approved + " intraday-window holds approved by the owner)");
 	}
 
 	// Runtime probes on the semantic-compile assembly SandboxLib (reflection, so this project keeps no reference to it).
@@ -2884,6 +2884,62 @@ static class Program
 		Check(!Regex.IsMatch(av01, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts|q\s*=\s*Math\.Min"), "AV_01 has no arbitrary position-size cap (owner rule)");
 		Check(av01.Contains("int q = proposeSize(a.Side, a.Trigger, a.Structural, a.Widened);"), "AV_01 sizes through the #159 shared sizer");
 		Check(av01.Contains("protected override string PortfolioFamily { get { return \"AV\"; } }") && av01.Contains("RollDetection = ERollDetection.Table;"), "AV_01 sets PortfolioFamily = AV and Table roll detection");
+		// A2-14 full-spec rebuild (spec 41 Rev 1.1, Batch 13 PR 3 of 3): rebuilt in place (file and class kept), exits moved from the host orders to GX,
+		// PortfolioFamily = AV, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), A214LE market entry at the RTH open, GX exits only
+		// (A214LS / LT / LX / LF; no host exit orders), DailyConfig.dataStream = 2, HoldOvernight with MaxHoldDays = MaxHoldSessions (6), the week VWAP reset at a roll,
+		// the AV-01 pre-splice roll flatten, the event calendar enabled in Create, _A214Rules / _A214Setup outside #if !A214_OFFMC.
+		string a214raw = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_A2_14_", StringComparison.Ordinal)));
+		string a214 = Regex.Replace(a214raw, @"//[^\n]*", "");
+		Check(Regex.IsMatch(a214, @"public class _A2_14_WeeklyAvwapReclaim : _VolumeProfileFuturesBase\b") && a214.Contains("public _A2_14_WeeklyAvwapReclaim(object _ctx) : base(_ctx)") && a214.Contains("[IOGMode(IOGMode.Disabled)]"),
+			"A2_14 rebuilt in place: class _A2_14_WeeklyAvwapReclaim on _VolumeProfileFuturesBase, IOG disabled (spec 41 section 14 item 10)");
+		Check(a214.Contains("protected override string PortfolioFamily { get { return \"AV\"; } }"), "A2_14 sets PortfolioFamily = AV (Rev 1.1 G10, AVWAP family as A2-13)");
+		Check(a214.Contains("public enum EDaysBelow { Two, Three }") && a214.Contains("DaysBelow = EDaysBelow.Two; StopAtrBuffer = 0.1; TargetR = 2.0; MaxHoldSessions = 6;")
+			&& Regex.IsMatch(a214, @"\[Input\]\s*public\s+double\s+StopAtrBuffer\b") && Regex.IsMatch(a214, @"\[Input\]\s*public\s+double\s+TargetR\b") && Regex.IsMatch(a214, @"\[Input\]\s*public\s+int\s+MaxHoldSessions\b")
+			&& !Regex.IsMatch(a214, @"\[Input\]\s*public\s+\w+\s+Side\b"), "A2_14 typed inputs with the locked defaults: DaysBelow Two, StopAtrBuffer 0.1, TargetR 2.0, MaxHoldSessions 6; long only, no Side input (spec 41 section 8.1)");
+		Check(a214.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(a214, @"\boptionalCostFloor\(").Count == 1 && !a214.Contains("requireCostFloor(")
+			&& a214.Contains("m_floorResolved = false;") && Regex.IsMatch(a214, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "A2_14 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw)");
+		Check(a214.Contains("OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, \"A214LE\", EOrderAction.Buy))") && Regex.Matches(a214, @"OrderCreator\.").Count == 1
+			&& a214.Contains("GxOrderPrefix = \"A214\"; createGxOrders();") && !Regex.IsMatch(a214, @"""A214L[XTF]1?""|""A214LS""|m_lx\b|sendExits"),
+			"A2_14 orders: A214LE market only; exits are GX's (A214LS / LT / LX / LF), no host exit orders or sendExits (spec 41 section 14 item 10)");
+		Check(a214.Contains("NeedsDaily = true; DailyConfig.dataStream = 2; DailyConfig.atrLength = 20; DailyConfig.atrRestartOnRoll = false;") && Regex.Matches(a214, @"DailyConfig\.dataStream = 2;").Count == 2
+			&& a214.Contains("Vwap1Type = EVwapType.Week; Vwap1DataStream = 1;") && Regex.Matches(a214, @"VwapConfig\.resetPeriodSlotsOnRoll = true;").Count == 2
+			&& a214.IndexOf("VwapConfig.resetPeriodSlotsOnRoll = true; Vwap1DataStream", StringComparison.Ordinal) < 0,
+			"A2_14 M-DAILY from Data2 (DailyConfig.dataStream = 2, atrLength 20) and the week VWAP reset at a roll, set in Create and re-applied before base.StartCalc (Rev 1.1 G7, G15)");
+		Check(a214.Contains("EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1; EventConfig.blackoutPreMin = 2; EventConfig.blackoutPostMin = 10; EventConfig.blackoutFlatten = false;"),
+			"A2_14 enables the tier-1 event calendar in Create (PS-24:650)");
+		Check(a214.Contains("GxConfig.InitialStop = EInitialStop.EntryProvided;") && a214.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && a214.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points; GxConfig.FinalTargetValue = targetPoints;")
+			&& a214.Contains("GxConfig.BreakEven = EBreakEven.Off;") && a214.Contains("GxConfig.TrailMode = ETrailMode.None;") && a214.Contains("GxConfig.SessionExit = ESessionExit.HoldOvernight;") && a214.Contains("GxConfig.FlatByHHMM = -1;")
+			&& a214.Contains("GxConfig.MaxHoldDays = MaxHoldSessions;") && a214.Contains("GxConfig.TimeStopBars = 0; GxConfig.TimeStopMinutes = 0;") && a214.Contains("GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;") && a214.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;")
+			&& a214.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);"),
+			"A2_14 GX: EntryProvided, SingleTarget Points, no BE / trail, HoldOvernight, FlatByHHMM -1, MaxHoldDays = MaxHoldSessions (6), time stops 0, ExitAtT1, Data1 bar minutes (spec 41 section 5)");
+		Check(a214raw.Contains("// Exit orders: GX only (prefix A214)") && a214raw.Contains("Hold up to 7 sessions (MaxHoldDays is 6") && a214raw.Contains("// Chart: Data1 = 1-minute (owner rule). The daily swing builds its daily bars")
+			&& a214raw.Contains("Data2 = 1-day.") && a214raw.Contains("// Engine settings enabled: RollDetection = Table (the CME roll-date table") && a214.Contains("RollDetection = ERollDetection.Table; RollTableFromProfile = true;")
+			&& a214.Contains("if (!isFuturesCategory(Bars.Info.Category)) RollDetection = ERollDetection.Off;"),
+			"A2_14 header: hold approval on the Exit orders line (Rev 1.1 B4), the pinned chart line plus Data2 = 1-day, the Table roll engine line and the non-futures Off line (G11)");
+		string a214Calc = MethodBody(a214, @"void\s+CalcBar\s*\(\s*\)");
+		int a214Daily = a214Calc.IndexOf("dailyClose(pos)", StringComparison.Ordinal), a214Roll = a214Calc.IndexOf("rollFlatten(day, et, pos)", StringComparison.Ordinal), a214News = a214Calc.IndexOf("GxMinutesToNews = minutesToNews();", StringComparison.Ordinal),
+			a214Exit = a214Calc.IndexOf("exitBar();", StringComparison.Ordinal), a214Unfilled = a214Calc.IndexOf("exitDisarm()", StringComparison.Ordinal), a214Open = a214Calc.IndexOf("openEntry(day)", StringComparison.Ordinal);
+		Check(a214Daily > 0 && a214Roll > a214Daily && a214News > a214Roll && a214Exit > a214News && a214Unfilled > a214Exit && a214Open > a214Unfilled && a214Calc.Contains("else if (GxInvalidate) GxInvalidate = false;")
+			&& a214Calc.Contains("else if (m_backBelow) GxInvalidate = true;"),
+			"A2_14 intra-bar order: date change / dailyClose, roll flatten, GxInvalidate cleared when flat or set for the back-below exit, GxMinutesToNews, exitBar, the unfilled disarm, the RTH-open entry (spec 41 section 4)");
+		Check(a214.Contains("if (m_sent) { m_sent = false; if (GxArmed) { exitDisarm(); logSkip(\"unfilled\""), "A2_14 unfilled market entry disarms GX (unfilled)");
+		string a214OpenBody = MethodBody(a214, @"void\s+openEntry\s*\(\s*DateTime\s+day\s*\)");
+		Check(a214OpenBody.Contains("double widened = _A214Rules.Widen(px, m_structural, m_floorTicks * tick);") && a214OpenBody.Contains("if (!_A214Rules.StopBeyondEntryOk(px, widened))")
+			&& a214OpenBody.Contains("IsRollWindow(day) || rollOn(1)") && a214OpenBody.Contains("_A214Rules.RollLead(sessionsToRoll, _A214Rules.RollFlattenSessions)") && a214OpenBody.Contains("if (EventBlackout)")
+			&& a214OpenBody.Contains("int q = proposeSize(1, px, m_structural, widened);") && a214OpenBody.Contains("exitPlan(true, px, widened, q, market(widened), \"A214LE\")") && a214OpenBody.Contains("m_le.Send(q);")
+			&& a214OpenBody.IndexOf("proposeSize(", StringComparison.Ordinal) < a214OpenBody.IndexOf("exitPlan(", StringComparison.Ordinal) && a214OpenBody.IndexOf("exitPlan(", StringComparison.Ordinal) < a214OpenBody.IndexOf("m_le.Send(q);", StringComparison.Ordinal),
+			"A2_14 RTH-open entry: stop widened from the planned entry, stop-beyond-entry re-checked, roll-window / roll lead, event-blackout, proposeSize, exitPlan, then A214LE (Rev 1.1 G8)");
+		Check(a214.Contains("_A214Rules.RollFlattenDue(sessionsToRoll, _A214Rules.RollFlattenSessions, etMin, _A214Rules.RollFlattenEtHHMM)") && a214.Contains("public const int RollFlattenEtHHMM = 1545;")
+			&& a214.Contains("bool fallback = rollResetOn(1);") && a214.Contains("if (rollResetOn(1)) m_dRoll = true;"),
+			"A2_14 pre-splice roll flatten at the 15:45 ET bar of the last session before the Table roll date, rollResetOn(1) fallback; a completed roll date gives no signal (Rev 1.1 B3)");
+		Check(a214.Contains("_A214Rules.CrossesRoll(m_setup.FirstBelowBar, Bars.FullSymbolData.Current, ResetBars)") && a214.Contains("logSkip(\"setup-crosses-roll\""), "A2_14 skips a setup whose below days span a splice (setup-crosses-roll, ResetBars)");
+		foreach (string key in new[] { "warmup", "trend-down", "stop-beyond-entry", "no-rth-open", "roll-window", "roll-flatten", "setup-crosses-roll", "event-blackout", "size-0", "position-open", "unfilled" })
+			Check(a214.Contains("logSkip(\"" + key + "\""), "A2_14 logs the " + key + " skip (spec 41 section 9)");
+		int a214If = a214.IndexOf("#if !A214_OFFMC", StringComparison.Ordinal), a214RulesAt = a214.IndexOf("internal static class _A214Rules", StringComparison.Ordinal), a214SetupAt = a214.IndexOf("internal sealed class _A214Setup", StringComparison.Ordinal), a214ClassAt = a214.IndexOf("public class _A2_14_WeeklyAvwapReclaim", StringComparison.Ordinal);
+		Check(a214If > 0 && a214RulesAt > 0 && a214RulesAt < a214If && a214SetupAt > 0 && a214SetupAt < a214If && a214ClassAt > a214If && a214.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "A2_14 the internal _A214Rules / _A214Setup sit outside #if !A214_OFFMC and the strategy class inside it (tests/A214Tests)");
+		Check(Regex.IsMatch(a214, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(a214, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(a214, @"\$""") && !a214.Contains("[Obsolete") && !a214.Contains("Enum.Parse"),
+			"A2_14 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style), no Obsolete members, no Enum.Parse");
+		Check(!Regex.IsMatch(a214, @"Math\.Min\(\s*q\s*,|maxContracts|MaxContracts|q\s*=\s*Math\.Min") && !a214.Contains("sandboxBook(") && !a214.Contains("hostGate("), "A2_14 has no arbitrary position-size cap and no sandboxBook / hostGate");
 	}
 
 	// Runs the compiled skip-log pieces: the budget decision and its detail (the PS-23 IC 25,000 case), and the tally's rate limit, day summary and run total.
