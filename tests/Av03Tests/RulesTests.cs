@@ -63,6 +63,21 @@ static partial class Program
 		Check(_Av03Rules.StopBeyond(-1, 5006, 5006.25, Tick) && !_Av03Rules.StopBeyond(-1, 5006, 5006, Tick) && !_Av03Rules.StopBeyond(-1, 5006, 5005.75, Tick), "S stop-beyond-entry: the widened stop must be >= 1 tick above the planned entry");
 		Check(Near(_Av03Rules.Target(1, 5012, 11, 2.0), 5034) && Near(_Av03Rules.Target(-1, 5006, 11, 2.0), 4984), "target: planned entry +/- 2 x pinch-period range (L 5034, S 4984)");
 		Check(_Av03Rules.TargetOk(Tick, Tick) && !_Av03Rules.TargetOk(0.2, Tick) && !_Av03Rules.TargetOk(0, Tick) && !_Av03Rules.TargetOk(double.NaN, Tick), "no-target: a pinch-period range below 1 tick");
+		// structural stop at or beyond the planned entry while the cost-floor widening is valid: both must be tested, else proposeSize reaches _PortMM (Error SKIP size 0 (Invalid))
+		foreach (int sd in new[] { 1, -1 })
+		{
+			string S = sd > 0 ? "L" : "S";
+			double pe = sd > 0 ? 5006.5 : 5011;
+			foreach (double off in new[] { 0.0, Tick, 4 * Tick })
+			{
+				double badStruct = pe + sd * off;   // at the entry, or past it
+				double floorWide = _Av03Rules.Widen(sd, pe, badStruct, 14 * Tick);
+				Check(Near(floorWide, pe - sd * 14 * Tick) && !_Av03Rules.StopBeyond(sd, pe, badStruct, Tick) && _Av03Rules.StopBeyond(sd, pe, floorWide, Tick),
+					S + " stop-beyond-entry: structural stop " + _Av03Rules.Num(badStruct) + " at/beyond planned entry " + _Av03Rules.Num(pe) + " fails even though the 14-tick widened stop " + _Av03Rules.Num(floorWide) + " passes");
+			}
+			double goodStruct = pe - sd * 2 * Tick;
+			Check(_Av03Rules.StopBeyond(sd, pe, goodStruct, Tick) && _Av03Rules.StopBeyond(sd, pe, _Av03Rules.Widen(sd, pe, goodStruct, 14 * Tick), Tick), S + " a structural stop 2 ticks beyond the planned entry passes both checks");
+		}
 
 		// rolls: SessionsToRoll / RollLead / RollFlattenDue at the 15:45 ET bar of the last session before the roll date
 		var rolls = new List<DateTime> { new DateTime(2024, 6, 13) };   // Thursday roll date

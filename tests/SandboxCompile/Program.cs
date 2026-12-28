@@ -3607,6 +3607,8 @@ static class Program
 			Check(sig.Contains("bool rthBar = IsRthValueBarEt(et), open = entryOpen();") && sig.Contains("_Av03Rules.InEntryWindow(rthBar, (int)et.TimeOfDay.TotalMinutes, open)") && sig.Contains("logSkip(\"outside-window\""),
 				"AV_03 entry window: break 2 an RTH value bar (IsRthValueBarEt) with ET close in [10:00, 16:00] and entryOpen() (spec 46 Rev 1.1 blocker: gxPastFlatCutoff is false in the evening session)");
 			Check(sig.Contains("IsRollWindow(day) || rollOn(1)") && sig.Contains("_Av03Rules.RollLead(sessionsToRoll, _Av03Rules.RollFlattenSessions)") && sig.Contains("if (EventBlackout)") && sig.Contains("if (newsWindow())"), "AV_03 gates: roll-window, roll lead, event blackout, news");
+			int av03St = sig.IndexOf("!_Av03Rules.StopBeyond(side, planned, structural, tick)", StringComparison.Ordinal), av03Wd = sig.IndexOf("!_Av03Rules.StopBeyond(side, planned, widened, tick)", StringComparison.Ordinal), av03Prop = sig.IndexOf("proposeSize(side, planned, structural, widened)", StringComparison.Ordinal);
+			Check(av03St >= 0 && av03Wd >= 0 && av03Prop > av03St && av03Prop > av03Wd, "AV_03 stop-beyond-entry: the structural stop (lower - delta60, short upper + delta60) and the widened stop are both tested against the planned entry Bars.Close[0] before proposeSize (AV-07 / VW-04 bug class)");
 		}
 		Check(av03.Contains("EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1;"), "AV_03 enables the event calendar in Create()");
 		Check(av03.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;") && av03.Contains("GxConfig.BreakEven = EBreakEven.Off;") && av03.Contains("GxConfig.TrailMode = ETrailMode.None;")

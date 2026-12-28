@@ -942,9 +942,9 @@ namespace PowerLanguage.Strategy
 			ensureFloor();
 			double structural = _Av03Rules.StructuralStop(side, s.Upper, s.Lower, s.Delta);
 			double widened = _Av03Rules.Widen(side, planned, structural, m_floorTicks * tick);
-			if (!_Av03Rules.StopBeyond(side, planned, widened, tick))
+			if (!_Av03Rules.StopBeyond(side, planned, structural, tick) || !_Av03Rules.StopBeyond(side, planned, widened, tick))
 			{
-				logSkip("stop-beyond-entry", at + "entry(" + _Av03Rules.Num(planned) + ") widenedStop(" + _Av03Rules.Num(widened) + ") is not at least 1 tick beyond the planned entry");
+				logSkip("stop-beyond-entry", at + "entry(" + _Av03Rules.Num(planned) + ") structuralStop(" + _Av03Rules.Num(structural) + ") or widenedStop(" + _Av03Rules.Num(widened) + ") is not at least 1 tick beyond the planned entry (the run's attempt is used)");
 				return;
 			}
 			int q = proposeSize(side, planned, structural, widened);
