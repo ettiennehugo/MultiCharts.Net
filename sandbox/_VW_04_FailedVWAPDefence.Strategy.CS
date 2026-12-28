@@ -568,6 +568,7 @@ namespace PowerLanguage.Function
 		public int PSide, RestQty, SendQty;
 		public double Trigger = double.NaN, Structural = double.NaN, Widened = double.NaN, Target = double.NaN;
 		public double PLhHigh = double.NaN, PLhLow = double.NaN;
+		public double PBpv = double.NaN;                      // BigPointValue at the arm, for risk$ on the pending-stop cancel lines
 		public _Vw04Act Act;
 		public readonly List<string> Events = new List<string>();   // "level|key|detail": level I (Info skip), M (MORNING info), J (ACCEPT / LH / HL / ARM journal)
 
@@ -603,7 +604,7 @@ namespace PowerLanguage.Function
 		{
 			if (day == Day) return false;
 			Day = day;
-			if (Armed) { Act |= _Vw04Act.Disarm; ev("I", "entry-expired", "side(" + PSide + ") pending stop left from the previous trading day cancelled at the day reset"); ClearPending(); }
+			if (Armed) { Act |= _Vw04Act.Disarm; ev("I", "entry-expired", "side(" + PSide + ") pending stop left from the previous trading day cancelled at the day reset" + pendingRisk()); ClearPending(); }
 			ClearDay();
 			return true;
 		}
@@ -612,18 +613,22 @@ namespace PowerLanguage.Function
 		public void RollReset()
 		{
 			bool had = Armed || MorningDone || Accepted || LhFound || Run > 0;
+			string risk = Armed ? pendingRisk() : "";   // read before ClearPending; no frozen stop when nothing was armed
 			if (Armed) { Act |= _Vw04Act.Disarm; ClearPending(); }
 			ClearMorning(); ClearSetup();
-			if (had) ev("I", "roll-window", "roll splice on this Data1 bar: pending stop cancelled, morning state, acceptance and LH / HL cleared");
+			if (had) ev("I", "roll-window", "roll splice on this Data1 bar: pending stop cancelled, morning state, acceptance and LH / HL cleared" + risk);
 		}
 
 		/// <summary>A fill while the position stays open: the pending stop is done; the attempt stays used.</summary>
 		public void Filled() { AttemptUsed = true; ClearPending(); ClearSetup(); }
 
+		/// <summary>risk$ per contract from the frozen trigger and widened stop, in the arm-time format.</summary>
+		private string pendingRisk() { return " risk$(" + _Vw04Rules.Num(Math.Abs(Trigger - Widened) * PBpv) + "/contract)"; }
+
 		private void cancel(string key, string detail)
 		{
 			Act |= _Vw04Act.Disarm;
-			ev("I", key, detail);
+			ev("I", key, detail + pendingRisk());
 			ClearPending();
 			ClearSetup();
 		}
@@ -771,7 +776,7 @@ namespace PowerLanguage.Function
 			consume();
 			if (q < 1) { log("size-0", what + " widenedStop(" + _Vw04Rules.Num(widened) + ") sizer q 0 (see the SIZE line for the binding cap)" + risk + ": attempt used"); return; }
 			PSide = side; Trigger = trigger; Structural = structural; Widened = widened; Target = target;
-			PLhHigh = lhHigh; PLhLow = lhLow;
+			PLhHigh = lhHigh; PLhLow = lhLow; PBpv = b.Bpv;
 			RestQty = 0; SendQty = q; Paused = false; Armed = true;
 			Act |= _Vw04Act.Send;
 			ev("J", "ARM", "side(" + side + ") trigger(" + _Vw04Rules.Num(trigger) + ") stop(" + _Vw04Rules.Num(structural) + ") widenedStop(" + _Vw04Rules.Num(widened) + ") target(" + _Vw04Rules.Num(target)

@@ -28,6 +28,8 @@ static partial class Program
 		public bool Ever(string key) { foreach (string e in All) { string[] p = e.Split('|'); if (p[1] == key) return true; } return false; }
 		public string Dump() { return string.Join(" ; ", Last.ToArray()); }
 		public bool Disarmed { get { return (Bk.Act & _Vw04Act.Disarm) != 0; } }
+		/// <summary>The last-bar event with this key carries risk$ from the frozen trigger (5000.75) and widened stop (5006, floor 0), in short-side prices.</summary>
+		public bool Risk(string key) { string want = " risk$(" + _Vw04Rules.Num(Math.Abs(M(5000.75) - M(5006)) * Bpv) + "/contract)"; foreach (string e in Last) { string[] q = e.Split('|'); if (q[1] == key && q[2].Contains(want)) return true; } return false; }
 		public bool Sent { get { return (Bk.Act & _Vw04Act.Send) != 0; } }
 
 		_Vw04Bar Base()
@@ -312,6 +314,7 @@ static partial class Program
 				var s = Armed(side);
 				s.Five(5003.25, 5001, 5002, 11 * 60 + 50);
 				Check(!s.Bk.Armed && s.Disarmed && s.Has(side < 0 ? "lh-broken" : "hl-broken") && s.Bk.AttemptUsed, p + "LH broken after the arm cancels (disarm), attempt stays used");
+				Check(s.Risk(side < 0 ? "lh-broken" : "hl-broken"), p + "pending lh-broken / hl-broken cancel logs risk$ from the frozen stop (" + s.Dump() + ")");
 				s.Five(5003, 5001.5, 5002, 11 * 60 + 55);
 				Check(!s.Bk.Armed, p + "no re-arm after a cancel");
 			}
@@ -319,32 +322,43 @@ static partial class Program
 				var s = Armed(side);
 				s.Five(5003, 5001, 5004, 11 * 60 + 50);
 				Check(!s.Bk.Armed && s.Disarmed && s.Has(side < 0 ? "back-above-vwap" : "back-below-vwap"), p + "a 5-minute close at the VWAP cancels the pending stop (disarm)");
+				Check(s.Risk(side < 0 ? "back-above-vwap" : "back-below-vwap"), p + "pending back-above / back-below-vwap cancel logs risk$ (" + s.Dump() + ")");
 			}
 			{
 				var s = Armed(side); s.RollWindow = true; s.One(5002, 5001, 5002, 11 * 60 + 46);
-				Check(!s.Bk.Armed && s.Disarmed && s.Has("roll-window"), p + "roll-window day cancels the pending stop (disarm)");
+				Check(!s.Bk.Armed && s.Disarmed && s.Has("roll-window"), p + "pending roll-window day cancels the pending stop (disarm)");
+				Check(s.Risk("roll-window"), p + "pending roll-window cancel logs risk$ (" + s.Dump() + ")");
 			}
 			{
 				var s = Armed(side); s.EntryOpen = false; s.One(5002, 5001, 5002, 15 * 60 + 30);
 				Check(!s.Bk.Armed && s.Disarmed && s.Has("entry-expired") && !s.Sent, p + "pending stop cancelled at the entry cut-off (disarm)");
+				Check(s.Risk("entry-expired"), p + "pending entry-expired cancel at the cut-off logs risk$ (" + s.Dump() + ")");
 			}
 			{
 				var s = Armed(side); s.Rth = false; s.One(5002, 5001, 5002, 18 * 60 + 1);
 				Check(!s.Bk.Armed && s.Disarmed && !s.Sent, p + "pending stop not resent outside RTH (18:00), cancelled and never carried overnight");
+				Check(s.Has("entry-expired") && s.Risk("entry-expired"), p + "pending entry-expired cancel outside RTH logs risk$ (" + s.Dump() + ")");
 			}
 			{
 				var s = Armed(side); s.Q = 0; s.One(5002, 5001, 5002, 11 * 60 + 46);
 				Check(!s.Bk.Armed && s.Disarmed && s.Has("size-0"), p + "size-0 while pending cancels (disarm)");
+				Check(s.Risk("size-0") && s.Dump().Contains("binding cap"), p + "pending size-0 cancel names the binding cap and logs risk$ (" + s.Dump() + ")");
 			}
 			{
 				var s = Armed(side); s.Day = Day1.AddDays(1); s.One(5002, 5001, 5002, 18 * 60 + 1);
 				Check(!s.Bk.Armed && s.Disarmed && s.Has("entry-expired") && !s.Bk.AttemptUsed && !s.Bk.MorningDone, p + "the day reset cancels the pending stop (disarm) and clears the day");
+				Check(s.Risk("entry-expired"), p + "day-reset entry-expired cancel logs risk$ from the frozen stop (" + s.Dump() + ")");
+			}
+			{
+				var s = Armed(side); double t = s.Bk.Trigger, w = s.Bk.Widened; s.Bk.Act = _Vw04Act.None; s.Bk.PlanRejected();
+				Check(!s.Bk.Armed && (s.Bk.Act & _Vw04Act.Disarm) != 0 && s.Bk.Events[s.Bk.Events.Count - 1].Contains("|plan-rejected|") && s.Bk.Events[s.Bk.Events.Count - 1].Contains(" risk$(" + _Vw04Rules.Num(Math.Abs(t - w) * Bpv) + "/contract)"), p + "plan-rejected cancel logs risk$ from the frozen stop (" + string.Join(" ; ", s.Bk.Events.ToArray()) + ")");
 			}
 			{
 				var s = Armed(side); s.Blackout = true; s.One(5002, 5001, 5002, 11 * 60 + 46);
 				Check(s.Bk.Armed && !s.Sent && s.Bk.Paused, p + "blackout pauses the pending stop (no resend)");
 				s.Blackout = false; s.One(5001, 5000.5, 5000.5, 11 * 60 + 47);
 				Check(!s.Bk.Armed && s.Disarmed && s.Has("trigger-passed"), p + "trigger-passed on the first resend after a pause cancels (disarm)");
+				Check(s.Risk("trigger-passed"), p + "pending trigger-passed cancel on the resend logs risk$ (" + s.Dump() + ")");
 			}
 			{
 				var s = Armed(side); s.News = true; s.One(5002, 5001, 5002, 11 * 60 + 46);
@@ -365,11 +379,12 @@ static partial class Program
 			{
 				var s = Armed(side); s.Bk.Act = _Vw04Act.None; s.Bk.RollReset();
 				Check(!s.Bk.Armed && (s.Bk.Act & _Vw04Act.Disarm) != 0 && !s.Bk.MorningDone && s.Bk.Dir == 0 && !s.Bk.Accepted && s.Bk.AttemptUsed, p + "rollResetOn(1) cancels the pending stop and clears the morning state, acceptance and LH; the attempt stays used");
+				Check(s.Bk.Events[s.Bk.Events.Count - 1].Contains("|roll-window|") && s.Bk.Events[s.Bk.Events.Count - 1].Contains(" risk$(" + _Vw04Rules.Num(Math.Abs(s.M(5000.75) - s.M(5006)) * Bpv) + "/contract)"), p + "roll-reset cancel of the pending stop logs risk$ from the frozen stop (" + string.Join(" ; ", s.Bk.Events.ToArray()) + ")");
 			}
 			{
 				var s = new Sim(side); s.Morning(); s.Midday(); s.Accept();
 				s.Bk.Act = _Vw04Act.None; s.Bk.Events.Clear(); s.Bk.RollReset();
-				Check(!s.Bk.Accepted && s.Bk.Dir == 0 && !s.Bk.AttemptUsed && s.Bk.Events.Count == 1, p + "rollResetOn(1) before the arm clears the setup, attempt kept");
+				Check(!s.Bk.Accepted && s.Bk.Dir == 0 && !s.Bk.AttemptUsed && s.Bk.Events.Count == 1 && !s.Bk.Events[0].Contains("risk$"), p + "rollResetOn(1) before the arm clears the setup, attempt kept, no risk$ (no frozen stop)");
 				s.Lh();
 				Check(!s.Bk.Armed, p + "no arm after a roll reset cleared the morning");
 			}
