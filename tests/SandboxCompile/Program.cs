@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 75, "gate hosts found: " + hosts);   // 75: VW-03 (spec 21 Rev 1.2 section 12) also drops Gate / hostGate / entryCutoff. 76: PS-20 (spec 20 Rev 1.2). 77: PS-02..PS-09 full-spec rebuilds
+		Check(hosts >= 74, "gate hosts found: " + hosts);   // 74: SW-01 (spec 22 Rev 1.2 section 12) also drops Gate / hostGate for entryOpen(). 75: VW-03. 76: PS-20. 77: PS-02..PS-09
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -229,8 +229,8 @@ static class Program
 			sends += n;
 			Check(n > 0 && bad == 0, name + " calls hostGate(" + string.Join("/", new List<string>(side.Values).ToArray()) + ") before each of its " + n + " entry order calls");
 		}
-		// 84: PS-19..PS-09 full-spec rebuilds; 83: PS-20 (spec 20 Rev 1.2); 82: VW-03 (spec 21 Rev 1.2 section 12) also sends through entryOpen(), no hostGate(bool)
-		Check(hosts >= 82, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
+		// 84: PS-19..PS-09; 83: PS-20; 82: VW-03; 81: SW-01 (spec 22 Rev 1.2 section 12) also sends through entryOpen(), no hostGate(bool)
+		Check(hosts >= 81, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
 	}
 
 	// Coder 2026-11-22 (owner rule: one attempt per anchor per day). RestingEntry.Step only sees a fill if it runs on the
@@ -346,7 +346,7 @@ static class Program
 		var overnightOwn = new HashSet<string> { "A2_14", "SW_02", "A2_69", "GX_00" };   // overnight by design, or the GX test harness
 		int cutHosts = 0, cutOwn = 0;
 		// Owner 2026-11-22 22:50 CT (catalogue 2.1 "no new entries after 15:30"): exempt from NoEntryMinutesBeforeFlat, derived from code.
-		var holdWindowExempt = new HashSet<string> { "A2_46", "AV_01", "AV_03", "AV_05", "AV_12", "MT_04", "MT_05", "SW_01", "SW_03", "SW_05", "SW_06", "YV_10" };   // every arm holds overnight
+		var holdWindowExempt = new HashSet<string> { "A2_46", "AV_01", "AV_03", "AV_05", "AV_12", "MT_04", "MT_05", "SW_03", "SW_05", "SW_06", "YV_10" };   // every arm holds overnight (SW_01 left with its spec 22 rebuild: own-entry entryOpen() with NoEntryMinutesBeforeFlat 25)
 		var ownWindowExempt = new HashSet<string> { "A2_62", "TS_03", "VW_05" };   // next-session exit; catalogue entries at 15:50 / 15:30 ET
 		Action<string, string> checkWindowInput = (k, c) =>
 		{
@@ -382,7 +382,7 @@ static class Program
 				Check(!Regex.IsMatch(c, @"(?<![\w.?])" + e + @"\.Send\("), kv.Key + " " + e + " is sent only through entryOpen()");
 			cutOwn++;
 		}
-		Check(cutHosts >= 69 && cutOwn >= 45, "flat-by entry cutoff covers the hosts (" + cutHosts + ") and the own-entry studies (" + cutOwn + ")");
+		Check(cutHosts >= 68 && cutOwn >= 45, "flat-by entry cutoff covers the hosts (" + cutHosts + ") and the own-entry studies (" + cutOwn + ")");
 		// Item 7 (log volume): the per-bar DVP FIT / DVP RAIL journals are Verbose in the sandbox, and no CalcBar journals at Journal
 		// level on every bar. A top-level Journal statement in CalcBar must follow a once-per-day / on-change return guard.
 		foreach (var kv in src)
@@ -446,7 +446,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 77, "sandboxBook windows on the GX cutoff: " + books);   // 77: VW-03 (spec 21 Rev 1.2) has no sandboxBook either (resting-book count unchanged). 78: PS-20. 79: AV-02..PS-09
+			Check(books >= 76, "sandboxBook windows on the GX cutoff: " + books);   // 76: SW-01 (spec 22 Rev 1.2) has no sandboxBook either. 77: VW-03. 78: PS-20. 79: AV-02..PS-09
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -983,8 +983,8 @@ static class Program
 				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
-		Check(flatBy == 139, "futures studies that select GX FlatBy: " + flatBy);   // 139: +1 A2-13 full-spec rebuild (spec 23 Rev 1.2, GX FlatBy with exitBar)
-		Check(gx == 139, "GX FlatBy studies with exitBar: " + gx + " (73 before, 59 wired by the owner's 2026-11-22 ruling, +1 PS-01 full-spec, -1 AV-01 full-spec swing hold, +1 OF-01 full-spec, +1 PS-24 full-spec, +1 PS-07 full-spec, +1 PS-08 full-spec, +1 A2-12 full-spec, +1 AV-11 full-spec, +1 A2-13 full-spec)");
+		Check(flatBy == 138, "futures studies that select GX FlatBy: " + flatBy);   // 138: +1 A2-13 (spec 23 Rev 1.2), -1 SW-01 (spec 22 Rev 1.2 HoldOvernight)
+		Check(gx == 138, "GX FlatBy studies with exitBar: " + gx + " (+1 A2-13, -1 SW-01 swing hold)");
 		Check(hold == HoldOvernightByOwner.Count && hold == 19 && gx == flatBy, "owner's multi-day studies set to HoldOvernight: " + hold + "; every FlatBy study calls exitBar()");
 		Check(own == 1, "own-order flat-by studies that select GX FlatBy (YV-11): " + own);
 		Check(mf >= 10, "mustFlatten studies found: " + mf);   // 10: OF-01, A2-12, AV-11 and A2-13 (spec 23 Rev 1.2) full-spec rebuilds flatten through GX FlatBy only
@@ -1318,9 +1318,10 @@ static class Program
 		foreach (string b in bad) Console.WriteLine("FAIL " + b);
 		Check(bad.Count == 0, "skip log: every host routes budget, gate, entry window and missing-data skips through the shared helpers (" + bad.Count + " problems)");
 		// gate 87 / entry window 74: PS-19, DV-23 and PS-22 full-spec rebuilds (no Gate input, own-entry entryOpen(), no hostGate / entryCutoff); missing data 102: A2-12 and DV-23 need no Data2 (spec 14 N8)
+		// gate 84 / entry window 71: the SW-01 full-spec rebuild (spec 22 Rev 1.2 section 12) drops Gate / hostGate / entryCutoff for the own-entry entryOpen(); its Data2 logMissingData guard stays (d2Hosts unchanged)
 		// gate 85 / entry window 72: the PS-06 full-spec rebuild (spec 18 Rev 1.2 section 12) drops Gate / hostGate / entryCutoff for the own-entry entryOpen(); its Data2 logMissingData guard stays (d2Hosts unchanged)
-		// gate 84 / entry window 71: PS-09; gate 83 / entry window 70: PS-20; gate 82 / entry window 69: VW-03 (spec 21 Rev 1.2 section 12) also drops Gate / hostGate / entryCutoff
-		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 82 && cutHosts >= 69 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
+		// gate 84/71: PS-09; 83/70: PS-20; 82/69: VW-03; 81/68: SW-01 (spec 22 Rev 1.2 section 12) also drops Gate / hostGate / entryCutoff
+		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 81 && cutHosts >= 68 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
 		// T-SR2 complete: no sandbox source uses the retired enums or ScaleQty (comments aside); the enum homes are ETradeSide / EEntryGate / EGxPreset / ERestStep.
 		var oldRefs = new List<string>();
 		foreach (string f in files)
@@ -1973,6 +1974,86 @@ static class Program
 			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
 			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
 				"VW_03 header section 17 documents " + inp + " with all seven fields and an explicit Range");
+		}
+		// SW-01 full-spec rebuild (spec 22 Rev 1.2, Batch 7 PR 2 of 3): rebuilt in place (file and class kept), typed nested ESide and Long / Short pairs,
+		// PortfolioFamily = SW, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), SW01LE / SW01SE stops through entryOpen() with the
+		// RTH-only entry gate (no Gate / ExitMode / hostGate / entryCutoff / sandboxBook), GX exits only, HoldOvernight with MaxHoldDays = MaxHoldSessions (15,
+		// the header hold line kept for HoldChecks), Data2 = 60-minute read through HtfClosedBar after the Data2 guard, M-DAILY on Data3, the event calendar on
+		// in Create, trigger-passed, break-roll, exitBar before any entry send, _Sw01Rules / _Sw01Break outside #if !SW01_OFFMC.
+		string sw01raw = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_SW_01_", StringComparison.Ordinal)));
+		string sw01 = Regex.Replace(sw01raw, @"//[^\n]*", "");
+		Check(Regex.IsMatch(sw01, @"public class _SW_01_WeeklyBalanceBreak : _VolumeProfileFuturesBase\b") && sw01.Contains("public _SW_01_WeeklyBalanceBreak(object _ctx) : base(_ctx)") && sw01.Contains("[IOGMode(IOGMode.Disabled)]"),
+			"SW_01 rebuilt in place: class _SW_01_WeeklyBalanceBreak on _VolumeProfileFuturesBase, IOG disabled (spec 22 section 14 item 9)");
+		Check(sw01.Contains("protected override string PortfolioFamily { get { return \"SW\"; } }"), "SW_01 sets PortfolioFamily = SW (m-port pm.family)");
+		Check(sw01.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(sw01, @"optionalCostFloor\(").Count == 1
+			&& sw01.Contains("m_floorResolved = false;") && Regex.IsMatch(sw01, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "SW_01 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw; spec 22 N6)");
+		Check(Regex.IsMatch(sw01, @"\[Input\]\s*public\s+ESide\s+Side\b") && sw01.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && !Regex.IsMatch(sw01, @"\[Input\]\s*public\s+ETradeSide\b"), "SW_01 uses the nested ESide input (spec 22 section 8.1)");
+		Check(sw01.Contains("Side = ESide.Both;") && sw01.Contains("Weeks = 3; OverlapMinPct = 0.6; AcceptDays = 2;") && sw01.Contains("AcceptAtrLong = 0.1; AcceptAtrShort = 0.1;") && sw01.Contains("StopWidthLong = 0.25; StopWidthShort = 0.25;")
+			&& sw01.Contains("TargetWidthLong = 1.0; TargetWidthShort = 1.0;") && sw01.Contains("EntryValidBarsLong = 2; EntryValidBarsShort = 2;") && sw01.Contains("BreakValidDays = 10; MaxHoldSessions = 15;") && sw01.Contains("NewsExitMinutes = 0;") && sw01.Contains("NoEntryMinutesBeforeFlat = 25;"),
+			"SW_01 typed inputs with the locked defaults: Both, 3 weeks, overlap 0.6, 2 accept days, accept 0.1 x ATR20d, stop 0.25 W, target 1.0 W, valid 2 sixty-minute bars, break 10 days, hold 15 sessions, news off, cut-off 25");
+		foreach (string pair in new[] { "AcceptAtr", "StopWidth", "TargetWidth" })
+			Check(Regex.IsMatch(sw01, @"\[Input\]\s*public\s+double\s+" + pair + @"Long\b") && Regex.IsMatch(sw01, @"\[Input\]\s*public\s+double\s+" + pair + @"Short\b"), "SW_01 " + pair + " is a Long / Short input pair (spec 22 section 8.2)");
+		Check(Regex.IsMatch(sw01, @"\[Input\]\s*public\s+int\s+EntryValidBarsLong\b") && Regex.IsMatch(sw01, @"\[Input\]\s*public\s+int\s+EntryValidBarsShort\b"), "SW_01 EntryValidBars is a Long / Short input pair (spec 22 section 8.2)");
+		Check(!Regex.IsMatch(sw01, @"\bEEntryGate\b|\bEGxPreset\b|\bhostGate\(|\bentryCutoff\(|\bentryGateNeeds\(|\bsandboxBook\(|\bRestingEntry\b|\bm_resting\b|\bhonorExit\(|\blbBar\(|\brequireRing\(|\bringAgo\(|\bflatByDue\(") && !sw01.Contains("[Obsolete"),
+			"SW_01 drops the port's Gate, ExitMode EGxPreset, honorExit, hostGate / entryCutoff, sandboxBook / RestingEntry, the Data1 ring (lbBar / requireRing) and the 15:55 flat-window close; no [Obsolete] members");
+		Check(sw01.Contains("OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, \"SW01LE\", EOrderAction.Buy))") && sw01.Contains("OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, \"SW01SE\", EOrderAction.SellShort))") && Regex.Matches(sw01, @"OrderCreator\.").Count == 2
+			&& sw01.Contains("GxOrderPrefix = \"SW01\"; createGxOrders();") && sw01.Contains("(entryOpen() ? m_leStp : null)?.Send(trigger, q);") && sw01.Contains("(entryOpen() ? m_seStp : null)?.Send(trigger, q);")
+			&& sw01.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }"), "SW_01 orders: SW01LE / SW01SE stops through entryOpen(); exits are GX's (SW01LS / SW01LT / SW01LX), the host creates no exit order");
+		Check(sw01.Contains("GxConfig.InitialStop = EInitialStop.EntryProvided;") && sw01.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && sw01.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;") && sw01.Contains("GxConfig.FinalTargetValue = Math.Abs(target - plannedEntry);")
+			&& sw01.Contains("GxConfig.BreakEven = EBreakEven.Off;") && sw01.Contains("GxConfig.TrailMode = ETrailMode.None;") && sw01.Contains("GxConfig.SessionExit = ESessionExit.HoldOvernight;") && sw01.Contains("GxConfig.MaxHoldDays = MaxHoldSessions;")
+			&& sw01.Contains("GxConfig.FlatByHHMM = -1;") && sw01.Contains("GxConfig.TimeStopBars = 0; GxConfig.TimeStopMinutes = 0;") && sw01.Contains("GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;") && sw01.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;")
+			&& !sw01.Contains("ESessionExit.FlatBy") && sw01.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);"),
+			"SW_01 GX: EntryProvided, SingleTarget in Points = |target - planned entry|, BE off, no trail, HoldOvernight with MaxHoldDays = MaxHoldSessions, FlatByHHMM -1, TimeStopBars / TimeStopMinutes 0, ExitAtT1, Data1 bar minutes (spec 22 section 5)");
+		Check(Regex.IsMatch(sw01raw, @"^// Exit orders: GX\. Stop and target as above\. MaxHoldDays is 15\.\r?$", RegexOptions.Multiline), "SW_01 keeps the header hold line '// Exit orders: GX. ... MaxHoldDays is 15.' (HoldChecks byHeader; spec 22 I9)");
+		{
+			string calc = MethodBody(sw01, @"void\s+CalcBar\s*\(\s*\)");
+			int iNews = calc.IndexOf("GxMinutesToNews = minutesToNews();", StringComparison.Ordinal), iExit = calc.IndexOf("exitBar();", StringComparison.Ordinal), iGuard = calc.IndexOf("if (!IsExist(2)) { logMissingData(\"Data2\"); return; }", StringComparison.Ordinal),
+				iNew = calc.IndexOf("bool new60 = readData2();", StringComparison.Ordinal), iPv = calc.IndexOf("newPivot();", StringComparison.Ordinal), iRoll = calc.IndexOf("rollCheck(day);", StringComparison.Ordinal), iCount = calc.IndexOf("dailyCount(pos);", StringComparison.Ordinal), iSetup = calc.IndexOf("setupBar(", StringComparison.Ordinal);
+			Check(iNews >= 0 && iExit > iNews && iGuard > iExit && iNew > iGuard && iPv > iNew && iRoll > iPv && iCount > iRoll && iSetup > iCount && !Regex.IsMatch(calc.Substring(0, Math.Max(0, iExit)), @"\.Send\(|exitPlan\(|setupBar\(|armStop\("),
+				"SW_01 intra-bar order (spec 22 section 4, B2 / I9): GxMinutesToNews, exitBar before any entry Send / exitPlan, then the Data2 guard, the new 60-minute bar flag and pivot, the break-roll check, the daily count, the setup");
+			Check(MethodBody(sw01, @"bool\s+readData2\s*\(\s*\)").Contains("HtfClosedBar(SignalDs, 0,") && sw01.Contains("private const int SignalDs = 2;") && Regex.IsMatch(sw01raw, @"// Chart: Data1 = 1-minute\. Data2 = 60-minute\. Data3 = 1-day \(AdvDataStream\)\."),
+				"SW_01 Data2 = 60-minute: closed 60-minute bars through HtfClosedBar(2, 0, ...); header section 8 says Data2 = 60-minute, Data3 = 1-day");
+		}
+		{
+			Func<string, string, string> swBetween = (from, to) => { int a = sw01.IndexOf(from, StringComparison.Ordinal); if (a < 0) return ""; int b = sw01.IndexOf(to, a + from.Length, StringComparison.Ordinal); return b < 0 ? sw01.Substring(a) : sw01.Substring(a, b - a); };
+			string create = swBetween("protected override void Create()", "protected override void StartCalc()");
+			string start = swBetween("protected override void StartCalc()", "private void resetRun()");
+			int iBase = start.IndexOf("base.StartCalc();", StringComparison.Ordinal);
+			Check(create.Contains("NeedsDaily = true; DailyConfig.dataStream = 3; DailyConfig.atrLength = 20; DailyConfig.atrRestartOnRoll = false;") && create.Contains("PriceActionConfig.enabled = true; PriceActionConfig.dataStream = 2;") && create.Contains("WeeklyProfiles.enabled = true;")
+				&& create.Contains("EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1;") && create.Contains("RollDetection = ERollDetection.Table; RollTableFromProfile = true;"),
+				"SW_01 Create: M-DAILY on Data3, PRICEACTION on Data2, weekly profiles, the event calendar enabled (EventBlackout is false while EventConfig.enabled is false), the roll table");
+			string first = start.Substring(start.IndexOf('{') + 1).TrimStart();
+			Check(first.StartsWith("sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));", StringComparison.Ordinal) && iBase > 0
+				&& start.IndexOf("NeedsDaily = true;", StringComparison.Ordinal) > 0 && start.IndexOf("NeedsDaily = true;", StringComparison.Ordinal) < iBase && start.IndexOf("DailyConfig.dataStream = 3;", StringComparison.Ordinal) > 0 && start.IndexOf("DailyConfig.dataStream = 3;", StringComparison.Ordinal) < iBase
+				&& start.IndexOf("WeeklyProfiles.enabled = true;", StringComparison.Ordinal) > 0 && start.IndexOf("WeeklyProfiles.enabled = true;", StringComparison.Ordinal) < iBase
+				&& start.IndexOf("PriceActionConfig.dataStream = 2;", StringComparison.Ordinal) > 0 && start.IndexOf("PriceActionConfig.dataStream = 2;", StringComparison.Ordinal) < iBase,
+				"SW_01 StartCalc: sizerNeeds first; NeedsDaily / DailyConfig.dataStream = 3, WeeklyProfiles.enabled and PRICEACTION on Data2 re-applied before base.StartCalc (spec 22 section 3)");
+		}
+		Check(sw01.Contains("cancelPending(\"trigger-passed\"") && sw01.Contains("dropSignal(\"trigger-passed\"") && sw01.Contains("return side > 0 ? close >= trigger : close <= trigger;"), "SW_01 trigger-passed at the first send and on the resend (spec 22 section 4 step 5)");
+		Check(sw01.Contains("endBreak(\"break-roll\"") && sw01.Contains("if (rollOn(1) || rollResetOn(1)) m_rollSeen = true;") && sw01.Contains("if (roll || IsRollWindow(day))"), "SW_01 break-roll: a roll bar (latched every closed Data1 bar) or a roll-window day ends an active break (spec 22 B3)");
+		Check(sw01.Contains("return rthValueBar && closeEt > RthOpenEt && entryOpen;") && sw01.Contains("bool eligible = _Sw01Rules.EntryEligible(rthBar, closeEt, open);") && sw01.Contains("if (new60 && eligible) m_brk.SixtyMinuteClose();"),
+			"SW_01 RTH-only entries: sends, re-sends and counted 60-minute closes only on entry-eligible Data1 bars (spec 22 section 14 item 10, I6 / R1 / R2)");
+		Check(sw01.Contains("if (q != m_restQty || !GxArmed)") && sw01.Contains("exitDisarm();") && sw01.Contains("cancelPending(\"expired\"") && sw01.Contains("if (pos == 0 && m_armed && !GxArmed)"),
+			"SW_01 pending stop: exitPlan again when q != m_restQty || !GxArmed, exitDisarm on cancel, expiry after EntryValidBars counted 60-minute closes, the armed && !GxArmed fill check");
+		Check(sw01.Contains("private bool rollDay(DateTime day) { return IsRollWindow(day) || rollOn(1); }") && sw01.Contains("if (EventBlackout) return \"event-blackout\";") && sw01.Contains("if (newsWindow()) return \"news\";"),
+			"SW_01 gates: roll window IsRollWindow(day) || rollOn(1), EventBlackout with the calendar on in Create, the NewsExitMinutes window");
+		Check(sw01.Contains("WeeklyComposite(Weeks)") && sw01.Contains("logSkip(\"composite-crosses-roll\"") && sw01.Contains("s.rthComplete") && sw01.Contains("double dc = s.rthClose") && sw01.Contains("DailyContext.Atr20d"),
+			"SW_01 balance and daily close: WeeklyComposite(Weeks) (null across a roll), Session.rthClose at the RTH value end (rthComplete), ATR20d from M-DAILY");
+		{
+			int swIf = sw01.IndexOf("#if !SW01_OFFMC", StringComparison.Ordinal), swRules = sw01.IndexOf("internal static class _Sw01Rules", StringComparison.Ordinal), swBreak = sw01.IndexOf("internal sealed class _Sw01Break", StringComparison.Ordinal),
+				swClass = sw01.IndexOf("public class _SW_01_WeeklyBalanceBreak", StringComparison.Ordinal);
+			Check(swIf > 0 && swRules > 0 && swRules < swIf && swBreak > 0 && swBreak < swIf && swClass > swIf, "SW_01 the internal _Sw01Rules / _Sw01Break sit outside #if !SW01_OFFMC and the strategy class inside it (tests/Sw01Tests)");
+		}
+		Check(Regex.IsMatch(sw01, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(sw01, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(sw01, @"\$"""), "SW_01 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
+		Check(sw01raw.Contains("// Rules version: specs/strategies/22-sw-01-weekly-balance-break.md Rev 1.2") && !sw01raw.Contains("rewritten 2026-11-15"), "SW_01 header names spec 22 Rev 1.2 (no stale port lines)");
+		foreach (string inp in new[] { "Side", "Weeks", "OverlapMinPct", "AcceptDays", "AcceptAtrLong", "AcceptAtrShort", "StopWidthLong", "StopWidthShort", "TargetWidthLong", "TargetWidthShort", "EntryValidBarsLong", "EntryValidBarsShort", "BreakValidDays", "MaxHoldSessions", "NewsExitMinutes", "NoEntryMinutesBeforeFlat" })
+		{
+			Match hm = Regex.Match(sw01raw, @"// Input: " + inp + @"\r?\n");
+			int hi = hm.Success ? hm.Index : -1;
+			string blk = hi < 0 ? "" : sw01raw.Substring(hi, Math.Min(1600, sw01raw.Length - hi));
+			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
+			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
+				"SW_01 header section 17 documents " + inp + " with all seven fields and an explicit Range");
 		}
 		// PS-22 full-spec rebuild (spec 15 Rev 1.2, Batch 5 PR 1 of 3): rebuilt in place (file and class kept), typed nested ESide (no ETradeSide Side) and
 		// Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), PS22LE / PS22SE market entries
