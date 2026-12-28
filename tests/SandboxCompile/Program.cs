@@ -3184,6 +3184,7 @@ static class Program
 			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
 				"A2_27 header section 17 documents " + inp + " with all seven fields and an explicit Range");
 		}
+		Check(!a227.Contains("ringBarOf(") && a227.Contains("Ring(1)") && a227.Contains("AgoOrNaN("), "A2-27 walks Ring(1) via AgoOrNaN instead of ringBarOf (avoids MaxBarsBack)");
 		// PS-07 full-spec rebuild (spec 10 Rev 1.4, Batch 3): typed nested inputs and Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once
 		// (optionalCostFloor(1) resolved once per run), distinct stop entry order names, GX SingleTarget in R multiples / EX-05 trail with BreakEven Off in every
 		// cell, the 11:30 time stop through GxInvalidate (no host PS07LX / PS07SX, FlatByHHMM never 1130), the pending-stop lifecycle, the 20-session ring,

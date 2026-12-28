@@ -807,12 +807,13 @@ namespace PowerLanguage.Strategy
 		/// <summary>Section 3: the most recent ring trading day strictly before today that has RTH bars (a no-RTH date is skipped).</summary>
 		private DateTime priorTradingDay(DateTime day)
 		{
-			int maxAgo = Math.Min(ProfileStats.ringBars, Bars.CurrentBar - 1);
+			_BarRing r = Ring(1);
+			if (r == null) return DateTime.MinValue;
 			DateTime seen = DateTime.MinValue;
-			for (int ago = 0; ago < maxAgo; ago++)
+			for (int ago = 0; ago < r.Count; ago++)
 			{
-				RingBar rb = ringBarOf(1, ago);
-				if (rb.tradingDay >= day || rb.tradingDay == seen) continue;
+				RingBar rb = r.AgoOrNaN(ago);
+				if (rb.tradingDay == DateTime.MinValue || rb.tradingDay >= day || rb.tradingDay == seen) continue;
 				seen = rb.tradingDay;
 				if (SessionBars(seen, true).Count > 0) return seen;
 			}
