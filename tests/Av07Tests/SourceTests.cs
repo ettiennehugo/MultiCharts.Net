@@ -37,6 +37,7 @@ static partial class Program
 		Check(src.Contains("// Chart: Data1 = 1-minute. Data2 = 1-day (ADV20, AdvDataStream)."), "header section 8 chart line");
 		for (int i = 1; i <= 22; i++) Check(src.Contains("// ## " + i + ". "), "header section " + i);
 		Check(!src.Contains("// Range: —"), "header ranges are explicit");
+		Check(code.Contains("StopBeyond(side, trigger, structural, tick)") && code.Contains("StopBeyond(side, trigger, widened, tick)"), "tryArm checks StopBeyond on both structural and widened stops before proposeSize");
 		foreach (string key in new[] { "warmup", "ambiguous-climax", "news-climax", "climax-ignored", "back-through-avwap", "hl-broken", "lh-broken", "trigger-passed", "stop-beyond-entry", "no-target", "size-0", "side-off", "entry-expired", "roll-window", "event-blackout", "news", "before-0945", "entry-cutoff", "position-open", "attempt-used" })
 			Check(src.Contains("\"" + key + "\""), "skip key " + key);
 		Check(code.Contains("proposeSize(side, trigger, structural, widened)") && code.Contains("sizerNeeds(SizerInputs.Of(SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream));"), "4-argument proposeSize and sizerNeeds");

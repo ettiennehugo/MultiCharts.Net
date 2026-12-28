@@ -968,7 +968,7 @@ namespace PowerLanguage.Strategy
 			ensureFloor();
 			double structural = _Av07Rules.Stop(side, m_st.ClimaxHigh, m_st.ClimaxLow, tick);
 			double widened = _Av07Rules.Widen(side, trigger, structural, m_floorTicks * tick);
-			if (!_Av07Rules.StopBeyond(side, trigger, widened, tick)) { m_st.AttemptUsed = true; m_st.ClearHl(); logSkip("stop-beyond-entry", "side(" + side + ") widened stop(" + _Av07Rules.Num(widened) + ") not at least 1 tick beyond trigger(" + _Av07Rules.Num(trigger) + "): attempt used"); return; }
+			if (!_Av07Rules.StopBeyond(side, trigger, structural, tick) || !_Av07Rules.StopBeyond(side, trigger, widened, tick)) { m_st.AttemptUsed = true; m_st.ClearHl(); logSkip("stop-beyond-entry", "side(" + side + ") structural(" + _Av07Rules.Num(structural) + ") or widened stop(" + _Av07Rules.Num(widened) + ") not at least 1 tick beyond trigger(" + _Av07Rules.Num(trigger) + "): attempt used"); return; }
 			double target = _Av07Rules.Target(side, trigger, widened, side > 0 ? TargetRLong : TargetRShort);
 			if (!_Av07Rules.TargetOk(side, target, trigger)) { m_st.AttemptUsed = true; m_st.ClearHl(); logSkip("no-target", "side(" + side + ") target(" + _Av07Rules.Num(target) + ") not beyond trigger(" + _Av07Rules.Num(trigger) + "): attempt used"); return; }
 			int q = proposeSize(side, trigger, structural, widened);

@@ -64,6 +64,8 @@ static partial class Program
 			double w = _Av07Rules.Widen(side, trig, side > 0 ? trig - 1 : trig + 1, 14 * tick);
 			Check(Near(w, trig - side * 3.5), S(side) + " floor widening from the stored floor ticks");
 			Check(_Av07Rules.StopBeyond(side, trig, trig - side * tick, tick) && !_Av07Rules.StopBeyond(side, trig, trig - side * 0.0, tick), S(side) + " stop-beyond-entry: at least 1 tick beyond the trigger");
+			double wrongStruct = trig + side * tick; double floorWide = _Av07Rules.Widen(side, trig, wrongStruct, 14 * tick);
+			Check(!_Av07Rules.StopBeyond(side, trig, wrongStruct, tick) && _Av07Rules.StopBeyond(side, trig, floorWide, tick), S(side) + " wrong-side structural fails StopBeyond even when cost-floor widening passes");
 			double target = _Av07Rules.Target(side, trig, trig - side * 4, 1.5);
 			Check(Near(target, trig + side * 6) && _Av07Rules.TargetOk(side, target, trig), S(side) + " target trigger +/- 1.5 R");
 		}
