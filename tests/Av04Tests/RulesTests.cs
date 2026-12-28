@@ -71,6 +71,24 @@ static partial class Program
 		Check(Near(_Av04Rules.Widen(1, 101, 100, 14 * tick), 97.5) && Near(_Av04Rules.Widen(1, 101, 96, 14 * tick), 96) && Near(_Av04Rules.Widen(1, 101, 100, 0), 100), "L floor: widened to m_floorTicks from the planned entry when closer; 0 floor (no cost row) leaves the stop unchanged");
 		Check(Near(_Av04Rules.Widen(-1, 99, 100, 14 * tick), 102.5) && Near(_Av04Rules.Widen(-1, 99, 104, 14 * tick), 104), "S floor mirror");
 		Check(_Av04Rules.StopBeyond(1, 101, 100.75, tick) && !_Av04Rules.StopBeyond(1, 101, 101, tick) && _Av04Rules.StopBeyond(-1, 99, 99.25, tick) && !_Av04Rules.StopBeyond(-1, 99, 99.1, tick), "stop-beyond-entry: at least 1 tick beyond the planned entry");
+		// Regression (AV-07 / VW-04 bug class): the structural stop at or beyond the planned entry while the cost-floor-widened stop is valid must skip stop-beyond-entry.
+		foreach (int side in new[] { 1, -1 })
+		{
+			string sd = side > 0 ? "L" : "S";
+			double entry = 5000.75;
+			foreach (double off in new[] { 0.0, tick, 4 * tick })   // structural at the entry, 1 tick beyond it, 4 ticks beyond it
+			{
+				double pb = entry + side * off + side * tick;   // long: pb low - 1 tick = structural; short mirror
+				double structural = _Av04Rules.StructuralStop(side, pb, entry + side * 20, 4, 0.25, tick);
+				double widened = _Av04Rules.Widen(side, entry, structural, 14 * tick);
+				bool armOk = _Av04Rules.StopBeyond(side, entry, structural, tick) && _Av04Rules.StopBeyond(side, entry, widened, tick);
+				Check(Near(structural, entry + side * off) && _Av04Rules.StopBeyond(side, entry, widened, tick) && !armOk,
+					sd + " structural stop(" + structural + ") " + (off == 0 ? "at" : "beyond") + " the planned entry(" + entry + ") with a valid widened stop(" + widened + "): stop-beyond-entry");
+			}
+			double goodStruct = _Av04Rules.StructuralStop(side, entry - side * 4, entry - side * 2, 4, 0.25, tick);
+			Check(_Av04Rules.StopBeyond(side, entry, goodStruct, tick) && _Av04Rules.StopBeyond(side, entry, _Av04Rules.Widen(side, entry, goodStruct, 14 * tick), tick), sd + " control: structural and widened stops beyond the planned entry arm");
+		}
+
 		Check(Near(_Av04Rules.T1Points(101, 97.5, 1.0), 3.5) && Near(_Av04Rules.T1Points(99, 102.5, 1.0), 3.5), "T1: +1 R on the widened stop");
 
 		// Runner exit: strictly beyond the trade's AV2.

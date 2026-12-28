@@ -3600,6 +3600,12 @@ static class Program
 			int ret1 = cb.IndexOf("return;", StringComparison.Ordinal), ret2 = ret1 < 0 ? -1 : cb.IndexOf("return;", ret1 + 1, StringComparison.Ordinal);
 			Check(roll >= 0 && ret1 < roll && (ret2 < 0 || roll < ret2), "AV_04 rollResetOn(1) runs on every closed Data1 bar, before any early return after the closed-bar test");
 		}
+		{
+			string av04Arm = MethodBody(av04, @"void\s+arm\s*\(\s*_Av04Side\s+s\s*,\s*DateTime\s+et\s*\)");
+			int av04St = av04Arm.IndexOf("!_Av04Rules.StopBeyond(side, entry, structural, tick)", StringComparison.Ordinal), av04Wd = av04Arm.IndexOf("!_Av04Rules.StopBeyond(side, entry, widened, tick)", StringComparison.Ordinal), av04Ps = av04Arm.IndexOf("proposeSize(side, entry, structural, widened)", StringComparison.Ordinal);
+			Check(av04St >= 0 && av04Wd > av04St && av04Ps > av04Wd && av04Arm.Substring(av04St, av04Ps - av04St).Contains("logSkip(\"stop-beyond-entry\"") && av04Arm.Substring(av04St, av04Ps - av04St).Contains("return;"),
+				"AV_04 regression (AV-07 / VW-04 bug class): arm checks StopBeyond on the structural stop and the widened stop, and skips stop-beyond-entry, before proposeSize");
+		}
 		Check(av04.Contains("int outcome = _Av04Rules.SentOutcome(m_sent, pos, GxArmed);") && Regex.IsMatch(MethodBody(av04, @"void\s+sentCheck\s*\(\s*int\s+pos\s*\)"), @"exitDisarm\(\);[\s\S]*""unfilled"""), "AV_04 market-entry check after exitBar(): unfilled (GxArmed while flat) -> exitDisarm() and unfilled; filled and closed on the fill bar -> a completed trade");
 		Check(Regex.IsMatch(MethodBody(av04, @"void\s+runnerExit\s*\(\s*\)"), @"GxInvalidate = true;") && Regex.IsMatch(MethodBody(av04, @"void\s+rollFlatten\s*\(\s*DateTime\s+et\s*\)"), @"_Av04Rules\.RollFlattenDue\([\s\S]*GxInvalidate = true;"), "AV_04 runner exit and pre-splice roll flatten through GxInvalidate");
 		Check(av04.Contains("EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1;") && av04.Contains("IsRollWindow(day) || rollOn(1)") && av04.Contains("RollDetection = ERollDetection.Table; RollTableFromProfile = true;"), "AV_04 event calendar enabled in Create(); roll gate IsRollWindow(day) || rollOn(1); Table rolls");

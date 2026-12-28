@@ -69,6 +69,9 @@ static partial class Program
 		string arm = Between(code, "private void arm(", "private static double av2Slope(");
 		Check(arm.Contains("StopBeyond(side, entry, structural, tick)") && arm.Contains("StopBeyond(side, entry, widened, tick)") && arm.IndexOf("StopBeyond", StringComparison.Ordinal) < arm.IndexOf("proposeSize(side, entry, structural, widened)", StringComparison.Ordinal)
 			&& arm.Contains("double widened = _Av04Rules.Widen(side, entry, structural, m_floorTicks * tick);") && arm.Contains("ensureFloor();"), "stop-beyond-entry on the structural and widened stops before the 4-argument proposeSize; floor from the stored m_floorTicks");
+		int stAt = arm.IndexOf("!_Av04Rules.StopBeyond(side, entry, structural, tick)", StringComparison.Ordinal), wdAt = arm.IndexOf("!_Av04Rules.StopBeyond(side, entry, widened, tick)", StringComparison.Ordinal), psAt = arm.IndexOf("proposeSize(side, entry, structural, widened)", StringComparison.Ordinal);
+		Check(stAt >= 0 && wdAt > stAt && psAt > wdAt && arm.Substring(stAt, psAt - stAt).Contains("logSkip(\"stop-beyond-entry\"") && arm.Substring(stAt, psAt - stAt).Contains("return;"),
+			"regression: arm tests the structural stop (then the widened stop) and returns stop-beyond-entry before proposeSize");
 		Check(Regex.Matches(arm, @"s\.UseSetup\(\);").Count >= 3 && arm.Contains("m_sent = true;") && arm.Contains("entry = Bars.Close[0]"), "stop-beyond-entry, size-0 and the entry use the attempt; planned entry = Bars.Close[0]; m_sent set");
 		Check(Between(code, "private void expirePullbacks()", "private void logEvents()").Contains("logSkip(\"entry-expired\""), "a live pullback expires at the entry cut-off (entry-expired)");
 		Check(code.Contains(@"hh\:mm") && code.Contains("CultureInfo.InvariantCulture") && code.IndexOf("$" + (char)34) < 0, "escaped colon in TimeSpan format; no interpolated strings");
