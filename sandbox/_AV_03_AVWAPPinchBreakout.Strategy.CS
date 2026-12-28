@@ -246,6 +246,8 @@
 // journalArm name: AV03LE / AV03SE.
 // logSignal tag: AV-03
 // Skip / flatten lines: AV-03 CFG / ANCHOR / PINCH / BREAK / ARM / EXIT / roll-flatten, and logSkip reasons (section 9).
+// Diagnostics (Verbose, TraceLevel-gated): AV-03 DIAG60 once per closed 60-minute bar (close, upper, lower, spread, atr60, ratio = spread / ATR14(60m), limit = PinchAtr,
+// tight, inside, run, b1, H / L anchors) and AV-03 DIAGDAY once per trading day (bars, live, tight, inside, pinchBars, maxRun, minRatio).
 // How to turn logging on: engines manual section 1.5 (TraceLevel Journal). Do not paste that section.
 //
 // ## 22. Notes
@@ -295,9 +297,15 @@ namespace PowerLanguage.Function
 		/// <summary>Section 4 step 2: a pinch bar has upper - lower &lt;= pinchAtr x ATR (equality qualifies) and lower &lt; close &lt; upper (strictly).</summary>
 		public static bool IsPinchBar(double upper, double lower, double close, double atr, double pinchAtr)
 		{
-			if (double.IsNaN(upper) || double.IsNaN(lower) || double.IsNaN(close) || double.IsNaN(atr) || !(atr > 0)) return false;
+			return IsTight(upper, lower, atr, pinchAtr) && !double.IsNaN(close) && close > lower && close < upper;
+		}
+
+		/// <summary>Section 4 step 2, the spread half of a pinch bar: upper - lower &lt;= pinchAtr x ATR (equality qualifies). Also the DIAG60 tight flag.</summary>
+		public static bool IsTight(double upper, double lower, double atr, double pinchAtr)
+		{
+			if (double.IsNaN(upper) || double.IsNaN(lower) || double.IsNaN(atr) || !(atr > 0)) return false;
 			double limit = pinchAtr * atr, eps = 1e-9 * Math.Max(1.0, Math.Abs(limit));
-			return upper - lower <= limit + eps && close > lower && close < upper;
+			return upper - lower <= limit + eps;
 		}
 
 		/// <summary>Section 4 step 3: a break. Long: close strictly above upper + delta; short: close strictly below lower - delta (equality is not a break).</summary>
@@ -498,7 +506,24 @@ namespace PowerLanguage.Function
 		public _Av03Signal Signal;
 		public readonly List<_Av03Event> Events = new List<_Av03Event>();
 
-		public _Av03Setup() { ResetRun(); }
+		// Diagnostics of the last Step (the host's Verbose DIAG60 line) and the trading-day tallies (the host's Verbose DIAGDAY line).
+		public bool DiagLive { get; private set; }
+		public double DiagClose { get; private set; }
+		public double DiagUpper { get; private set; }
+		public double DiagLower { get; private set; }
+		public double DiagRatio { get; private set; }          // (upper - lower) / ATR14(60m)
+		public bool DiagTight { get; private set; }            // upper - lower <= pinchAtr x ATR14(60m)
+		public bool DiagInside { get; private set; }           // lower < close < upper (strictly)
+		public int DayBars { get; private set; }
+		public int DayLive { get; private set; }
+		public int DayTight { get; private set; }
+		public int DayInside { get; private set; }
+		public int DayPinchBars { get; private set; }
+		public int DayMaxRun { get; private set; }
+		public double DayMinRatio { get; private set; }
+		public void ResetDay() { DayBars = DayLive = DayTight = DayInside = DayPinchBars = DayMaxRun = 0; DayMinRatio = double.NaN; }
+
+		public _Av03Setup() { ResetRun(); ResetDay(); }
 
 		public int RingCount { get { return m_ring.Count; } }
 		public double Atr { get { return m_atr.Value; } }
@@ -581,9 +606,11 @@ namespace PowerLanguage.Function
 		public void Step(double pinchAtr, int pinchBars, int dtL, double daL, int dtS, double daS, double tick)
 		{
 			Signal = null;
+			DiagLive = DiagTight = DiagInside = false; DiagClose = DiagUpper = DiagLower = DiagRatio = double.NaN;
 			if (m_ring.Count == 0) return;
 			_Av03Bar b = m_ring[m_ring.Count - 1];
 			double atr = m_atr.Value;
+			DayBars++; DiagClose = b.C;
 			if (!High.Live(b.T) || !Low.Live(b.T) || double.IsNaN(atr) || !(atr > 0))
 			{
 				string why = double.IsNaN(atr) || !(atr > 0) ? "ATR14(60m) not ready" : !High.Has || !Low.Has ? "no confirmed swing " + (!High.Has ? "high" : "low") + " anchor" : "an anchor AVWAP is not usable yet";
@@ -596,6 +623,11 @@ namespace PowerLanguage.Function
 			double upper = Math.Max(avH, avL), lower = Math.Min(avH, avL);
 			double dL = _Av03Rules.Delta(dtL, tick, daL, atr), dS = _Av03Rules.Delta(dtS, tick, daS, atr);
 			bool pinch = _Av03Rules.IsPinchBar(upper, lower, b.C, atr, pinchAtr);
+			DiagLive = true; DiagUpper = upper; DiagLower = lower; DiagRatio = (upper - lower) / atr;
+			DiagTight = _Av03Rules.IsTight(upper, lower, atr, pinchAtr);
+			DiagInside = lower < b.C && b.C < upper;
+			DayLive++; if (DiagTight) DayTight++; if (DiagInside) DayInside++; if (pinch) DayPinchBars++;
+			if (double.IsNaN(DayMinRatio) || DiagRatio < DayMinRatio) DayMinRatio = DiagRatio;
 			string lv = " close(" + _Av03Rules.Num(b.C) + ") upper(" + _Av03Rules.Num(upper) + ") lower(" + _Av03Rules.Num(lower) + ")";
 
 			if (B1Side != 0)
@@ -633,6 +665,7 @@ namespace PowerLanguage.Function
 				if (RunBars == 0) { RunHigh = b.H; RunLow = b.L; RunStart = b.T; }
 				else { RunHigh = Math.Max(RunHigh, b.H); RunLow = Math.Min(RunLow, b.L); }
 				RunBars++;
+				if (RunBars > DayMaxRun) DayMaxRun = RunBars;
 				if (RunBars == pinchBars)
 					Events.Add(new _Av03Event("pinch", 0, b.T, "start(" + RunStart.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + ") bars(" + RunBars + ") spread(" + _Av03Rules.Num(upper - lower)
 						+ ") atr60(" + _Av03Rules.Num(atr) + ") range(" + _Av03Rules.Num(RunHigh - RunLow) + ")"));
@@ -699,7 +732,7 @@ namespace PowerLanguage.Strategy
 		private bool m_cfgLogged, m_floorResolved, m_noSeries, m_sent;
 		private int m_floorTicks, m_q;
 		private long m_lastHighKey, m_lastLowKey;
-		private DateTime m_h60Seen = DateTime.MinValue;
+		private DateTime m_h60Seen = DateTime.MinValue, m_diagDay = DateTime.MinValue;
 		private readonly _Av03Setup m_st = new _Av03Setup();
 
 		// Trade state.
@@ -755,8 +788,8 @@ namespace PowerLanguage.Strategy
 		private void resetRun()
 		{
 			m_cfgLogged = false; m_floorTicks = 0; m_floorResolved = false; m_noSeries = false; m_sent = false; m_q = 0;
-			m_lastHighKey = 0; m_lastLowKey = 0; m_h60Seen = DateTime.MinValue;
-			m_st.ResetRun();
+			m_lastHighKey = 0; m_lastLowKey = 0; m_h60Seen = DateTime.MinValue; m_diagDay = DateTime.MinValue;
+			m_st.ResetRun(); m_st.ResetDay();
 			resetTrade();
 		}
 
@@ -876,11 +909,46 @@ namespace PowerLanguage.Strategy
 		/// <summary>Section 4 steps 2-5 on a new closed 60-minute bar.</summary>
 		private void onH60(DateTime day, DateTime et)
 		{
+			if (m_diagDay != DateTime.MinValue && day != m_diagDay) logDiagDay();
+			m_diagDay = day;
 			m_st.Step(PinchAtr, PinchBars, DeltaMinTicksLong, DeltaAtrLong, DeltaMinTicksShort, DeltaAtrShort, tickSize());
 			logEvents();
+			logDiag60();
 			_Av03Signal s = m_st.Signal;
 			m_st.Signal = null;
 			if (s != null) onSignal(s, day, et);
+		}
+
+		/// <summary>Verbose (TraceLevel-gated) per closed 60-minute bar, once per Data2 bar: why a pinch run does or does not build (spec 46 section 4 step 2).
+		/// ratio = (upper - lower) / ATR14(60m); tight = ratio &lt;= PinchAtr; inside = lower &lt; close &lt; upper (strictly); run = RunBars after this bar.</summary>
+		private void logDiag60()
+		{
+			if (!traceOn(ETraceLevel.Verbose)) return;
+			string t = _Av03Rules.Clock(ToEastern(m_st.LastBarTime).TimeOfDay);
+			string a = " H(" + anchorDiag(m_st.High) + ") L(" + anchorDiag(m_st.Low) + ")";
+			if (!m_st.DiagLive)
+			{
+				trace(ETraceLevel.Verbose, ID + " DIAG60 time(" + t + " ET) close(" + _Av03Rules.Num(m_st.DiagClose) + ") live(0) atr60(" + _Av03Rules.Num(m_st.Atr) + ") run(" + m_st.RunBars + ")" + a);
+				return;
+			}
+			trace(ETraceLevel.Verbose, ID + " DIAG60 time(" + t + " ET) close(" + _Av03Rules.Num(m_st.DiagClose) + ") upper(" + _Av03Rules.Num(m_st.DiagUpper) + ") lower(" + _Av03Rules.Num(m_st.DiagLower)
+				+ ") spread(" + _Av03Rules.Num(m_st.DiagUpper - m_st.DiagLower) + ") atr60(" + _Av03Rules.Num(m_st.Atr) + ") ratio(" + _Av03Rules.Num(m_st.DiagRatio) + ") limit(" + _Av03Rules.Num(PinchAtr)
+				+ ") tight(" + (m_st.DiagTight ? 1 : 0) + ") inside(" + (m_st.DiagInside ? 1 : 0) + ") run(" + m_st.RunBars + "/" + PinchBars + ") b1(" + m_st.B1Side + ")" + a);
+		}
+
+		private static string anchorDiag(_Av03Anchor x)
+		{
+			if (!x.Has) return "none";
+			return x.ExtremeTime.ToString(@"yyyy-MM-dd HH\:mm", CultureInfo.InvariantCulture) + " px " + _Av03Rules.Num(x.Px) + " avwap " + _Av03Rules.Num(x.Av.Value) + " bars " + x.Av.Bars;
+		}
+
+		/// <summary>Verbose once per trading day (on the first 60-minute bar of the next day): the day's pinch tallies, then reset.</summary>
+		private void logDiagDay()
+		{
+			if (traceOn(ETraceLevel.Verbose))
+				trace(ETraceLevel.Verbose, ID + " DIAGDAY day(" + m_diagDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ") bars(" + m_st.DayBars + ") live(" + m_st.DayLive + ") tight(" + m_st.DayTight
+					+ ") inside(" + m_st.DayInside + ") pinchBars(" + m_st.DayPinchBars + ") maxRun(" + m_st.DayMaxRun + "/" + PinchBars + ") minRatio(" + _Av03Rules.Num(m_st.DayMinRatio) + ")");
+			m_st.ResetDay();
 		}
 
 		private void logEvents()

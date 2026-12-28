@@ -12,11 +12,16 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <DefineConstants>GX_OFFMC;AV03_OFFMC</DefineConstants>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- The linked PriceAction engine's optional sink fields stay unassigned in the replay (as tests/PriceActionTests). -->
+    <NoWarn>CS0649</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Generated\**" />
     <Compile Include="..\..\_GenericExit.Strategy.CS" Link="Linked\_GenericExit.cs" />
     <Compile Include="..\..\_CmeSessionClock.Function.CS" Link="Linked\_CmeSessionClock.cs" />
+    <!-- The replay (ReplayTests.cs) feeds the real AtrZigZag anchors; McShim is the PriceAction tests' IInstrument stand-in. -->
+    <Compile Include="..\..\_PriceActionEngine.Function.CS" Link="Linked\_PriceActionEngine.cs" />
+    <Compile Include="..\PriceActionTests\McShim.cs" Link="Linked\McShim.cs" />
   </ItemGroup>
   <!-- Copies the sandbox file and extracts the calendar rules into Generated/ before each build (needs bash: Git Bash/WSL on Windows). -->
   <Target Name="GenerateExtracted" BeforeTargets="BeforeBuild">

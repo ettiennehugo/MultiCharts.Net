@@ -16,6 +16,7 @@ static partial class Program
 	{
 		Rules();
 		Setup();
+		Replay();
 		Gx();
 		Source();
 		Console.WriteLine("Av03Tests: " + s_pass + " passed, " + s_fail + " failed");
