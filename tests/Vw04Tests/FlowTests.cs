@@ -293,6 +293,20 @@ static partial class Program
 				Check(!s.Bk.LhFound && !s.Bk.Accepted && s.Has(side < 0 ? "back-above-vwap" : "back-below-vwap"), p + "acceptance lost while the LH is pending: LH discarded");
 			}
 
+			// Audit blocker (same class as AV-07 03c3874): LH blocked by event-blackout / news, then a re-arm after VWAP drifts onto the frozen trigger.
+			// Short: trigger 5000.75, VWAP 5000.5, sigma 0.5 -> structural stop 5000.75 = trigger. With floor 14 the widened stop still passes.
+			foreach (bool news in new[] { false, true })
+				foreach (int floor in new[] { 14, 0 })
+				{
+					var s = AtLh(side, x => { if (news) x.News = true; else x.Blackout = true; x.Floor = floor; });
+					Check(!s.Bk.Armed && s.Bk.LhFound && !s.Bk.AttemptUsed, p + "LH blocked, pending before the re-arm");
+					s.Blackout = false; s.News = false;
+					s.Vwap = 5000.5; s.Sigma = 0.5;
+					s.One(5002.5, 5001, 5002, 11 * 60 + 46);
+					Check(!s.Bk.Armed && !s.Sent && s.Has("stop-beyond-entry") && !s.Has("ARM") && s.Bk.AttemptUsed && !s.Bk.LhFound,
+						p + (news ? "news" : "blackout") + " re-arm with the structural stop on the trigger (floor " + floor + "): stop-beyond-entry, no arm, attempt used (" + s.Dump() + ")");
+				}
+
 			// Pending-stop lifecycle.
 			{
 				var s = Armed(side);

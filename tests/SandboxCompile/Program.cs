@@ -3615,6 +3615,11 @@ static class Program
 		Check(vw04If > 0 && vw04RulesAt > 0 && vw04RulesAt < vw04If && vw04BookAt > 0 && vw04BookAt < vw04If && vw04ClassAt > vw04If && vw04.TrimEnd().EndsWith("#endif", StringComparison.Ordinal),
 			"VW_04 the internal _Vw04Rules / _Vw04Book sit outside #if !VW04_OFFMC and the strategy class inside it (tests/Vw04Tests)");
 		Check(Regex.IsMatch(vw04, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(vw04, @"\$"""), "VW_04 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
+		{
+			string vw04Arm = MethodBody(vw04, @"void\s+tryArm\s*\([^)]*\)");
+			int vw04St = vw04Arm.IndexOf("StopOk(side, trigger, structural, tick)", StringComparison.Ordinal), vw04Wd = vw04Arm.IndexOf("StopOk(side, trigger, widened, tick)", StringComparison.Ordinal), vw04Sz = vw04Arm.IndexOf("size(side, trigger, structural, widened)", StringComparison.Ordinal);
+			Check(vw04St >= 0 && vw04Wd > vw04St && vw04Sz > vw04Wd, "VW_04 tryArm checks StopOk on both the structural and the widened stop before proposeSize");
+		}
 		Check(vw04raw.Contains("// Rules version: specs/strategies/45-vw-04-failed-vwap-defence-reversal.md Rev 1.2") && vw04.Contains("private const string RulesVersion = \"spec45-rev1.2\";")
 			&& vw04raw.Contains("// Chart: Data1 = 1-minute. Data2 = 1-day (ADV20, AdvDataStream)."), "VW_04 header names spec 45 Rev 1.2; header section 8 chart line");
 		foreach (string inp in new[] { "Side", "AcceptClosesLong / AcceptClosesShort", "AcceptSigmaLong / AcceptSigmaShort", "StopSigmaLong / StopSigmaShort", "TargetLong / TargetShort", "NewsExitMinutes", "NoEntryMinutesBeforeFlat", "SizingMode, AllocationPct, RiskPct, MaxAdvPct, FixedContracts, AdvDataStream" })

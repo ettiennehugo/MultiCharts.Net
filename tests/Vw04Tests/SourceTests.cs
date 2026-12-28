@@ -55,6 +55,11 @@ static partial class Program
 		foreach (string k in new[] { "warmup", "no-profile", "no-trend", "back-above-vwap", "back-below-vwap", "lh-broken", "hl-broken", "trigger-passed", "no-ib", "stop-beyond-entry", "no-target", "size-0", "side-off", "entry-expired", "roll-window", "event-blackout", "news", "entry-cutoff", "position-open", "attempt-used" })
 			Check(code.Contains("\"" + k + "\""), "skip reason " + k + " present");
 		Check(code.Contains("else logSkip(key, detail);"), "skip lines go through logSkip (rate-limited)");
+		{
+			string arm = Between(code, "private void tryArm(_Vw04Bar b", "private void consume()");
+			int armSt = arm.IndexOf("StopOk(side, trigger, structural, tick)", StringComparison.Ordinal), wd = arm.IndexOf("StopOk(side, trigger, widened, tick)", StringComparison.Ordinal), sz = arm.IndexOf("size(side, trigger, structural, widened)", StringComparison.Ordinal);
+			Check(armSt >= 0 && wd > armSt && sz > wd, "tryArm checks StopOk on both the structural and the widened stop before proposeSize");
+		}
 		Check(code.Contains("vwap(RthLocal)") && code.Contains("floorTicks(") && code.Contains("roll(") && code.Contains("AcceptCloses(") && code.Contains("Target(") && code.Contains("family(") && code.Contains("side("), "CFG line fields");
 		Check(src.Contains("// Chart: Data1 = 1-minute. Data2 = 1-day (ADV20, AdvDataStream).") && src.Contains("// Rules version: specs/strategies/45-vw-04-failed-vwap-defence-reversal.md Rev 1.2") && code.Contains("private const string RulesVersion = \"spec45-rev1.2\";"), "header section 8 chart line; rules version");
 		Check(src.Contains("// Engine settings enabled: RollDetection = Table (the CME roll-date table"), "header engine settings line kept");

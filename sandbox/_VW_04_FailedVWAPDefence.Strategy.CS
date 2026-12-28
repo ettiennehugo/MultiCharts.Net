@@ -763,7 +763,7 @@ namespace PowerLanguage.Function
 			double structural = _Vw04Rules.SigmaStop(side, b.Vwap, b.Sigma, side < 0 ? b.StopSigmaShort : b.StopSigmaLong);
 			double widened = _Vw04Rules.Widen(side, trigger, structural, b.FloorTicks * tick);
 			string risk = " risk$(" + _Vw04Rules.Num(Math.Abs(trigger - widened) * b.Bpv) + "/contract)";
-			if (!_Vw04Rules.StopOk(side, trigger, widened, tick)) { consume(); log("stop-beyond-entry", what + ": stop(" + _Vw04Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + risk + ": attempt used"); return; }
+			if (!_Vw04Rules.StopOk(side, trigger, structural, tick) || !_Vw04Rules.StopOk(side, trigger, widened, tick)) { consume(); log("stop-beyond-entry", what + ": structural(" + _Vw04Rules.Num(structural) + ") or stop(" + _Vw04Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + risk + ": attempt used"); return; }
 			bool oneSigma = side < 0 ? b.OneSigmaShort : b.OneSigmaLong;
 			double target = _Vw04Rules.Target(side, oneSigma, b.IbHigh, b.IbLow, b.Vwap, b.Sigma);
 			if (!_Vw04Rules.TargetOk(side, trigger, target, tick)) { consume(); log("no-target", what + ": target " + (oneSigma ? "OneSigma" : "IbExtreme") + "(" + _Vw04Rules.Num(target) + ") not at least 1 tick beyond the trigger" + risk + ": attempt used"); return; }
