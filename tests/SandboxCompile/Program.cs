@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 78, "gate hosts found: " + hosts);   // 78: PS-02, PS-01, VW-01, AV-02, AV-01, PS-25, PS-19, DV-23, PS-22, TS-06 and PS-06 are full-spec rebuilds (no Gate input, Prog 7.9 item 12); PS-19 (spec 13 Rev 1.2 B1), DV-23 (spec 14 Rev 1.3 B1), PS-22 (spec 15 Rev 1.2 section 12), TS-06 (spec 17 Rev 1.3 section 12) and PS-06 (spec 18 Rev 1.2 section 12) use the own-entry entryOpen() pattern, no hostGate(bool) / entryCutoff()
+		Check(hosts >= 77, "gate hosts found: " + hosts);   // 77: PS-03 (spec 29 Rev 1.2 section 12) drops Gate / hostGate / entryCutoff for the own-entry entryOpen(). 78: PS-02, PS-01, VW-01, AV-02, AV-01, PS-25, PS-19, DV-23, PS-22, TS-06 and PS-06 are full-spec rebuilds (no Gate input, Prog 7.9 item 12); PS-19 (spec 13 Rev 1.2 B1), DV-23 (spec 14 Rev 1.3 B1), PS-22 (spec 15 Rev 1.2 section 12), TS-06 (spec 17 Rev 1.3 section 12) and PS-06 (spec 18 Rev 1.2 section 12) use the own-entry entryOpen() pattern, no hostGate(bool) / entryCutoff()
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -230,7 +230,8 @@ static class Program
 			Check(n > 0 && bad == 0, name + " calls hostGate(" + string.Join("/", new List<string>(side.Values).ToArray()) + ") before each of its " + n + " entry order calls");
 		}
 		// 85: PS-19, DV-23, PS-22, TS-06 and PS-06 full-spec rebuilds (spec 13 Rev 1.2 / spec 14 Rev 1.3 B1 / spec 15 Rev 1.2 section 12 / spec 17 Rev 1.3 section 12 / spec 18 Rev 1.2 section 12) have no Gate input and send through the own-entry entryOpen() pattern, no hostGate(bool)
-		Check(hosts >= 85, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
+		// 84: the PS-03 full-spec rebuild (spec 29 Rev 1.2 section 12) has no Gate input and sends through the own-entry entryOpen() pattern, no hostGate(bool)
+		Check(hosts >= 84, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
 	}
 
 	// Coder 2026-11-22 (owner rule: one attempt per anchor per day). RestingEntry.Step only sees a fill if it runs on the
@@ -253,7 +254,7 @@ static class Program
 			Match gate = PosGateRx.Match(calc);
 			Check(book >= 0 && (!gate.Success || book < gate.Index), name + " calls sandboxBook() in CalcBar before any position early-return");
 		}
-		Check(books >= 32, "resting-book studies checked for sandboxBook order: " + books);   // 32: AV-02, AV-01, PS-25, AV-11, TS-06 and PS-06 full-spec rebuilds re-send their pending stops directly
+		Check(books >= 31, "resting-book studies checked for sandboxBook order: " + books);   // 31: AV-02, AV-01, PS-25, AV-11, TS-06, PS-06 and PS-03 (spec 29 Rev 1.2 section 12) full-spec rebuilds re-send their pending stops directly
 	}
 
 	// Coder 2026-11-22 (bugfix batch on #147): pins for each fix so a later edit cannot quietly undo it.
@@ -445,7 +446,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 80, "sandboxBook windows on the GX cutoff: " + books);   // 80: AV-02, AV-01, OF-01, PS-25, PS-07, DV-23, AV-11, TS-06 and PS-06 full-spec rebuilds have no sandboxBook
+			Check(books >= 79, "sandboxBook windows on the GX cutoff: " + books);   // 79: AV-02, AV-01, OF-01, PS-25, PS-07, DV-23, AV-11, TS-06, PS-06 and PS-03 (spec 29 Rev 1.2 section 12) full-spec rebuilds have no sandboxBook
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -1317,8 +1318,9 @@ static class Program
 		foreach (string b in bad) Console.WriteLine("FAIL " + b);
 		Check(bad.Count == 0, "skip log: every host routes budget, gate, entry window and missing-data skips through the shared helpers (" + bad.Count + " problems)");
 		// gate 87 / entry window 74: PS-19, DV-23 and PS-22 full-spec rebuilds (no Gate input, own-entry entryOpen(), no hostGate / entryCutoff); missing data 102: A2-12 and DV-23 need no Data2 (spec 14 N8)
+		// gate 84 / entry window 71: the PS-03 full-spec rebuild (spec 29 Rev 1.2 section 12) drops Gate / hostGate / entryCutoff for the own-entry entryOpen(); its Data2 logMissingData guard stays (d2Hosts unchanged)
 		// gate 85 / entry window 72: the PS-06 full-spec rebuild (spec 18 Rev 1.2 section 12) drops Gate / hostGate / entryCutoff for the own-entry entryOpen(); its Data2 logMissingData guard stays (d2Hosts unchanged)
-		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 85 && cutHosts >= 72 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
+		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 84 && cutHosts >= 71 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
 		// T-SR2 complete: no sandbox source uses the retired enums or ScaleQty (comments aside); the enum homes are ETradeSide / EEntryGate / EGxPreset / ERestStep.
 		var oldRefs = new List<string>();
 		foreach (string f in files)
@@ -1717,6 +1719,78 @@ static class Program
 			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
 			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
 				"PS_06 header section 17 documents " + inp + " with all seven fields and an explicit Range");
+		}
+		// PS-03 full-spec rebuild (spec 29 Rev 1.2, Batch 9 PR 3 of 3): rebuilt in place (file and class kept), typed nested ESide / ETarget and Long / Short pairs,
+		// PortfolioFamily = PS, the no-cost-row Warning once (optionalCostFloor(1) behind ensureFloor), PS03LE / PS03SE stop entries through entryOpen() (no Gate /
+		// ExitMode / hostGate / entryCutoff / sandboxBook), GX exits only (PS03LS / LT1 / LT / LX; no host exit orders) with ScaleOutThenRunner T1 at the POC,
+		// Data2 read through HtfClosedBar(2, and the IsExist(2) guard after exitBar, PRICEACTION on Data2, profileCrossesRoll on the prior profile, the RTH test by
+		// ET close (no IsRth()), ATR5 from HtfClosedBar(2, (no averageTrueRange(), the event calendar on in Create, exitDisarm() on every cancel, the day reset before
+		// exitBar (I7), the same-bar fill-and-stop guard, _Ps03Rules / _Ps03Episode / _Ps03Day outside #if !PS03_OFFMC.
+		string ps03raw = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_03_", StringComparison.Ordinal)));
+		string ps03 = Regex.Replace(ps03raw, @"//[^\n]*", "");
+		Check(Regex.IsMatch(ps03, @"public class _PS_03_ConfirmedFailedBreak : _VolumeProfileFuturesBase\b") && ps03.Contains("public _PS_03_ConfirmedFailedBreak(object _ctx) : base(_ctx)") && ps03.Contains("[IOGMode(IOGMode.Disabled)]"),
+			"PS_03 rebuilt in place: class _PS_03_ConfirmedFailedBreak on _VolumeProfileFuturesBase, IOG disabled (spec 29 section 14 item 10)");
+		Check(ps03.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }"), "PS_03 sets PortfolioFamily = PS (m-port pm.family)");
+		Check(Regex.IsMatch(ps03, @"\[Input\]\s*public\s+ESide\s+Side\b") && ps03.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && Regex.IsMatch(ps03, @"\[Input\]\s*public\s+ETarget\s+Target\b")
+			&& ps03.Contains("public enum ETarget { PocThenEdge, Poc, OppositeEdge }") && !Regex.IsMatch(ps03, @"\[Input\]\s*public\s+ETradeSide\b"), "PS_03 uses the nested ESide and ETarget inputs (no [Input] ETradeSide Side; spec 29 section 8.1)");
+		Check(ps03.Contains("Side = ESide.Both; Target = ETarget.PocThenEdge;") && ps03.Contains("T1ScalePct = 0.5;") && ps03.Contains("DeltaAtrLong = 0.10; DeltaAtrShort = 0.10;") && ps03.Contains("DeltaMinTicksLong = 2; DeltaMinTicksShort = 2;")
+			&& ps03.Contains("MaxClosesBeyondLong = 1; MaxClosesBeyondShort = 1;") && ps03.Contains("InsideClosesLong = 2; InsideClosesShort = 2;") && ps03.Contains("EntryValidBarsLong = 2; EntryValidBarsShort = 2;")
+			&& ps03.Contains("StopBufferTicksLong = 1; StopBufferTicksShort = 1;") && ps03.Contains("TargetOffsetTicksLong = 1; TargetOffsetTicksShort = 1;") && ps03.Contains("NewsExitMinutes = 0;") && ps03.Contains("NoEntryMinutesBeforeFlat = 25;"),
+			"PS_03 constructor defaults match spec 29 section 8.1 (Long / Short pairs equal)");
+		Check(!Regex.IsMatch(ps03, @"\bEEntryGate\b|\bEGxPreset\b|\bhostGate\(|\bentryCutoff\(|\bentryGateNeeds\(|\bsandboxBook\(|\bRestingEntry\b|\bm_resting\b|\bhonorExit\(|\blbBar\(|\brequireRing\(|\bringAgo\(|\brollSkip\(|\bIsRth\(\)|\baverageTrueRange\("),
+			"PS_03 drops the port's Gate, ExitMode, hostGate / entryCutoff, sandboxBook / RestingEntry, rollSkip, the Data1 ring; no IsRth() and no averageTrueRange( (spec 29 section 12)");
+		Check(Regex.Matches(ps03, @"OrderCreator\.").Count == 2 && ps03.Contains("OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, \"PS03LE\", EOrderAction.Buy))") && ps03.Contains("OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, \"PS03SE\", EOrderAction.SellShort))")
+			&& ps03.Contains("GxOrderPrefix = \"PS03\"; createGxOrders();") && !Regex.IsMatch(ps03, @"EOrderAction\.(Sell|BuyToCover)\b"), "PS_03 order names: PS03LE / PS03SE stops only, GX exits PS03LS / LT1 / LT / LX (no host exit orders)");
+		Check(ps03.Contains("(entryOpen() ? m_leStp : null)?.Send(trigger, q);") && ps03.Contains("(entryOpen() ? m_seStp : null)?.Send(trigger, q);") && ps03.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }"),
+			"PS_03 sends both stops through the own-entry entryOpen() cut-off");
+		string ps03Create = ps03.Substring(ps03.IndexOf("protected override void Create()", StringComparison.Ordinal));
+		ps03Create = ps03Create.Substring(0, Math.Max(0, ps03Create.IndexOf("protected override void StartCalc()", StringComparison.Ordinal)));
+		Check(ps03Create.Contains("EventConfig.enabled = true;") && ps03Create.Contains("PriceActionConfig.enabled = true; PriceActionConfig.dataStream = 2;") && ps03Create.Contains("DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;")
+			&& ps03Create.Contains("RollDetection = ERollDetection.Table; RollTableFromProfile = true;"), "PS_03 Create: event calendar on, PRICEACTION on Data2, Own RTH profile, roll table");
+		string ps03Start = ps03.Substring(ps03.IndexOf("protected override void StartCalc()", StringComparison.Ordinal));
+		ps03Start = ps03Start.Substring(0, Math.Max(0, ps03Start.IndexOf("private void resetRun()", StringComparison.Ordinal)));
+		int ps03Base = ps03Start.IndexOf("base.StartCalc();", StringComparison.Ordinal);
+		Check(ps03Start.TrimStart().Substring("protected override void StartCalc()".Length).TrimStart().TrimStart('{').TrimStart().StartsWith("sizerNeeds(SizerInputs.Of(", StringComparison.Ordinal)
+			&& ps03Start.IndexOf("PriceActionConfig.dataStream = 2;", StringComparison.Ordinal) is int ps03Pa && ps03Pa > 0 && ps03Pa < ps03Base
+			&& ps03Start.IndexOf("OwnProfileWindow = EOwnProfileWindow.Rth;", StringComparison.Ordinal) is int ps03Own && ps03Own > 0 && ps03Own < ps03Base
+			&& ps03Start.IndexOf("ensureFloor();", StringComparison.Ordinal) > ps03Base && !ps03.Contains("NeedsDaily = true"),
+			"PS_03 StartCalc: sizerNeeds first, PRICEACTION Data2 and the Own RTH source re-applied before base.StartCalc, ensureFloor at startup, M-DAILY off (spec 29 section 3)");
+		Check(Regex.Matches(ps03, @"optionalCostFloor\(1\)").Count == 1 && ps03.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && ps03.Contains("m_floorResolved = false;"),
+			"PS_03 resolves optionalCostFloor(1) once per run behind m_floorResolved (no-cost-row Warning once, reset in resetRun)");
+		string ps03Calc = ps03.Substring(ps03.IndexOf("protected override void CalcBar()", StringComparison.Ordinal));
+		ps03Calc = ps03Calc.Substring(0, Math.Max(0, ps03Calc.IndexOf("private bool readData2()", StringComparison.Ordinal)));
+		int ps03Roll = ps03Calc.IndexOf("if (m_day.Roll(day)) newDay();", StringComparison.Ordinal), ps03Exit = ps03Calc.IndexOf("exitBar();", StringComparison.Ordinal),
+			ps03News = ps03Calc.IndexOf("GxMinutesToNews = minutesToNews();", StringComparison.Ordinal), ps03Fill = ps03Calc.IndexOf("if (m_armed && !GxArmed)", StringComparison.Ordinal),
+			ps03D2 = ps03Calc.IndexOf("if (!IsExist(2)) { logMissingData(\"Data2\"); return; }", StringComparison.Ordinal), ps03New5 = ps03Calc.IndexOf("bool new5 = readData2();", StringComparison.Ordinal);
+		Check(ps03Roll > 0 && ps03News > ps03Roll && ps03Exit > ps03News && ps03Fill > ps03Exit && ps03D2 > ps03Fill && ps03New5 > ps03D2 && Regex.Matches(ps03, @"HtfClosedBar\(SignalDs,").Count >= 3 && ps03.Contains("private const int SignalDs = 2;"),
+			"PS_03 intra-bar order: day reset before exitBar (I7), GxMinutesToNews then exitBar, the armed && !GxArmed fill check, the IsExist(2) guard, then HtfClosedBar(2, ...) reads");
+		Check(ps03.Contains("prior.crossesRoll || profileCrossesRoll(prior)") && ps03.Contains("IsRthValueBarEt(et)") && ps03.Contains("return close5Et > RthOpenEt && close5Et <= RthCloseEt;"),
+			"PS_03 prior profile splice test through profileCrossesRoll; RTH bars by ET close time (spec 29 sections 2, 3)");
+		Check(ps03.Contains("private bool rollDay(DateTime day) { return IsRollWindow(day) || rollOn(1); }") && ps03.Contains("if (EventBlackout) return \"event-blackout\";") && ps03.Contains("if (newsWindow()) return \"news\";"),
+			"PS_03 gates: roll window IsRollWindow(day) || rollOn(1), EventBlackout, the NewsExitMinutes window");
+		Check(ps03.Contains("if (GxArmed) exitDisarm();") && ps03.Contains("if (m_armed && GxArmed && StrategyInfo.MarketPosition == 0) exitDisarm();") && ps03.Contains("if (q != m_restQty || !GxArmed)")
+			&& ps03.Contains("cancelPending(\"expired\"") && ps03.Contains("_Ps03Rules.PendingCancel(") && ps03.Contains("_Ps03Rules.TriggerPassed(side, Bars.Close[0], trigger)"),
+			"PS_03 pending-stop lifecycle: exitDisarm on every cancel and at the day reset, exitPlan again on a quantity change, back-beyond / new-extreme / expired, trigger-passed on the Data1 close");
+		Check(ps03.Contains("GxConfig.TargetMode = ETargetMode.ScaleOutThenRunner;") && ps03.Contains("GxConfig.T1Mode = ET1Mode.Trigger;") && ps03.Contains("GxConfig.T1Unit = ETriggerUnit.Points;") && ps03.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;")
+			&& ps03.Contains("GxConfig.T1ScalePct = T1ScalePct;") && ps03.Contains("GxConfig.BreakEven = EBreakEven.Off;") && ps03.Contains("GxConfig.FlatByHHMM = -1;") && ps03.Contains("GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;")
+			&& ps03.Contains("GxConfig.TimeStopBars = 0; GxConfig.TimeStopMinutes = 0;") && ps03.Contains("GxConfig.MaxHoldDays = 0;") && ps03.Contains("mkt.BarMinutes = barMinutes(1);"),
+			"PS_03 GX: ScaleOutThenRunner / SingleTarget in Points, T1Mode Trigger, BreakEven Off, FlatByHHMM -1, ExitAtT1, time stops 0, Data1 bar minutes (spec 29 section 5)");
+		int ps03If = ps03.IndexOf("#if !PS03_OFFMC", StringComparison.Ordinal), ps03RulesAt = ps03.IndexOf("internal static class _Ps03Rules", StringComparison.Ordinal), ps03EpAt = ps03.IndexOf("internal sealed class _Ps03Episode", StringComparison.Ordinal),
+			ps03DayAt = ps03.IndexOf("internal sealed class _Ps03Day", StringComparison.Ordinal), ps03ClassAt = ps03.IndexOf("public class _PS_03_ConfirmedFailedBreak", StringComparison.Ordinal);
+		Check(ps03If > 0 && ps03RulesAt > 0 && ps03RulesAt < ps03If && ps03EpAt > 0 && ps03EpAt < ps03If && ps03DayAt > 0 && ps03DayAt < ps03If && ps03ClassAt > ps03If && ps03.TrimEnd().EndsWith("#endif", StringComparison.Ordinal),
+			"PS_03 the internal _Ps03Rules / _Ps03Episode / _Ps03Day sit outside #if !PS03_OFFMC and the strategy class inside it (tests/Ps03Tests)");
+		Check(Regex.IsMatch(ps03, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(ps03, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(ps03, @"\$"""), "PS_03 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
+		Check(ps03raw.Contains("// Rules version: specs/strategies/29-ps-03-confirmed-failed-break-rotation.md Rev 1.2") && ps03.Contains("private const string RulesVersion = \"spec29-rev1.2\";") && !ps03raw.Contains("ASSUMPTION: ASSUMPTION"),
+			"PS_03 header and CFG name spec 29 Rev 1.2 (no stale port lines)");
+		foreach (string inp in new[] { "Side", "Target", "T1ScalePct", "DeltaAtrLong", "DeltaAtrShort", "DeltaMinTicksLong", "DeltaMinTicksShort", "MaxClosesBeyondLong", "MaxClosesBeyondShort", "InsideClosesLong", "InsideClosesShort",
+			"EntryValidBarsLong", "EntryValidBarsShort", "StopBufferTicksLong", "StopBufferTicksShort", "TargetOffsetTicksLong", "TargetOffsetTicksShort", "NewsExitMinutes", "NoEntryMinutesBeforeFlat" })
+		{
+			Match hm = Regex.Match(ps03raw, @"// Input: " + inp + @"\r?\n");
+			int hi = hm.Success ? hm.Index : -1;
+			string blk = hi < 0 ? "" : ps03raw.Substring(hi, Math.Min(1600, ps03raw.Length - hi));
+			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
+			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
+				"PS_03 header section 17 documents " + inp + " with all seven fields and an explicit Range");
 		}
 		// PS-22 full-spec rebuild (spec 15 Rev 1.2, Batch 5 PR 1 of 3): rebuilt in place (file and class kept), typed nested ESide (no ETradeSide Side) and
 		// Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), PS22LE / PS22SE market entries
