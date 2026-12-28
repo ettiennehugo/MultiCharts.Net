@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 66, "gate hosts found: " + hosts);   // 66: VW-06 (spec 31 Rev 1.3 section 12) also drops Gate / hostGate for entryOpen(). 67: SW-05. 68: PS-03. 69: PS-16. 70: PS-10. 71: PS-15. 72: A2-46. 73: A2-45. 74: SW-01. 75: VW-03. 76: PS-20. 77: PS-02..PS-09
+		Check(hosts >= 65, "gate hosts found: " + hosts);   // 65: A2-32 (spec 37 Rev 1.2 section 12) also drops Gate / hostGate for entryOpen(). 66: VW-06 (spec 31 Rev 1.3 section 12) also drops Gate / hostGate for entryOpen(). 67: SW-05. 68: PS-03. 69: PS-16. 70: PS-10. 71: PS-15. 72: A2-46. 73: A2-45. 74: SW-01. 75: VW-03. 76: PS-20. 77: PS-02..PS-09
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -230,7 +230,8 @@ static class Program
 			Check(n > 0 && bad == 0, name + " calls hostGate(" + string.Join("/", new List<string>(side.Values).ToArray()) + ") before each of its " + n + " entry order calls");
 		}
 		// 84: PS-19..PS-09; 83: PS-20; 82: VW-03; 81: SW-01; 80: A2-45; 79: A2-46; 78: PS-15; 77: PS-10; 76: PS-16; 75: PS-03; 74: SW-05; 73: VW-06 (spec 31 Rev 1.3 section 12) also sends through entryOpen(), no hostGate(bool)
-		Check(hosts >= 73, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
+		// 72: A2-32 (spec 37 Rev 1.2 section 12) also sends through entryOpen(), no hostGate(bool)
+		Check(hosts >= 72, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
 	}
 
 	// Coder 2026-11-22 (owner rule: one attempt per anchor per day). RestingEntry.Step only sees a fill if it runs on the
@@ -386,7 +387,7 @@ static class Program
 				Check(!Regex.IsMatch(c, @"(?<![\w.?])" + e + @"\.Send\("), kv.Key + " " + e + " is sent only through entryOpen()");
 			cutOwn++;
 		}
-		Check(cutHosts >= 60 && cutOwn >= 45, "flat-by entry cutoff covers the hosts (" + cutHosts + ") and the own-entry studies (" + cutOwn + ")");
+		Check(cutHosts >= 59 && cutOwn >= 45, "flat-by entry cutoff covers the hosts (" + cutHosts + ") and the own-entry studies (" + cutOwn + ")");
 		// Item 7 (log volume): the per-bar DVP FIT / DVP RAIL journals are Verbose in the sandbox, and no CalcBar journals at Journal
 		// level on every bar. A top-level Journal statement in CalcBar must follow a once-per-day / on-change return guard.
 		foreach (var kv in src)
@@ -450,7 +451,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 68, "sandboxBook windows on the GX cutoff: " + books);   // 68: VW-06 (spec 31 Rev 1.3 section 12) drops sandboxBook too. 69: SW-05. 70: PS-03. 71: PS-16. 72: PS-10. 73: PS-15. 74: A2-46. 75: A2-45. 76: SW-01. 77: VW-03. 78: PS-20. 79: AV-02..PS-09
+			Check(books >= 67, "sandboxBook windows on the GX cutoff: " + books);   // 67: A2-32 (spec 37 Rev 1.2 section 12) drops sandboxBook too. 68: VW-06 (spec 31 Rev 1.3 section 12) drops sandboxBook too. 69: SW-05. 70: PS-03. 71: PS-16. 72: PS-10. 73: PS-15. 74: A2-46. 75: A2-45. 76: SW-01. 77: VW-03. 78: PS-20. 79: AV-02..PS-09
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -1323,7 +1324,7 @@ static class Program
 		Check(bad.Count == 0, "skip log: every host routes budget, gate, entry window and missing-data skips through the shared helpers (" + bad.Count + " problems)");
 		// gate 87 / entry window 74: PS-19, DV-23 and PS-22 full-spec rebuilds (no Gate input, own-entry entryOpen(), no hostGate / entryCutoff); missing data 102: A2-12 and DV-23 need no Data2 (spec 14 N8)
 		// gate 84/71: PS-09; 83/70: PS-20; 82/69: VW-03; 81/68: SW-01; 80/67: A2-45; 79/66: A2-46; 78/65: PS-15; 77/64: PS-10; 76/63: PS-16; 75/62: PS-03; 74/61: SW-05; 73/60: VW-06 (spec 31 Rev 1.3 section 12) also drops Gate / hostGate / entryCutoff
-		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 73 && cutHosts >= 60 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
+		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 72 && cutHosts >= 59 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
 		// T-SR2 complete: no sandbox source uses the retired enums or ScaleQty (comments aside); the enum homes are ETradeSide / EEntryGate / EGxPreset / ERestStep.
 		var oldRefs = new List<string>();
 		foreach (string f in files)
@@ -2492,6 +2493,7 @@ static class Program
 			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
 			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
 				"VW_06 header section 17 documents " + inp + " with all seven fields and an explicit Range");
+		}
 		// A2-32 full-spec rebuild (spec 37 Rev 1.2, Batch 12 PR 2 of 3): rebuilt in place (file and class kept), nested ESide (no Gate / EGxPreset ExitMode /
 		// hostGate / entryCutoff / sandboxBook / RestingEntry / sized() / host backstop exits) and the StopAtr / MinTargetR Long / Short pairs, PortfolioFamily = A2,
 		// the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), A232LE / A232SE market entries through entryOpen(), GX exits only (A232LS / LT / LX;
