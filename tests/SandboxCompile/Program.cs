@@ -200,7 +200,7 @@ static class Program
 			string warn = MethodBody(code, @"void\s+gateWarn\s*\(\s*string\s+why\s*\)");
 			Check(warn.Contains("m_gateWarnDay") && warn.Contains("ETraceLevel.Warning"), name + " gateWarn is a Warning once per day");
 		}
-		Check(hosts >= 78, "gate hosts found: " + hosts);   // 78: PS-02, PS-01, VW-01, AV-02, AV-01, PS-25, PS-19, DV-23, PS-22, TS-06 and PS-06 are full-spec rebuilds (no Gate input, Prog 7.9 item 12); PS-19 (spec 13 Rev 1.2 B1), DV-23 (spec 14 Rev 1.3 B1), PS-22 (spec 15 Rev 1.2 section 12), TS-06 (spec 17 Rev 1.3 section 12) and PS-06 (spec 18 Rev 1.2 section 12) use the own-entry entryOpen() pattern, no hostGate(bool) / entryCutoff()
+		Check(hosts >= 77, "gate hosts found: " + hosts);   // 77: PS-02, PS-01, VW-01, AV-02, AV-01, PS-25, PS-19, DV-23, PS-22, TS-06, PS-06 and VW-03 (spec 21 Rev 1.2 section 12) are full-spec rebuilds (no Gate input, Prog 7.9 item 12); PS-19 (spec 13 Rev 1.2 B1), DV-23 (spec 14 Rev 1.3 B1), PS-22 (spec 15 Rev 1.2 section 12), TS-06 (spec 17 Rev 1.3 section 12) PS-06 (spec 18 Rev 1.2 section 12) and VW-03 (spec 21 Rev 1.2 section 12) use the own-entry entryOpen() pattern, no hostGate(bool) / entryCutoff()
 	}
 
 	// Owner (2026-11-16): every gate study calls its gate before every entry order, side-aware, so a blocked gate skips the
@@ -229,8 +229,8 @@ static class Program
 			sends += n;
 			Check(n > 0 && bad == 0, name + " calls hostGate(" + string.Join("/", new List<string>(side.Values).ToArray()) + ") before each of its " + n + " entry order calls");
 		}
-		// 85: PS-19, DV-23, PS-22, TS-06 and PS-06 full-spec rebuilds (spec 13 Rev 1.2 / spec 14 Rev 1.3 B1 / spec 15 Rev 1.2 section 12 / spec 17 Rev 1.3 section 12 / spec 18 Rev 1.2 section 12) have no Gate input and send through the own-entry entryOpen() pattern, no hostGate(bool)
-		Check(hosts >= 85, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
+		// 84: PS-19, DV-23, PS-22, TS-06, PS-06 and VW-03 full-spec rebuilds (spec 13 Rev 1.2 / spec 14 Rev 1.3 B1 / spec 15 Rev 1.2 section 12 / spec 17 Rev 1.3 section 12 / spec 18 Rev 1.2 section 12 / spec 21 Rev 1.2 section 12) have no Gate input and send through the own-entry entryOpen() pattern, no hostGate(bool)
+		Check(hosts >= 84, "gate hosts wired: " + hosts + " (entry calls " + sends + ")");
 	}
 
 	// Coder 2026-11-22 (owner rule: one attempt per anchor per day). RestingEntry.Step only sees a fill if it runs on the
@@ -445,7 +445,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 80, "sandboxBook windows on the GX cutoff: " + books);   // 80: AV-02, AV-01, OF-01, PS-25, PS-07, DV-23, AV-11, TS-06 and PS-06 full-spec rebuilds have no sandboxBook
+			Check(books >= 79, "sandboxBook windows on the GX cutoff: " + books);   // 79: AV-02, AV-01, OF-01, PS-25, PS-07, DV-23, AV-11, TS-06, PS-06 and VW-03 full-spec rebuilds have no sandboxBook (VW-03 never set m_resting.On = true, so the resting-book count above is unchanged, spec 21 I1)
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -1318,7 +1318,8 @@ static class Program
 		Check(bad.Count == 0, "skip log: every host routes budget, gate, entry window and missing-data skips through the shared helpers (" + bad.Count + " problems)");
 		// gate 87 / entry window 74: PS-19, DV-23 and PS-22 full-spec rebuilds (no Gate input, own-entry entryOpen(), no hostGate / entryCutoff); missing data 102: A2-12 and DV-23 need no Data2 (spec 14 N8)
 		// gate 85 / entry window 72: the PS-06 full-spec rebuild (spec 18 Rev 1.2 section 12) drops Gate / hostGate / entryCutoff for the own-entry entryOpen(); its Data2 logMissingData guard stays (d2Hosts unchanged)
-		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 85 && cutHosts >= 72 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
+		// gate 84 / entry window 71: the VW-03 full-spec rebuild (spec 21 Rev 1.2 section 12) drops Gate / hostGate / entryCutoff for the own-entry entryOpen(); its Data2 logMissingData guard stays (d2Hosts unchanged)
+		Check(budgetHosts + sizerHosts + layerHosts >= 150 && sizerHosts >= 59 && layerHosts >= 14 && gateHosts >= 84 && cutHosts >= 71 && ovHosts + sizerHosts >= 19 && d2Hosts >= 100, "skip log hosts covered: budget " + budgetHosts + " + sizer " + sizerHosts + " + no-order layers " + layerHosts + ", gate " + gateHosts + ", entry window " + cutHosts + ", overRiskBudget " + ovHosts + ", missing data " + d2Hosts);
 		// T-SR2 complete: no sandbox source uses the retired enums or ScaleQty (comments aside); the enum homes are ETradeSide / EEntryGate / EGxPreset / ERestStep.
 		var oldRefs = new List<string>();
 		foreach (string f in files)
@@ -1717,6 +1718,80 @@ static class Program
 			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
 			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
 				"PS_06 header section 17 documents " + inp + " with all seven fields and an explicit Range");
+		}
+		// VW-03 full-spec rebuild (spec 21 Rev 1.2, Batch 7 PR 1 of 3): rebuilt in place (file and class kept), typed nested ESide / EVw03VwapAnchor / EVw03Exit
+		// (no ETradeSide Side, no Gate / EGxPreset ExitMode) and Long / Short pairs, PortfolioFamily = VW, the no-cost-row Warning once (optionalCostFloor(1) resolved
+		// once per run, N6), VW03LE / VW03SE market entries through entryOpen() (no hostGate / entryCutoff / sandboxBook / RestingEntry), GX exits only (VW03LS / LT /
+		// LX; no host exit orders) with SingleTarget in Points (BandTarget) or the 5-minute close trail through GxInvalidate (Trail, N3), Data2 = 5-minute read through
+		// HtfClosedBar(2, ...), the local RTH accumulator on IsRthValueBarEt bars (not IsRth()), ATR5 from closed Data2 bars (no averageTrueRange, B1), the intra-bar
+		// order exitBar -> IsExist(2) guard -> new-bar detection -> Trail -> setup (B2), the snapshot at the Data2 close time (I3), Vwap1Type only in the ChartSession
+		// branch of StartCalc (I2), no NeedsDaily, the event calendar on in Create, the roll gate, _Vw03Rules / _Vw03Day outside #if !VW03_OFFMC.
+		string vw03raw = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_VW_03_", StringComparison.Ordinal)));
+		string vw03 = Regex.Replace(vw03raw, @"//[^\n]*", "");
+		Check(Regex.IsMatch(vw03, @"public class _VW_03_BandExpansionContinuation : _VolumeProfileFuturesBase\b") && vw03.Contains("public _VW_03_BandExpansionContinuation(object _ctx) : base(_ctx)") && vw03.Contains("[IOGMode(IOGMode.Disabled)]"),
+			"VW_03 rebuilt in place: class _VW_03_BandExpansionContinuation on _VolumeProfileFuturesBase, IOG disabled (spec 21 section 14 item 8)");
+		Check(vw03.Contains("protected override string PortfolioFamily { get { return \"VW\"; } }"), "VW_03 sets PortfolioFamily = VW (m-port pm.family)");
+		Check(vw03.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Regex.Matches(vw03, @"\boptionalCostFloor\(").Count == 1 && !vw03.Contains("requireCostFloor(")
+			&& vw03.Contains("m_floorResolved = false;") && Regex.IsMatch(vw03, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "VW_03 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw; N6)");
+		Check(Regex.IsMatch(vw03, @"\[Input\]\s*public\s+ESide\s+Side\b") && vw03.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && !Regex.IsMatch(vw03, @"\[Input\]\s*public\s+ETradeSide\s+Side\b") && !vw03.Contains("sideAllows(")
+			&& Regex.IsMatch(vw03, @"\[Input\]\s*public\s+EVw03VwapAnchor\s+VwapAnchor\b") && vw03.Contains("public enum EVw03VwapAnchor { RthLocal, ChartSession }") && Regex.IsMatch(vw03, @"\[Input\]\s*public\s+EVw03Exit\s+ExitMode\b") && vw03.Contains("public enum EVw03Exit { BandTarget, Trail }"),
+			"VW_03 uses the nested ESide, EVw03VwapAnchor and EVw03Exit inputs (no [Input] ETradeSide Side, no sideAllows; spec 21 section 8.1)");
+		Check(vw03.Contains("Side = ESide.Both; VwapAnchor = EVw03VwapAnchor.RthLocal; ExitMode = EVw03Exit.BandTarget;") && vw03.Contains("BandSigmaLong = 2.0; BandSigmaShort = 2.0;") && vw03.Contains("SlopeAtrPerBarLong = 0.15; SlopeAtrPerBarShort = 0.15;") && vw03.Contains("SlopeBars = 6;")
+			&& vw03.Contains("SigmaExpandPctLong = 0.1; SigmaExpandPctShort = 0.1;") && vw03.Contains("StopSigmaLong = 1.0; StopSigmaShort = 1.0;") && vw03.Contains("TargetSigmaLong = 3.0; TargetSigmaShort = 3.0;") && vw03.Contains("NewsExitMinutes = 0;") && vw03.Contains("NoEntryMinutesBeforeFlat = 25;"),
+			"VW_03 typed inputs with the locked defaults: Both, RthLocal, BandTarget, band 2.0 sigma, slope 0.15 x ATR5 per bar over 6 samples, expansion 0.10 (fraction), stop 1.0 sigma, target 3.0 sigma, news off, cut-off 25");
+		foreach (string pair in new[] { "BandSigma", "SlopeAtrPerBar", "SigmaExpandPct", "StopSigma", "TargetSigma" })
+			Check(Regex.IsMatch(vw03, @"\[Input\]\s*public\s+double\s+" + pair + @"Long\b") && Regex.IsMatch(vw03, @"\[Input\]\s*public\s+double\s+" + pair + @"Short\b"), "VW_03 " + pair + " is a Long / Short input pair (spec 21 section 8.2)");
+		Check(!Regex.IsMatch(vw03, @"\bEEntryGate\b|\bEGxPreset\b|\bhostGate\(|\bentryCutoff\(|\bentryGateNeeds\(|\bhonorExit\(|\bsandboxBook\(|\bRestingEntry\b|\bm_resting\b|\bObsolete\b|\bESandbox\w*"),
+			"VW_03 drops the port's Gate, ExitMode EGxPreset, honorExit, hostGate / entryCutoff and sandboxBook / RestingEntry (spec 21 section 12)");
+		Check(vw03.Contains("\"VW03LE\", EOrderAction.Buy") && vw03.Contains("\"VW03SE\", EOrderAction.SellShort") && Regex.Matches(vw03, @"OrderCreator\.").Count == 2 && Regex.Matches(vw03, @"OrderCreator\.MarketNextBar\(new SOrderParameters\(Contracts\.UserSpecified, ""VW03(LE|SE)""").Count == 2
+			&& vw03.Contains("GxOrderPrefix = \"VW03\"; createGxOrders();") && !Regex.IsMatch(vw03, @"EOrderAction\.(Sell|BuyToCover)\b") && !Regex.IsMatch(vw03, @"""VW03(LX|SX|LS|SS|LT|ST|LT1|ST1|LF|SF)""")
+			&& vw03.Contains("(entryOpen() ? m_le : null)?.Send(q);") && vw03.Contains("(entryOpen() ? m_se : null)?.Send(q);") && vw03.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }"),
+			"VW_03 orders: VW03LE / VW03SE market entries (Contracts.UserSpecified, q in Send) through entryOpen(); exits are GX's (VW03LS / VW03LT / VW03LX), the host creates no exit order");
+		Check(vw03.Contains("GxConfig.InitialStop = EInitialStop.EntryProvided;") && vw03.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && vw03.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;") && vw03.Contains("GxConfig.FinalTargetValue = Math.Abs(target - plannedEntry);")
+			&& vw03.Contains("GxConfig.TargetMode = ETargetMode.None;") && vw03.Contains("GxConfig.TrailMode = ETrailMode.None;") && !vw03.Contains("ETrailMode.BarExtreme")
+			&& vw03.Contains("GxConfig.BreakEven = EBreakEven.Off;") && vw03.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && vw03.Contains("GxConfig.FlatByHHMM = -1;") && vw03.Contains("GxConfig.TimeStopBars = 0; GxConfig.TimeStopMinutes = 0;")
+			&& vw03.Contains("GxConfig.MaxHoldDays = 0;") && vw03.Contains("GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;") && vw03.Contains("GxConfig.NewsExitMinutes = NewsExitMinutes;") && vw03.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);"),
+			"VW_03 GX: EntryProvided, BandTarget SingleTarget in Points = |VWAP +/- TargetSigma x sigma - planned entry| or Trail (no target, no GX trail), BE off, FlatByHHMM -1, TimeStopBars / TimeStopMinutes / MaxHoldDays 0, ExitAtT1, NewsExitMinutes, Data1 bar minutes");
+		string vw03calc = MethodBody(vw03, @"protected\s+override\s+void\s+CalcBar\s*\(\s*\)");
+		int vw03Acc = vw03calc.IndexOf("accumulate(et);", StringComparison.Ordinal), vw03News = vw03calc.IndexOf("GxMinutesToNews = minutesToNews();", StringComparison.Ordinal), vw03Exit = vw03calc.IndexOf("exitBar();", StringComparison.Ordinal),
+			vw03D2 = vw03calc.IndexOf("if (!IsExist(2)) { logMissingData(\"Data2\"); return; }", StringComparison.Ordinal), vw03New5 = vw03calc.IndexOf("Vw03Sample s = readData2(day);", StringComparison.Ordinal),
+			vw03Trail = vw03calc.IndexOf("trail(s);", StringComparison.Ordinal), vw03Setup = vw03calc.IndexOf("setup(day, closeEt, s);", StringComparison.Ordinal);
+		Check(vw03Acc > 0 && vw03News > vw03Acc && vw03Exit > vw03News && vw03calc.Contains("else if (GxInvalidate) GxInvalidate = false;") && vw03D2 > vw03Exit && vw03New5 > vw03D2 && vw03Trail > vw03New5 && vw03Setup > vw03Trail
+			&& Regex.Matches(vw03calc, @"logMissingData\(").Count == 1 && !vw03calc.Contains("HtfClosedBar("),
+			"VW_03 intra-bar order (spec 21 section 4, B2): the accumulator snapshot, GxMinutesToNews / exitBar (GxInvalidate cleared when flat), the Data2 guard, the new 5-minute bar, the Trail check, then the setup");
+		int vw03FirstHtf = vw03.IndexOf("HtfClosedBar(", vw03.IndexOf("public class _VW_03_BandExpansionContinuation", StringComparison.Ordinal), StringComparison.Ordinal);
+		Check(vw03.Contains("HtfClosedBar(SignalDs, 0, out t, out o, out h, out l, out c, out v);") && vw03.Contains("HtfClosedBar(SignalDs, k, out t, out o, out h, out l, out c, out v);") && vw03.Contains("private const int SignalDs = 2;")
+			&& vw03FirstHtf > vw03.IndexOf("private Vw03Sample readData2(DateTime day)", StringComparison.Ordinal) && !vw03.Contains("averageTrueRange(") && vw03.Contains("if (BarsOfData(SignalDs).CurrentBar < n + 2) return double.NaN;")
+			&& vw03raw.Contains("// Chart: Data1 = 1-minute. Data2 = 5-minute. Data3 = 1-day (AdvDataStream)."), "VW_03 Data2 = 5-minute through HtfClosedBar(2, ...): the samples and ATR5 from closed Data2 bars (NaN in warm-up, no averageTrueRange, B1); header section 8 says Data2 = 5-minute, Data3 = 1-day");
+		Check(vw03.Contains("if (!IsRthValueBarEt(et)) return;") && vw03.Contains("if (tradingDayKey(t) != day || !IsRthValueBarEt(et5)) return null;") && !Regex.IsMatch(vw03, @"\bIsRth\(\)") && vw03.Contains("double w = Math.Max(1.0, volume);")
+			&& vw03.Contains("return Math.Sqrt(Math.Max(0, m_sumP2W / m_sumW - vw * vw));") && vw03.Contains("Vw03Sample s = m_day.AddSample(t, et5.TimeOfDay, c);") && vw03.Contains("if (m_ring[i].Time > closeTime) continue;"),
+			"VW_03 the local RTH VWAP / sigma on IsRthValueBarEt bars (never IsRth()), typical price, max(1, volume), engine sigma formula; samples snapshot the accumulator at the Data2 close time (I3)");
+		string vw03create = MethodBody(vw03, @"protected\s+override\s+void\s+Create\s*\(\s*\)"), vw03start = MethodBody(vw03, @"protected\s+override\s+void\s+StartCalc\s*\(\s*\)");
+		int vw03Vt = vw03start.IndexOf("if (VwapAnchor == EVw03VwapAnchor.ChartSession) { Vwap1Type = EVwapType.Session; Vwap1DataStream = 1; }", StringComparison.Ordinal), vw03Base = vw03start.IndexOf("base.StartCalc();", StringComparison.Ordinal);
+		Check(vw03Vt > 0 && vw03Base > vw03Vt && Regex.Matches(vw03, @"\bVwap1Type\s*=").Count == 1 && !vw03create.Contains("Vwap1Type") && !vw03.Contains("NeedsDaily") && !vw03.Contains("DailyConfig.") && !vw03.Contains("PriceActionConfig.")
+			&& vw03start.IndexOf("sizerNeeds(", StringComparison.Ordinal) >= 0 && vw03start.IndexOf("sizerNeeds(", StringComparison.Ordinal) < vw03Vt,
+			"VW_03 Vwap1Type / Vwap1DataStream set only in the ChartSession branch of StartCalc before base.StartCalc (I2), never in Create; no NeedsDaily / DailyConfig / PRICEACTION; sizerNeeds first");
+		Check(vw03.Contains("private bool rollDay(DateTime day) { return IsRollWindow(day) || rollOn(1); }") && vw03.Contains("if (EventBlackout) return \"event-blackout\";") && vw03.Contains("if (newsWindow()) return \"news\";") && vw03.Contains("if (!entryOpen()) return \"entry-cutoff\";")
+			&& vw03create.Contains("EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1; EventConfig.blackoutPreMin = 2; EventConfig.blackoutPostMin = 10; EventConfig.blackoutFlatten = false;")
+			&& vw03create.Contains("RollDetection = ERollDetection.Table; RollTableFromProfile = true;"), "VW_03 gates: roll window IsRollWindow(day) || rollOn(1), EventBlackout with the calendar on in Create, the NewsExitMinutes window, the entry cut-off; RollDetection Table");
+		Check(vw03.Contains("if (ExitMode != EVw03Exit.Trail || m_trailSet) return;") && vw03.Contains("GxInvalidate = true; m_trailSet = true;") && vw03.Contains("\" TRAIL-1S side(\"") && vw03.Contains("if (m_trailSet && r == \"INVALIDATE\") r = \"TRAIL-1S\";")
+			&& vw03.Contains("return side > 0 ? s.Close < s.Vwap + k * s.Sigma : s.Close > s.Vwap - k * s.Sigma;"), "VW_03 Trail: a 5-minute close back inside the live VWAP +/- StopSigma x sigma sets GxInvalidate and logs TRAIL-1S (GX logs INVALIDATE, N3)");
+		Check(vw03.Contains("int q = proposeSize(side, entry, stop, widened);") && vw03.Contains("double gxStop = exitPlan(side > 0, entry, stop, q, market(stop), name);") && vw03.Contains("logSkip(\"size-0\"") && vw03.Contains("logSkip(\"no-target\"") && vw03.Contains("logSkip(\"stop-beyond-entry\"")
+			&& vw03.Contains("logSkip(\"side-off\"") && vw03.Contains("logSkip(\"attempt-used\"") && vw03.Contains("logSkip(f, "), "VW_03 sizes with proposeSize on the signal bar, exitPlan before the Send, and logs the section 9 skip reasons (warmup / no-slope / no-expansion / gates / side-off / stop-beyond-entry / no-target / size-0 / attempt-used)");
+		int vw03If = vw03.IndexOf("#if !VW03_OFFMC", StringComparison.Ordinal), vw03RulesAt = vw03.IndexOf("internal static class _Vw03Rules", StringComparison.Ordinal), vw03DayAt = vw03.IndexOf("internal sealed class _Vw03Day", StringComparison.Ordinal),
+			vw03ClassAt = vw03.IndexOf("public class _VW_03_BandExpansionContinuation", StringComparison.Ordinal);
+		Check(vw03If > 0 && vw03RulesAt > 0 && vw03RulesAt < vw03If && vw03DayAt > 0 && vw03DayAt < vw03If && vw03ClassAt > vw03If && vw03.TrimEnd().EndsWith("#endif", StringComparison.Ordinal),
+			"VW_03 the internal _Vw03Rules / _Vw03Day sit outside #if !VW03_OFFMC and the strategy class inside it (tests/Vw03Tests)");
+		Check(Regex.IsMatch(vw03, @"\.ToString\(\s*@""hh\\:mm""\s*,\s*CultureInfo\.InvariantCulture\)") && !Regex.IsMatch(vw03, @"\.ToString\(\s*""[hH]{2}:mm") && !Regex.IsMatch(vw03, @"\$"""), "VW_03 escapes the colon in TimeSpan formats; no interpolated strings (C# 7.3 style)");
+		Check(vw03raw.Contains("// Rules version: specs/strategies/21-vw-03-sigma-band-expansion-continuation.md Rev 1.2") && !vw03raw.Contains("rewritten 2026-11-15"), "VW_03 header names spec 21 Rev 1.2 (no stale port lines)");
+		foreach (string inp in new[] { "Side", "VwapAnchor", "ExitMode", "BandSigmaLong", "BandSigmaShort", "SlopeAtrPerBarLong", "SlopeAtrPerBarShort", "SlopeBars", "SigmaExpandPctLong", "SigmaExpandPctShort", "StopSigmaLong", "StopSigmaShort", "TargetSigmaLong", "TargetSigmaShort", "NewsExitMinutes", "NoEntryMinutesBeforeFlat" })
+		{
+			Match hm = Regex.Match(vw03raw, @"// Input: " + inp + @"\r?\n");
+			int hi = hm.Success ? hm.Index : -1;
+			string blk = hi < 0 ? "" : vw03raw.Substring(hi, Math.Min(1600, vw03raw.Length - hi));
+			Match nx = Regex.Match(blk, @"\n//\r?\n"); if (nx.Success) blk = blk.Substring(0, nx.Index);
+			Check(hi >= 0 && blk.Contains("// Purpose: ") && blk.Contains("// Default: ") && blk.Contains("// Units: ") && blk.Contains("// Range: ") && blk.Contains("// Effect: ") && blk.Contains("// Interactions: ") && blk.Contains("// Fixed or research-tuned: ") && !blk.Contains("—"),
+				"VW_03 header section 17 documents " + inp + " with all seven fields and an explicit Range");
 		}
 		// PS-22 full-spec rebuild (spec 15 Rev 1.2, Batch 5 PR 1 of 3): rebuilt in place (file and class kept), typed nested ESide (no ETradeSide Side) and
 		// Long / Short pairs, PortfolioFamily = PS, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), PS22LE / PS22SE market entries
