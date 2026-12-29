@@ -450,7 +450,7 @@ static class Program
 			Check(Regex.Matches(code("A2_49"), @"if \(entryOpen\(\) && m_q < 1\) \{ budgetSkip\(").Count == 2 && Regex.IsMatch(code("A2_49"), @"logSignal\(""A2-49"", side, entry, entry - side \* r, ctx, false\)"), "A2_49 sizer q 0 skips are taken=false signal events (Analyst run 4ca93ff2; T-SR2)");
 			foreach (string k in new[] { "A2_49", "DV_15" })
 				Check(Regex.IsMatch(code(k), @"bool window = [^;]*!gxPastFlatCutoff\(-1\);") && !Regex.IsMatch(code(k), @"bool window = [^;]*PastFlat\("), k + " resting window uses the GX date-aware cutoff");
-			Check(books >= 57, "sandboxBook windows on the GX cutoff: " + books);   // 57: PS-14 (spec 50 Rev 1.2 section 12) drops sandboxBook for a direct market entry, -1 on main 58. 58: DV-06 (spec 48 Rev 1.2 section 12) drops sandboxBook for a direct resting-limit lifecycle, -1 on main 59. 59: AV-03 (spec 46 Rev 1.3 section 12) drops sandboxBook for a direct market entry, -1 on main 60. 60: VW-04 (spec 45 Rev 1.2 section 12) drops sandboxBook for a direct pending-stop lifecycle, -1 on main 61. 61: AV-07 (spec 44 Rev 1.2 section 12) drops sandboxBook for a direct pending-stop lifecycle, -1 on main 62. 62: PS-11 (spec 43 Rev 1.2) delta -1 on main 63; PS-11 drops sandboxBook for a direct pending-stop lifecycle. 63: SP-07 (spec 40 Rev 1.1) drops sandboxBook too. 64: PS-23 (spec 39 Rev 1.1) drops sandboxBook too. 65: PS-12. 66: A2-32. 67: SW-06. 68: VW-06. 69: SW-05. 70: PS-03. 71: PS-16. 72: PS-10. 73: PS-15. 74: A2-46. 75: A2-45. 76: SW-01. 77: VW-03. 78: PS-20. 79: AV-02..PS-09
+			Check(books >= 56, "sandboxBook windows on the GX cutoff: " + books);   // 56: PS-13 (spec 49 Rev 1.2 section 12) drops sandboxBook for a direct pending-limit lifecycle, -1 on main 57. 57: PS-14 (spec 50 Rev 1.2 section 12) drops sandboxBook for a direct market entry, -1 on main 58. 58: DV-06 (spec 48 Rev 1.2 section 12) drops sandboxBook for a direct resting-limit lifecycle, -1 on main 59. 59: AV-03 (spec 46 Rev 1.3 section 12) drops sandboxBook for a direct market entry, -1 on main 60. 60: VW-04 (spec 45 Rev 1.2 section 12) drops sandboxBook for a direct pending-stop lifecycle, -1 on main 61. 61: AV-07 (spec 44 Rev 1.2 section 12) drops sandboxBook for a direct pending-stop lifecycle, -1 on main 62. 62: PS-11 (spec 43 Rev 1.2) delta -1 on main 63; PS-11 drops sandboxBook for a direct pending-stop lifecycle. 63: SP-07 (spec 40 Rev 1.1) drops sandboxBook too. 64: PS-23 (spec 39 Rev 1.1) drops sandboxBook too. 65: PS-12. 66: A2-32. 67: SW-06. 68: VW-06. 69: SW-05. 70: PS-03. 71: PS-16. 72: PS-10. 73: PS-15. 74: A2-46. 75: A2-45. 76: SW-01. 77: VW-03. 78: PS-20. 79: AV-02..PS-09
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
@@ -987,8 +987,8 @@ static class Program
 				Check(bare == paired, name + " pairs every mustFlatten() with flatByEarlyCloseDue");
 			}
 		}
-		Check(flatBy == 140, "futures studies that select GX FlatBy: " + flatBy);   // 140: -1 AV-03 (spec 46 Rev 1.2 section 12) drops the conditional ESessionExit.FlatBy literal for an unconditional HoldOvernight. 141: +1 A2-27 (spec 42 Rev 1.2 GX FlatBy). 140: +1 PS-12 (spec 38 Rev 1.2 GX FlatBy). 139: +1 A2-30 (spec 36 Rev 1.2). 138: +1 A2-13, -1 SW-01, -1 SW-05, +1 PS-21
-		Check(gx == 140, "GX FlatBy studies with exitBar: " + gx + " (-1 AV-03 swing hold, +1 A2-27 full-spec, +1 PS-12 full-spec, +1 A2-30, +1 A2-13, -1 SW-01, -1 SW-05 swing hold, +1 PS-21 full-spec)");
+		Check(flatBy == 141, "futures studies that select GX FlatBy: " + flatBy);   // 141: +1 PS-13 (spec 49 Rev 1.2 section 12: host exits moved to GX FlatBy). 140: -1 AV-03 (spec 46 Rev 1.2 section 12) drops the conditional ESessionExit.FlatBy literal for an unconditional HoldOvernight. 141: +1 A2-27 (spec 42 Rev 1.2 GX FlatBy). 140: +1 PS-12 (spec 38 Rev 1.2 GX FlatBy). 139: +1 A2-30 (spec 36 Rev 1.2). 138: +1 A2-13, -1 SW-01, -1 SW-05, +1 PS-21
+		Check(gx == 141, "GX FlatBy studies with exitBar: " + gx + " (+1 PS-13 full-spec, -1 AV-03 swing hold, +1 A2-27 full-spec, +1 PS-12 full-spec, +1 A2-30, +1 A2-13, -1 SW-01, -1 SW-05 swing hold, +1 PS-21 full-spec)");
 		Check(hold == HoldOvernightByOwner.Count && hold == 19 && gx == flatBy, "owner's multi-day studies set to HoldOvernight: " + hold + "; every FlatBy study calls exitBar()");
 		Check(own == 1, "own-order flat-by studies that select GX FlatBy (YV-11): " + own);
 		Check(mf >= 8, "mustFlatten studies found: " + mf);   // 8: A2-27 (spec 42 Rev 1.2) drops the host sendExits mustFlatten path and flattens through GX FlatBy only. 9: A2-30 (spec 36 Rev 1.2, B1) drops the host sendExits mustFlatten path and flattens through GX FlatBy only. 10: OF-01, A2-12, AV-11 and A2-13 (spec 23 Rev 1.2) full-spec rebuilds flatten through GX FlatBy only
@@ -3827,6 +3827,61 @@ static class Program
 		Check(dv06If > 0 && dv06RulesAt > 0 && dv06RulesAt < dv06If && dv06BookAt > 0 && dv06BookAt < dv06If && dv06ClassAt > dv06If && dv06.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "DV_06 the internal _Dv06Rules / _Dv06Book sit outside #if !DV06_OFFMC and the strategy class inside it (tests/Dv06Tests)");
 		Check(dv06raw.Contains("// Rules version: specs/strategies/48-dv-06-end-of-trend-day-cluster-pullback.md Rev 1.2") && dv06.Contains("private const string RulesVersion = \"spec48-rev1.2\";")
 			&& dv06raw.Contains("// Chart: Data1 = 1-minute. Data2 = 1-day (ADV20, AdvDataStream)."), "DV_06 header names spec 48 Rev 1.2; header section 8 chart line");
+		// PS-13 full-spec rebuild (spec 49 Rev 1.2, Batch 16): rebuilt in place (file and class kept), nested ESide / EEntryMode / ELevelMode and the StopAtrFrac Long / Short
+		// pair, PortfolioFamily = PS, the no-cost-row Warning once (optionalCostFloor(1) resolved once per run), PS13LE / PS13SE limit entries (Hl variant: stop entries of the
+		// same names, Contracts.UserSpecified) through entryOpen(), GX exits only (no sendExits / host exit orders / flatAt / sandboxBook / RestingEntry / own daily ATR),
+		// M-DAILY ATR200d on Data3 (atrLength 200), StopOk on the structural and the widened stop inside Arm before any proposeSize, sends only inside the RTH value-bar
+		// window (IsRthValueBarEt), exitDisarm() in the one cancel helper, rollResetOn(1) before any early return, the event calendar enabled, the Data2 guard kept,
+		// _Ps13Rules / _Ps13Book outside #if !PS13_OFFMC.
+		string ps13raw = File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith("_PS_13_", StringComparison.Ordinal)));
+		string ps13 = Regex.Replace(ps13raw, @"//[^\n]*", "");
+		Check(Regex.IsMatch(ps13, @"public class _PS_13_RotationVolumeLevel : _VolumeProfileFuturesBase\b") && ps13.Contains("[IOGMode(IOGMode.Disabled)]"), "PS_13 rebuilt in place: class _PS_13_RotationVolumeLevel on _VolumeProfileFuturesBase, IOG disabled (spec 49 section 14 item 12)");
+		Check(ps13.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }"), "PS_13 sets PortfolioFamily = PS");
+		Check(Regex.Matches(ps13, @"optionalCostFloor\(").Count == 1 && ps13.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && !ps13.Contains("requireCostFloor(")
+			&& ps13.Contains("m_floorResolved = false;") && Regex.IsMatch(ps13, @"base\.StartCalc\(\);\s*resetRun\(\);\s*ensureFloor\(\);"), "PS_13 resolves the cost floor once per run through optionalCostFloor(1) in StartCalc (one startup Warning on a no-cost row, no throw)");
+		Check(ps13.Contains("OrderCreator.Limit(new SOrderParameters(Contracts.UserSpecified, \"PS13LE\", EOrderAction.Buy))") && ps13.Contains("OrderCreator.Limit(new SOrderParameters(Contracts.UserSpecified, \"PS13SE\", EOrderAction.SellShort))")
+			&& ps13.Contains("OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, \"PS13LE\", EOrderAction.Buy))") && ps13.Contains("OrderCreator.Stop(new SOrderParameters(Contracts.UserSpecified, \"PS13SE\", EOrderAction.SellShort))")
+			&& Regex.Matches(ps13, @"OrderCreator\.").Count == 4 && !Regex.IsMatch(ps13, @"OrderCreator\.Market") && ps13.Contains("GxOrderPrefix = \"PS13\"; createGxOrders();"), "PS_13 orders: PS13LE / PS13SE limit and Hl stop entries only; exits are GX's (no host exit orders)");
+		Check(!Regex.IsMatch(ps13, @"sendExits|\bflatAt\(|sandboxBook|RestingEntry|m_resting|stepDailyAtr|atrDaily\(|\bm_tr\b|sizeEntry|PS13LS""|PS13LT""|PS13LX""|\bhostGate\b|entryGateNeeds") && !ps13.Contains("IsRth()") && ps13.Contains("IsRthValueBarEt("),
+			"PS_13 port helpers dropped (sendExits, host exit orders, flatAt, sandboxBook / RestingEntry, own daily ATR, 3-argument sizeEntry); RTH by ET close time (no IsRth())");
+		Check(ps13.Contains("(entryOpen() ? m_leLmt : null)?.Send(level, m_q);") && ps13.Contains("(entryOpen() ? m_seLmt : null)?.Send(level, m_q);") && ps13.Contains("(entryOpen() ? m_leStp : null)?.Send(stopPx, m_q);")
+			&& ps13.Contains("(entryOpen() ? m_seStp : null)?.Send(stopPx, m_q);") && Regex.Matches(ps13, @"\.Send\(").Count == 4 && ps13.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }")
+			&& ps13.Contains("return proposeSize(side, entry, m_bk.Structural, m_bk.Widened);"), "PS_13 entries: sent only through entryOpen(), sized by the 4-argument proposeSize at each send");
+		Check(ps13.Contains("NeedsDaily = true; DailyConfig.dataStream = 3; DailyConfig.atrLength = 200; DailyConfig.atrRestartOnRoll = false;") && ps13.Contains("DailyContext.Atr20d") && ps13.Contains("RangeProfiles.enabled = true;")
+			&& ps13.Contains("HtfStreams = new[] { Ds15 };") && ps13.Contains("RangeProfileAfter(1, boxStart, boxEnd)") && ps13.Contains("if (!IsExist(Ds15)) logMissingData(\"Data2\");"), "PS_13 M-DAILY ATR200d on Data3, range profiles, closed 15-minute Data2 bars, Data2 guard kept");
+		Check(ps13.Contains("GxConfig.SessionExit = ESessionExit.FlatBy;") && ps13.Contains("GxConfig.FlatByHHMM = -1;") && ps13.Contains("GxConfig.TargetMode = ETargetMode.SingleTarget;") && ps13.Contains("GxConfig.FinalTargetUnit = ETriggerUnit.Points;")
+			&& ps13.Contains("GxConfig.BreakEven = EBreakEven.Off;") && ps13.Contains("GxConfig.TrailMode = ETrailMode.None;") && ps13.Contains("GxConfig.MaxHoldDays = 0;") && ps13.Contains("mkt.BarMinutes = barMinutes(1);"),
+			"PS_13 GX: FlatBy -1, SingleTarget in Points, BreakEven Off, no trail, MaxHoldDays 0, Data1 bar minutes");
+		{
+			string cb = MethodBody(ps13, @"void\s+CalcBar\s*\(\s*\)");
+			int status = cb.IndexOf("if (Bars.Status != EBarState.Close) return;", StringComparison.Ordinal), roll = cb.IndexOf("rollResetOn(1)", StringComparison.Ordinal), sess = cb.IndexOf("m_bk.Session(b);", StringComparison.Ordinal),
+				life = cb.IndexOf("m_bk.Step(b, sizeFor);", StringComparison.Ordinal), news = cb.IndexOf("GxMinutesToNews = minutesToNews();", StringComparison.Ordinal), xb = cb.IndexOf("exitBar();", StringComparison.Ordinal),
+				fx = cb.IndexOf("m_bk.FillAndExit();", StringComparison.Ordinal), guard = cb.IndexOf("logMissingData(\"Data2\")", StringComparison.Ordinal), s15 = cb.IndexOf("step15(b);", StringComparison.Ordinal), send = cb.IndexOf("sendEntry();", StringComparison.Ordinal);
+			int firstReturn = status < 0 ? -1 : cb.IndexOf("return;", status + "if (Bars.Status != EBarState.Close) return;".Length, StringComparison.Ordinal);
+			Check(status >= 0 && roll > status && (firstReturn < 0 || roll < firstReturn), "PS_13 rollResetOn(1) on every closed Data1 bar before any early return");
+			Check(sess > roll && life > sess && news > life && xb > news && fx > xb && guard > fx && s15 > guard && send > s15, "PS_13 intra-bar order: roll reset, session count, pending lifecycle, GxMinutesToNews, exitBar, same-bar fill and exit, Data2 guard, new 15-minute bar, entry send");
+			Check(cb.Contains("if (!GxArmed)") && cb.Contains("bool defer = pos == 0 && m_bk.WorkingReached(b);"), "PS_13 same-bar fill and exit judged after exitBar() (GX drops the arm there): the level stays spent and is never re-sent");
+		}
+		{
+			string arm = MethodBody(ps13, @"bool\s+Arm\s*\(\s*_Ps13Bar\s+b\s*,[^)]*\)");
+			int st = arm.IndexOf("!_Ps13Rules.StopOk(side, level, structural, Tick)", StringComparison.Ordinal), wd = arm.IndexOf("!_Ps13Rules.StopOk(side, level, widened, Tick)", StringComparison.Ordinal),
+				skip = arm.IndexOf("clear(\"stop-beyond-entry\"", StringComparison.Ordinal), sz = arm.IndexOf("send(b, size, false)", StringComparison.Ordinal);
+			Check(st >= 0 && wd > st && skip > wd && sz > skip, "PS_13 regression (AV-07 / VW-04 bug class): Arm checks StopOk on the structural and the widened stop against the planned entry and skips stop-beyond-entry before any send / proposeSize");
+			string hl = MethodBody(ps13, @"void\s+hl\s*\(\s*_Ps13Bar\s+b\s*,[^)]*\)");
+			int hst = hl.IndexOf("!_Ps13Rules.StopOk(Side, entry, Structural, Tick)", StringComparison.Ordinal), hwd = hl.IndexOf("!_Ps13Rules.StopOk(Side, entry, Widened, Tick)", StringComparison.Ordinal), hsd = hl.IndexOf("send(b, size, false)", StringComparison.Ordinal);
+			Check(hst >= 0 && hwd > hst && hsd > hwd, "PS_13 Hl variant: StopOk on both stops against the stop-entry price before the send");
+		}
+		Check(Regex.IsMatch(MethodBody(ps13, @"void\s+cancelEntry\s*\(\s*\)"), @"if \(GxArmed && StrategyInfo\.MarketPosition == 0\) exitDisarm\(\);\s*m_restQty = 0;") && Regex.Matches(ps13, @"\bexitDisarm\(\)").Count == 1
+			&& Regex.IsMatch(MethodBody(ps13, @"void\s+flushEvents\s*\(\s*_Ps13Bar\s+b\s*\)"), @"cancelEntry\(\);"), "PS_13 every cancel path (the setup's Disarm) goes through cancelEntry(): exitDisarm() while GX is armed and flat, m_restQty cleared");
+		Check(ps13.Contains("return rthValueBar && closeEt >= EntryStart && entryOpen;") && ps13.Contains("if (plan || m_q != m_restQty || !GxArmed)"), "PS_13 entry window: RTH value bar, ET close >= 09:45, entryOpen() (never the evening session); exitPlan again only when q changed or GX is not armed");
+		Check(ps13.Contains("EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1;") && ps13.Contains("IsRollWindow(day) || rollOn(1)") && ps13.Contains("RollDetection = ERollDetection.Table; RollTableFromProfile = true;"),
+			"PS_13 event calendar enabled in Create(); roll gate IsRollWindow(day) || rollOn(1); Table rolls");
+		Check(Regex.IsMatch(ps13, @"\[Input\]\s*public\s+ESide\s+Side\b") && ps13.Contains("public enum ESide { Both, LongOnly, ShortOnly }") && ps13.Contains("public enum EEntryMode { Limit, Hl }") && ps13.Contains("public enum ELevelMode { Poc, HvnNearEdge }")
+			&& ps13.Contains("throw new ArgumentException(\"_PS_13_RotationVolumeLevel: invalid inputs"), "PS_13 nested ESide / EEntryMode / ELevelMode; invalid inputs throw");
+		int ps13If = ps13.IndexOf("#if !PS13_OFFMC", StringComparison.Ordinal), ps13RulesAt = ps13.IndexOf("internal static class _Ps13Rules", StringComparison.Ordinal), ps13BookAt = ps13.IndexOf("internal sealed class _Ps13Book", StringComparison.Ordinal), ps13ClassAt = ps13.IndexOf("public class _PS_13_RotationVolumeLevel", StringComparison.Ordinal);
+		Check(ps13If > 0 && ps13RulesAt > 0 && ps13RulesAt < ps13If && ps13BookAt > 0 && ps13BookAt < ps13If && ps13ClassAt > ps13If && ps13.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "PS_13 the internal _Ps13Rules / _Ps13Book sit outside #if !PS13_OFFMC and the strategy class inside it (tests/Ps13Tests)");
+		Check(ps13raw.Contains("// Rules version: specs/strategies/49-ps-13-volume-accumulation-breakout-first-touch.md Rev 1.2") && ps13.Contains("private const string RulesVersion = \"spec49-rev1.2\";")
+			&& ps13raw.Contains("// Chart: Data1 = 1-minute. Data2 = 15-minute. Data3 = 1-day (ADV20, AdvDataStream)."), "PS_13 header names spec 49 Rev 1.2; header section 8 chart line");
 	}
 
 	// Runs the compiled skip-log pieces: the budget decision and its detail (the PS-23 IC 25,000 case), and the tally's rate limit, day summary and run total.
