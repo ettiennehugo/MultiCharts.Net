@@ -13,13 +13,18 @@ static partial class Program
 		Check(Near(_Av03Rules.Delta(2, Tick, 0.10, 4), 0.5), "delta60: 2 ticks (0.5) beats 0.10 x ATR 4 = 0.4");
 		Check(double.IsNaN(_Av03Rules.Delta(2, Tick, 0.10, double.NaN)) && double.IsNaN(_Av03Rules.Delta(2, Tick, 0.10, 0)), "delta60: NaN while ATR14(60m) warms up (warmup)");
 
-		// pinch bar: spread <= PinchAtr x ATR (equality qualifies), close strictly between
-		Check(_Av03Rules.IsPinchBar(5010, 5005, 5007.5, 10, 0.5), "pinch: spread 5 equal to 0.5 x ATR14 10 qualifies");
-		Check(!_Av03Rules.IsPinchBar(5010.25, 5005, 5007.5, 10, 0.5), "pinch: spread 5.25 > 5 does not qualify");
-		Check(!_Av03Rules.IsPinchBar(5010, 5005, 5010, 10, 0.5) && !_Av03Rules.IsPinchBar(5010, 5005, 5005, 10, 0.5), "pinch: a close equal to upper or lower is not between");
-		Check(!_Av03Rules.IsPinchBar(5010, 5005, 5011, 10, 0.5) && !_Av03Rules.IsPinchBar(5010, 5005, 5004, 10, 0.5), "pinch: a close outside the AVWAPs is not a pinch bar");
-		Check(!_Av03Rules.IsPinchBar(5010, 5005, 5007.5, double.NaN, 0.5) && !_Av03Rules.IsPinchBar(double.NaN, 5005, 5007.5, 10, 0.5), "pinch: NaN ATR or AVWAP is not a pinch bar");
-		Check(_Av03Rules.IsPinchBar(5010, 5000, 5007.5, 10, 1.0) && !_Av03Rules.IsPinchBar(5010, 5000, 5007.5, 10, 0.5), "pinch: the PinchAtr sweep axis {0.5, 1.0} widens the band");
+		// pinch bar (Ettienne 2026-12-28, option A): spread <= PinchAtr x ATR (equality qualifies) and the bar's range overlaps the band: low <= upper && high >= lower
+		Check(_Av03Rules.IsPinchBar(5010, 5005, 5008, 5007, 10, 0.5), "pinch: spread 5 equal to 0.5 x ATR14 10 qualifies (range inside the band)");
+		Check(!_Av03Rules.IsPinchBar(5010.25, 5005, 5008, 5007, 10, 0.5), "pinch: spread 5.25 > 5 does not qualify");
+		Check(_Av03Rules.IsPinchBar(5010, 5005, 5015, 5010, 10, 0.5), "pinch overlap boundary: low equal to the upper AVWAP (5010) overlaps");
+		Check(!_Av03Rules.IsPinchBar(5010, 5005, 5015, 5010.25, 10, 0.5), "pinch overlap boundary: low one tick above the upper AVWAP (5010.25) does not overlap");
+		Check(_Av03Rules.IsPinchBar(5010, 5005, 5005, 5000, 10, 0.5), "pinch overlap boundary: high equal to the lower AVWAP (5005) overlaps");
+		Check(!_Av03Rules.IsPinchBar(5010, 5005, 5004.75, 5000, 10, 0.5), "pinch overlap boundary: high one tick below the lower AVWAP (5004.75) does not overlap");
+		Check(_Av03Rules.IsPinchBar(5010, 5005, 5020, 4995, 10, 0.5), "pinch: a bar spanning the whole band overlaps (close anywhere)");
+		Check(_Av03Rules.IsPinchBar(5010, 5010, 5010, 5010, 10, 0.5), "pinch: zero spread with high = low = both AVWAPs overlaps (equality on both sides)");
+		Check(!_Av03Rules.IsPinchBar(5010, 5005, 5008, 5007, double.NaN, 0.5) && !_Av03Rules.IsPinchBar(double.NaN, 5005, 5008, 5007, 10, 0.5) && !_Av03Rules.IsPinchBar(5010, 5005, double.NaN, 5007, 10, 0.5) && !_Av03Rules.IsPinchBar(5010, 5005, 5008, double.NaN, 10, 0.5), "pinch: NaN ATR, AVWAP, high or low is not a pinch bar");
+		Check(_Av03Rules.IsPinchBar(5010, 5000, 5008, 5007, 10, 1.0) && !_Av03Rules.IsPinchBar(5010, 5000, 5008, 5007, 10, 0.5), "pinch: the PinchAtr sweep axis {0.5, 1.0} widens the band");
+		Check(_Av03Rules.Overlaps(5010, 5005, 5010, 5010) && _Av03Rules.Overlaps(5010, 5005, 5005, 5005) && !_Av03Rules.Overlaps(5010, 5005, 5011, 5010.25) && !_Av03Rules.Overlaps(5010, 5005, 5004.75, 5004), "overlap: equality on either side overlaps; a range wholly above or below does not");
 
 		// break: strictly beyond the outer AVWAP + delta60
 		Check(_Av03Rules.Break(1, 5011.25, 5010, 5005, 1.0) && !_Av03Rules.Break(1, 5011, 5010, 5005, 1.0), "L break: close 5011.25 > 5010 + 1 breaks; close equal to upper + delta60 (5011) is not a break");

@@ -23,8 +23,9 @@
 // Link: specs/trading-idea-catalogue.md, the AV-03 heading. Do not paste the entry.
 //
 // ## 4. Trade walkthrough
-// Trigger: a pinch run of >= PinchBars (5) consecutive closed 60-minute bars with |AVWAP_H - AVWAP_L| <= PinchAtr (0.5) x ATR14(60m) (equality qualifies) and the close
-// strictly between the two AVWAPs; break 1 = the very next 60-minute close strictly beyond the outer AVWAP + delta60, break 2 = the next 60-minute close also beyond it,
+// Trigger: a pinch run of >= PinchBars (5) consecutive closed 60-minute bars with |AVWAP_H - AVWAP_L| <= PinchAtr (0.5) x ATR14(60m) (equality qualifies) and the bar's
+// range overlapping the AVWAP band (low <= upper and high >= lower; Ettienne 2026-12-28, option A); break 1 = the very next 60-minute close strictly beyond the outer AVWAP + delta60
+// (the break test comes first on the bar after a qualified run, so a breakout bar that still overlaps the band is break 1, not a sixth pinch bar), break 2 = the next 60-minute close also beyond it,
 // in the direction of the 20-day trend (prior daily close vs SMA20; Direction = Both trades either way).
 // Management: no break-even, no trail, no adds. GX holds the trade overnight.
 // Exit: GX stop AV03LS / AV03SS at the opposite AVWAP -/+ delta60 (cost-floored), GX target AV03LT / AV03ST at 2 x the pinch-period range, the GX hold deadline (10 sessions
@@ -141,7 +142,7 @@
 // Default: 0.5
 // Units: multiples of ATR14(60m) (not a percentage)
 // Range: > 0
-// Effect: a 60-minute bar is a pinch bar when upper - lower <= PinchAtr x ATR14(60m) (equality qualifies) and its close is strictly between the AVWAPs.
+// Effect: a 60-minute bar is a pinch bar when upper - lower <= PinchAtr x ATR14(60m) (equality qualifies) and its range overlaps the AVWAP band (low <= upper and high >= lower; Ettienne 2026-12-28, option A).
 // Interactions: PinchBars sets the run length that qualifies.
 // Fixed or research-tuned: sweep axis {0.5, 1.0} (catalogue AV-03)
 //
@@ -246,8 +247,8 @@
 // journalArm name: AV03LE / AV03SE.
 // logSignal tag: AV-03
 // Skip / flatten lines: AV-03 CFG / ANCHOR / PINCH / BREAK / ARM / EXIT / roll-flatten, and logSkip reasons (section 9).
-// Diagnostics (Verbose, TraceLevel-gated): AV-03 DIAG60 once per closed 60-minute bar (close, upper, lower, spread, atr60, ratio = spread / ATR14(60m), limit = PinchAtr,
-// tight, inside, run, b1, H / L anchors) and AV-03 DIAGDAY once per trading day (bars, live, tight, inside, pinchBars, maxRun, minRatio).
+// Diagnostics (Verbose, TraceLevel-gated): AV-03 DIAG60 once per closed 60-minute bar (close, high, low, upper, lower, spread, atr60, ratio = spread / ATR14(60m), limit = PinchAtr,
+// tight, overlap = low <= upper && high >= lower, run, b1, H / L anchors) and AV-03 DIAGDAY once per trading day (bars, live, tight, overlap, pinchBars, maxRun, minRatio).
 // How to turn logging on: engines manual section 1.5 (TraceLevel Journal). Do not paste that section.
 //
 // ## 22. Notes
@@ -294,10 +295,17 @@ namespace PowerLanguage.Function
 			return Math.Max(minTicks * tick, atrMult * atr);
 		}
 
-		/// <summary>Section 4 step 2: a pinch bar has upper - lower &lt;= pinchAtr x ATR (equality qualifies) and lower &lt; close &lt; upper (strictly).</summary>
-		public static bool IsPinchBar(double upper, double lower, double close, double atr, double pinchAtr)
+		/// <summary>Section 4 step 2 (Ettienne 2026-12-28, option A): a pinch bar has upper - lower &lt;= pinchAtr x ATR (equality qualifies) and a 60-minute range that
+		/// overlaps the AVWAP band, low &lt;= upper and high &gt;= lower (equality overlaps). Replaces "lower &lt; close &lt; upper (strictly)".</summary>
+		public static bool IsPinchBar(double upper, double lower, double high, double low, double atr, double pinchAtr)
 		{
-			return IsTight(upper, lower, atr, pinchAtr) && !double.IsNaN(close) && close > lower && close < upper;
+			return IsTight(upper, lower, atr, pinchAtr) && Overlaps(upper, lower, high, low);
+		}
+
+		/// <summary>The overlap half of a pinch bar (and the DIAG60 overlap flag): low &lt;= upper and high &gt;= lower; NaN never overlaps.</summary>
+		public static bool Overlaps(double upper, double lower, double high, double low)
+		{
+			return low <= upper && high >= lower;
 		}
 
 		/// <summary>Section 4 step 2, the spread half of a pinch bar: upper - lower &lt;= pinchAtr x ATR (equality qualifies). Also the DIAG60 tight flag.</summary>
@@ -509,19 +517,21 @@ namespace PowerLanguage.Function
 		// Diagnostics of the last Step (the host's Verbose DIAG60 line) and the trading-day tallies (the host's Verbose DIAGDAY line).
 		public bool DiagLive { get; private set; }
 		public double DiagClose { get; private set; }
+		public double DiagHigh { get; private set; }
+		public double DiagLow { get; private set; }
 		public double DiagUpper { get; private set; }
 		public double DiagLower { get; private set; }
 		public double DiagRatio { get; private set; }          // (upper - lower) / ATR14(60m)
 		public bool DiagTight { get; private set; }            // upper - lower <= pinchAtr x ATR14(60m)
-		public bool DiagInside { get; private set; }           // lower < close < upper (strictly)
+		public bool DiagOverlap { get; private set; }          // low <= upper && high >= lower (the bar's range overlaps the AVWAP band)
 		public int DayBars { get; private set; }
 		public int DayLive { get; private set; }
 		public int DayTight { get; private set; }
-		public int DayInside { get; private set; }
+		public int DayOverlap { get; private set; }
 		public int DayPinchBars { get; private set; }
 		public int DayMaxRun { get; private set; }
 		public double DayMinRatio { get; private set; }
-		public void ResetDay() { DayBars = DayLive = DayTight = DayInside = DayPinchBars = DayMaxRun = 0; DayMinRatio = double.NaN; }
+		public void ResetDay() { DayBars = DayLive = DayTight = DayOverlap = DayPinchBars = DayMaxRun = 0; DayMinRatio = double.NaN; }
 
 		public _Av03Setup() { ResetRun(); ResetDay(); }
 
@@ -606,11 +616,11 @@ namespace PowerLanguage.Function
 		public void Step(double pinchAtr, int pinchBars, int dtL, double daL, int dtS, double daS, double tick)
 		{
 			Signal = null;
-			DiagLive = DiagTight = DiagInside = false; DiagClose = DiagUpper = DiagLower = DiagRatio = double.NaN;
+			DiagLive = DiagTight = DiagOverlap = false; DiagClose = DiagHigh = DiagLow = DiagUpper = DiagLower = DiagRatio = double.NaN;
 			if (m_ring.Count == 0) return;
 			_Av03Bar b = m_ring[m_ring.Count - 1];
 			double atr = m_atr.Value;
-			DayBars++; DiagClose = b.C;
+			DayBars++; DiagClose = b.C; DiagHigh = b.H; DiagLow = b.L;
 			if (!High.Live(b.T) || !Low.Live(b.T) || double.IsNaN(atr) || !(atr > 0))
 			{
 				string why = double.IsNaN(atr) || !(atr > 0) ? "ATR14(60m) not ready" : !High.Has || !Low.Has ? "no confirmed swing " + (!High.Has ? "high" : "low") + " anchor" : "an anchor AVWAP is not usable yet";
@@ -622,13 +632,13 @@ namespace PowerLanguage.Function
 			double avH = High.Av.Value, avL = Low.Av.Value;
 			double upper = Math.Max(avH, avL), lower = Math.Min(avH, avL);
 			double dL = _Av03Rules.Delta(dtL, tick, daL, atr), dS = _Av03Rules.Delta(dtS, tick, daS, atr);
-			bool pinch = _Av03Rules.IsPinchBar(upper, lower, b.C, atr, pinchAtr);
+			bool pinch = _Av03Rules.IsPinchBar(upper, lower, b.H, b.L, atr, pinchAtr);
 			DiagLive = true; DiagUpper = upper; DiagLower = lower; DiagRatio = (upper - lower) / atr;
 			DiagTight = _Av03Rules.IsTight(upper, lower, atr, pinchAtr);
-			DiagInside = lower < b.C && b.C < upper;
-			DayLive++; if (DiagTight) DayTight++; if (DiagInside) DayInside++; if (pinch) DayPinchBars++;
+			DiagOverlap = _Av03Rules.Overlaps(upper, lower, b.H, b.L);
+			DayLive++; if (DiagTight) DayTight++; if (DiagOverlap) DayOverlap++; if (pinch) DayPinchBars++;
 			if (double.IsNaN(DayMinRatio) || DiagRatio < DayMinRatio) DayMinRatio = DiagRatio;
-			string lv = " close(" + _Av03Rules.Num(b.C) + ") upper(" + _Av03Rules.Num(upper) + ") lower(" + _Av03Rules.Num(lower) + ")";
+			string lv = " close(" + _Av03Rules.Num(b.C) + ") high(" + _Av03Rules.Num(b.H) + ") low(" + _Av03Rules.Num(b.L) + ") upper(" + _Av03Rules.Num(upper) + ") lower(" + _Av03Rules.Num(lower) + ")";
 
 			if (B1Side != 0)
 			{   // break 2 candidate: the next 60-minute bar after break 1
@@ -646,18 +656,21 @@ namespace PowerLanguage.Function
 				Events.Add(new _Av03Event("no-follow-through", side, b.T, "break 2 did not close beyond the outer AVWAP + delta60:" + lv + " delta(" + _Av03Rules.Num(d) + ")"));
 				RunBars = 0;   // the setup ends; this bar may start a new run below
 			}
-			else if (RunBars >= pinchBars && !pinch)
-			{   // the bar right after a qualified run: break 1, or the run ends
-				double range = RunHigh - RunLow; int runBars = RunBars;
+			else if (RunBars >= pinchBars)
+			{   // the bar right after a qualified run: break 1 first (a breakout bar may still overlap the band), else a pinch bar extends the run, else the run ends
 				int side = _Av03Rules.Break(1, b.C, upper, lower, dL) ? 1 : _Av03Rules.Break(-1, b.C, upper, lower, dS) ? -1 : 0;
-				ResetRunState();
-				if (side != 0)
+				if (side != 0 || !pinch)
 				{
-					B1Side = side; B1Range = range; B1RunBars = runBars;
-					Events.Add(new _Av03Event("break1", side, b.T, lv + " outer(" + _Av03Rules.Num(side > 0 ? upper : lower) + ") delta(" + _Av03Rules.Num(side > 0 ? dL : dS) + ")"));
+					double range = RunHigh - RunLow; int runBars = RunBars;
+					ResetRunState();
+					if (side != 0)
+					{
+						B1Side = side; B1Range = range; B1RunBars = runBars;
+						Events.Add(new _Av03Event("break1", side, b.T, lv + " outer(" + _Av03Rules.Num(side > 0 ? upper : lower) + ") delta(" + _Av03Rules.Num(side > 0 ? dL : dS) + ")"));
+					}
+					else Events.Add(new _Av03Event("no-break", 0, b.T, "the bar after a qualified run of " + runBars + " is neither a pinch bar nor a break:" + lv));
+					return;
 				}
-				else Events.Add(new _Av03Event("no-break", 0, b.T, "the bar after a qualified run of " + runBars + " is neither a pinch bar nor a break:" + lv));
-				return;
 			}
 
 			if (pinch)
@@ -920,7 +933,7 @@ namespace PowerLanguage.Strategy
 		}
 
 		/// <summary>Verbose (TraceLevel-gated) per closed 60-minute bar, once per Data2 bar: why a pinch run does or does not build (spec 46 section 4 step 2).
-		/// ratio = (upper - lower) / ATR14(60m); tight = ratio &lt;= PinchAtr; inside = lower &lt; close &lt; upper (strictly); run = RunBars after this bar.</summary>
+		/// ratio = (upper - lower) / ATR14(60m); tight = ratio &lt;= PinchAtr; overlap = low &lt;= upper &amp;&amp; high &gt;= lower; run = RunBars after this bar.</summary>
 		private void logDiag60()
 		{
 			if (!traceOn(ETraceLevel.Verbose)) return;
@@ -931,9 +944,9 @@ namespace PowerLanguage.Strategy
 				trace(ETraceLevel.Verbose, ID + " DIAG60 time(" + t + " ET) close(" + _Av03Rules.Num(m_st.DiagClose) + ") live(0) atr60(" + _Av03Rules.Num(m_st.Atr) + ") run(" + m_st.RunBars + ")" + a);
 				return;
 			}
-			trace(ETraceLevel.Verbose, ID + " DIAG60 time(" + t + " ET) close(" + _Av03Rules.Num(m_st.DiagClose) + ") upper(" + _Av03Rules.Num(m_st.DiagUpper) + ") lower(" + _Av03Rules.Num(m_st.DiagLower)
+			trace(ETraceLevel.Verbose, ID + " DIAG60 time(" + t + " ET) close(" + _Av03Rules.Num(m_st.DiagClose) + ") high(" + _Av03Rules.Num(m_st.DiagHigh) + ") low(" + _Av03Rules.Num(m_st.DiagLow) + ") upper(" + _Av03Rules.Num(m_st.DiagUpper) + ") lower(" + _Av03Rules.Num(m_st.DiagLower)
 				+ ") spread(" + _Av03Rules.Num(m_st.DiagUpper - m_st.DiagLower) + ") atr60(" + _Av03Rules.Num(m_st.Atr) + ") ratio(" + _Av03Rules.Num(m_st.DiagRatio) + ") limit(" + _Av03Rules.Num(PinchAtr)
-				+ ") tight(" + (m_st.DiagTight ? 1 : 0) + ") inside(" + (m_st.DiagInside ? 1 : 0) + ") run(" + m_st.RunBars + "/" + PinchBars + ") b1(" + m_st.B1Side + ")" + a);
+				+ ") tight(" + (m_st.DiagTight ? 1 : 0) + ") overlap(" + (m_st.DiagOverlap ? 1 : 0) + ") run(" + m_st.RunBars + "/" + PinchBars + ") b1(" + m_st.B1Side + ")" + a);
 		}
 
 		private static string anchorDiag(_Av03Anchor x)
@@ -947,7 +960,7 @@ namespace PowerLanguage.Strategy
 		{
 			if (traceOn(ETraceLevel.Verbose))
 				trace(ETraceLevel.Verbose, ID + " DIAGDAY day(" + m_diagDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ") bars(" + m_st.DayBars + ") live(" + m_st.DayLive + ") tight(" + m_st.DayTight
-					+ ") inside(" + m_st.DayInside + ") pinchBars(" + m_st.DayPinchBars + ") maxRun(" + m_st.DayMaxRun + "/" + PinchBars + ") minRatio(" + _Av03Rules.Num(m_st.DayMinRatio) + ")");
+					+ ") overlap(" + m_st.DayOverlap + ") pinchBars(" + m_st.DayPinchBars + ") maxRun(" + m_st.DayMaxRun + "/" + PinchBars + ") minRatio(" + _Av03Rules.Num(m_st.DayMinRatio) + ")");
 			m_st.ResetDay();
 		}
 

@@ -4,7 +4,7 @@ using PowerLanguage.Function;
 
 // Off-MC replay (Tester's 2024 @ES report: 0 PINCH natively): the real _Av03Setup fed by the real _PriceActionEngine AtrZigZag (AnchorK 3, ATR 20) on a
 // seeded synthetic 2024 ES-like 60-minute series (Globex 23 bars a day, RTH minute sigma ~1.7 pt / overnight ~0.7 pt, RTH volume 10x overnight). It prints the
-// anchor cadence, the spread / ATR14(60m) distribution, the tight / inside counts and the PINCH count per month, and checks that the setup's tallies agree with an
+// anchor cadence, the spread / ATR14(60m) distribution, the tight / overlap counts and the PINCH count per month, and checks that the setup's tallies agree with an
 // independent recount of the spec 46 section 4 step 2 rule (reset on a new anchor). The counts are diagnostics, not pass marks: the rule is the spec's.
 static partial class Program
 {
@@ -39,11 +39,13 @@ static partial class Program
 		// DIAG60 flags on the fixed SetupTests geometry: AVWAP_H 5010, AVWAP_L 5007.5, ATR14 10 -> ratio 0.25
 		var u = Pinched();
 		PinchBar(u);
-		Check(u.DiagLive && Near(u.DiagRatio, 0.25) && u.DiagTight && u.DiagInside && Near(u.DiagUpper, 5010) && Near(u.DiagLower, 5007.5) && Near(u.DiagClose, 5008.75), "DIAG60: live, ratio 0.25, tight, inside on a pinch bar");
-		u.ResetDay(); Close(u, 5010);
-		Check(u.DiagLive && u.DiagTight && !u.DiagInside && u.DayTight == 1 && u.DayInside == 0 && u.DayPinchBars == 0, "DIAG60: close == upper is tight but not strictly inside (DIAGDAY tallies follow)");
+		Check(u.DiagLive && Near(u.DiagRatio, 0.25) && u.DiagTight && u.DiagOverlap && Near(u.DiagUpper, 5010) && Near(u.DiagLower, 5007.5) && Near(u.DiagClose, 5008.75), "DIAG60: live, ratio 0.25, tight, overlap on a pinch bar");
+		u.ResetDay(); Feed(u, 5018.75, 5010.25, 5012);
+		Check(u.DiagLive && u.DiagTight && !u.DiagOverlap && Near(u.DiagHigh, 5018.75) && Near(u.DiagLow, 5010.25) && u.DayTight == 1 && u.DayOverlap == 0 && u.DayPinchBars == 0, "DIAG60: a bar wholly above the band is tight but not overlap (DIAGDAY tallies follow)");
+		u.ResetDay(); Feed(u, 5018.75, 5010, 5012);
+		Check(u.DiagOverlap && u.DayPinchBars == 1, "DIAG60: low equal to the upper AVWAP is overlap(1)");
 		u = Pinched(); PinchBar(u, 0.2);
-		Check(u.DiagLive && !u.DiagTight && u.DiagInside && u.RunBars == 0, "DIAG60: ratio 0.25 > PinchAtr 0.2 is not tight; the run does not start");
+		Check(u.DiagLive && !u.DiagTight && u.DiagOverlap && u.RunBars == 0, "DIAG60: ratio 0.25 > PinchAtr 0.2 is not tight (still overlap); the run does not start");
 		u = Pinched(2); u.ResetDay(); PinchBar(u);
 		Check(!u.DiagLive && double.IsNaN(u.DiagRatio) && u.DayBars == 1 && u.DayLive == 0, "DIAG60: an anchor not usable yet -> live(0), not counted live");
 		u = Pinched(); u.ResetDay(); for (int i = 0; i < 7; i++) PinchBar(u);
@@ -62,7 +64,7 @@ static partial class Program
 			var eng = new _PriceActionEngine { config = new PriceActionConfig { enabled = true, dataStream = 2, pivotMode = EPivotMode.AtrZigZag, atrMultiple = 3.0, atrLength = 20 } };
 			Check(eng.Configure() == null, "replay: AtrZigZag engine configures");
 			List<RBar> bars = ReplayBars(1);
-			long hk = 0, lk = 0; int anchors = 0, live = 0, tight = 0, inside = 0, tightInside = 0, pinch = 0, recount = 0, run = 0, dayTight = 0, dayInside = 0, dayLive = 0;
+			long hk = 0, lk = 0; int anchors = 0, live = 0, tight = 0, overlap = 0, tightOverlap = 0, pinch = 0, recount = 0, run = 0, b1 = 0, dayTight = 0, dayOverlap = 0, dayLive = 0, breaks1 = 0, signals = 0;
 			var ratios = new List<double>(); var months = new int[12];
 			for (int i = 0; i < bars.Count; i++)
 			{
@@ -70,32 +72,38 @@ static partial class Program
 				st.AddBar(b.T, b.H, b.L, b.C, b.V);
 				eng.Add(i, b.T, b.O, b.H, b.L, b.C, b.V);
 				_Pivot ph = eng.LastHigh(0), pl = eng.LastLow(0);
-				if (ph != null && ph.extremeTime.Ticks != hk) { hk = ph.extremeTime.Ticks; if (st.NewAnchor(true, ph.extremeTime, ph.confirmTime, b.T) == 1) { anchors++; run = 0; } }
-				if (pl != null && pl.extremeTime.Ticks != lk) { lk = pl.extremeTime.Ticks; if (st.NewAnchor(false, pl.extremeTime, pl.confirmTime, b.T) == 1) { anchors++; run = 0; } }
+				if (ph != null && ph.extremeTime.Ticks != hk) { hk = ph.extremeTime.Ticks; if (st.NewAnchor(true, ph.extremeTime, ph.confirmTime, b.T) == 1) { anchors++; run = 0; b1 = 0; } }
+				if (pl != null && pl.extremeTime.Ticks != lk) { lk = pl.extremeTime.Ticks; if (st.NewAnchor(false, pl.extremeTime, pl.confirmTime, b.T) == 1) { anchors++; run = 0; b1 = 0; } }
 				st.Fold(); st.Events.Clear(); st.ResetDay();
 				st.Step(k, 5, 2, 0.10, 2, 0.10, Tick);
-				foreach (_Av03Event e in st.Events) if (e.Key == "pinch") { pinch++; months[b.T.Month - 1]++; }
-				dayLive += st.DayLive; dayTight += st.DayTight; dayInside += st.DayInside;
-				if (st.DiagLive)
+				foreach (_Av03Event e in st.Events) { if (e.Key == "pinch") { pinch++; months[b.T.Month - 1]++; } if (e.Key == "break1") breaks1++; }
+				if (st.Signal != null) signals++;
+				dayLive += st.DayLive; dayTight += st.DayTight; dayOverlap += st.DayOverlap;
+				if (!st.DiagLive) { run = 0; b1 = 0; continue; }
+				live++; ratios.Add(st.DiagRatio);
+				if (st.DiagTight) tight++; if (st.DiagOverlap) overlap++; if (st.DiagTight && st.DiagOverlap) tightOverlap++;
+				// independent recount of section 4 steps 2-3: pinch = tight + range overlap; on the bar after a qualified run the break test comes first;
+				// break 2 consumes its bar on success and may start a new run on failure
+				double up = st.DiagUpper, lo = st.DiagLower, d = _Av03Rules.Delta(2, Tick, 0.10, st.Atr);
+				bool isPinch = _Av03Rules.IsPinchBar(up, lo, st.DiagHigh, st.DiagLow, st.Atr, k);
+				if (b1 != 0) { int side = b1; b1 = 0; run = 0; if (_Av03Rules.Break(side, st.DiagClose, up, lo, d)) continue; }
+				else if (run >= 5)
 				{
-					live++; ratios.Add(st.DiagRatio);
-					if (st.DiagTight) tight++; if (st.DiagInside) inside++; if (st.DiagTight && st.DiagInside) tightInside++;
-					// independent recount of section 4 step 2 (a break / non-pinch bar after a qualified run also ends it; the setup resets the run there)
-					if (_Av03Rules.IsPinchBar(st.DiagUpper, st.DiagLower, st.DiagClose, st.Atr, k)) run++; else run = 0;
-					if (run == 5) recount++;
+					int side = _Av03Rules.Break(1, st.DiagClose, up, lo, d) ? 1 : _Av03Rules.Break(-1, st.DiagClose, up, lo, d) ? -1 : 0;
+					if (side != 0) { b1 = side; run = 0; continue; }
 				}
-				else run = 0;
+				if (isPinch) { run++; if (run == 5) recount++; } else run = 0;
 			}
 			ratios.Sort();
 			Func<double, double> q = f => ratios.Count == 0 ? double.NaN : ratios[Math.Min(ratios.Count - 1, (int)(f * ratios.Count))];
 			Console.WriteLine("  replay PinchAtr " + k + ": bars " + bars.Count + ", anchors " + anchors + " (mean gap " + (bars.Count / Math.Max(1, anchors)) + " bars), live " + live
-				+ ", spread/ATR p5 " + q(0.05).ToString("F2") + " p50 " + q(0.5).ToString("F2") + ", tight " + tight + ", inside " + inside + ", tight+inside " + tightInside
-				+ ", PINCH " + pinch + " per month [" + string.Join(",", months) + "]");
+				+ ", spread/ATR p5 " + q(0.05).ToString("F2") + " p50 " + q(0.5).ToString("F2") + ", tight " + tight + ", overlap " + overlap + ", tight+overlap " + tightOverlap
+				+ ", PINCH " + pinch + " per month [" + string.Join(",", months) + "], BREAK1 " + breaks1 + ", signals (break 2) " + signals);
 			Check(anchors > 100, "replay: the AtrZigZag gives a realistic anchor cadence (" + anchors + " anchors)");
 			Check(live > bars.Count * 9 / 10, "replay: both AVWAPs live on most bars (" + live + " of " + bars.Count + ")");
-			Check(dayLive == live && dayTight == tight && dayInside == inside, "replay: DIAGDAY tallies agree with the per-bar DIAG60 flags");
-			Check(pinch == recount, "replay: PINCH events (" + pinch + ") equal the independent recount of 5-bar runs of tight + strictly inside bars (" + recount + ")");
-			Check(tight > live / 3 && tightInside * 10 < tight, "replay: the spread test alone passes often (" + tight + ") but close strictly inside the narrow band is rare (" + tightInside + ")");
+			Check(dayLive == live && dayTight == tight && dayOverlap == overlap, "replay: DIAGDAY tallies agree with the per-bar DIAG60 flags");
+			Check(pinch == recount, "replay: PINCH events (" + pinch + ") equal the independent recount of the overlap rule with break-first after a qualified run (" + recount + ")");
+			Check(pinch > 0 && signals <= breaks1 && breaks1 <= pinch, "replay: the overlap rule qualifies pinch runs (" + pinch + "); break 2 <= break 1 <= PINCH");
 		}
 	}
 }
