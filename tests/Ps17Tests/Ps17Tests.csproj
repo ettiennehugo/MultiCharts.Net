@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Off-MultiCharts tests for PS-17 (spec 51 Rev 1.2): the pure _Ps17Rules, the _Ps17Five 5-minute builder and the _Ps17Book setup state machine in the real
+       sandbox file (PS17_OFFMC hides the strategy class; gen.sh copies it into Generated/ because no Compile Include may point at sandbox/), the ProfileMath shape
+       test it calls (linked) and the GX engine PS-17 configures (GX_OFFMC, linked). Not part of PLStudies.csproj. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DefineConstants>GX_OFFMC;PS17_OFFMC</DefineConstants>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Generated\**" />
+    <Compile Include="..\..\_GenericExit.Strategy.CS" Link="Linked\_GenericExit.cs" />
+    <Compile Include="..\..\_ProfileMath.Function.CS" Link="Linked\_ProfileMath.cs" />
+  </ItemGroup>
+  <!-- Copies the sandbox file into Generated/ before each build (needs bash: Git Bash/WSL on Windows). -->
+  <Target Name="GenerateExtracted" BeforeTargets="BeforeBuild">
+    <Exec Command="bash gen.sh" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <ItemGroup>
+      <Compile Include="Generated\*.cs" />
+    </ItemGroup>
+  </Target>
+</Project>
