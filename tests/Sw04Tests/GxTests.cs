@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using PowerLanguage.Function;
 
 // The GX engine (GX_OFFMC, linked) configured the way SW-04's configureGx does: EntryProvided at POC -/+ 0.25 x ATR20d (cost-floored), TargetMode None, no BE,
@@ -96,7 +97,22 @@ static partial class Program
 		var f3 = ExitSession.HoldDeadline(new DateTime(2024, 6, 7, 9, 32, 0), _Sw04Rules.MaxHoldDays(3), 1555, null, null);
 		var f2 = ExitSession.HoldDeadline(new DateTime(2024, 6, 7, 9, 32, 0), _Sw04Rules.MaxHoldDays(2), 1555, null, null);
 		Check(f3.At == new DateTime(2024, 6, 11, 15, 55, 0) && f2.At == new DateTime(2024, 6, 10, 15, 55, 0), "GX HoldDeadline: a Friday 09:32 entry with HoldSessions 3 / 2 exits Tuesday / Monday 15:55 ET");
-		// Spec gap (reported): HoldSessions 1 gives MaxHoldDays 0, which GX treats as no time exit under HoldOvernight.
-		Check(ExitSession.HoldDeadline(mon0932, _Sw04Rules.MaxHoldDays(1), 1555, null, null).At == DateTime.MaxValue, "GX HoldDeadline: HoldSessions 1 -> MaxHoldDays 0 never fires under HoldOvernight (startup Warning; spec gap)");
+		// Analyst ruling 2026-12-29: HoldSessions is 2 to 5. 1 (MaxHoldDays 0, which GX treats as no time exit under HoldOvernight) is refused at startup:
+		// one Error line, then ArgumentException, and the deadline is never reached.
+		foreach (int hold in new[] { 1, 0, 6 })
+		{
+			var errors = new List<string>();
+			string thrown = null;
+			try { _Sw04Rules.Refuse(_Sw04Rules.InputProblems(hold, 0.25, 0, 25), line => errors.Add(line)); }
+			catch (ArgumentException e) { thrown = e.Message; }
+			string want = "HoldSessions " + hold + " must be 2 to 5";
+			Check(errors.Count == 1 && errors[0] == "Error: invalid inputs: " + want && thrown == "_SW_04_MultiDayP: invalid inputs: " + want,
+				"HoldSessions " + hold + " refused at startup: one Error line then ArgumentException (" + (thrown ?? "no throw") + ")");
+		}
+		var none = new List<string>();
+		bool threw = false;
+		try { _Sw04Rules.Refuse(_Sw04Rules.InputProblems(2, 0.25, 0, 25), line => none.Add(line)); _Sw04Rules.Refuse(_Sw04Rules.InputProblems(5, 0.25, 0, 25), line => none.Add(line)); }
+		catch (ArgumentException) { threw = true; }
+		Check(!threw && none.Count == 0, "HoldSessions 2 and 5 (range edges) start: no Error, no throw");
 	}
 }

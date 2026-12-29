@@ -30,8 +30,11 @@ static partial class Program
 			&& cr.Contains("EventConfig.enabled = true;") && cr.Contains("GxOrderPrefix = \"SW04\"; createGxOrders();"), "Create: Own RTH profiles, Data2 daily, Table rolls, the event calendar, GX orders SW04");
 		Check(cr.Contains("OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, \"SW04LE\", EOrderAction.Buy))") && cr.Contains("OrderCreator.MarketNextBar(new SOrderParameters(Contracts.UserSpecified, \"SW04SE\", EOrderAction.SellShort))") && Count(code, "OrderCreator.") == 2,
 			"orders: market SW04LE / SW04SE only (Contracts.UserSpecified); exits are GX's");
-		Check(sc.Contains("trace(ETraceLevel.Error, ID + \" Error: invalid inputs: \"") && sc.Contains("throw new ArgumentException(\"_SW_04_MultiDayP: invalid inputs: \"") && sc.Contains("Enum.IsDefined(typeof(ESide), Side)") && sc.Contains("Enum.IsDefined(typeof(ESw04PocExit), PocExit)"), "invalid inputs: Error + throw ArgumentException");
-		Check(sc.Contains("if (HoldSessions == 1)") && sc.Contains("ETraceLevel.Warning"), "HoldSessions 1: a startup Warning (MaxHoldDays 0 has no time exit under HoldOvernight)");
+		Check(sc.Contains("_Sw04Rules.Refuse(bad, line => trace(ETraceLevel.Error, ID + \" \" + line));") && code.Contains("throw new ArgumentException(\"_SW_04_MultiDayP: invalid inputs: \" + msg);") && sc.Contains("Enum.IsDefined(typeof(ESide), Side)") && sc.Contains("Enum.IsDefined(typeof(ESw04PocExit), PocExit)"), "invalid inputs: Error + throw ArgumentException");
+		Check(!code.Contains("HoldSessions == 1") && sc.Contains("Resolution res1 = Bars.Info.Resolution;") && sc.Contains("_Sw04Rules.Data1ResolutionWarning(res1.Type == EResolution.Minute, (long)res1.Size,") && sc.Contains("if (resWarn != null) trace(ETraceLevel.Warning, ID + \" \" + resWarn);")
+			&& sc.IndexOf("_Sw04Rules.Refuse(", StringComparison.Ordinal) < sc.IndexOf("Data1ResolutionWarning", StringComparison.Ordinal),
+			"StartCalc: no HoldSessions 1 Warning (refused instead); a typed Data1 resolution Warning (EResolution.Minute, Size) after the input refusal");
+		Check(src.Contains("// Range: 2 to 5 (sweep {2, 3}); 1 or any other value logs an Error and throws at startup"), "header section 17: HoldSessions range 2 to 5, refused at startup");
 		Check(src.StartsWith("// ## 1. Identity", StringComparison.Ordinal), "header starts with section 1");
 
 		string cb = Between(code, "protected override void CalcBar()", "private void syncBook()");

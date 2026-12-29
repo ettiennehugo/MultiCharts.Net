@@ -48,6 +48,17 @@ static partial class Program
 		Check(_Sw04Rules.SetupKey(-1, 4990, lo, hi, 4984, 4986, out side) == null && side == -1, "short: prior close exactly at low + 1/3 x range qualifies");
 		Check(_Sw04Rules.SetupKey(-1, 4990.25, lo, hi, 4984, 4986, out side) == "close-not-bottom-third", "short: prior close 1 tick above the bottom third -> close-not-bottom-third");
 		Check(_Sw04Rules.SetupKey(-1, 4988, lo, hi, 4986, 4986, out side) == "open-above-poc", "short: open equal to the POC rejected (strict)");
+		// A missing session value (0) never qualifies, on either side (degenerate zone / POC so only the > 0 guard can reject).
+		Check(_Sw04Rules.SetupKey(+1, 0, 0, 0, 0.25, 0, out side) == "close-not-top-third" && side == 0, "long: priorClose 0 rejected (> 0 guard, as the short side)");
+		Check(_Sw04Rules.SetupKey(+1, 5006, lo, hi, 0, -0.25, out side) == "open-below-poc" && side == 0, "long: rthOpen 0 rejected (> 0 guard, as the short side)");
+		Check(_Sw04Rules.SetupKey(-1, 0, 0, 0, -0.25, 0, out side) == "close-not-bottom-third" && _Sw04Rules.SetupKey(-1, 4988, lo, hi, 0, 4986, out side) == "open-above-poc" && side == 0, "short: priorClose 0 / rthOpen 0 rejected");
+		// Data1 resolution (startup Warning): only 1-minute is silent.
+		Check(_Sw04Rules.Data1ResolutionWarning(true, 1, "Minute 1") == null, "Data1 1-minute: no Warning");
+		foreach (var bad1 in new[] { Tuple.Create(true, 5L, "Minute 5"), Tuple.Create(false, 1L, "Day 1"), Tuple.Create(false, 1L, "Tick 1") })
+		{
+			string w = _Sw04Rules.Data1ResolutionWarning(bad1.Item1, bad1.Item2, bad1.Item3);
+			Check(w != null && w.StartsWith("Warning: Data1 is " + bad1.Item3 + ", not 1-minute", StringComparison.Ordinal) && w.Contains("no-decision-bar would fire every day"), "Data1 " + bad1.Item3 + ": startup Warning names no-decision-bar");
+		}
 		Check(_Sw04Rules.SetupKey(0, 5006, lo, hi, 5008, 5004, out side) == "no-shape" && side == 0, "no P / b (Double, D, Thin, Unknown) -> no-shape");
 		double odd = 4980.13, oddHi = 5010.37, z = _Sw04Rules.TopThird(odd, oddHi);
 		Check(_Sw04Rules.SetupKey(+1, z, odd, oddHi, 5011, 5004, out side) == null, "long: equality at a non-round top third still qualifies (floating tolerance)");
@@ -70,9 +81,10 @@ static partial class Program
 		Check(Near(_Sw04Rules.RiskPerContract(5009, 4994, Bpv), 750) && double.IsNaN(_Sw04Rules.RiskPerContract(5009, double.NaN, Bpv)), "risk$/ct = |entry - stop| x BPV");
 
 		// Input validation (section 8.1): Error + throw on any value outside its range.
-		Check(_Sw04Rules.InputProblems(3, 0.25, 0, 25).Count == 0 && _Sw04Rules.InputProblems(1, 2, 120, 0).Count == 0 && _Sw04Rules.InputProblems(5, 0.01, 0, 0).Count == 0, "valid inputs, range edges included");
+		Check(_Sw04Rules.InputProblems(3, 0.25, 0, 25).Count == 0 && _Sw04Rules.InputProblems(2, 2, 120, 0).Count == 0 && _Sw04Rules.InputProblems(5, 0.01, 0, 0).Count == 0, "valid inputs, range edges included");
 		List<string> bad = _Sw04Rules.InputProblems(0, 0, -1, -1);
 		Check(bad.Count == 4 && bad[0].StartsWith("HoldSessions", StringComparison.Ordinal) && bad[1].StartsWith("StopAtrFrac", StringComparison.Ordinal) && bad[2].StartsWith("NewsExitMinutes", StringComparison.Ordinal) && bad[3].StartsWith("NoEntryMinutesBeforeFlat", StringComparison.Ordinal), "invalid inputs are each named");
+		Check(_Sw04Rules.InputProblems(1, 0.25, 0, 25).Count == 1 && _Sw04Rules.InputProblems(1, 0.25, 0, 25)[0] == "HoldSessions 1 must be 2 to 5", "HoldSessions 1 rejected (2 to 5, Analyst ruling 2026-12-29)");
 		Check(_Sw04Rules.InputProblems(6, 0.25, 0, 25).Count == 1 && _Sw04Rules.InputProblems(3, 2.01, 0, 25).Count == 1 && _Sw04Rules.InputProblems(3, double.NaN, 0, 25).Count == 1 && _Sw04Rules.InputProblems(3, 0.25, 121, 25).Count == 1, "HoldSessions 6, StopAtrFrac 2.01 / NaN, NewsExitMinutes 121 rejected");
 	}
 }

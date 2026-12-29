@@ -111,8 +111,9 @@
 // Survivorship: Not applicable
 // Rolls: RollDetection Table; a composite across a splice gives no setup (composite-crosses-roll); no entry on a roll-window day; rollResetOn(1) drops the day's decision.
 // Data quality: Not yet verified on a chart.
-// Other: RTH bars are tested by ET close time (IsRthValueBarEt), never IsRth(), which is already true on the 09:30 bar. HoldSessions 1 gives MaxHoldDays 0, which GX
-// treats as no time exit under HoldOvernight (a startup Warning says so).
+// Other: RTH bars are tested by ET close time (IsRthValueBarEt), never IsRth(), which is already true on the 09:30 bar. HoldSessions is 2 to 5
+// (Analyst ruling 2026-12-29): 1 would give GX MaxHoldDays 0, which is no time exit under HoldOvernight, so it is refused at startup. Data1 must be 1-minute (a
+// startup Warning otherwise: the 09:31 decision bar would never exist).
 //
 // ## 17. Parameters
 // Each [Input] below is one of this strategy's own parameters. TraceLevel stays on the base.
@@ -130,9 +131,10 @@
 // Purpose: the time exit in RTH sessions, the entry session included (spec 52 section 5; locked section 14 item 5).
 // Default: 3
 // Units: RTH sessions including the entry session
-// Range: 1 to 5 (sweep {2, 3})
+// Range: 2 to 5 (sweep {2, 3}); 1 or any other value logs an Error and throws at startup (Analyst ruling 2026-12-29: 1 would give MaxHoldDays 0,
+// which GX treats as no time exit under HoldOvernight)
 // Effect: GxConfig.MaxHoldDays = HoldSessions - 1: GX closes at the flat-by cutoff (session end minus 5 minutes, early-close aware) of the (HoldSessions - 1)-th open
-// trading date after the entry session; 1 gives MaxHoldDays 0, no time exit under HoldOvernight (startup Warning).
+// trading date after the entry session (2 -> the next session's flat-by).
 // Interactions: the stop and the POC exit can close the trade earlier; NewsExitMinutes can too.
 // Fixed or research-tuned: sweep axis {2, 3} (catalogue SW-04)
 //
@@ -283,8 +285,8 @@ namespace PowerLanguage.Function
 			double tol = Eps * Math.Max(1, Math.Abs(high - low));
 			if (shapeSide > 0)
 			{
-				if (double.IsNaN(priorClose) || !(priorClose >= TopThird(low, high) - tol)) return "close-not-top-third";
-				if (double.IsNaN(rthOpen) || !(rthOpen > poc)) return "open-below-poc";
+				if (double.IsNaN(priorClose) || !(priorClose > 0) || !(priorClose >= TopThird(low, high) - tol)) return "close-not-top-third";
+				if (double.IsNaN(rthOpen) || !(rthOpen > 0) || !(rthOpen > poc)) return "open-below-poc";
 				side = +1; return null;
 			}
 			if (double.IsNaN(priorClose) || !(priorClose > 0) || !(priorClose <= BottomThird(low, high) + tol)) return "close-not-bottom-third";
@@ -333,11 +335,27 @@ namespace PowerLanguage.Function
 		public static List<string> InputProblems(int holdSessions, double stopAtrFrac, int newsExit, int noEntry)
 		{
 			var bad = new List<string>();
-			if (holdSessions < 1 || holdSessions > 5) bad.Add("HoldSessions " + holdSessions + " must be 1 to 5");
+			if (holdSessions < 2 || holdSessions > 5) bad.Add("HoldSessions " + holdSessions + " must be 2 to 5");   // Analyst ruling 2026-12-29: 1 gives MaxHoldDays 0 (no time exit)
 			if (double.IsNaN(stopAtrFrac) || !(stopAtrFrac > 0) || stopAtrFrac > 2) bad.Add("StopAtrFrac " + Num(stopAtrFrac) + " must be > 0 and <= 2");
 			if (newsExit < 0 || newsExit > 120) bad.Add("NewsExitMinutes " + newsExit + " must be 0 to 120");
 			if (noEntry < 0) bad.Add("NoEntryMinutesBeforeFlat " + noEntry + " must be >= 0");
 			return bad;
+		}
+
+		/// <summary>Startup refusal (section 8.1): with any problem, logs one Error line through error, then throws ArgumentException. No problem: nothing.</summary>
+		public static void Refuse(List<string> bad, Action<string> error)
+		{
+			if (bad == null || bad.Count == 0) return;
+			string msg = string.Join("; ", bad.ToArray());
+			error("Error: invalid inputs: " + msg);
+			throw new ArgumentException("_SW_04_MultiDayP: invalid inputs: " + msg);
+		}
+
+		/// <summary>Data1 must be 1-minute: the decision bar is the RTH bar closing at RTH start + DecisionMinutes. Returns the startup Warning text, or null.</summary>
+		public static string Data1ResolutionWarning(bool isMinute, long size, string resolution)
+		{
+			if (isMinute && size == DecisionMinutes) return null;
+			return "Warning: Data1 is " + resolution + ", not 1-minute: the decision bar is the RTH bar closing at RTH start + 1 minute, so no-decision-bar would fire every day";
 		}
 	}
 
@@ -602,13 +620,10 @@ namespace PowerLanguage.Strategy
 			List<string> bad = _Sw04Rules.InputProblems(HoldSessions, StopAtrFrac, NewsExitMinutes, NoEntryMinutesBeforeFlat);
 			if (!Enum.IsDefined(typeof(ESide), Side)) bad.Add("Side is not a defined ESide");
 			if (!Enum.IsDefined(typeof(ESw04PocExit), PocExit)) bad.Add("PocExit is not a defined ESw04PocExit");
-			if (bad.Count > 0)
-			{
-				trace(ETraceLevel.Error, ID + " Error: invalid inputs: " + string.Join("; ", bad.ToArray()));
-				throw new ArgumentException("_SW_04_MultiDayP: invalid inputs: " + string.Join("; ", bad.ToArray()));
-			}
-			if (HoldSessions == 1)
-				trace(ETraceLevel.Warning, ID + " Warning: HoldSessions 1 gives GX MaxHoldDays 0, which has no time exit under HoldOvernight: only the stop, the POC exit and the roll / news exits close the trade");
+			_Sw04Rules.Refuse(bad, line => trace(ETraceLevel.Error, ID + " " + line));   // Error, then throw ArgumentException (HoldSessions 2 to 5: Analyst ruling 2026-12-29)
+			Resolution res1 = Bars.Info.Resolution;   // typed: Data1 must be 1-minute or no-decision-bar fires every day
+			string resWarn = _Sw04Rules.Data1ResolutionWarning(res1.Type == EResolution.Minute, (long)res1.Size, res1.Type + " " + res1.Size);
+			if (resWarn != null) trace(ETraceLevel.Warning, ID + " " + resWarn);
 		}
 
 		private void resetRun()
