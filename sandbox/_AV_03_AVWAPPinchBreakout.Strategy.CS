@@ -542,6 +542,15 @@ namespace PowerLanguage.Function
 		public double Atr { get { return m_atr.Value; } }
 		public DateTime LastBarTime { get { return m_ring.Count > 0 ? m_ring[m_ring.Count - 1].T : DateTime.MinValue; } }
 
+		/// <summary>The Verbose no-break skip detail (Ettienne 2026-12-28: no prices), in ATR14(60m) units: closePos = (close - lower) / ATR,
+		/// needLong = (upper + delta60 long - close) / ATR and needShort = (close - (lower - delta60 short)) / ATR, the distance the close still lacked to break
+		/// (both &gt;= 0 on a no-break bar: a close exactly on the threshold is 0.000 and is not a break).</summary>
+		public static string NoBreakDetail(int runBars, double close, double upper, double lower, double dL, double dS, double atr)
+		{
+			return "the bar after a qualified run of " + runBars + " is neither a pinch bar nor a break: closePos(" + Atr3((close - lower) / atr) + ") needLong(" + Atr3((upper + dL - close) / atr)
+				+ ") needShort(" + Atr3((close - (lower - dS)) / atr) + ")";
+		}
+
 		/// <summary>The DIAG60 body after "time(..)" (spec 46 section 9 diagnostics; Ettienne 2026-12-28: no prices). Every number is an ATR14(60m) multiple,
 		/// a count or a flag: ratio = (upper - lower) / ATR, closePos = (close - lower) / ATR, hiOff = (high - upper) / ATR, loOff = (low - lower) / ATR.</summary>
 		public string DiagLine(double pinchAtr, int pinchBars)
@@ -701,7 +710,7 @@ namespace PowerLanguage.Function
 						B1Side = side; B1Range = range; B1RunBars = runBars;
 						Events.Add(new _Av03Event("break1", side, b.T, lv + " outer(" + _Av03Rules.Num(side > 0 ? upper : lower) + ") delta(" + _Av03Rules.Num(side > 0 ? dL : dS) + ")"));
 					}
-					else Events.Add(new _Av03Event("no-break", 0, b.T, "the bar after a qualified run of " + runBars + " is neither a pinch bar nor a break:" + lv));
+					else Events.Add(new _Av03Event("no-break", 0, b.T, NoBreakDetail(runBars, b.C, upper, lower, dL, dS, atr)));
 					return;
 				}
 			}

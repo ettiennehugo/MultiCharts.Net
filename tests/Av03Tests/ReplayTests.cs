@@ -67,6 +67,17 @@ static partial class Program
 		foreach (string l in new[] { line, nl })
 			Check(!System.Text.RegularExpressions.Regex.IsMatch(l, @"\b(close|high|low|upper|lower|spread|atr60|px|avwap)\(|\bpx\b|\bavwap\b|500\d|501\d|\b10\.0"), "DIAG60 prints no price field or price value (" + l + ")");
 
+		// no-break skip detail (Verbose): ATR-unit values only (Ettienne 2026-12-28: no prices)
+		u = Pinched(); for (int i = 0; i < 5; i++) PinchBar(u);
+		u.Events.Clear(); Feed(u, 5018.75, 5010.25, 5011);
+		string nb = null; foreach (_Av03Event e in u.Events) if (e.Key == "no-break") nb = e.Detail;
+		Check(nb == "the bar after a qualified run of 5 is neither a pinch bar nor a break: closePos(0.350) needLong(0.000) needShort(0.450)",
+			"no-break detail: closePos (5011 - 5007.5) / 10 = 0.350, needLong (5010 + 1.0 - 5011) / 10 = 0.000 (on the threshold), needShort (5011 - (5007.5 - 1.0)) / 10 = 0.450 (" + nb + ")");
+		Check(nb != null && !System.Text.RegularExpressions.Regex.IsMatch(nb, @"\b(close|high|low|upper|lower|outer|delta)\(|500\d|501\d"), "no-break detail prints no price field or price value");
+		Check(_Av03Setup.NoBreakDetail(7, 5000, 5004, 4998, 0.5, 0.75, 8) == "the bar after a qualified run of 7 is neither a pinch bar nor a break: closePos(0.250) needLong(0.563) needShort(0.344)", "no-break detail: 3 decimals, invariant culture");
+		string srcNb = System.IO.File.ReadAllText(System.IO.Path.Combine("Generated", "Av03.cs"));
+		Check(srcNb.Contains("Events.Add(new _Av03Event(\"no-break\", 0, b.T, NoBreakDetail(runBars, b.C, upper, lower, dL, dS, atr)));") && srcNb.Contains("else if (e.Key == \"no-break\") logSkip(ETraceLevel.Verbose, \"no-break\", e.Detail + \" at \" + t + \" ET\");"), "no-break: same reason, Verbose logSkip (rate-limited), detail from NoBreakDetail");
+
 		// source: DIAG60 / DIAGDAY are Verbose-gated, once per closed 60-minute bar / trading day, and DIAG60 is only the time plus DiagLine
 		string src = System.IO.File.ReadAllText(System.IO.Path.Combine("Generated", "Av03.cs"));
 		string h60 = Between(src, "private void onH60(", "private void logDiag60()");
