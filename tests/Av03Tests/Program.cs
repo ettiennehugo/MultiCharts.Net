@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using PowerLanguage.Function;
 
-// Off-MC tests for AV-03 (specs/strategies/46-av-03-avwap-pinch-breakout.md Rev 1.2, sections 10 / 12). The rules run from the real sandbox
+// Off-MC tests for AV-03 (specs/strategies/46-av-03-avwap-pinch-breakout.md Rev 1.3, sections 10 / 12). The rules run from the real sandbox
 // file (Generated/Av03.cs, AV03_OFFMC), the exits from the linked GX engine and the entry window from the linked session clock.
 // Long and short are checked separately. Modular: RulesTests.cs, SetupTests.cs, GxTests.cs, SourceTests.cs.
 static partial class Program

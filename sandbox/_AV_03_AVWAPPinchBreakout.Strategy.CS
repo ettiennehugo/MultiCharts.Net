@@ -3,7 +3,7 @@
 // ID mapping: AV-03 -> _AV_03_AVWAPPinchBreakout.Strategy.CS (class _AV_03_AVWAPPinchBreakout).
 // Name: AV-03 AVWAP pinch breakout (Shannon), with the merged A2-02 left offline
 // Header version: 2
-// Rules version: specs/strategies/46-av-03-avwap-pinch-breakout.md Rev 1.2 (locked 2026-12-28). Full-spec rebuild in place of the 2026-11-15 sandbox port;
+// Rules version: specs/strategies/46-av-03-avwap-pinch-breakout.md Rev 1.3 (2026-12-28; Rev 1.2 locked, Rev 1.3 pinch overlap). Full-spec rebuild in place of the 2026-11-15 sandbox port;
 // the file and class name are kept (spec 46 section 14 item 14).
 // Study class: _AV_03_AVWAPPinchBreakout
 // File: sandbox/_AV_03_AVWAPPinchBreakout.Strategy.CS
@@ -11,7 +11,7 @@
 // Owner approval: Not yet verified
 //
 // ## 2. Provenance
-// Source: specs/trading-idea-catalogue.md heading for AV-03 (with the merged A2-02); specs/strategies/46-av-03-avwap-pinch-breakout.md Rev 1.2.
+// Source: specs/trading-idea-catalogue.md heading for AV-03 (with the merged A2-02); specs/strategies/46-av-03-avwap-pinch-breakout.md Rev 1.3.
 // Taken from the source: the Rules line of the catalogue heading and the locked section 14 decisions of spec 46.
 // Research assumption: the swing anchors are the latest confirmed 60-minute AtrZigZag swing high and low (PRICEACTION on Data2, 3 x ATR(20, 60m)); both AVWAPs are
 // accumulated here from closed 60-minute bars from each extreme bar (the AV-01 pattern, no M-AVWAP). The merged A2-02 daily four-anchor arm is not built here; it runs
@@ -247,8 +247,8 @@
 // journalArm name: AV03LE / AV03SE.
 // logSignal tag: AV-03
 // Skip / flatten lines: AV-03 CFG / ANCHOR / PINCH / BREAK / ARM / EXIT / roll-flatten, and logSkip reasons (section 9).
-// Diagnostics (Verbose, TraceLevel-gated): AV-03 DIAG60 once per closed 60-minute bar (close, high, low, upper, lower, spread, atr60, ratio = spread / ATR14(60m), limit = PinchAtr,
-// tight, overlap = low <= upper && high >= lower, run, b1, H / L anchors) and AV-03 DIAGDAY once per trading day (bars, live, tight, overlap, pinchBars, maxRun, minRatio).
+// Diagnostics (Verbose, TraceLevel-gated, no prices): AV-03 DIAG60 once per closed 60-minute bar in ATR14(60m) units (ratio = spread / ATR, limit = PinchAtr, tight,
+// overlap, closePos, hiOff, loOff, run, anchorReset, b1, H / L anchor time and age) and AV-03 DIAGDAY once per trading day (bars, live, tight, overlap, pinchBars, maxRun, minRatio).
 // How to turn logging on: engines manual section 1.5 (TraceLevel Journal). Do not paste that section.
 //
 // ## 22. Notes
@@ -523,7 +523,10 @@ namespace PowerLanguage.Function
 		public double DiagLower { get; private set; }
 		public double DiagRatio { get; private set; }          // (upper - lower) / ATR14(60m)
 		public bool DiagTight { get; private set; }            // upper - lower <= pinchAtr x ATR14(60m)
-		public bool DiagOverlap { get; private set; }          // low <= upper && high >= lower (the bar's range overlaps the AVWAP band)
+		public bool DiagOverlap { get; private set; }
+		public bool DiagAnchorReset { get; private set; }      // a new anchor was adopted (and reset the run) since the previous 60-minute bar
+		public string DiagWhy { get; private set; }            // why the bar is not live (warmup reason), else null
+		private bool m_anchorResetPending;          // low <= upper && high >= lower (the bar's range overlaps the AVWAP band)
 		public int DayBars { get; private set; }
 		public int DayLive { get; private set; }
 		public int DayTight { get; private set; }
@@ -539,6 +542,32 @@ namespace PowerLanguage.Function
 		public double Atr { get { return m_atr.Value; } }
 		public DateTime LastBarTime { get { return m_ring.Count > 0 ? m_ring[m_ring.Count - 1].T : DateTime.MinValue; } }
 
+		/// <summary>The DIAG60 body after "time(..)" (spec 46 section 9 diagnostics; Ettienne 2026-12-28: no prices). Every number is an ATR14(60m) multiple,
+		/// a count or a flag: ratio = (upper - lower) / ATR, closePos = (close - lower) / ATR, hiOff = (high - upper) / ATR, loOff = (low - lower) / ATR.</summary>
+		public string DiagLine(double pinchAtr, int pinchBars)
+		{
+			string tail = " run(" + RunBars + "/" + pinchBars + ") anchorReset(" + (DiagAnchorReset ? 1 : 0) + ") b1(" + B1Side + ") H(" + AnchorDiag(High) + ") L(" + AnchorDiag(Low) + ")";
+			if (!DiagLive) return "live(0) why(" + (DiagWhy ?? "no bar") + ")" + tail;
+			double atr = m_atr.Value;
+			return "live(1) ratio(" + Atr3(DiagRatio) + ") limit(" + Atr3(pinchAtr) + ") tight(" + (DiagTight ? 1 : 0) + ") overlap(" + (DiagOverlap ? 1 : 0)
+				+ ") closePos(" + Atr3((DiagClose - DiagLower) / atr) + ") hiOff(" + Atr3((DiagHigh - DiagUpper) / atr) + ") loOff(" + Atr3((DiagLow - DiagLower) / atr) + ")" + tail;
+		}
+
+		/// <summary>An ATR-unit ratio with 3 decimals (invariant culture); NaN / infinity as text.</summary>
+		public static string Atr3(double v)
+		{
+			if (double.IsNaN(v)) return "NaN";
+			if (double.IsInfinity(v)) return v > 0 ? "+inf" : "-inf";
+			return v.ToString("0.000", CultureInfo.InvariantCulture);
+		}
+
+		/// <summary>An anchor for DIAG60: its extreme time and age in closed 60-minute bars (no price).</summary>
+		public static string AnchorDiag(_Av03Anchor x)
+		{
+			if (!x.Has) return "none";
+			return x.ExtremeTime.ToString(@"yyyy-MM-dd HH\:mm", CultureInfo.InvariantCulture) + " age " + x.Av.Bars;
+		}
+
 		public void ResetRun()
 		{
 			m_ring.Clear(); m_atr.Reset();
@@ -546,6 +575,7 @@ namespace PowerLanguage.Function
 			RollCut = DateTime.MinValue;
 			ResetRunState();
 			Signal = null; Events.Clear();
+			m_anchorResetPending = false;
 		}
 
 		private void ResetRunState()
@@ -590,6 +620,7 @@ namespace PowerLanguage.Function
 			_Av03Anchor a = high ? High : Low;
 			if (B1Side != 0) Events.Add(new _Av03Event("anchor-changed", B1Side, now, "a new swing " + (high ? "high" : "low") + " anchor cancels the break in progress"));
 			ResetRunState();
+			m_anchorResetPending = true;
 			a.Clear();
 			a.Has = true; a.ExtremeTime = extremeTime; a.UsableFrom = confirmTime;
 			a.Px = high ? m_ring[i].H : m_ring[i].L;
@@ -616,6 +647,7 @@ namespace PowerLanguage.Function
 		public void Step(double pinchAtr, int pinchBars, int dtL, double daL, int dtS, double daS, double tick)
 		{
 			Signal = null;
+			DiagAnchorReset = m_anchorResetPending; m_anchorResetPending = false; DiagWhy = null;
 			DiagLive = DiagTight = DiagOverlap = false; DiagClose = DiagHigh = DiagLow = DiagUpper = DiagLower = DiagRatio = double.NaN;
 			if (m_ring.Count == 0) return;
 			_Av03Bar b = m_ring[m_ring.Count - 1];
@@ -624,6 +656,7 @@ namespace PowerLanguage.Function
 			if (!High.Live(b.T) || !Low.Live(b.T) || double.IsNaN(atr) || !(atr > 0))
 			{
 				string why = double.IsNaN(atr) || !(atr > 0) ? "ATR14(60m) not ready" : !High.Has || !Low.Has ? "no confirmed swing " + (!High.Has ? "high" : "low") + " anchor" : "an anchor AVWAP is not usable yet";
+				DiagWhy = why;
 				if (B1Side != 0) Events.Add(new _Av03Event("no-follow-through", B1Side, b.T, "break 2 cannot be read: " + why));
 				ResetRunState();
 				Events.Add(new _Av03Event("warmup", 0, b.T, why));
@@ -701,7 +734,7 @@ namespace PowerLanguage.Strategy
 		public enum EDirection { WithTrend, Both }                               // default WithTrend (sweep: Both)
 
 		private const string ID = "AV-03";
-		private const string RulesVersion = "spec46-rev1.2";
+		private const string RulesVersion = "spec46-rev1.3";
 
 		[Input] public ESide Side { get; set; }
 		[Input] public EDirection Direction { get; set; }
@@ -933,26 +966,11 @@ namespace PowerLanguage.Strategy
 		}
 
 		/// <summary>Verbose (TraceLevel-gated) per closed 60-minute bar, once per Data2 bar: why a pinch run does or does not build (spec 46 section 4 step 2).
-		/// ratio = (upper - lower) / ATR14(60m); tight = ratio &lt;= PinchAtr; overlap = low &lt;= upper &amp;&amp; high &gt;= lower; run = RunBars after this bar.</summary>
+		/// No prices: the body is _Av03Setup.DiagLine (ATR14(60m) ratios, counts and flags; Ettienne 2026-12-28).</summary>
 		private void logDiag60()
 		{
 			if (!traceOn(ETraceLevel.Verbose)) return;
-			string t = _Av03Rules.Clock(ToEastern(m_st.LastBarTime).TimeOfDay);
-			string a = " H(" + anchorDiag(m_st.High) + ") L(" + anchorDiag(m_st.Low) + ")";
-			if (!m_st.DiagLive)
-			{
-				trace(ETraceLevel.Verbose, ID + " DIAG60 time(" + t + " ET) close(" + _Av03Rules.Num(m_st.DiagClose) + ") live(0) atr60(" + _Av03Rules.Num(m_st.Atr) + ") run(" + m_st.RunBars + ")" + a);
-				return;
-			}
-			trace(ETraceLevel.Verbose, ID + " DIAG60 time(" + t + " ET) close(" + _Av03Rules.Num(m_st.DiagClose) + ") high(" + _Av03Rules.Num(m_st.DiagHigh) + ") low(" + _Av03Rules.Num(m_st.DiagLow) + ") upper(" + _Av03Rules.Num(m_st.DiagUpper) + ") lower(" + _Av03Rules.Num(m_st.DiagLower)
-				+ ") spread(" + _Av03Rules.Num(m_st.DiagUpper - m_st.DiagLower) + ") atr60(" + _Av03Rules.Num(m_st.Atr) + ") ratio(" + _Av03Rules.Num(m_st.DiagRatio) + ") limit(" + _Av03Rules.Num(PinchAtr)
-				+ ") tight(" + (m_st.DiagTight ? 1 : 0) + ") overlap(" + (m_st.DiagOverlap ? 1 : 0) + ") run(" + m_st.RunBars + "/" + PinchBars + ") b1(" + m_st.B1Side + ")" + a);
-		}
-
-		private static string anchorDiag(_Av03Anchor x)
-		{
-			if (!x.Has) return "none";
-			return x.ExtremeTime.ToString(@"yyyy-MM-dd HH\:mm", CultureInfo.InvariantCulture) + " px " + _Av03Rules.Num(x.Px) + " avwap " + _Av03Rules.Num(x.Av.Value) + " bars " + x.Av.Bars;
+			trace(ETraceLevel.Verbose, ID + " DIAG60 time(" + _Av03Rules.Clock(ToEastern(m_st.LastBarTime).TimeOfDay) + " ET) " + m_st.DiagLine(PinchAtr, PinchBars));
 		}
 
 		/// <summary>Verbose once per trading day (on the first 60-minute bar of the next day): the day's pinch tallies, then reset.</summary>

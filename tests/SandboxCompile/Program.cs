@@ -3619,8 +3619,8 @@ static class Program
 			&& av03.Contains("throw new ArgumentException(\"_AV_03_AVWAPPinchBreakout: invalid inputs"), "AV_03 nested ESide / EDirection; invalid inputs throw");
 		int av03If = av03.IndexOf("#if !AV03_OFFMC", StringComparison.Ordinal), av03RulesAt = av03.IndexOf("internal static class _Av03Rules", StringComparison.Ordinal), av03SetupAt = av03.IndexOf("internal sealed class _Av03Setup", StringComparison.Ordinal), av03ClassAt = av03.IndexOf("public class _AV_03_AVWAPPinchBreakout", StringComparison.Ordinal);
 		Check(av03If > 0 && av03RulesAt > 0 && av03RulesAt < av03If && av03SetupAt > 0 && av03SetupAt < av03If && av03ClassAt > av03If && av03.TrimEnd().EndsWith("#endif", StringComparison.Ordinal), "AV_03 the internal _Av03Rules / _Av03Setup sit outside #if !AV03_OFFMC and the strategy class inside it (tests/Av03Tests)");
-		Check(av03raw.Contains("// Rules version: specs/strategies/46-av-03-avwap-pinch-breakout.md Rev 1.2") && av03.Contains("private const string RulesVersion = \"spec46-rev1.2\";")
-			&& av03raw.Contains("// Chart: Data1 = 1-minute. Data2 = 60-minute (anchors, AVWAPs, pinch). Data3 = 1-day (SMA20, ADV20, AdvDataStream)."), "AV_03 header names spec 46 Rev 1.2; header section 8 chart line");
+		Check(av03raw.Contains("// Rules version: specs/strategies/46-av-03-avwap-pinch-breakout.md Rev 1.3") && av03.Contains("private const string RulesVersion = \"spec46-rev1.3\";")
+			&& av03raw.Contains("// Chart: Data1 = 1-minute. Data2 = 60-minute (anchors, AVWAPs, pinch). Data3 = 1-day (SMA20, ADV20, AdvDataStream)."), "AV_03 header names spec 46 Rev 1.3 (pinch overlap); header section 8 chart line");
 		foreach (string inp in new[] { "Side", "Direction", "AnchorK", "PinchAtr", "PinchBars", "DeltaMinTicksLong", "DeltaMinTicksShort", "DeltaAtrLong", "DeltaAtrShort", "TargetRangeMultLong", "TargetRangeMultShort", "MaxHoldSessions", "NewsExitMinutes", "NoEntryMinutesBeforeFlat", "SizingMode", "AllocationPct", "RiskPct", "MaxAdvPct", "FixedContracts", "AdvDataStream" })
 		{
 			int hi = av03raw.IndexOf("// Input: ", StringComparison.Ordinal);
