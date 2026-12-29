@@ -1,13 +1,13 @@
 ---
 title: "Generic trade-management and exit layer (GX) for entry-only ideas — READY FOR IMPLEMENTATION"
-rev: "1.2 (draft amendment 2026-11-29 CT: §5.4 sizing source; the rest is 1.1 READY FOR IMPLEMENTATION), 1.1 READY FOR IMPLEMENTATION, 2026-11-12 (ET); rev 1.1 = owner answers 07:31 and 07:33 ET: Idx companions on real studies (§4.13), `_GenericExit` in the studies folder with one csproj line and the engine inside it, test strategies in `sandbox/` (§8.1, §8.7), T1 planned from the planned entry (§4.2, §5.1, §8); rev 1.0 = owner instruction 2026-11-12 07:13 ET to complete the spec for implementation; E2 fill-bar protection closed (§4.12), E7 optimiser companions closed (§4.13), §8 rewritten as the Coder hand-off, every remaining PROPOSED item resolved (§10); rev 0.9 = MiniPC E1–E8 native results recorded (scratch `_TestGx*`, §2, §3, §4.9, §5.1, §7, §8, §9); rev 0.8 = owner approval 18:54 ET of the §4.9 other-timeframe rule and the ETrailStart.AtTrigger rename (§4.4, §4.9, §6, §9); rev 0.7 = owner answers 18:18–18:21 ET to Q4, Q5, Q6, Q8, Q9 and the final-target / trail-start unit question (§4.1, §4.2, §4.4, §4.9, §6, §8, §9); rev 0.6 = T1 already passed at the fill ⇒ skip T1, trail all, Info line (owner 09:52 ET, §4.2); rev 0.2 = owner answers of 09:16 ET; rev 0.3 = planned vs actual risk % logging (owner request 09:19 ET, §5.3); rev 0.4 = Q10 answers 09:33 ET (whole-trade MAE, strategy equity only, 1.00 and 1.10 reported separately); rev 0.5 = short side explicit in every stop/target/BE/trail rule (owner 09:34 ET)"
+rev: "1.3 (draft amendment 2026-12-29 CT: §4.14 tick rounding of strategy prices, Decided by Ettienne 2026-12-29 2:27 PM CT and 2:28 PM CT; docs only), 1.2 (draft amendment 2026-11-29 CT: §5.4 sizing source; the rest is 1.1 READY FOR IMPLEMENTATION), 1.1 READY FOR IMPLEMENTATION, 2026-11-12 (ET); rev 1.1 = owner answers 07:31 and 07:33 ET: Idx companions on real studies (§4.13), `_GenericExit` in the studies folder with one csproj line and the engine inside it, test strategies in `sandbox/` (§8.1, §8.7), T1 planned from the planned entry (§4.2, §5.1, §8); rev 1.0 = owner instruction 2026-11-12 07:13 ET to complete the spec for implementation; E2 fill-bar protection closed (§4.12), E7 optimiser companions closed (§4.13), §8 rewritten as the Coder hand-off, every remaining PROPOSED item resolved (§10); rev 0.9 = MiniPC E1–E8 native results recorded (scratch `_TestGx*`, §2, §3, §4.9, §5.1, §7, §8, §9); rev 0.8 = owner approval 18:54 ET of the §4.9 other-timeframe rule and the ETrailStart.AtTrigger rename (§4.4, §4.9, §6, §9); rev 0.7 = owner answers 18:18–18:21 ET to Q4, Q5, Q6, Q8, Q9 and the final-target / trail-start unit question (§4.1, §4.2, §4.4, §4.9, §6, §8, §9); rev 0.6 = T1 already passed at the fill ⇒ skip T1, trail all, Info line (owner 09:52 ET, §4.2); rev 0.2 = owner answers of 09:16 ET; rev 0.3 = planned vs actual risk % logging (owner request 09:19 ET, §5.3); rev 0.4 = Q10 answers 09:33 ET (whole-trade MAE, strategy equity only, 1.00 and 1.10 reported separately); rev 0.5 = short side explicit in every stop/target/BE/trail rule (owner 09:34 ET)"
 status: "READY FOR IMPLEMENTATION (owner, 2026-11-12 07:13 ET, verbatim: \"Alright, you can recheck the tests left and please complete the spec so @Coder can start implementing strategies from it\"). Docs only; code follows in GX-1 to GX-5 (§8). Every rule is either owner-approved (quoted), marked \"Analyst decision (2026-11-12), owner may override\", or an implementation-build acceptance check run by Analyst (§8.4). Owner answers of 07:31 ET applied in rev 1.1. Owner placement rule 07:33 ET applied: `_GenericExit` (with the shared engine) in the studies folder with one csproj line, test strategies in `sandbox/` with none (§8.7). Scratch `_TestGx*` cleanup awaits owner approval."
 requested_by: "Ettienne Hugo, 2026-11-11 09:02 ET (verbatim below)"
 code_refs: "origin/main @ 47ffda2 (2026-11-10). Batch-1 framework references are to PR #117 (branch feat/strategy-specs-batch1, specs/strategies/00-programme-overview.md rev 1.6) and the M-PORT add-legs draft PR #118 (specs/m-port-add-legs-spec.md)."
 holdout: "No price data on or after 2025-01-01 is viewed or reported by anything in this spec. Native checks use data ≤ 31 Dec 2024."
 ---
 
-# Generic trade-management and exit layer (GX), rev 1.2 (draft §5.4 sizing amendment; otherwise rev 1.1 READY FOR IMPLEMENTATION)
+# Generic trade-management and exit layer (GX), rev 1.3 (draft §4.14 tick-rounding amendment; draft §5.4 sizing amendment; otherwise rev 1.1 READY FOR IMPLEMENTATION)
 
 **Owner instruction, 2026-11-12 07:13 ET (verbatim):** *"Alright, you can recheck the tests left and please complete the spec so @Coder can start implementing strategies from it"*
 - → status READY FOR IMPLEMENTATION; Coder starts with GX-1 (§8.1).
@@ -163,7 +163,7 @@ The exit layer must not become a hidden optimiser: its defaults are fixed before
 
 The baseline defaults are owner-approved (§6, 09:16 ET: *"2. Yes, they are good"*), and so is every item quoted below. The enum member lists, the Input names and the non-default mode rules that carry no owner quote are **Analyst decision (2026-11-12), owner may override.** The member order of every enum is part of the contract (§4.13): members are never reordered or removed, only appended.
 
-All prices are rounded to the tick. "R" is the initial 1R: |entry − initial stop| × BPV per contract, using the **widened** stop when the cost floor widens it (P1 rule). After an add, R is re-based (§5). Ints are counts, minutes or clock times, where 0 = off.
+All prices are rounded to the tick by the rules of §4.14 (rev 1.3: the instrument's own tick, an absolute grid, stops and targets away from the entry, entries the harder way). "R" is the initial 1R: |entry − initial stop| × BPV per contract, using the **widened** stop when the cost floor widens it (P1 rule). After an add, R is re-based (§5). Ints are counts, minutes or clock times, where 0 = off.
 
 ### 4.1 Initial stop
 ```csharp
@@ -206,7 +206,7 @@ public enum ETriggerUnit { RMultiple, PercentOfEntry, Ticks, Points, CurrencyPer
 - `Ticks`: d = value × tick.
 - `Points`: d = value price points. ES: 1 point = 4 ticks = $50 per contract.
 - `CurrencyPerContract`: d = value ÷ BigPointValue. The open profit per contract reaches value $. Example: ES $250 ⇒ 5 points.
-- Values must be > 0 when the feature is on. A level that does not land on a tick is rounded **away** from `ref` to the next tick, so a target is never closer than asked. A value ≤ 0 with the feature on is an input error: logged at Error, and the feature is treated as off.
+- Values must be > 0 when the feature is on. A level that does not land on a tick is rounded **away** from `ref` to the next tick, so a target is never closer than asked (rev 1.3: on the absolute tick grid of §4.14.3, `TickGrid.Round(EPriceRole.Target, …)`, which replaces the entry-anchored `RoundAway`). A value ≤ 0 with the feature on is an input error: logged at Error, and the feature is treated as off.
 
 **Inputs:**
 | Input | Type | Default | Meaning |
@@ -431,6 +431,112 @@ E7 (§7.1) showed that the MC optimiser lists only numeric Inputs, not enum Inpu
 - **START line.** The engine logs one Info line at `StartCalc` with every effective GX setting. For each companion pair it prints the Input, the companion and the effective value: `<ID> Info: GX START pkg(<gxPackage>) seed(<ControlSeed>) ... T1Unit(RMultiple) T1UnitIdx(-1) T1UnitEff(RMultiple) ...`. `gxPackage` (§5.3) hashes the **effective** values, so a swept run and an enum-set run with the same effective settings share one package.
 - **Programme rule 9** (PR #117 overview §3; owner 2026-11-10 20:34 ET: *"make sure that they are properly defined as enumerations and not just integers. It makes the inputs slightly easier to understand."*) still holds: the enum Input stays the primary, named setting, and the companion is only an optimiser handle. The exception is owner-approved (07:31 ET, above).
 - **Owner sign-off.** PR #117 overview §10 says *"do not fall back to ints without owner sign-off"*. That sign-off is the 07:31 ET answer quoted above, for test signals and real studies alike.
+
+### 4.14 Tick rounding of strategy prices (rev 1.3 draft, 2026-12-29 CT; Decided by Ettienne 2026-12-29 2:27 PM CT and 2:28 PM CT)
+
+**Ettienne's answers, 2026-12-29 2:27 PM CT** (question card "Batch 17 and tick rounding"): stops *"Away from entry, no fill changes"*; targets *"Away from entry, as the exit code does now"*; scope *"Shared exit code plus the 4 newest strategies first, the rest later"*; entries *"Yes"* (buy limits down, buy stops up).
+**Ettienne, 2026-12-29 2:28 PM CT (verbatim):** *"With any rounding, the rounding should work properly with the big point value and whatnot of the instrument itself. Don't go and round things for stocks and everything, and forex or crypto ultimately it needs to work correctly for all instruments."*
+- → One rule for every asset class: the tick is the instrument's own MultiCharts tick, and the same code runs for futures, stocks, ETFs, spot forex, crypto and indexes (§4.14.2). Read as "don't build the rounding around futures": nothing is rounded with a futures tick, and no asset class is skipped (open item 1 in the PR asks Ettienne to confirm this reading).
+- → Stops and targets round **away from the entry**, entries round **the harder way** (§4.14.3). Programme overview §7.9 item 3 (PROPOSED since rev 1.7) is now decided and points here.
+
+#### 4.14.1 Why, and what it changes in a backtest
+- MultiCharts does **not** round order prices in a backtest. It compares the raw price with the bar and fills a stop at the first real price beyond it. Coder checked the DV-07 run of PR #314 (runId `eba7f331`, 2024 @ES 1-minute): all 18 STOP exits filled at the stop rounded away from the entry (long stop 5071.54299 filled at 5071.50, short stop 5296.76834 at 5297.00); 74 of 74 widened stops on the ARM lines were off the tick grid; all 324 level, upper and waist prices were on it.
+- So a stop rounded away from the entry **changes no backtest fill**. It makes the logged stop, R, `risk$/ct` and the sizer's risk match the price that really triggers. Example: the 2024-02-15 DV-07 **short** (planEntry 5041.25, stop 5048.50469638, high 5048.50, FLATBY −0.34R) rounds to a 5048.75 stop: still no fill, exactly as MultiCharts treated it.
+- A target rounded away from the entry is what `RoundAway` already does (§4.2 values, `_GenericExit:750–760`). Rev 1.3 moves it onto the absolute grid of §4.14.3; the direction is unchanged.
+- Entries rounded the harder way never fill at a price better than the strategy asked for, and a stop entry never triggers before its computed level.
+- Live routing stays out of scope (backtest only, data ≤ 31 Dec 2024). Rounding also makes every sent price a price the exchange accepts, which live trading will need.
+
+#### 4.14.2 The tick: the instrument's own setting, for every asset class
+1. **Source.** `tick = tickSize()` (`_CustomSignal:5023`), resolved once per StartCalc by `resolveTick()` (`:5036`): the Data1 M-INSTR profile tick when `buildProfiles()` built one (already cross-checked against MultiCharts), otherwise `tickFromMinMove(Bars.Info.MinMove, Bars.Info.PriceScale)` (`:5241`). Both are typed `Bars.Info` members; nothing is parsed from strings. GX gets the same value: `exitPlan` sets `mkt.Tick = tickSize()` (`:7706`) and `bar.Tick = m_gxMkt.Tick` (`:8207`); the wrapper `_GenericExit` derives from `_CustomSignal` (`_GenericExit:1749`) and uses the same `tickSize()`.
+2. **MinMove > 1 is normal.** The tick is MinMove / PriceScale, never 1 / PriceScale: ES 25 / 100 = 0.25, 6E 5 / 100000 = 0.00005, a crypto future with a 5-point tick 5 / 1 = 5.
+3. **BigPointValue converts to dollars only.** `risk$/ct = |entry − stop| × Bars.Info.BigPointValue`; the cost floor in ticks comes from the cost row ÷ (tick × BPV) (M-INSTR §9) and becomes a price distance as `floorTicks × tick` (`FloorDistance`, `_GenericExit:672`). BPV never sets or scales the tick, and the tick never sets the BPV. The same tick with a different BPV gives the same rounded prices and a different `risk$`.
+4. **No asset-class branches and no tick tables.** No code path tests `ESymbolCategory` (or a symbol name) to pick a tick, and no per-asset constant (0.25, 0.01, 1 pip) is coded. The existing futures-only fallback `double tick = mkt.Tick > 0 ? mkt.Tick : 0.25;` in `RawStop` (`_GenericExit:685`) is **removed**: a missing tick there is the startup Error below, never 0.25.
+5. **Invalid tick ⇒ Error, then throw, at startup.** A tick that is NaN, infinite or ≤ 0 is written as an Error line (`tickError`, `_CustomSignal:5249`; `traceAlways`, so it appears whatever `TraceLevel` is) and thrown as `InvalidOperationException` in StartCalc, as `resolveTick()` already does. There is no fallback tick. GX's `ExitMarket.Tick` must equal `tickSize()`; GX code never substitutes its own.
+
+#### 4.14.3 The shared helper `TickGrid` (one helper for GX, `_CustomSignal` and every host)
+A `public static class TickGrid` in `_GenericExit.Strategy.CS` (beside `ExitSession`; compiled in the studies build and linked by `tests/ExitEngineTests` with `GX_OFFMC`). No other rounding helper is added. The PriceAction library is not changed.
+
+**Typed roles and directions** (`EPriceRole`; `longSide` = the trade's side):
+
+| `EPriceRole` | Long trade | Short trade | Meaning |
+|---|---|---|---|
+| `Stop` (initial, widened, break-even, trail, handover) | **down** | **up** | away from the entry: never tighter than computed |
+| `Target` (T1, final target, any limit exit) | **up** | **down** | away from the entry: never closer than computed |
+| `LimitEntry` | buy limit **down** | sell limit **up** | harder to fill, never a better price than asked |
+| `StopEntry` | buy stop **up** | sell stop **down** | harder to trigger, never earlier than asked |
+
+Market entries carry no order price. Their planned entry is the bar price the spec names (usually a close), which is already on the grid, so the tolerance snap below leaves it unchanged. If a spec computes a market entry's planned price (not a bar price), it rounds as `StopEntry`, so planned risk is never understated.
+
+**Algorithm** (`TickGrid.Round(EPriceRole role, bool longSide, double px, double tick)`, built on `Down(px, tick)` and `Up(px, tick)`):
+1. `q = px / tick` (price in grid steps; absolute grid anchored at 0, never at the entry).
+2. **Scaled tolerance:** `tol = max(1e-9, 1.5e-14 × |q|)`. 1.5e-14 is about 68 ulps of `q`, so a price that is on the grid but carries float noise from arithmetic (5048.5 + 1e-12) snaps to its own step instead of moving a whole tick, for tiny ticks and large prices alike: BTC at 98,765.43 with a 0.01 tick is `q` ≈ 9.9e6 (`tol` ≈ 1.5e-7 step); a 1e-8 tick at 0.00002137 is `q` ≈ 2,137 (`tol` = 1e-9 step). The fixed `1e-9` alone (as in the SW-01 / OF-01 helpers) is below the float error once `q` passes about 1e7, which is why the term scales.
+3. `n0 = Math.Round(q)`; if `|q − n0| ≤ tol`, then `n = n0` (already on the grid). Otherwise `n = Math.Floor(q)` for down, `Math.Ceiling(q)` for up. `n` is a `long`.
+4. **Representation without drift:** `px′ = (double)(n × tickDec)` in `decimal`, where `tickDec = (decimal)Math.Round(tick, d)` and `d = TickDecimals(tick)` is the smallest `d` in 0..15 with `|Math.Round(tick, d) − tick| ≤ 1e-9 × tick` (0.25 → 2, 0.00005 → 5, 0.015625 → 6, 1e-8 → 8, 5 → 0). The result is the double nearest the exact grid price, the same double that parsing the printed price gives, so equal grid prices compare equal (`!=` in the BE and trail updates, `_GenericExit:1541`, `:1570`, stays exact) and `TickGrid.Round` is idempotent. `tickDec` and `d` are computed once per tick.
+5. **Guards.** `px` NaN or infinite ⇒ returns NaN, and the caller's existing NaN check applies (`exitPlan` rejects at Error, `_CustomSignal:7693–7697`; host `StopOk` returns false ⇒ Info skip). `|q| > 1e13` (more grid steps than a double resolves within the tolerance; `tol` would pass 0.15 step) ⇒ one Error line naming the price, tick and `q`, then `InvalidOperationException`. No real symbol is near it (BTC at 1e5 on a 0.01 tick is 1e7). A tick with no exact decimal form within 15 places (a PriceScale with a factor other than 2 or 5) uses `d = 15` and logs one startup Warning (`TICK Warning: tick <t> has no exact decimal form; prices are held to 15 decimals`).
+6. `TickGrid.Validate(tick)` runs where the tick is resolved in StartCalc (the §4.14.2 item 5 check) and also caches `d`; it is the one place the startup tick rules live.
+
+#### 4.14.4 Order of operations in a host (every price rounded before it is checked or sized)
+1. **Entry price:** `LimitEntry` / `StopEntry` role (market entries: §4.14.3).
+2. **Structural stop:** `Stop` role.
+3. **Widen to the cost floor:** `widened = TickGrid.Round(Stop, longSide, Widen(entry, structural, floorTicks × tick), tick)`. Re-rounding keeps the widened stop on the grid even if the planned entry is not, and only moves it further from the entry, so its distance stays ≥ the floor.
+4. **`StopOk` on both** the rounded structural and the rounded widened stop (≥ 1 tick beyond the planned entry, as each spec's §4 step 3 already requires, e.g. `_Dv06Rules.StopOk` `sandbox/_DV_06_EndOfTrend.Strategy.CS:313`, checked at `:542`). On grid prices the check is exact. A failure is the spec's existing skip, logged at Info with its reason and `risk$/ct` (standing rule).
+5. **Target:** `Target` role, then the spec's existing target check.
+6. **`proposeSize(side, entry, structural, widened)`** (`_CustomSignal:6516`) with the rounded prices, so `risk$ = |entry − widened| × BPV × q` uses the stop that triggers. A size-0 result is the existing Info skip.
+7. **`exitPlan(longSide, plannedEntry, structuralStop, qty, mkt, entryOrderName)`** (`_CustomSignal:7691`) with the rounded prices. `exitPlan` and `InitialStop` round again (idempotent: no change when the host already rounded), so a host that is not yet migrated still gets a stop on the grid from GX.
+
+#### 4.14.5 GX: the live stop and every GX price stay on the grid
+Rounding happens where a price is set or moved; a send passes the stored value and never rounds on its own.
+
+| Site (`origin/main` @ `5392efe`) | Rule |
+|---|---|
+| `RawStop` / `InitialStop` (`_GenericExit:683–698`), used by `exitPlan` (`_CustomSignal:7716`) and the wrapper | Round `RawStop` (`Stop` role), then `Widen` (`:666–670`, stays a pure distance function), then round again. Every `EInitialStop` mode, including `Percent` (entry × (1 ∓ `StopPct`), a fraction) and `EntryProvided`. The 0.25 fallback at `:685` is removed (§4.14.2 item 4). |
+| `ExitSession.HandoverStop` (`_GenericExit:737–740`), called at `_CustomSignal:8179` and by the wrapper at `_GenericExit:2085` | The live stop rebuilt from the fill (fill ∓ planned distance) is rounded with the `Stop` role. |
+| Engine `Open` (`p.Stop = initialStop`, `_GenericExit:826`) | Receives rounded values; no new rule. |
+| Break-even: `BreakEvenStop` (`_GenericExit:1317–1320`) and the move at `:1539–1541` | The BE level (fill ± offset ticks) is rounded with the `Stop` role before the one-way compare. |
+| Trails: `TrailCandidate` (`_GenericExit:1322`; the per-mode candidates from `:1325`), `Tighten` (`:1303–1315`), the move at `:1562–1570`, and the add re-base in `OnAdd` (`:1456`, stop move at `:1470`) | The candidate is rounded with the `Stop` role **before** `Tighten`; `Tighten`'s cap (close ∓ 1 tick) is on the grid because the close is; the one-way rule is unchanged. A candidate at or through the close stays `TRAIL-THROUGH`. |
+| Targets: `RoundAway` (`_GenericExit:750–760`) via `TriggerLevel` (`:776–780`) | Replaced by `TickGrid.Round(Target, …)` on the absolute grid. Same direction; the only difference is when the entry itself is off the grid (`RoundAway` anchors its grid at the entry). |
+| Sends: `gxSendFullStop` (`_CustomSignal:8280`), `gxSendWorkingStop` (`:8284–8292`: the full send at `:8287`, the sized send at `:8290`), the wrapper's `SendStop` (`_GenericExit:2164`) | Send the stored `p.Stop` / `m_wrapPos.Stop` unchanged. A unit test checks every sent stop and limit price is on the grid. |
+| Fill-bar disaster stop (`gxSendFillBarStop`, `_CustomSignal:8072`) | A dollar amount (`m_gxStopDist × BPV`, `:7732–7734`); with rounded prices `m_gxStopDist` is a whole number of ticks. MultiCharts prices it; no rounding of its own. |
+
+Time, session, news, roll and trail-through exits are market orders: no price to round.
+
+#### 4.14.6 Instrument cases the helper must handle (examples; the tick always comes from the symbol, never from this table)
+
+| Case | MinMove / PriceScale | Tick | Example (price → role, side → result) |
+|---|---|---|---|
+| Equity index future (MinMove > 1) | 25 / 100 | 0.25 | 5071.54299 → Stop, long → 5071.50; 5296.76834 → Stop, short → 5297.00; 5048.50469638 → Stop, short → 5048.75 |
+| FX future (MinMove > 1, 5 decimals) | 5 / 100000 | 0.00005 | 1.08437 → Stop, long → 1.08435 |
+| Treasury future (binary fraction) | for example 1 / 64 | 0.015625 | 110.3 → Target, long → 110.3125 |
+| Crypto future (tick > 1) | 5 / 1 | 5 | 97,512 → Stop, short → 97,515 |
+| Stock or ETF at ≥ $1 | 1 / 100 | 0.01 | 450.371 → Stop, short → 450.38 |
+| Sub-dollar or sub-penny stock | 1 / 10000 | 0.0001 | 0.87342 → StopEntry, long → 0.8735 |
+| Spot FX with a fractional pip | 1 / 100000 | 0.00001 | 1.084372 → Target, long → 1.08438; Target, short → 1.08437 |
+| JPY pair | 1 / 1000 | 0.001 | 151.2378 → LimitEntry, long → 151.237; LimitEntry, short → 151.238 |
+| Crypto spot, high price | 1 / 100 | 0.01 | 98,765.437 → StopEntry, long → 98,765.44; StopEntry, short → 98,765.43 |
+| Crypto spot, very small tick | 1 / 100000000 | 0.00000001 | 0.000021375 → Stop, long → 0.00002137 |
+
+MultiCharts holds one MinMove / PriceScale per symbol. Venues whose tick depends on the price (for example US stocks below and above $1) are rounded with the symbol's setting; no price-band table is coded (open item 2 in the PR).
+
+#### 4.14.7 Logging
+- No new skip reasons. Rounding happens before the existing checks, so a skip they cause is the spec's existing Info line with its reason and `risk$/ct`.
+- The startup CFG (or INSTR) line adds `tick(<t>) tickDp(<d>)` once. ARM, EXIT and R lines print prices with `ExitSession.Px` as today; they now print grid prices.
+- Errors: the invalid tick (§4.14.2 item 5) and the `q` limit (§4.14.3 item 5), each one Error line, then a throw. Warning: the non-terminating tick (§4.14.3 item 5), once per run.
+
+#### 4.14.8 Phases (each its own PR, docs first, then code; `PLStudies.csproj` untouched)
+1. **Phase 1, the first implementation PR (Decided by Ettienne 2026-12-29 2:27 PM CT):** `TickGrid` with its tests (§4.14.9); every GX site in §4.14.5; `_CustomSignal` `exitPlan` and the handover; the 0.25 fallback removed; host rounding in the §4.14.4 order in **DV-06** (`sandbox/_DV_06_EndOfTrend.Strategy.CS`), **DV-07**, **SW-04** and **PS-17** (as merged from PRs #314, #315 and #316). Tests that pin stop or target values are updated, with the old and new values listed in the PR. Analyst audits; Tester reruns DV-07 on the same 2024 @ES setup: the fills should match run `eba7f331` (18 STOP, 2 TARGET, 4 FLATBY), with R and `risk$/ct` changing slightly.
+2. **Phase 2:** the other sandbox GX hosts (about 172; Coder's count, re-counted in that PR). Their live stops are already on the grid from Phase 1; this phase rounds each host's entry, structural and widened stops and target before its `StopOk` and `proposeSize`.
+3. **Phase 3:** the 8 root D-10 hosts. Their structural stops are already rounded; they move to `TickGrid` and also round the widened stop, targets and entries.
+4. **Phase 4:** studies that send their own orders: about 27 sandbox studies (only DV-15 rounds today) and the root own-send studies. Local strategy-price helpers move onto `TickGrid` in the same pass (SW-01 `Floor` / `Ceil`, `sandbox/_SW_01_WeeklyBalanceBreak.Strategy.CS:428–429`; OF-01 `RoundDown` / `RoundUp`, `sandbox/_OF_01_StackedImbalanceRetest.Strategy.CS:851–852`; the stop rounding in `_Gate0.Function.CS:1916`). Engines that bin prices for profiles (`_ProfileStats`, `_DvpEngine`) are not strategy prices and are out of scope.
+
+#### 4.14.9 Test matrix (`tests/ExitEngineTests`, off-MC; Phase 1)
+1. **Grid cases.** Every row of §4.14.6 × every `EPriceRole` × long and short × four price cases: exactly on the grid; 0.3 tick above a grid step; 0.3 tick below; on the grid with float noise (± 1e-12 relative). Expected: the step `n` and exact double equality with `double.Parse` of the printed grid price (invariant culture). On-grid and noisy-on-grid inputs never move.
+2. **Idempotence:** `Round(Round(x)) == Round(x)` for every case in item 1.
+3. **BPV independence:** the same tick with BPV 50, 1 and 100,000 gives the same prices; `risk$` scales with BPV.
+4. **Order of operations:** an off-grid planned entry and structural stop give a widened stop on the grid with distance ≥ `floorTicks × tick`; `StopOk` passes and fails exactly at 1 tick; `proposeSize` gets the rounded widened stop (ES floor 14 ticks, a 6E floor 18 ticks, a stock with no cost row: no floor, startup Warning as today).
+5. **GX sites:** the initial stop for every `EInitialStop` mode, `HandoverStop` from an off-grid distance, break-even with offsets 0 and 2, each `ETrailMode` candidate, and `TriggerLevel` targets are on the grid and move the right way, long and short. A spy on the order sends checks every sent stop and limit price is on the grid.
+6. **Invalid ticks:** 0, −0.25, NaN and +∞ give the Error line and an exception from `Validate`; `|q| > 1e13` gives the Error line and an exception; a tick of 1/3 gives `d = 15` and one Warning.
+7. **DV-07 regression (2024 data):** the 2024-02-15 short stop 5048.50469638 rounds to 5048.75, and the 18 STOP fills of run `eba7f331` equal the stop rounded with the `Stop` role (the fill table is copied into the test as fixed values; no data after 2024).
+8. **SandboxCompile and RepoLint** pass, with any floor or lint count change explained in the PR.
 
 ## 5. R accounting, adds and Portfolio Trader compatibility
 - **R definition.** Initial 1R = |entry fill − initial (widened) stop| × BPV × contracts. Embedded: the structural `pm.R$` and widened `pm.R$w` exactly as `portfolioArm` publishes them.
@@ -768,7 +874,7 @@ Not Inputs: the cost floor (M-INSTR), the 1% budget (P1), `ControlSeed` (CS-8, 1
 Each item is long **and** short unless it is side-free.
 1. **Initial stop:** every `EInitialStop` mode's level; the cost floor (ES 14, NQ 19 ticks) widens a closer stop; `AtrMultiple` is the default; `SignalBarExtreme` long/short levels; the invalid-setting fallback to `AtrMultiple` with its Error line (§4.1).
 2. **Fill-bar disaster distance (§4.12):** the $ per contract amount for each mode from a bar close; level-based modes take the larger of the long and short distances; never below the cost floor; the explicit wrapper initial stop of a distance-based mode equals fill ∓ the previous flat bar's distance; the handover sequence flat → in position → flat (disaster called only while flat).
-3. **`ETriggerUnit` levels** for T1, break-even, the final target and the trail start: each unit; rounding away from the entry; value ≤ 0 with the feature on ⇒ Error, feature off.
+3. **`ETriggerUnit` levels** for T1, break-even, the final target and the trail start: each unit; rounding away from the entry; value ≤ 0 with the feature on ⇒ Error, feature off. Rev 1.3: plus the §4.14.9 tick-rounding matrix (every asset class, every `EPriceRole`, both sides).
 4. **Defaults reproduce rev 0.6:** `FinalTargetValue` 0 ⇒ no final target; `TrailStart = AtTrigger` with `RMultiple` 1.0 ⇒ starts at +1R (long) / −1R (short).
 5. **T1 quantity** (§4.2): q = 1, 2, 3, 5 with `T1ScalePct` 0, 0.33, 0.5 and 1; `SingleLotMode`; planned T1 and final target from the planned entry and planned R (not from the fill); T1-SKIPPED when the actual fill is at or beyond the planned T1 ⇒ no T1, trail all, Info line, `t1Skipped` = 1, and not when it is short of it; the planned T1 is unchanged by a fill away from the plan; `SingleTarget` with the planned final target passed; the wrapper's plan source: valid `pm.gxPlanEntry`/`pm.gxPlanStop` ⇒ `plan`, missing, non-finite, wrong side or written after the fill ⇒ `fill` with the Info line once per run.
 6. **Break-even and trail:** `AfterT1` and its fallback to `AtTrigger` when no T1 exists (both BE and trail start, Info once); one-way rules; the cap one tick inside the last close; `TRAIL-THROUGH`.
@@ -905,6 +1011,7 @@ Regression: G0, D9a and the existing suites unchanged, because GX is inert unles
 - No owner question is open. The 07:31 and 07:33 ET answers closed the three rev 1.0 questions (Idx on real studies, the csproj line, the planned T1). The 15:28 ET answer set the flat-by deadline (§4.6). The 16:03 ET answer anchors the embedded fill-bar stop at the fill (§4.12). The 2026-11-15 11:28 ET answer makes that deadline the instrument's exchange clock.
 
 ## 10. Revision history
+- **1.3 draft amendment (2026-12-29 CT, docs only).** Decided by Ettienne 2026-12-29 2:27 PM CT (stops and targets round away from the entry, entries the harder way, Phase 1 scope = GX, `_CustomSignal`, DV-06, DV-07, SW-04 and PS-17) and 2:28 PM CT (rounding must be correct for every instrument). New §4.14: the tick is `tickSize()` (MinMove / PriceScale through typed `Bars.Info`, or the M-INSTR profile tick) for every asset class, BigPointValue for dollars only, no asset-class branches or tick tables, and the `RawStop` 0.25 fallback (`_GenericExit:685`) removed; one shared `TickGrid` helper with typed `EPriceRole`, an absolute grid with a scaled tolerance (`max(1e-9, 1.5e-14 × |q|)`) and a `decimal` result so grid prices do not drift; host order round → widen → re-round → `StopOk` on both → `proposeSize`; every GX site that sets or moves the live stop (initial, handover, break-even, trail, add re-base) and the targets; Error and throw for an invalid tick or `|q| > 1e13`; instrument cases (ES, 6E, a binary-fraction tick, a 5-point crypto future, stocks at 0.01 and 0.0001, spot FX at 0.00001 and JPY at 0.001, crypto spot at 0.01 and 1e-8); four phases; the test matrix. §4.2 values (line 209), the price rule above §4.1 and §8.3 item 3 point to §4.14. Programme overview §7.9 item 3 is decided (rev 1.76). Line citations checked against `origin/main` @ `5392efe`.
 - **Percent inputs are fractions (0–1), per PR #200** (2026-12-13). `StopPct`, `T1ScalePct` (double, default 0.5, range 0–1) and the `PercentOfEntry` trigger values are fractions; the /100 in their formulas is dropped. `StopLossPct`, `BreakEvenPct`, `TrailingStopActivationPct`, `TrailingStopPct` and `TargetPct` of `_StopsAndTargets` are fractions too. The §5.3 report fields (`plannedRiskPct`, `actualRiskPct`, `realizedPnlPct`) are outputs, still written in percent units. Native results recorded in §7 keep the input values as entered at the time.
 - **1.2 draft amendment (2026-11-29 CT, docs only).** Decision decided by Ettienne 2026-11-29 20:31 CT (t769u). New §5.4: GX hosts carry the shared three-cap size (programme overview rev 1.12 §7.8); `gxArmEntry`'s 1% `TradeBudgetFraction` sizing is superseded (that constant stays as the 1% skip and the over-budget Warning); the wrapper is unchanged.
 - **1.2 draft amendment (2026-11-30, docs only).** Coder review of #159: `gxArmEntry` is a test-host placeholder, not a sizing rule; the signature is `gxArmEntry(longSide, entry, structuralStop, plannedStop, int qty)` calling `portfolioArm(side, entry, structuralStop, qty, plannedStop)`, and the TestHost Sends that same qty. The §5.2 over-budget Warning is the fixed 1% constant (`_GenericExit` uses `TradeBudgetFraction`, not a literal 0.01). The named 1% skips are `PortMmConfig.maxTradeRisk` in PT and the `sizeForRisk` / `proposeSize` widened-risk check on a chart.
