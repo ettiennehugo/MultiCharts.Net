@@ -113,7 +113,8 @@
 // Survivorship: Not applicable
 // Rolls: rollResetOn(1) clears the level and any pending order (multi-day levels reset at rolls); no entry on a roll-window day (IsRollWindow(day) || rollOn(1)).
 // Data quality: a breakout whose box profile covers less than 95% of the box bars is skipped (no-profile). Most breakouts complete outside RTH (synthetic replay about two thirds).
-// Other: the first-send check also judges the check bar's own range: a trade through the level on that bar spends it (the 09:45 bar is one of the 09:31-09:45 touches).
+// Other: the first-send check also judges the check bar's own range: a trade through the level on that bar spends it (crossed-before-window; the 09:45 bar is one of the 09:31-09:45
+// touches); once the check passes, a touch on that bar that only reaches the level is the first touch (Limit: touch-unfilled before any send; Hl: the touch bar).
 //
 // ## 17. Parameters
 // Strategy inputs besides the inherited TraceLevel are listed below.
@@ -519,6 +520,7 @@ namespace PowerLanguage.Function
 		public int Hl = HlNone;
 		public DateTime TouchDay = DateTime.MinValue;
 		public int FiveCount;
+		public bool SkipTouchBucket;  // the touch bar is inside a 5-minute bucket: that bucket is not one of the HlBars bars after it
 		public double StopPx = double.NaN;
 
 		public readonly List<string> Events = new List<string>();   // "key|detail"
@@ -535,7 +537,7 @@ namespace PowerLanguage.Function
 			if (Working) Act |= _Ps13Act.Disarm;
 			Side = 0; Level = BoxH = BoxL = Structural = Widened = Target = double.NaN;
 			ArmDay = CountedDay = CheckedDay = DateTime.MinValue; Sessions = 0; FtMet = false; Crossed = false;
-			Working = false; Sent = false; Q = 0; Hl = HlNone; TouchDay = DateTime.MinValue; FiveCount = 0; StopPx = double.NaN;
+			Working = false; Sent = false; Q = 0; Hl = HlNone; TouchDay = DateTime.MinValue; FiveCount = 0; SkipTouchBucket = false; StopPx = double.NaN;
 		}
 
 		public void Begin() { Events.Clear(); Act = _Ps13Act.None; }
@@ -652,7 +654,13 @@ namespace PowerLanguage.Function
 				preCheck(b, touch, through);
 				return;
 			}
-			if (!checkedToday && !check(b)) return;
+			if (!checkedToday)
+			{
+				if (!check(b)) return;
+				// Section 4 step 6 (Analyst audit of #311): this session's check has run, so the first-send bar's own touch (one that only reaches the level;
+				// a trade through it failed the check) is the first touch: spent before any send, no limit was resting.
+				if (touch) { clear("touch-unfilled", "first touch on this session's first-send bar (after the check), limit not resting: level spent"); return; }
+			}
 			send(b, size, was);
 		}
 
@@ -683,10 +691,18 @@ namespace PowerLanguage.Function
 			if (b.Blackout) { ev("event-blackout", Px() + " " + what + " paused (tier-1 blackout -2/+10): level kept"); return; }
 			if (b.News) { ev("news", Px() + " " + what + " paused (NewsExitMinutes window): level kept"); return; }
 			int q = size(Side, Entry);
-			if (q < 1) { ev("size-0", Px() + " " + what + " not sent: sizer q 0 (see the SIZE line for the binding cap): level kept"); return; }
+			if (q < 1) { ev("size-0", Px() + " " + what + " not sent: sizer q 0 (the binding cap is named by proposeSize's own size 0 (<cap>) line and its SIZE Info qA / qR / qV / bind detail on this bar): level kept"); return; }
 			Q = q; Working = true;
 			Act |= HlMode ? _Ps13Act.SendStop : _Ps13Act.SendLimit;
 			if (!Sent) { Sent = true; Act |= _Ps13Act.Plan; }
+		}
+
+		/// <summary>Section 4 step 7: the touch bar (RTH, at or after 09:45 ET) spends the level and starts the HL wait. HlBars counts the completed RTH 5-minute bars
+		/// after the touch bar: the bucket that holds a touch bar in its middle is not counted and cannot be the HL (it still counts as hl-failed and as the previous bar).</summary>
+		private void startHl(_Ps13Bar b)
+		{
+			Hl = HlWait; TouchDay = b.Day; FiveCount = 0; Act |= _Ps13Act.HlTouch;   // the touch spends the level: only this Hl setup remains
+			SkipTouchBucket = ((int)b.CloseEt.TotalMinutes) % 5 != 0;
 		}
 
 		private void hl(_Ps13Bar b, Func<int, double, int> size, bool was, bool touch, bool through)
@@ -698,11 +714,11 @@ namespace PowerLanguage.Function
 				{
 					if (b.RollWindow) { clear("roll-window", "first touch on a roll-window day (Hl variant): level spent"); return; }
 					if (!b.EntryOpen) { clear("touch-unfilled", "first RTH touch after the entry cut-off (Hl variant): level spent"); return; }
-					Hl = HlWait; TouchDay = b.Day; FiveCount = 0; Act |= _Ps13Act.HlTouch;   // the touch spends the level: only this Hl setup remains
+					startHl(b);
 					return;
 				}
 				if (b.RollWindow || !win(b)) { preCheck(b, touch, through); return; }
-				if (!checkedToday) check(b);
+				if (!checkedToday && check(b) && touch) startHl(b);   // Analyst audit of #311: the first-send bar's own touch starts the HL wait (section 4 step 7)
 				return;
 			}
 			if (Hl == HlWait)
@@ -710,8 +726,9 @@ namespace PowerLanguage.Function
 				if (b.RollWindow) { clear("roll-window", "roll-window day while waiting for the HL: level spent"); return; }
 				if (b.Rth && !b.EntryOpen) { clear("hl-timeout", "no HL before the entry cut-off: level spent"); return; }
 				if (!b.FiveDone) return;
-				FiveCount++;
 				if (_Ps13Rules.HlFailed(Side, b.FiveClose, Level)) { clear("hl-failed", "5-minute close(" + _Ps13Rules.Num(b.FiveClose) + ") back through the level before the HL: level spent"); return; }
+				if (SkipTouchBucket) { SkipTouchBucket = false; return; }   // the touch bar's own 5-minute bucket is not after the touch bar
+				FiveCount++;
 				if (_Ps13Rules.HlOk(Side, b.FiveHigh, b.FiveLow, b.FiveClose, b.PrevFiveHigh, b.PrevFiveLow, Level))
 				{
 					double entry = _Ps13Rules.HlStopPrice(Side, b.FiveHigh, b.FiveLow, Tick);

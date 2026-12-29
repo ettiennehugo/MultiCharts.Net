@@ -130,6 +130,55 @@ static partial class Program
 			StepAt(k, Bar(s, 0, 9, 47, 0, 3, 1));
 			Check(!k.Live && Has(k, "touch-unfilled"), p + "an RTH touch after the check with no limit resting still spends the level (first touch)");
 
+
+			// Analyst audit of #311: once this session's first-send check passes, the first-send bar's own touch (reaching the level, not through it) is the first touch
+			k = NewBook();
+			ArmAt(k, s, Bar(s, 0, 1, 0, 3, 8, 6));
+			StepAt(k, Bar(s, 0, 9, 45, 0, 3, 2));
+			Check(!k.Live && Has(k, "touch-unfilled") && !Sent(k) && s_sizeCalls == 0, p + "first-send bar: an exact touch at 09:45 after the check passes spends the level (touch-unfilled), nothing sent or sized");
+			k = NewBook();
+			ArmAt(k, s, Bar(s, 0, 1, 0, 3, 8, 6));
+			StepAt(k, Bar(s, 0, 9, 50, 0, 3, 2));
+			Check(!k.Live && Has(k, "touch-unfilled") && !Sent(k), p + "first-send bar at 09:50 (no 09:45 bar): an exact touch spends the level");
+			k = NewBook();
+			ArmAt(k, s, Bar(s, 0, 1, 0, 3, 8, 6));
+			StepAt(k, Bar(s, 0, 9, 45, 2, 4, 3));
+			StepAt(k, Bar(s, 0, 15, 30, 2, 4, 3));
+			Check(k.Live && Has(k, "entry-paused"), p + "resend: entry-paused at the cut-off");
+			s_sizeCalls = 0;
+			StepAt(k, Bar(s, 1, 10, 0, 0, 3, 2));
+			Check(!k.Live && Has(k, "touch-unfilled") && !Sent(k) && s_sizeCalls == 0, p + "later session's first send after entry-paused: an exact touch on the resend bar spends the level, no resend");
+			k = NewBook();
+			ArmAt(k, s, Bar(s, 0, 1, 0, 3, 8, 6));
+			var bt = Bar(s, 0, 9, 45, 0, 3, 2); bt.Blackout = true;
+			StepAt(k, bt);
+			Check(!k.Live && Has(k, "touch-unfilled") && !Has(k, "event-blackout") && !Sent(k), p + "blackout first-send bar: the check passes and the bar's own exact touch spends the level");
+			k = NewBook(true);
+			ArmAt(k, s, Bar(s, 0, 2, 0, 3, 8, 6));
+			StepAt(k, Bar(s, 0, 9, 45, 0, 3, 1));
+			Check(k.Live && k.Hl == _Ps13Book.HlWait && (k.Act & _Ps13Act.HlTouch) != 0 && k.CheckedDay == D0 && !Sent(k), p + "Hl: an exact touch on the first-send bar starts the HL wait");
+			k = NewBook(true);
+			ArmAt(k, s, Bar(s, 0, 2, 0, 3, 8, 6));
+			StepAt(k, Bar(s, 0, 9, 45, -0.25, 3, 1));
+			Check(!k.Live && Has(k, "crossed-before-window"), p + "Hl: a trade through on the first-send bar is still a crossing (crossed-before-window)");
+
+			// Hl: HlBars counts the 5-minute bars after the touch bar; the bucket holding a mid-bucket touch is neither counted nor the HL
+			k = NewBook(true);
+			ArmAt(k, s, Bar(s, 0, 2, 0, 3, 8, 6));
+			StepAt(k, Bar(s, 0, 9, 45, 2, 4, 3));
+			StepAt(k, Bar(s, 0, 9, 52, 0, 3, 1));
+			Check(k.Hl == _Ps13Book.HlWait && k.SkipTouchBucket, p + "Hl: a 09:52 touch is inside the 09:55 bucket");
+			for (int i = 0; i <= 6; i++)
+			{
+				var fh = Bar(s, 0, 9, 55 + 5 * i, 0.5, 3, 2); fh.FiveDone = true; fh.FiveHigh = s > 0 ? Lv + 3 : Lv - 0.5; fh.FiveLow = s > 0 ? Lv + 0.5 : Lv - 3; fh.FiveClose = fh.Close;
+				if (i == 0) { fh.PrevFiveHigh = s > 0 ? Lv + 2 : Lv + 0.25; fh.PrevFiveLow = s > 0 ? Lv - 0.25 : Lv - 2; }   // would be an HL if counted
+				else { fh.PrevFiveHigh = s > 0 ? Lv + 4 : Lv - 1; fh.PrevFiveLow = s > 0 ? Lv + 1 : Lv - 4; }
+				StepAt(k, fh);
+				if (i == 0) Check(k.Hl == _Ps13Book.HlWait && !Sent(k) && k.FiveCount == 0 && !k.SkipTouchBucket, p + "Hl: the touch bucket (09:55) is not counted and cannot be the HL");
+				else if (i < 6) Check(k.Hl == _Ps13Book.HlWait && k.FiveCount == i, p + "Hl: " + i + " 5-minute bars counted after the touch bucket");
+			}
+			Check(!k.Live && Has(k, "hl-timeout"), p + "Hl: six 5-minute bars after the touch bucket without an HL -> hl-timeout");
+
 			// size-0 keeps the level and retries
 			k = NewBook();
 			ArmAt(k, s, Bar(s, 0, 1, 0, 3, 8, 6));
@@ -221,8 +270,8 @@ static partial class Program
 			ArmAt(k, s, Bar(s, 0, 2, 0, 3, 8, 6));
 			StepAt(k, Bar(s, 0, 9, 45, 2, 4, 3));
 			Check(k.Live && !Sent(k) && k.CheckedDay == D0, p + "Hl: the first-send check applies, no resting limit");
-			StepAt(k, Bar(s, 0, 9, 52, 0, 3, 1));
-			Check(k.Hl == _Ps13Book.HlWait && (k.Act & _Ps13Act.HlTouch) != 0, p + "Hl: the first RTH touch after 09:45 starts the HL wait (the touch spends the level)");
+			StepAt(k, Bar(s, 0, 9, 50, 0, 3, 1));
+			Check(k.Hl == _Ps13Book.HlWait && (k.Act & _Ps13Act.HlTouch) != 0 && !k.SkipTouchBucket, p + "Hl: the first RTH touch after 09:45 starts the HL wait (the touch spends the level)");
 			var f1 = Bar(s, 0, 9, 55, 0.5, 3, 2); f1.FiveDone = true; f1.FiveHigh = s > 0 ? Lv + 3 : Lv - 0.5; f1.FiveLow = s > 0 ? Lv + 0.5 : Lv - 3; f1.FiveClose = f1.Close;
 			f1.PrevFiveHigh = s > 0 ? Lv + 2 : Lv + 0.25; f1.PrevFiveLow = s > 0 ? Lv - 0.25 : Lv - 2;
 			StepAt(k, f1);
@@ -232,10 +281,10 @@ static partial class Program
 			k = NewBook(true);
 			ArmAt(k, s, Bar(s, 0, 2, 0, 3, 8, 6));
 			StepAt(k, Bar(s, 0, 9, 45, 2, 4, 3));
-			StepAt(k, Bar(s, 0, 9, 52, 0, 3, 1));
+			StepAt(k, Bar(s, 0, 9, 50, 0, 3, 1));
 			for (int i = 1; i <= 6; i++)
 			{
-				var fb = Bar(s, 0, 9, 52 + 5 * i, 0.5, 3, 2); fb.FiveDone = true; fb.FiveHigh = s > 0 ? Lv + 3 : Lv - 0.5; fb.FiveLow = s > 0 ? Lv + 0.5 : Lv - 3; fb.FiveClose = fb.Close;
+				var fb = Bar(s, 0, 9, 50 + 5 * i, 0.5, 3, 2); fb.FiveDone = true; fb.FiveHigh = s > 0 ? Lv + 3 : Lv - 0.5; fb.FiveLow = s > 0 ? Lv + 0.5 : Lv - 3; fb.FiveClose = fb.Close;
 				fb.PrevFiveHigh = s > 0 ? Lv + 4 : Lv - 1; fb.PrevFiveLow = s > 0 ? Lv + 1 : Lv - 4;   // no HL (lower low / higher high)
 				StepAt(k, fb);
 				if (i < 6) Check(k.Hl == _Ps13Book.HlWait, p + "Hl: still waiting after " + i + " 5-minute bars");
@@ -245,7 +294,8 @@ static partial class Program
 			ArmAt(k, s, Bar(s, 0, 2, 0, 3, 8, 6));
 			StepAt(k, Bar(s, 0, 9, 45, 2, 4, 3));
 			StepAt(k, Bar(s, 0, 9, 52, 0, 3, 1));
-			var ff = Bar(s, 0, 9, 55, -1, 3, -0.25); ff.FiveDone = true; ff.FiveHigh = s > 0 ? Lv + 3 : Lv + 1; ff.FiveLow = s > 0 ? Lv - 1 : Lv - 3; ff.FiveClose = ff.Close;
+			// after a 09:52 touch: the touch bucket's own close back through the level still fails
+			var ff = Bar(s, 0, 9, 55, -1, 3, -0.25);ff.FiveDone = true; ff.FiveHigh = s > 0 ? Lv + 3 : Lv + 1; ff.FiveLow = s > 0 ? Lv - 1 : Lv - 3; ff.FiveClose = ff.Close;
 			StepAt(k, ff);
 			Check(!k.Live && Has(k, "hl-failed"), p + "Hl: a 5-minute close back through the level -> hl-failed");
 		}
