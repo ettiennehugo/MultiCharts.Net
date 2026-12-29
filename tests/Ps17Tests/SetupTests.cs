@@ -178,6 +178,19 @@ static partial class Program
 			Check(k.State == _Ps17Book.Done && Has(k, "size-0") && !Sent(k), p + "size-0 at the HL spends the setup");
 			s_q = 2;
 
+			// size-0 on a working-stop resend (decision 3): the setup is spent, the stop is cancelled (GX disarmed) and never re-sent, unlike PS-13 which kept the level
+			k = Touched(s);
+			Step(k, F(s, 0, 12, 10, 1.5, 4, 3, 1, 4), Scans(Cand(s)));
+			Check(Sent(k) && k.Q == 2 && s_sizeCalls == 1, p + "resend size-0 setup: HL stop sent at q 2");
+			s_q = 0;
+			Step(k, M(s, 0, 12, 11, 2, 4, 3), Scans(Cand(s)));
+			Check(k.State == _Ps17Book.Done && Has(k, "size-0") && !Sent(k) && (k.Act & _Ps17Act.SendStop) == 0 && Disarmed(k) && !k.Resting && s_sizeCalls == 2,
+				p + "size-0 on the working-stop resend: sized once more, size-0 logged, stop not re-sent, GX disarmed, setup spent");
+			Check(!k.WorkingReached(M(s, 0, 12, 12, 2, 9, -9)), p + "after a resend size-0 the stop is not resting: its price is not judged as reached");
+			s_q = 2;
+			Step(k, M(s, 0, 12, 12, 2, 4, 3), Scans(Cand(s)));
+			Check(k.State == _Ps17Book.Done && !Sent(k) && (k.Act & _Ps17Act.SendStop) == 0 && s_sizeCalls == 2, p + "after a resend size-0 the stop stays spent when size recovers: no resize, no resend");
+
 			// blackout / news HL: skipped, kept, the wait continues; keep-level gates run before the spend-level checks; a skipped HL still counts toward HlBars
 			k = Touched(s); s_sizeCalls = 0;
 			var hb = F(s, 0, 12, 10, 1.5, 4, 3, 1, 4); hb.Blackout = true; k.OldPeak = double.NaN;
