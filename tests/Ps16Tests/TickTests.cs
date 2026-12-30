@@ -19,5 +19,8 @@ static partial class Program
 		Check(src.Contains("tickCfgFields()") && src.Contains("orderTick()") && !src.Contains("mkt.Tick = tickSize()"), "rev 1.3 §4.14.2 item 1 / §4.14.7: order prices and GX use orderTick() (MinMove / PriceScale); the CFG line carries tick(t) tickDp(d)");
 		Check(_Ps16Rules.StopOk(+1, 5000, 4999.75, 0.25) && !_Ps16Rules.StopOk(+1, 5000, 4999.76, 0.25) && _Ps16Rules.StopOk(-1, 5000, 5000.25, 0.25) && !_Ps16Rules.StopOk(-1, 5000, 5000.24, 0.25), "StopOk passes and fails exactly at 1 tick");
 		Check(_Ps16Rules.StopOk(+1, 0.00002137, 0.00002136, 1e-8) && !_Ps16Rules.StopOk(+1, 0.00002137, 0.0000213605, 1e-8) && !_Ps16Rules.StopOk(-1, 0.00002137, 0.0000213795, 1e-8), "StopOk on a 1e-8 tick: 1 tick passes, 0.95 tick fails (the absolute 1e-9 accepted it)");
+		// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop, before the widened-stop check (fails if the structural check is removed)
+		int sIdx = src.IndexOf("!_Ps16Rules.StopOk(side, entry, structural, tick)", StringComparison.Ordinal), wIdx = src.IndexOf("!_Ps16Rules.StopOk(side, entry, widened, tick)", StringComparison.Ordinal);
+		Check(sIdx > 0 && wIdx > sIdx, "rev 1.3 §4.14.4 step 4: PS-16 checks StopOk on the rounded structural stop before the widened-stop check, skip stop-beyond-entry");
 	}
 }

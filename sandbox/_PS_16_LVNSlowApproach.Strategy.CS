@@ -877,6 +877,14 @@ namespace PowerLanguage.Strategy
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the day is used"); signal(side, entry, widened, ctx, false); return; }
 			if (!_Ps16Rules.TargetOk(side, entry, poc, tick)) { logSkip("no-target", "side(" + side + ") entry(" + _Ps16Rules.Num(entry) + ") developing RTH POC(" + _Ps16Rules.Num(poc) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
+			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
+			if (!_Ps16Rules.StopOk(side, entry, structural, tick))
+			{
+				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+				logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps16Rules.Num(entry) + ") structuralStop(" + _Ps16Rules.Num(structural) + ") not at least 1 tick beyond the entry"
+					+ (double.IsNaN(structural) ? "" : " risk$/ct(" + _Ps16Rules.Num(Math.Abs(entry - structural) * bpvS) + ")") + ": the day is used");
+				signal(side, entry, widened, ctx, false); return;
+			}
 			if (!_Ps16Rules.StopOk(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps16Rules.Num(entry) + ") stop(" + _Ps16Rules.Num(widened) + ") not at least 1 tick beyond the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
 			marketEntry(side, entry, structural, widened, poc, ctx);
 		}

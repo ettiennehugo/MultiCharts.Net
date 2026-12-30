@@ -419,6 +419,14 @@ namespace PowerLanguage.Function
 			return side > 0 ? compPoc - stopBufferTicks * tick : compPoc + stopBufferTicks * tick;
 		}
 
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry (else stop-beyond-entry); tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
+
 		/// <summary>Spec 02 §5 / §5a: widen stop to at least floorDistance from planned entry (floorDistance = 0 leaves structural stop unchanged).</summary>
 		public static double Widen(int side, double entry, double stop, double floorDistance)
 		{
@@ -1113,6 +1121,16 @@ namespace PowerLanguage.Strategy
 			EPs01StopMode sm = StopMode == EStopMode.HlPivot ? EPs01StopMode.HlPivot : EPs01StopMode.BalancePoc;
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps01Rules.StructuralStop(m_side, sm, m_poc, pv.price, buf, tick));
 			ensureFloor();
+			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
+			if (!_Ps01Rules.StopOk(m_side, trigger, structural, tick))
+			{
+				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+				skip("stop-beyond-entry", "side(" + m_side + ") trigger(" + _Ps01Rules.Num(trigger) + ") structuralStop(" + _Ps01Rules.Num(structural) + ") not at least 1 tick beyond the trigger"
+					+ (double.IsNaN(structural) ? "" : " risk$/ct(" + _Ps01Rules.Num(Math.Abs(trigger - structural) * bpvS) + ")"));
+				disarmPending();
+				m_done = true;
+				return false;
+			}
 			double widened = roundPx(EPriceRole.Stop, lng, _Ps01Rules.Widen(m_side, trigger, structural, m_floorTicks * tick));
 			if (!(m_side * (trigger - widened) > 0))
 			{

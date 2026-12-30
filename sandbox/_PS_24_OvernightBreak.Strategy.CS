@@ -404,6 +404,14 @@ namespace PowerLanguage.Function
 		}
 		/// <summary>True when the stop sits on the loss side of the entry (a plan exitPlan and the sizer can use).</summary>
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
+
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		/// <summary>The GX target for the journal: entry +/- TargetR x R, R = |entry - widened stop| (GX computes the same from FinalTargetUnit RMultiple).</summary>
 		public static double Target(int side, double entry, double widenedStop, double targetR) { return entry + side * targetR * Math.Abs(entry - widenedStop); }
 		/// <summary>Back-inside cancel: long close &lt;= level, short close &gt;= level (section 4 steps 9-10).</summary>
@@ -826,7 +834,7 @@ namespace PowerLanguage.Strategy
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day)); m_st.ResetRuns(); signal(side, m_c5, double.NaN, ctx, false); return; }
 			double tick = orderTick(), entry = Bars.Close[0];
 			double structural = roundPx(EPriceRole.Stop, side > 0, _Ps24Rules.LevelStop(side, level, side > 0 ? StopAtrLong : StopAtrShort, atr));   // GX spec rev 1.3 §4.14.4 steps 2-3 (the market entry is the close, a bar price on the grid)
-			if (!_Ps24Rules.StopValid(side, entry, structural)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps24Rules.Num(entry) + ") stop(" + _Ps24Rules.Num(structural) + ") on the wrong side"); m_st.ResetRuns(); return; }
+			if (!_Ps24Rules.StopOk(side, entry, structural, tick)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps24Rules.Num(entry) + ") stop(" + _Ps24Rules.Num(structural) + ") on the wrong side"); m_st.ResetRuns(); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps24Rules.Widen(side, entry, structural, m_floorTicks * tick));
 			int q = proposeSize(side, entry, structural, widened);
@@ -886,7 +894,7 @@ namespace PowerLanguage.Strategy
 			var ctx = new Dictionary<string, string> { { "level", Level.ToString() }, { "L", _Ps24Rules.Num(m_st.Level) }, { "entryMode", EntryMode.ToString() }, { "basis", basis } };
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": acceptance cancelled before the stop was armed"); m_st.ResetRuns(); signal(side, trigger, double.NaN, ctx, false); return; }
-			if (!_Ps24Rules.StopValid(side, trigger, structural)) { logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps24Rules.Num(trigger) + ") stop(" + _Ps24Rules.Num(structural) + ") on the wrong side"); m_st.ResetRuns(); return; }
+			if (!_Ps24Rules.StopOk(side, trigger, structural, orderTick())) { logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps24Rules.Num(trigger) + ") stop(" + _Ps24Rules.Num(structural) + ") on the wrong side"); m_st.ResetRuns(); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps24Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);

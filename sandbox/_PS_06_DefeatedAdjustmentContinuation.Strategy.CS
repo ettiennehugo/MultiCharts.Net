@@ -419,6 +419,14 @@ namespace PowerLanguage.Function
 			return side > 0 ? stop < entry : stop > entry;
 		}
 
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
+
 		/// <summary>Section 5 / 5a: the GapTarget price open + mult x gap (short: open - mult x gap).</summary>
 		public static double Target(int side, double open, double gap, double mult) { return side > 0 ? open + mult * gap : open - mult * gap; }
 
@@ -951,7 +959,7 @@ namespace PowerLanguage.Strategy
 			if (g != null) { m_day.Spend(); logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the locked trigger is not armed, attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (_Ps06Rules.TriggerPassed(side, Bars.Close[0], trigger)) { m_day.Spend(); logSkip("trigger-passed", "side(" + side + ") close(" + _Ps06Rules.Num(Bars.Close[0]) + ") already " + (side > 0 ? "at or above" : "at or below") + " the trigger(" + _Ps06Rules.Num(trigger) + ") at the first send: no stop, attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (ExitMode == EPs06Exit.GapTarget && !_Ps06Rules.TargetOk(side, target, trigger, orderTick())) { m_day.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Ps06Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Ps06Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
-			if (!_Ps06Rules.StopValid(side, trigger, structural)) { m_day.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps06Rules.Num(trigger) + ") stop(" + _Ps06Rules.Num(structural) + ") on the wrong side: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
+			if (!_Ps06Rules.StopOk(side, trigger, structural, orderTick())) { m_day.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps06Rules.Num(trigger) + ") stop(" + _Ps06Rules.Num(structural) + ") on the wrong side: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps06Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);

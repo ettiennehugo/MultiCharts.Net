@@ -878,6 +878,14 @@ namespace PowerLanguage.Strategy
 			if (_Ps21Rules.SideBlocked(Side == ESide.LongOnly, Side == ESide.ShortOnly, side)) { logSkip("side-off", "Side(" + Side + ") blocks side(" + side + "): the level stays used"); signal(side, entry, widened, ctx, false); return; }
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the level stays used"); signal(side, entry, widened, ctx, false); return; }
+			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
+			if (!_Ps21Rules.StopOk(side, entry, structural, tick))
+			{
+				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+				logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps21Rules.Num(entry) + ") structuralStop(" + _Ps21Rules.Num(structural) + ") not at least 1 tick beyond the entry"
+					+ (double.IsNaN(structural) ? "" : " risk$/ct(" + _Ps21Rules.Num(Math.Abs(entry - structural) * bpvS) + ")") + ": the level stays used");
+				signal(side, entry, widened, ctx, false); return;
+			}
 			if (!_Ps21Rules.StopOk(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps21Rules.Num(entry) + ") stop(" + _Ps21Rules.Num(widened) + ") not at least 1 tick beyond the entry: the level stays used"); signal(side, entry, widened, ctx, false); return; }
 			marketEntry(side, entry, structural, widened, target, targetR, ctx);
 		}

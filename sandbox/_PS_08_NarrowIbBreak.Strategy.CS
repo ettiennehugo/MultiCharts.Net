@@ -338,6 +338,14 @@ namespace PowerLanguage.Function
 		}
 		/// <summary>True when the stop sits on the loss side of the entry.</summary>
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
+
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		/// <summary>Back-inside cancel: long close &lt;= IB high, short close &gt;= IB low (section 4 step 4, section 5a).</summary>
 		public static bool BackInside(int side, double close, double ibHigh, double ibLow) { return side > 0 ? close <= ibHigh : close >= ibLow; }
 		/// <summary>HigherLow (section 4 step 4): a newly confirmed pivot low labelled HL strictly above the IB high (short: LH high strictly below the IB low),
@@ -748,7 +756,7 @@ namespace PowerLanguage.Strategy
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps08Rules.InsideStop(side, m_ibHigh, m_ibLow, side > 0 ? StopInsideIbLong : StopInsideIbShort, m_ib));
 			double target = ExitMode == EPs08Exit.IbTarget ? roundPx(EPriceRole.Target, lng, _Ps08Rules.IbTarget(side, m_ibHigh, m_ibLow, side > 0 ? TargetIbLong : TargetIbShort, m_ib)) : double.NaN;
 			if (ExitMode == EPs08Exit.IbTarget && !_Ps08Rules.TargetAhead(side, entry, target, tick)) { m_st.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Ps08Rules.Num(target) + ") not 1 tick beyond entry(" + _Ps08Rules.Num(entry) + ") (attempt used)"); signal(side, entry, double.NaN, ctx, false); return; }
-			if (!_Ps08Rules.StopValid(side, entry, structural)) { m_st.Spend(); logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps08Rules.Num(entry) + ") stop(" + _Ps08Rules.Num(structural) + ") on the wrong side (attempt used)"); return; }
+			if (!_Ps08Rules.StopOk(side, entry, structural, tick)) { m_st.Spend(); logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps08Rules.Num(entry) + ") stop(" + _Ps08Rules.Num(structural) + ") on the wrong side (attempt used)"); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, lng, _Ps08Rules.Widen(side, entry, structural, m_floorTicks * tick));   // step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, entry, structural, widened);
@@ -807,7 +815,7 @@ namespace PowerLanguage.Strategy
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps08Rules.InsideStop(side, m_ibHigh, m_ibLow, side > 0 ? StopInsideIbLong : StopInsideIbShort, m_ib));
 			double target = ExitMode == EPs08Exit.IbTarget ? roundPx(EPriceRole.Target, lng, _Ps08Rules.IbTarget(side, m_ibHigh, m_ibLow, side > 0 ? TargetIbLong : TargetIbShort, m_ib)) : double.NaN;
 			if (ExitMode == EPs08Exit.IbTarget && !_Ps08Rules.TargetAhead(side, trigger, target, tick)) { m_st.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Ps08Rules.Num(target) + ") not 1 tick beyond trigger(" + _Ps08Rules.Num(trigger) + ") (attempt used)"); signal(side, trigger, double.NaN, ctx, false); return; }
-			if (!_Ps08Rules.StopValid(side, trigger, structural)) { m_st.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps08Rules.Num(trigger) + ") stop(" + _Ps08Rules.Num(structural) + ") on the wrong side (attempt used)"); return; }
+			if (!_Ps08Rules.StopOk(side, trigger, structural, tick)) { m_st.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps08Rules.Num(trigger) + ") stop(" + _Ps08Rules.Num(structural) + ") on the wrong side (attempt used)"); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, lng, _Ps08Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);

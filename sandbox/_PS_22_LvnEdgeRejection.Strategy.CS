@@ -301,6 +301,14 @@ namespace PowerLanguage.Function
 			if (floorDistance > 0 && side * (entry - stop) < floorDistance) return entry - side * floorDistance;
 			return stop;
 		}
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry (else stop-beyond-entry); tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
+
 		/// <summary>True when the stop sits on the loss side of the entry (a plan exitPlan and the sizer can use).</summary>
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
 		/// <summary>The GX target for the journal and the veto: entry +/- TargetR x R, R = |entry - widened stop| (GX computes the same from FinalTargetUnit RMultiple).</summary>
@@ -635,6 +643,14 @@ namespace PowerLanguage.Strategy
 				{ "hvnVeto", HvnVeto ? "on" : "off" }, { "target", _Ps22Rules.Num(target) }, { "close5", et5.ToString(@"hh\:mm", CultureInfo.InvariantCulture) } };
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") lvnLow(" + _Ps22Rules.Num(zLow) + ") lvnHigh(" + _Ps22Rules.Num(zHigh) + ") close(" + _Ps22Rules.Num(m_c5) + ") delta(" + _Ps22Rules.Num(delta)
 				+ ") stop(" + _Ps22Rules.Num(widened) + ") target(" + _Ps22Rules.Num(target) + ") at(" + et5.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + " ET)");
+			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
+			if (!_Ps22Rules.StopOk(side, entry, structural, tick))
+			{
+				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+				logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps22Rules.Num(entry) + ") structuralStop(" + _Ps22Rules.Num(structural) + ") not at least 1 tick beyond the entry"
+					+ (double.IsNaN(structural) ? "" : " risk$/ct(" + _Ps22Rules.Num(Math.Abs(entry - structural) * bpvS) + ")") + ": the day is used");
+				signal(side, entry, widened, ctx, false); return;
+			}
 			if (!_Ps22Rules.StopValid(side, entry, widened)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps22Rules.Num(entry) + ") stop(" + _Ps22Rules.Num(widened) + ") on the wrong side: the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
 			if (HvnVeto && _Ps22Rules.Vetoed(side, entry, target, m_st.HvnLow, m_st.HvnHigh))
 			{

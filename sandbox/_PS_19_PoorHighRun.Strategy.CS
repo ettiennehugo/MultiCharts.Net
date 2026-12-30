@@ -307,6 +307,14 @@ namespace PowerLanguage.Function
 		}
 		/// <summary>True when the stop sits on the loss side of the entry (a plan exitPlan and the sizer can use).</summary>
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
+
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		/// <summary>The GX target for the journal: entry +/- TargetR x R, R = |entry - widened stop| (GX computes the same from FinalTargetUnit RMultiple).</summary>
 		public static double Target(int side, double entry, double widenedStop, double targetR) { return entry + side * targetR * Math.Abs(entry - widenedStop); }
 		/// <summary>One true range: max(high, prevClose) - min(low, prevClose).</summary>
@@ -622,7 +630,7 @@ namespace PowerLanguage.Strategy
 		{
 			double tick = orderTick(), entry = m_c5;
 			double structural = roundPx(EPriceRole.Stop, side > 0, _Ps19Rules.LevelStop(side, level, side > 0 ? StopAtrLong : StopAtrShort, atr));   // GX spec rev 1.3 §4.14.4 steps 2-3 (the market entry is the 5-minute close, a bar price on the grid)
-			if (!_Ps19Rules.StopValid(side, entry, structural)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps19Rules.Num(entry) + ") stop(" + _Ps19Rules.Num(structural) + ") on the wrong side"); signal(side, entry, double.NaN, ctx, false); return; }
+			if (!_Ps19Rules.StopOk(side, entry, structural, tick)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps19Rules.Num(entry) + ") stop(" + _Ps19Rules.Num(structural) + ") on the wrong side"); signal(side, entry, double.NaN, ctx, false); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps19Rules.Widen(side, entry, structural, m_floorTicks * tick));
 			int q = proposeSize(side, entry, structural, widened);

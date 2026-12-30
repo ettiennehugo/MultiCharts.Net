@@ -416,6 +416,14 @@ namespace PowerLanguage.Function
 			return side > 0 ? stop < entry : stop > entry;
 		}
 
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
+
 		/// <summary>Section 5 / 5a: the ZoneTarget price, rthHigh + mult x zone height (short: rthLow - mult x zone height), the session extreme read on the signal bar.</summary>
 		public static double Target(int side, double rthExtreme, double zoneHeight, double mult) { return side > 0 ? rthExtreme + mult * zoneHeight : rthExtreme - mult * zoneHeight; }
 
@@ -914,7 +922,7 @@ namespace PowerLanguage.Strategy
 			if (g != null) { m_day.Spend(g); logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the locked trigger is not armed, attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (_Ps20Rules.TriggerPassed(side, Bars.Close[0], trigger)) { m_day.Spend("trigger-passed"); logSkip("trigger-passed", "side(" + side + ") close(" + _Ps20Rules.Num(Bars.Close[0]) + ") already " + (side > 0 ? "at or above" : "at or below") + " the trigger(" + _Ps20Rules.Num(trigger) + ") at the first send: no stop, attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (ExitMode == EPs20Exit.ZoneTarget && !_Ps20Rules.TargetOk(side, target, trigger, orderTick())) { m_day.Spend("no-target"); logSkip("no-target", "side(" + side + ") target(" + _Ps20Rules.Num(target) + ") = rthExtreme(" + _Ps20Rules.Num(m_day.RthExtreme) + ") " + (side > 0 ? "+ " : "- ") + _Ps20Rules.Num(side > 0 ? TargetZoneLong : TargetZoneShort) + " x zone height(" + _Ps20Rules.Num(m_day.Height) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Ps20Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
-			if (!_Ps20Rules.StopValid(side, trigger, structural)) { m_day.Spend("plan-rejected"); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps20Rules.Num(trigger) + ") stop(" + _Ps20Rules.Num(structural) + ") on the wrong side: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
+			if (!_Ps20Rules.StopOk(side, trigger, structural, orderTick())) { m_day.Spend("plan-rejected"); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps20Rules.Num(trigger) + ") stop(" + _Ps20Rules.Num(structural) + ") on the wrong side: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps20Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);

@@ -544,6 +544,8 @@ namespace PowerLanguage.Function
 			plan(side, Cluster, out st, out wd, out tg);
 			Structural = st; Stop = wd; Target = tg;
 			if (!_PS12Rules.TargetOk(side, Target, Cluster)) { AttemptUsed = true; clear("no-target", px() + " target(" + _PS12Rules.Num(Target) + ") not beyond the cluster: attempt used", false); return; }
+			// GX spec rev 1.3 §4.14.4 step 4: the rounded structural stop as well as the rounded widened stop
+			if (!_PS12Rules.StopBeyondEntry(side, Structural, Cluster, Tick)) { AttemptUsed = true; clear("stop-beyond-entry", px() + " structuralStop(" + _PS12Rules.Num(Structural) + ") not 1 tick beyond the cluster: attempt used", false); return; }
 			if (!_PS12Rules.StopBeyondEntry(side, Stop, Cluster, Tick)) { AttemptUsed = true; clear("stop-beyond-entry", px() + " stop(" + _PS12Rules.Num(Stop) + ") not 1 tick beyond the cluster: attempt used", false); return; }
 			if (HlMode) { State = WaitTouch; Working = false; return; }
 			int q = size(side, Cluster, Stop);
@@ -633,6 +635,8 @@ namespace PowerLanguage.Function
 			if (b.Blackout) { clear("event-blackout", px() + " HL / LH during the tier-1 blackout", false); return; }
 			if (b.News) { clear("news", px() + " HL / LH inside the news window", false); return; }
 			if (!_PS12Rules.TargetOk(side, Target, entry)) { AttemptUsed = true; clear("no-target", px() + " target(" + _PS12Rules.Num(Target) + ") not beyond the HL / LH close(" + _PS12Rules.Num(entry) + "): attempt used", false); return; }
+			// GX spec rev 1.3 §4.14.4 step 4: the rounded structural stop as well as the rounded widened stop
+			if (!_PS12Rules.StopBeyondEntry(side, Structural, entry, Tick)) { AttemptUsed = true; clear("stop-beyond-entry", px() + " structuralStop(" + _PS12Rules.Num(Structural) + ") not 1 tick beyond the HL / LH close: attempt used", false); return; }
 			if (!_PS12Rules.StopBeyondEntry(side, Stop, entry, Tick)) { AttemptUsed = true; clear("stop-beyond-entry", px() + " stop not 1 tick beyond the HL / LH close: attempt used", false); return; }
 			int q = size(side, entry, Stop);
 			if (q < 1) { AttemptUsed = true; clear("size-0", px() + " HL / LH entry sizer q 0: attempt used", false); return; }

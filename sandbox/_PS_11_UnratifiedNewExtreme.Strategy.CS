@@ -713,6 +713,8 @@ namespace PowerLanguage.Function
 			// GX spec rev 1.3 §4.14.4 steps 2-3: the structural and the widened stop away from the trigger, the widened stop re-rounded
 			double structural = TickGrid.Round(EPriceRole.Stop, side > 0, _Ps11Rules.StructuralStop(side, s.Ref, tick), tick);
 			double widened = TickGrid.Round(EPriceRole.Stop, side > 0, _Ps11Rules.Widen(side, trigger, structural, b.FloorTicks * tick), tick);
+			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop as well as the rounded widened stop
+			if (!_Ps11Rules.StopOk(side, trigger, structural, tick)) { AttemptUsed = true; s.ClearLh(); log("stop-beyond-entry", what + ": structuralStop(" + _Ps11Rules.Num(structural) + ") not at least 1 tick beyond the trigger: attempt used"); return; }
 			if (!_Ps11Rules.StopOk(side, trigger, widened, tick)) { AttemptUsed = true; s.ClearLh(); log("stop-beyond-entry", what + ": stop(" + _Ps11Rules.Num(widened) + ") not at least 1 tick beyond the trigger: attempt used"); return; }
 			double target = s.Target;
 			if (!_Ps11Rules.TargetOk(side, trigger, target, tick)) { AttemptUsed = true; s.ClearLh(); log("no-target", what + ": developing POC(" + _Ps11Rules.Num(target) + ") not at least 1 tick beyond the trigger: attempt used"); return; }

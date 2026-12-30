@@ -28,5 +28,9 @@ static partial class Program
 		var d6 = new _Ps09Day();
 		Check(d6.Evaluate(1.08440, 1.08300, 1.084431, 1.083802, 1.0839, 0.00003, 0.00003, true, 0.00005) == null && d6.Side == -1 && d6.Trigger == 1.08375 && d6.Stop == 1.0845 && d6.Target == 1.083,
 			"6E (tick 0.00005, MinMove 5): the sell stop, the stop and the opposite-edge target are on the 0.00005 grid (" + d6.Trigger + " / " + d6.Stop + " / " + d6.Target + ")");
+		// GX spec rev 1.3 §4.14.4 step 4: the structural-stop check is the tick-relative StopOk (1 tick beyond), no longer the sign-only StopValid
+		Check(src.Contains("_Ps09Rules.StopOk(side, trigger, structural, orderTick())") && !src.Contains("!_Ps09Rules.StopValid("), "rev 1.3 §4.14.4 step 4: PS-09 checks the structural stop with the tick-relative StopOk: _Ps09Rules.StopOk(side, trigger, structural, orderTick())");
+		Check(_Ps09Rules.StopOk(+1, 5000, 4999.75, 0.25) && !_Ps09Rules.StopOk(+1, 5000, 5000, 0.25) && !_Ps09Rules.StopOk(+1, 5000, 5000.25, 0.25) && _Ps09Rules.StopOk(-1, 5000, 5000.25, 0.25) && !_Ps09Rules.StopOk(-1, 5000, 5000, 0.25) && !_Ps09Rules.StopOk(-1, 5000, 4999.75, 0.25) && !_Ps09Rules.StopOk(+1, 5000, double.NaN, 0.25), "StopOk: a structural stop on or across the entry fails, 1 tick beyond passes");
+		Check(_Ps09Rules.StopOk(+1, 0.00002137, 0.00002136, 1e-8) && !_Ps09Rules.StopOk(+1, 0.00002137, 0.000021365, 1e-8), "StopOk on a 1e-8 tick: 1 tick passes, 0.5 tick fails");
 	}
 }

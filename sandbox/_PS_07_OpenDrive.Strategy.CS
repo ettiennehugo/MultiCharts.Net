@@ -351,6 +351,14 @@ namespace PowerLanguage.Function
 		}
 		/// <summary>True when the stop sits on the loss side of the entry (a plan exitPlan and the sizer can use).</summary>
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
+
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		/// <summary>The GX target for the journal: entry +/- targetR x R, R = |entry - widened stop|; NaN for the Trail cell (targetR NaN).</summary>
 		public static double Target(int side, double entry, double widenedStop, double targetR) { return double.IsNaN(targetR) ? double.NaN : entry + side * targetR * Math.Abs(entry - widenedStop); }
 
@@ -735,7 +743,7 @@ namespace PowerLanguage.Strategy
 			var ctx = new Dictionary<string, string> { { "pivot", _Ps07Rules.Num(m_st.Pivot) }, { "depth", _Ps07Rules.Num(m_st.Depth) }, { "D", _Ps07Rules.Num(m_st.Extreme) }, { "O", _Ps07Rules.Num(m_st.Open) }, { "exitMode", ExitMode.ToString() } };
 			string g = gateKey(day);
 			if (g != null) { m_st.Spend(); logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the locked pivot is not armed, attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
-			if (!_Ps07Rules.StopValid(side, trigger, structural)) { m_st.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps07Rules.Num(trigger) + ") stop(" + _Ps07Rules.Num(structural) + ") on the wrong side"); return; }
+			if (!_Ps07Rules.StopOk(side, trigger, structural, orderTick())) { m_st.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps07Rules.Num(trigger) + ") stop(" + _Ps07Rules.Num(structural) + ") on the wrong side"); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps07Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);

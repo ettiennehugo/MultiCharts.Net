@@ -314,6 +314,14 @@ namespace PowerLanguage.Function
 			return side > 0 ? Math.Min(acceptExtreme - tick, rail - stopRailAtr * atr) : Math.Max(acceptExtreme + tick, rail + stopRailAtr * atr);
 		}
 
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry (else stop-beyond-entry); tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
+
 		/// <summary>The stop widened away from the planned entry to the cost floor (the GX ExitSession.Widen rule); a floor of 0 leaves it unchanged.</summary>
 		public static double Widen(double entry, double stop, double floorDistance)
 		{
@@ -811,6 +819,14 @@ namespace PowerLanguage.Strategy
 			if (mode != EPs25Exit.TrailEx05 && double.IsNaN(target)) { logSkip("no-target", "side(" + side + ") ExitMode(" + mode + ") no rail strictly beyond the entry " + _Ps25Rules.Num(entry)); signal(side, entry, widened, ctx, false); return; }
 			string blk = mode != EPs25Exit.TrailEx05 ? targetBlock(side, target) : null;
 			if (blk != null) { logSkip("no-target", blk); signal(side, entry, widened, ctx, false); return; }
+			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
+			if (!_Ps25Rules.StopOk(side, entry, structural, tick) || !_Ps25Rules.StopOk(side, entry, widened, tick))
+			{
+				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+				logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps25Rules.Num(entry) + ") structuralStop(" + _Ps25Rules.Num(structural) + ") widenedStop(" + _Ps25Rules.Num(widened) + ") not at least 1 tick beyond the entry"
+					+ (double.IsNaN(widened) ? "" : " risk$/ct(" + _Ps25Rules.Num(Math.Abs(entry - widened) * bpvS) + ")"));
+				signal(side, entry, widened, ctx, false); return;
+			}
 			int q = proposeSize(side, entry, structural, widened);
 			if (q < 1)
 			{

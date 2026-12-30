@@ -710,6 +710,14 @@ namespace PowerLanguage.Strategy
 			if (_Ps15Rules.OpeningBlocked(d1Et)) { logSkip("opening-block", "side(" + side + ") signal on the " + d1Et.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + " ET bar before 09:45 ET: the traverse ends, the day's attempt is not used"); signal(side, entry, widened, ctx, false); return; }
 			m_st.Spend();   // locked, section 14 item 5: the attempt is used by the entry or by a no-target / stop-beyond-entry / gate / size-0 skip at the signal
 			if (!_Ps15Rules.TargetOk(side, entry, target, tick)) { logSkip("no-target", "side(" + side + ") entry(" + _Ps15Rules.Num(entry) + ") target(" + _Ps15Rules.Num(target) + ") not at least 1 tick beyond the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
+			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
+			if (!_Ps15Rules.StopOk(side, entry, structural, tick))
+			{
+				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+				logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps15Rules.Num(entry) + ") structuralStop(" + _Ps15Rules.Num(structural) + ") not at least 1 tick behind the entry"
+					+ (double.IsNaN(structural) ? "" : " risk$/ct(" + _Ps15Rules.Num(Math.Abs(entry - structural) * bpvS) + ")") + ": the day is used");
+				signal(side, entry, widened, ctx, false); return;
+			}
 			if (!_Ps15Rules.StopOk(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps15Rules.Num(entry) + ") stop(" + _Ps15Rules.Num(widened) + ") not at least 1 tick behind the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
 			if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { logSkip("side-off", "Side(" + Side + ") blocks side(" + side + "): the day is used"); signal(side, entry, widened, ctx, false); return; }
 			string g = gateKey(day);
