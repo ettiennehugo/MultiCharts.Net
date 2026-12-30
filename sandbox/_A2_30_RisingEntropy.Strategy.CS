@@ -873,7 +873,7 @@ namespace PowerLanguage.Strategy
 			string plan = _A230Rules.TargetPlan(side, entry, t1, target);
 			if (plan == "target-passed") { m_st.Spend(); logSkip("target-passed", at + ": planned entry " + _A230Rules.Num(entry) + " is at or beyond the final target " + _A230Rules.Num(target) + ": the day is used"); return; }
 			if (plan == "no-target") { m_st.Spend(); logSkip("no-target", at + ": neither T1 " + _A230Rules.Num(t1) + " nor the final target " + _A230Rules.Num(target) + " is beyond the planned entry " + _A230Rules.Num(entry) + ": the day is used"); return; }
-			if (!_A230Rules.StopOk(side, entry, widened, tick)) { m_st.Spend(); logSkip("stop-beyond-entry", at + ": stop " + _A230Rules.Num(widened) + " is not at least 1 tick beyond the planned entry " + _A230Rules.Num(entry) + ": the day is used"); return; }
+			if (!_A230Rules.StopOk(side, entry, structural, tick) || !_A230Rules.StopOk(side, entry, widened, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } m_st.Spend(); logSkip("stop-beyond-entry", at + ": structural stop " + _A230Rules.Num(structural) + " or stop " + _A230Rules.Num(widened) + " is not at least 1 tick beyond the planned entry " + _A230Rules.Num(entry) + " risk$/ct(" + _A230Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" + ": the day is used"); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			int q = proposeSize(side, entry, structural, widened);
 			if (q < 1)
 			{

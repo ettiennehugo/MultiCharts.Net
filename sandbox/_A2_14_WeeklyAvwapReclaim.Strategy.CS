@@ -267,6 +267,13 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>Section 4 step 4: the planned entry must be strictly above the widened stop.</summary>
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static bool StopBeyondEntryOk(double plannedEntry, double widenedStop) { return plannedEntry > widenedStop; }
 
 		/// <summary>Section 5: target = planned entry + TargetR x (planned entry - widened stop).</summary>
@@ -514,9 +521,9 @@ namespace PowerLanguage.Strategy
 			double px = Bars.Close[0], tick = orderTick();   // the pre-open price
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, true, _A214Rules.Widen(px, m_structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded   // Rev 1.1 G8: widened once, from the planned entry at the open
-			if (!_A214Rules.StopBeyondEntryOk(px, widened))
+			if (!_A214Rules.StopOk(1, px, m_structural, tick) || !_A214Rules.StopOk(1, px, widened, tick))   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			{
-				logSkip("stop-beyond-entry", "day " + dayText(day) + " " + time + " ET: the pre-open price " + _A214Rules.Num(px) + " is at or below the widened stop " + _A214Rules.Num(widened));
+				logSkip("stop-beyond-entry", "day " + dayText(day) + " " + time + " ET: the pre-open price " + _A214Rules.Num(px) + " is not at least 1 tick above the structural stop " + _A214Rules.Num(m_structural) + " and the widened stop " + _A214Rules.Num(widened) + " risk$/ct(" + _A214Rules.Num(Math.Abs(px - widened) * bpv()) + ")");
 				return;
 			}
 			int sessionsToRoll = RollDetection == ERollDetection.Off ? int.MaxValue : _A214Rules.SessionsToRoll(tradingDayKey(Bars.Time[0]), RollDates);

@@ -13,6 +13,13 @@ static partial class Program
 	static void Ticks()
 	{
 		string src = File.ReadAllText(Path.GetFullPath(Path.Combine("..", "..", "sandbox", "_AV_04_AVWAPHandoffContinuation.Strategy.CS"))).Replace("\r\n", "\n");
+		// GX spec rev 1.3 §4.14.4 step 4 (audit pattern): StopOk on the rounded structural stop AND the rounded widened stop, tick-relative, before proposeSize.
+		{ int si = src.IndexOf("_Av04Rules.StopBeyond(side, entry, structural, tick)", StringComparison.Ordinal); int wi = si < 0 ? -1 : src.IndexOf("_Av04Rules.StopBeyond(side, entry, widened, tick)", si, StringComparison.Ordinal); int pi = wi < 0 ? -1 : src.IndexOf("proposeSize(", wi, StringComparison.Ordinal);
+		  Check(si >= 0, "rev 1.3 §4.14.4 step 4: the host checks the rounded structural stop (_Av04Rules.StopBeyond(side, entry, structural, tick))");
+		  Check(wi > si && pi > wi, "rev 1.3 §4.14.4 step 4: the structural check comes before the widened-stop check, and both before proposeSize"); }
+		Check(_Av04Rules.StopBeyond(1, 5000.0, 4999.75, 0.25) && !_Av04Rules.StopBeyond(1, 5000.0, 5000.0, 0.25) && !_Av04Rules.StopBeyond(1, 5000.0, 5000.25, 0.25) && !_Av04Rules.StopBeyond(1, 5000.0, double.NaN, 0.25), "rev 1.3 §4.14.4 step 4: StopBeyond ES long: 1 tick below passes; at or above the entry (a wrong-side structural stop) or NaN fails");
+		Check(_Av04Rules.StopBeyond(-1, 5000.0, 5000.25, 0.25) && !_Av04Rules.StopBeyond(-1, 5000.0, 5000.0, 0.25) && !_Av04Rules.StopBeyond(-1, 5000.0, 4999.75, 0.25), "rev 1.3 §4.14.4 step 4: StopBeyond ES short: 1 tick above passes; at or below the entry fails");
+		Check(_Av04Rules.StopBeyond(1, 100.0, 99.99, 0.01) && !_Av04Rules.StopBeyond(1, 100.0, 99.995, 0.01) && _Av04Rules.StopBeyond(1, 0.3, 0.2, 0.1), "rev 1.3 §4.14.4 step 4: StopBeyond stock tick 0.01 and off-binary grid: exactly 1 tick passes (1e-6 x tick tolerance), half a tick fails");
 		foreach (KeyValuePair<string, int> r in new[] {
 			new KeyValuePair<string, int>("roundPx(EPriceRole.Stop, side > 0, _Av04Rules.StructuralStop(", 1),
 			new KeyValuePair<string, int>("roundPx(EPriceRole.Stop, side > 0, _Av04Rules.Widen(", 1),

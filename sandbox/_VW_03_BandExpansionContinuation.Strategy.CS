@@ -792,6 +792,7 @@ namespace PowerLanguage.Strategy
 			if (ExitMode == EVw03Exit.BandTarget && !_Vw03Rules.TargetOk(side, target, entry, orderTick())) { m_day.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Vw03Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Vw03Rules.Num(entry) + "): attempt used"); signal(side, entry, double.NaN, ctx, false); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Vw03Rules.Widen(side, entry, stop, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (_Vw03Rules.StopBeyondEntry(side, entry, widened, orderTick())) { m_day.Spend(); logSkip("stop-beyond-entry", "side(" + side + ") widened stop(" + _Vw03Rules.Num(widened) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Vw03Rules.Num(entry) + ")" + " risk$/ct(" + _Vw03Rules.Num(Math.Abs(entry - widened) * bpv()) + ")" + ": attempt used"); signal(side, entry, double.NaN, ctx, false); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize (the structural check is above)
 			int q = proposeSize(side, entry, stop, widened);
 			m_day.Spend();   // the attempt is used at the signal from here on
 			if (q < 1) { sizeZero(side, entry, widened); signal(side, entry, widened, ctx, false); return; }

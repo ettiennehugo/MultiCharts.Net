@@ -123,8 +123,8 @@ static partial class Program
 		Check(aTp > 0 && aSide > aTp && aGate > aSide && aTgt > aGate && aStop > aTgt && aSize > aStop && aArm > aSize && aSend > aArm, "arm order: trigger-passed, side-off, gates, no-target, stop-beyond-entry, the sizer, Arm, then exitPlan + the first Send");
 		Check(arm.Contains("_Vw06Rules.TriggerPassed(side, Bars.Close[0], trigger)") && arm.Contains("double target = roundPx(EPriceRole.Target, side > 0, snap.DevPoc);") && arm.Contains("_Vw06Rules.SigmaStop(side, snap.Vwap, snap.Sigma, side > 0 ? StopSigmaLong : StopSigmaShort)")
 			&& arm.Contains("_Vw06Rules.Widen(side, trigger, structural, m_floorTicks * tick)"), "trigger-passed on the current Data1 close; stop VWAP -/+ StopSigma x sigma widened to the floor; target the developing POC");
-		Check(Count(arm, "m_day.Spend();") == 5 && arm.Contains("if (q < 1) { m_day.Cancel(); sizeZero(side, trigger, widened);"), "trigger-passed / side-off / gate / no-target / stop-beyond-entry / size-0 at the arm use the attempt");
-		Check(Count(arm, "signal(side, trigger,") == 7 && code.Contains("logSignal(ID, side, price, double.IsNaN(stop) ? price : stop, ctx, taken);") && code.Contains("journalArm(name, entry, widened, m_day.Target, ctx);"), "logSignal for every arm, traded or skipped; journalArm on the armed path");
+		Check(Count(arm, "m_day.Spend();") == 6 && arm.Contains("if (q < 1) { m_day.Cancel(); sizeZero(side, trigger, widened);"), "trigger-passed / side-off / gate / no-target / stop-beyond-entry / size-0 at the arm use the attempt");
+		Check(Count(arm, "signal(side, trigger,") == 8 && code.Contains("logSignal(ID, side, price, double.IsNaN(stop) ? price : stop, ctx, taken);") && code.Contains("journalArm(name, entry, widened, m_day.Target, ctx);"), "logSignal for every arm, traded or skipped; journalArm on the armed path");
 
 		// The pending stop (section 5).
 		string pend = Between(code, "private void pendingBar(", "private bool sendStop(");

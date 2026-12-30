@@ -668,7 +668,7 @@ namespace PowerLanguage.Strategy
 				signal(side, c, double.NaN, ctx, false);
 				return;
 			}
-			if (!_Sw05Rules.StopBeyondEntryOk(side, c, widened, tick)) { m_day.Spend(); logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Sw05Rules.Num(c) + ") stop(" + _Sw05Rules.Num(widened) + ") not at least 1 tick beyond the entry: the day is used"); signal(side, c, double.NaN, ctx, false); return; }
+			if (!_Sw05Rules.StopBeyondEntryOk(side, c, structural, tick) || !_Sw05Rules.StopBeyondEntryOk(side, c, widened, tick)) { m_day.Spend(); logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Sw05Rules.Num(c) + ") structuralStop(" + _Sw05Rules.Num(structural) + ") stop(" + _Sw05Rules.Num(widened) + ") not at least 1 tick beyond the entry" + " risk$/ct(" + _Sw05Rules.Num(Math.Abs(c - widened) * bpv()) + ")" + ": the day is used"); signal(side, c, double.NaN, ctx, false); return; }
 			string g = gateKey(day);
 			if (g != null) { m_day.Spend(); logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the day is used"); signal(side, c, double.NaN, ctx, false); return; }
 			int q = proposeSize(side, c, structural, widened);

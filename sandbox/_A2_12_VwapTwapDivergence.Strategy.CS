@@ -317,6 +317,14 @@ namespace PowerLanguage.Function
 			return stop;
 		}
 		/// <summary>True when the stop sits on the loss side of the entry (a plan exitPlan and the sizer can use).</summary>
+
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
 
 		/// <summary>Section 5 / 5a: on a bucket-ending bar in position, a close across the live sVWAP (long below, short above) invalidates the trade.</summary>
@@ -624,9 +632,10 @@ namespace PowerLanguage.Strategy
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day)); signal(side, close, double.NaN, ctx, false); return; }
 			double structural = roundPx(EPriceRole.Stop, side > 0, _A212Rules.AtrStop(side, close, atr, side > 0 ? StopAtrLong : StopAtrShort));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
-			if (!_A212Rules.StopValid(side, close, structural)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _A212Rules.Num(close) + ") stop(" + _A212Rules.Num(structural) + ") on the wrong side"); return; }
+			if (!_A212Rules.StopOk(side, close, structural, orderTick())) { logSkip("plan-rejected", "side(" + side + ") entry(" + _A212Rules.Num(close) + ") stop(" + _A212Rules.Num(structural) + ") not at least 1 tick beyond the entry"); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _A212Rules.Widen(side, close, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (!_A212Rules.StopOk(side, close, widened, orderTick())) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") entry(" + _A212Rules.Num(close) + ") widenedStop(" + _A212Rules.Num(widened) + ") not at least 1 tick beyond the entry" + " risk$/ct(" + _A212Rules.Num(Math.Abs(close - widened) * bpvS) + ")"); return; }
 			int q = proposeSize(side, close, structural, widened);
 			if (q < 1) { sizeZero(side, close, widened); signal(side, close, widened, ctx, false); return; }
 			configureGx();

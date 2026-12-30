@@ -745,6 +745,13 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>Reward-to-risk b = (T1 - entry) / R for long, (entry - T1) / R for short (EX-08).</summary>
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static double RewardToRisk(int side, double entry, double stop, double t1)
 		{
 			double r = Math.Abs(entry - stop);
@@ -1553,9 +1560,10 @@ namespace PowerLanguage.Strategy
 			double structural = roundPx(EPriceRole.Stop, m_side > 0, _Vw01Rules.StructuralStop(m_side, vwap, sigma, stopSig, pivotPrice, tick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, m_side > 0, _Vw01Rules.Widen(m_side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
-			if (!(m_side * (trigger - widened) > 0))
+			if (!_Vw01Rules.StopOk(m_side, trigger, structural, tick) || !_Vw01Rules.StopOk(m_side, trigger, widened, tick))   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			{
-				skip("invalid-stop", "side(" + m_side + ") trigger(" + _Vw01Rules.Num(trigger) + ") stop(" + _Vw01Rules.Num(widened) + ")");
+				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }   // risk$/ct on the skip line
+				skip("invalid-stop", "side(" + m_side + ") trigger(" + _Vw01Rules.Num(trigger) + ") structuralStop(" + _Vw01Rules.Num(structural) + ") stop(" + _Vw01Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + (double.IsNaN(widened) ? "" : " risk$/ct(" + _Vw01Rules.Num(Math.Abs(trigger - widened) * bpvS) + ")"));
 				disarmPending();
 				m_done = true;
 				return false;

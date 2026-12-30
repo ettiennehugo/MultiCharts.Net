@@ -82,7 +82,7 @@ static partial class Program
 		Check(open.Contains("if (day != m_pendingDay || IsNoRthDay(day))") && open.Contains("logSkip(\"no-rth-open\""), "openEntry: a no-RTH or passed entry date drops the pending entry (no-rth-open)");
 		Check(open.Contains("if (et.Date != day.Date || et.TimeOfDay < m_rthStart) return;"), "openEntry: waits for the bar stamped 09:30 ET");
 		Check(open.Contains("double px = Bars.Close[0], tick = orderTick();") && open.Contains("double widened = roundPx(EPriceRole.Stop, true, _A214Rules.Widen(px, m_structural, m_floorTicks * tick));"), "openEntry: planned entry = the pre-open close; stop widened from it");
-		Check(open.Contains("if (!_A214Rules.StopBeyondEntryOk(px, widened))") && open.Contains("logSkip(\"stop-beyond-entry\""), "openEntry: stop-beyond-entry re-checked at the open");
+		Check(open.Contains("if (!_A214Rules.StopOk(1, px, m_structural, tick) || !_A214Rules.StopOk(1, px, widened, tick))") && open.Contains("logSkip(\"stop-beyond-entry\""), "openEntry: stop-beyond-entry re-checked at the open");
 		Check(open.Contains("IsRollWindow(day) || rollOn(1)") && open.Contains("_A214Rules.RollLead(sessionsToRoll, _A214Rules.RollFlattenSessions)") && open.Contains("logSkip(\"roll-window\""), "openEntry: roll-window day or roll lead skips");
 		Check(open.Contains("if (EventBlackout)") && open.Contains("logSkip(\"event-blackout\""), "openEntry: tier-1 event blackout skips");
 		int q = open.IndexOf("int q = proposeSize(1, px, m_structural, widened);", StringComparison.Ordinal), plan = open.IndexOf("exitPlan(true, px, widened, q, market(widened), \"A214LE\")", StringComparison.Ordinal), send = open.IndexOf("m_le.Send(q);", StringComparison.Ordinal);

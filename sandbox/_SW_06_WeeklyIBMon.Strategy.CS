@@ -926,6 +926,7 @@ namespace PowerLanguage.Strategy
 			if (!_Sw06Rules.TargetOk(side, target, trigger, tick)) { spend(side, trigger, ctx, "no-target", "target(" + _Sw06Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")"); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Sw06Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (!_Sw06Rules.StopOk(side, trigger, widened, tick)) { spend(side, trigger, ctx, "stop-beyond-entry", "widened stop(" + _Sw06Rules.Num(widened) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")" + " risk$/ct(" + _Sw06Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")"); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize (the structural check is above)
 			int q = proposeSize(side, trigger, structural, widened);
 			m_week.Arm(side, trigger, structural, target, day);   // the attempt is used here; the entry life counts from this first send
 			if (q < 1) { m_week.Cancel(); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }

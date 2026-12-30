@@ -3389,7 +3389,7 @@ static class Program
 			"A2_14 intra-bar order: date change / dailyClose, roll flatten, GxInvalidate cleared when flat or set for the back-below exit, GxMinutesToNews, exitBar, the unfilled disarm, the RTH-open entry (spec 41 section 4)");
 		Check(a214.Contains("if (m_sent) { m_sent = false; if (GxArmed) { exitDisarm(); logSkip(\"unfilled\""), "A2_14 unfilled market entry disarms GX (unfilled)");
 		string a214OpenBody = MethodBody(a214, @"void\s+openEntry\s*\(\s*DateTime\s+day\s*\)");
-		Check(a214OpenBody.Contains("double widened = roundPx(EPriceRole.Stop, true, _A214Rules.Widen(px, m_structural, m_floorTicks * tick));") && a214OpenBody.Contains("if (!_A214Rules.StopBeyondEntryOk(px, widened))")
+		Check(a214OpenBody.Contains("double widened = roundPx(EPriceRole.Stop, true, _A214Rules.Widen(px, m_structural, m_floorTicks * tick));") && a214OpenBody.Contains("if (!_A214Rules.StopOk(1, px, m_structural, tick) || !_A214Rules.StopOk(1, px, widened, tick))")
 			&& a214OpenBody.Contains("IsRollWindow(day) || rollOn(1)") && a214OpenBody.Contains("_A214Rules.RollLead(sessionsToRoll, _A214Rules.RollFlattenSessions)") && a214OpenBody.Contains("if (EventBlackout)")
 			&& a214OpenBody.Contains("int q = proposeSize(1, px, m_structural, widened);") && a214OpenBody.Contains("exitPlan(true, px, widened, q, market(widened), \"A214LE\")") && a214OpenBody.Contains("m_le.Send(q);")
 			&& a214OpenBody.IndexOf("proposeSize(", StringComparison.Ordinal) < a214OpenBody.IndexOf("exitPlan(", StringComparison.Ordinal) && a214OpenBody.IndexOf("exitPlan(", StringComparison.Ordinal) < a214OpenBody.IndexOf("m_le.Send(q);", StringComparison.Ordinal),

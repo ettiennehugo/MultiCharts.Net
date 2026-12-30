@@ -436,6 +436,13 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>The stop sits on the protective side of the planned entry.</summary>
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static bool StopValid(int side, double entry, double stop)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
@@ -947,9 +954,10 @@ namespace PowerLanguage.Strategy
 			if (g != null) { dropSignal(g, "side(" + side + ") " + gateDetail(g, day) + ": the locked trigger is not sent; the break stays armed", trigger, ctx); return; }
 			if (_Sw01Rules.TriggerPassed(side, Bars.Close[0], trigger)) { dropSignal("trigger-passed", "side(" + side + ") close(" + _Sw01Rules.Num(Bars.Close[0]) + ") already " + (side > 0 ? "at or above" : "at or below") + " the trigger(" + _Sw01Rules.Num(trigger) + ") at the first send: no stop; the break stays armed", trigger, ctx); return; }
 			if (!_Sw01Rules.TargetOk(side, target, trigger, orderTick())) { dropSignal("no-target", "side(" + side + ") target(" + _Sw01Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Sw01Rules.Num(trigger) + "); the break stays armed", trigger, ctx); return; }
-			if (!_Sw01Rules.StopValid(side, trigger, structural)) { dropSignal("plan-rejected", "side(" + side + ") trigger(" + _Sw01Rules.Num(trigger) + ") stop(" + _Sw01Rules.Num(structural) + ") on the wrong side; the break stays armed", trigger, ctx); return; }
+			if (!_Sw01Rules.StopOk(side, trigger, structural, orderTick())) { dropSignal("plan-rejected", "side(" + side + ") trigger(" + _Sw01Rules.Num(trigger) + ") stop(" + _Sw01Rules.Num(structural) + ") not at least 1 tick beyond the trigger; the break stays armed", trigger, ctx); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Sw01Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (!_Sw01Rules.StopOk(side, trigger, widened, orderTick())) { dropSignal("plan-rejected", "side(" + side + ") trigger(" + _Sw01Rules.Num(trigger) + ") widenedStop(" + _Sw01Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + " risk$/ct(" + _Sw01Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")" + "; the break stays armed", trigger, ctx); return; }
 			int q = proposeSize(side, trigger, structural, widened);
 			if (q < 1)
 			{

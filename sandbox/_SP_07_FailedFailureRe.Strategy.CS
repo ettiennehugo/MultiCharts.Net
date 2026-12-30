@@ -953,6 +953,7 @@ namespace PowerLanguage.Strategy
 			if (!_Sp07Rules.TargetOk(side, trigger, target, tick)) { spend(s); logSkip("no-target", what + ": target(" + _Sp07Rules.Num(target) + ") not at least 1 tick beyond the trigger: attempt and failure used"); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Sp07Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (!_Sp07Rules.StopOk(side, trigger, widened, tick)) { spend(s); logSkip("stop-beyond-entry", what + ": widened stop(" + _Sp07Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + " risk$/ct(" + _Sp07Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")" + ": attempt and failure used"); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize (the structural check is above)
 			int q = proposeSize(side, trigger, structural, widened);
 			m_book.AttemptUsed = true;                                  // the attempt is used when the stop is first armed
 			if (q < 1)

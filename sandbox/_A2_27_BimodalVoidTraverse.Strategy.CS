@@ -856,7 +856,7 @@ namespace PowerLanguage.Strategy
 			double structural = roundPx(EPriceRole.Stop, side > 0, _A227Rules.StructuralStop(side, entry, side > 0 ? m_st.Mu1 : m_st.Mu2, tick, side > 0 ? StopCapAtrLong : StopCapAtrShort, atr5));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _A227Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
-			if (!_A227Rules.StopOk(side, entry, widened, tick)) { m_st.Spend(); logSkip("stop-beyond-entry", at + ": widened stop " + _A227Rules.Num(widened) + " is not at least 1 tick beyond the planned entry " + _A227Rules.Num(entry) + ": the day is used"); return; }
+			if (!_A227Rules.StopOk(side, entry, structural, tick) || !_A227Rules.StopOk(side, entry, widened, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } m_st.Spend(); logSkip("stop-beyond-entry", at + ": structural stop " + _A227Rules.Num(structural) + " or widened stop " + _A227Rules.Num(widened) + " is not at least 1 tick beyond the planned entry " + _A227Rules.Num(entry) + " risk$/ct(" + _A227Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" + ": the day is used"); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			double t1 = roundPx(EPriceRole.Target, side > 0, side > 0 ? m_st.E2 : m_st.E1);   // GX spec rev 1.3 §4.14.4 step 5: both targets away from the entry
 			double target = roundPx(EPriceRole.Target, side > 0, side > 0 ? m_st.Mu2 : m_st.Mu1);
 			double minR = side > 0 ? MinTargetRLong : MinTargetRShort;

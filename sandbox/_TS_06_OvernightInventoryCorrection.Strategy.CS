@@ -343,6 +343,13 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>The stop sits on the protective side of the planned entry.</summary>
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static bool StopValid(int side, double entry, double stop)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
@@ -721,7 +728,7 @@ namespace PowerLanguage.Strategy
 			if (atrMode && !(m_atr5 > 0)) { m_day.Spend(); logSkip("warmup", "side(" + side + ") StopMode Atr5: ATR5 (ATR(14) of the 5-minute Data2) not ready: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Ts06Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
-			if (!_Ts06Rules.StopValid(side, trigger, widened)) { m_day.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ts06Rules.Num(trigger) + ") stop(" + _Ts06Rules.Num(widened) + ") on the wrong side: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
+			if (!_Ts06Rules.StopOk(side, trigger, structural, orderTick()) || !_Ts06Rules.StopOk(side, trigger, widened, orderTick())) { m_day.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ts06Rules.Num(trigger) + ") structuralStop(" + _Ts06Rules.Num(structural) + ") stop(" + _Ts06Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + (double.IsNaN(widened) ? "" : " risk$/ct(" + _Ts06Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")") + ": attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			int q = proposeSize(side, trigger, structural, widened);
 			m_day.Arm();   // the attempt is used here
 			if (q < 1) { m_day.Cancel(); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }

@@ -804,7 +804,8 @@ namespace PowerLanguage.Strategy
 				trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") time(" + _A232Rules.Hhmm(closeEt) + ") entry(" + _A232Rules.Num(entry) + ") edge(" + _A232Rules.Num(edge) + ") atr30m(" + _A232Rules.Num(atr)
 					+ ") stop(" + _A232Rules.Num(structural) + ") widenedStop(" + _A232Rules.Num(widened) + ") target(" + _A232Rules.Num(target) + ")");
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, side, day) + ": the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
-			if (_A232Rules.StopBeyondEntry(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") stop(" + _A232Rules.Num(widened) + ") not at least 1 tick beyond the entry: the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
+			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize; bpvS is for risk$/ct on the skip line
+			if (_A232Rules.StopBeyondEntry(side, entry, structural, tick) || _A232Rules.StopBeyondEntry(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") structuralStop(" + _A232Rules.Num(structural) + ") stop(" + _A232Rules.Num(widened) + ") not at least 1 tick beyond the entry" + " risk$/ct(" + _A232Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" + ": the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
 			if (double.IsNaN(target)) { logSkip("no-target", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") no component centre beyond the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
 			if (!_A232Rules.FarEnough(side, entry, widened, target, minR))
 			{

@@ -269,6 +269,13 @@ namespace PowerLanguage.Function
 			return stop;
 		}
 		/// <summary>True when the stop sits on the loss side of the entry (a plan exitPlan and the sizer can use).</summary>
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
 
 		/// <summary>Section 4 steps 1-5 on the decision bar: null when the day has a side and a target, else the skip key (no-ib, ib-touched, at-mid, no-target).
@@ -554,9 +561,10 @@ namespace PowerLanguage.Strategy
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the day is decided"); signal(side, close, double.NaN, ctx, false); return; }
 			double structural = roundPx(EPriceRole.Stop, side > 0, _Dv23Rules.Stop(side, m_st.Mid, m_st.Width, side > 0 ? StopIbLong : StopIbShort));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
-			if (!_Dv23Rules.StopValid(side, close, structural)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Dv23Rules.Num(close) + ") stop(" + _Dv23Rules.Num(structural) + ") on the wrong side"); return; }
+			if (!_Dv23Rules.StopOk(side, close, structural, tick)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Dv23Rules.Num(close) + ") stop(" + _Dv23Rules.Num(structural) + ") not at least 1 tick beyond the entry"); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Dv23Rules.Widen(side, close, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (!_Dv23Rules.StopOk(side, close, widened, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") entry(" + _Dv23Rules.Num(close) + ") widenedStop(" + _Dv23Rules.Num(widened) + ") not at least 1 tick beyond the entry" + " risk$/ct(" + _Dv23Rules.Num(Math.Abs(close - widened) * bpvS) + ")"); return; }
 			int q = proposeSize(side, close, structural, widened);
 			if (q < 1) { sizeZero(side, close, widened); signal(side, close, widened, ctx, false); return; }
 			configureGx(target, close);

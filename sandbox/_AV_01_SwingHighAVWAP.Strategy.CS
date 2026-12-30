@@ -632,6 +632,13 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>T1 already passed: long px >= T1, short px <= T1 (the same test as _GenericExit.ExitSession.SkipT1).</summary>
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static bool IsT1Passed(int side, double px, double t1)
 		{
 			if (double.IsNaN(t1)) return false;
@@ -1306,9 +1313,9 @@ namespace PowerLanguage.Strategy
 			ensureFloor();
 			double swingFloor = a.Side > 0 ? SwingFloorAtr20dLong : SwingFloorAtr20dShort;
 			double widened = roundPx(EPriceRole.Stop, a.Side > 0, _Av01Rules.Widen(a.Side, trigger, structural, _Av01Rules.MinStopDistance(swingFloor, atr, m_floorTicks * tick)));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
-			if (!(a.Side * (trigger - widened) > 0) || double.IsNaN(widened))
+			if (!_Av01Rules.StopOk(a.Side, trigger, structural, tick) || !_Av01Rules.StopOk(a.Side, trigger, widened, tick))   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			{
-				skip("invalid-stop", "side(" + a.Side + ") trigger(" + _Av01Rules.Num(trigger) + ") stop(" + _Av01Rules.Num(widened) + ")");
+				skip("invalid-stop", "side(" + a.Side + ") trigger(" + _Av01Rules.Num(trigger) + ") structuralStop(" + _Av01Rules.Num(structural) + ") stop(" + _Av01Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + (double.IsNaN(widened) ? "" : " risk$/ct(" + _Av01Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")"));
 				return;
 			}
 			a.Trigger = trigger; a.PivotPx = pivotPrice; a.PivotTime = pivotTime; a.Structural = structural; a.Widened = widened;

@@ -933,7 +933,8 @@ namespace PowerLanguage.Strategy
 			if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { logSkip("side-off", "Side(" + Side + ") blocks side(" + side + "): the shelf is not used"); signal(side, c, widened, ctx, false); return; }
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the shelf is not used"); signal(side, c, widened, ctx, false); return; }
-			if (!_A245Rules.StopValid(side, c, structural, otick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _A245Rules.Num(c) + ") stop(" + _A245Rules.Num(structural) + ") is not at least 1 tick beyond the entry"); signal(side, c, widened, ctx, false); return; }
+			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize; bpvS is for risk$/ct on the skip line
+			if (!_A245Rules.StopValid(side, c, structural, otick) || !_A245Rules.StopValid(side, c, widened, otick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _A245Rules.Num(c) + ") stop(" + _A245Rules.Num(structural) + ") widenedStop(" + _A245Rules.Num(widened) + ") is not at least 1 tick beyond the entry" + " risk$/ct(" + _A245Rules.Num(Math.Abs(c - widened) * bpvS) + ")"); signal(side, c, widened, ctx, false); return; }
 			double minR = side > 0 ? MinT1RLong : MinT1RShort;
 			if (_A245Rules.T1UnderR(side, c, t1, widened, minR)) { logSkip("t1-under-r", "side(" + side + ") T1(" + _A245Rules.Num(t1) + ") reward(" + _A245Rules.Num(side * (t1 - c)) + ") < MinT1R(" + _A245Rules.Num(minR) + ") x R(" + _A245Rules.Num(Math.Abs(c - widened)) + "): the shelf is not used"); signal(side, c, widened, ctx, false); return; }
 			marketEntry(side, c, structural, widened, t1, runner, shelf, ctx);
