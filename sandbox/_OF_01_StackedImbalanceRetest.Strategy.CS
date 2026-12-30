@@ -1845,9 +1845,8 @@ namespace PowerLanguage.Strategy
 			if (kMode) q = _Of01Rules.KellerQty(q, z.Side, m_trendDay);
 			if (q < 1)
 			{
-				double riskPer = Math.Abs(z.Entry - z.Stop) * bpv();
 				skip("risk-budget", "zone(" + z.Id + ") " + SizeZeroReason + " side(" + z.Side + ") entry(" + _Of01Rules.Num(z.Entry) + ") stop(" + _Of01Rules.Num(z.Stop)
-					+ ") riskPerContract$(" + _Of01Rules.Num(riskPer) + ") riskBudget$(" + _Of01Rules.Num(equityNow() * RiskPct) + ") RiskPct(" + _Of01Rules.Num(RiskPct) + ")");
+					+ ") riskPerContract$(" + _Of01Rules.RiskCt(z.Side, z.Entry, z.Stop, bpv()) + ") riskBudget$(" + _Of01Rules.Num(equityNow() * RiskPct) + ") RiskPct(" + _Of01Rules.Num(RiskPct) + ")");
 				return 0;
 			}
 			return q;
@@ -1878,7 +1877,8 @@ namespace PowerLanguage.Strategy
 			EOf01Band band = _Of01Rules.Band(s, entry, structural, atr, stopMinPct(s), stopMaxPct(s),
 				StopOutOfBandMode == EStopBandMode.ClampFixed ? EOf01BandMode.ClampFixed : EOf01BandMode.Skip, m_floorTicks * tick, tick, out stop);
 			string bandTxt = "band(" + _Of01Rules.Num(stopMinPct(s) * atr) + "-" + _Of01Rules.Num(stopMaxPct(s) * atr) + ") dailyAtr(" + _Of01Rules.Num(atr) + ")";
-			if (band == EOf01Band.InvalidStop) return planFail(z, "invalid-stop", "entry(" + _Of01Rules.Num(entry) + ") stop(" + _Of01Rules.Num(structural) + ")");
+			if (band == EOf01Band.InvalidStop) return planFail(z, "invalid-stop", "entry(" + _Of01Rules.Num(entry) + ") stop(" + _Of01Rules.Num(structural) + ") rule(Band: the structural stop beyond the entry) risk$/ct("
+				+ _Of01Rules.RiskCt(s, entry, structural, bpv()) + ")");   // skip-log rule: risk$/ct at the rounded stop, or n/a with the reason
 			if (band == EOf01Band.NoAtr) return planFail(z, "daily-atr-warmup", "no daily ATR(" + DailyAtrLength + ") yet");
 			if (band == EOf01Band.SkipTight) return planFail(z, "stop-out-of-band", "(tight) d(" + _Of01Rules.Num(Math.Abs(entry - structural)) + ") " + bandTxt);
 			if (band == EOf01Band.SkipWide) return planFail(z, "stop-out-of-band", "(wide) d(" + _Of01Rules.Num(Math.Abs(entry - structural)) + ") " + bandTxt);

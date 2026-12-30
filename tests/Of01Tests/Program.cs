@@ -30,6 +30,9 @@ class Program
 		string c = Code();
 		Check(c.Contains("+ \") rule(StopOk on the rounded \" + (!_Of01Rules.StopOk(s, entry, structural, tick) ? \"structural\" : \"band / floor\") + \" stop") && c.Contains("_Of01Rules.RiskCt(s, entry, stop, bpv()) + \") structuralRisk$/ct(\" + _Of01Rules.RiskCt(s, entry, structural, bpv())"),
 			"tick p2 skip-log rule: the invalid-stop line names the failed StopOk rule and risk$/ct at both rounded stops");
+		Check(c.Contains("rule(Band: the structural stop beyond the entry) risk$/ct(\"") && c.Contains("+ _Of01Rules.RiskCt(s, entry, structural, bpv()) + \")\");")
+			&& c.Contains("+ \") riskPerContract$(\" + _Of01Rules.RiskCt(z.Side, z.Entry, z.Stop, bpv()) + \")") && !c.Contains("double riskPer ="),
+			"tick p2 skip-log rule: the Band invalid-stop and risk-budget lines print risk$/ct through RiskCt (n/a for a NaN or wrong-side stop), never a plain number");
 		int plan = c.IndexOf("private bool plan(Of01Zone z, double tick)", StringComparison.Ordinal);
 		int s = c.IndexOf("_Of01Rules.StopOk(s, entry, structural, tick)", plan, StringComparison.Ordinal), w = c.IndexOf("_Of01Rules.StopOk(s, entry, stop, tick)", plan, StringComparison.Ordinal);
 		int t1 = c.IndexOf("double t1;", plan, StringComparison.Ordinal), ps = c.IndexOf("int q = proposeSize(z.Side, z.Entry, z.Stop, z.Stop);", StringComparison.Ordinal);
