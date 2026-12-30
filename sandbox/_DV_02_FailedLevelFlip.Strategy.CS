@@ -191,7 +191,7 @@ namespace PowerLanguage.Strategy
 		/// <summary>#159 / T-SR2: the shared sizer's q for the entry at `entry` against `stop`, on every bar it is sent (arms M-PORT).
 		/// False (no send) when q is 0; proposeSize writes the rate-limited "size 0 (<cap>)" line.</summary>
 		private int m_q;
-		private bool sizeEntry(int side, double entry, double stop) { m_q = proposeSize(side, entry, stop); return m_q >= 1; }
+		private bool sizeEntry(int side, double entry, double stop) { m_q = proposeSize(side, entry, m_armStructural, stop); return m_q >= 1; }   // GX spec rev 1.4 §4.14.4 step 6: the structural stop saved at the arm and the rounded widened stop
 		public _DV_02_FailedLevelFlip(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 
 		protected override void Create()
@@ -246,7 +246,7 @@ namespace PowerLanguage.Strategy
 				m_done = true;
 				if ((mustFlatten() || flatByEarlyCloseDue(-1))) { if (pos > 0) m_lx.Send(); else m_sx.Send(); return true; }
 				double e = StrategyInfo.AvgEntryPrice;
-				if (pos > 0) { m_lxStp.Send(e - m_sd); m_lxLmt.Send(e + m_br); } else { m_sxStp.Send(e + m_sd); m_sxLmt.Send(e - m_br); }
+				if (pos > 0) { m_lxStp.Send(roundPx(EPriceRole.Stop, true, e - m_sd)); m_lxLmt.Send(roundPx(EPriceRole.Target, true, e + m_br)); } else { m_sxStp.Send(roundPx(EPriceRole.Stop, false, e + m_sd)); m_sxLmt.Send(roundPx(EPriceRole.Target, false, e - m_br)); }   // GX spec rev 1.4 §4.14.3: the stop and target from the fill, rounded away from it
 				return true;
 			
 			}
@@ -257,7 +257,7 @@ namespace PowerLanguage.Strategy
 			if (m_side != 0)                                           // armed: work the limit at L until the session ends
 			{
 				if (IsExist(2) && BarsOfData(2).CurrentBar >= m_armBar + controlAdjustDelayBars())
-				{ if (m_side > 0) (entryOpen() && sizeEntry(1, m_level, m_level - m_sd) ? m_leLmt : null)?.Send(m_level, m_q); else (entryOpen() && sizeEntry(-1, m_level, m_level + m_sd) ? m_seLmt : null)?.Send(m_level, m_q); }
+				{ if (m_side > 0) (entryOpen() && sizeEntry(1, m_entryPx, m_entryPx - m_sd) ? m_leLmt : null)?.Send(m_entryPx, m_q); else (entryOpen() && sizeEntry(-1, m_entryPx, m_entryPx + m_sd) ? m_seLmt : null)?.Send(m_entryPx, m_q); }   // the rounded limit and stop of the arm
 				return;
 			}
 			if (!takeNative()) return;
@@ -274,10 +274,13 @@ namespace PowerLanguage.Strategy
 			double mae = side > 0 ? m_level - m_loSince : m_hiSince - m_level;
 			bool reaction = mae >= Cfg.noReaction * m_br;
 			bool taken = !reaction;   // T-SR2: the 1 percent budget is gone; the sizer sizes the limit on every bar it is sent
-			logSignal("DV02", side, m_level, m_level - side * m_sd, new Dictionary<string, string> { { "mae", mae.ToString("F2") }, { "control", ControlMode.ToString() } }, taken);
+			double entryPx = roundPx(EPriceRole.LimitEntry, side > 0, m_level);   // GX spec rev 1.4 §4.14.4 step 1: the limit at L the harder way (buy down, sell up)
+			double stopPx = widen(side > 0, entryPx, entryPx - side * m_br);   // steps 2-4: stop = max(structural bracket, cost floor), rounded; NaN when refused
+			logSignal("DV02", side, entryPx, stopPx, new Dictionary<string, string> { { "mae", mae.ToString("F2") }, { "control", ControlMode.ToString() } }, taken);
 			if (!taken) { logSkip("setup not met", "mae(" + mae.ToString("F2") + ") noReaction x br(" + (Cfg.noReaction * m_br).ToString("F2") + ") reaction(" + reaction + ")"); m_done = true; return; }
-			m_side = side; m_armBar = bar;
-			if (journalOn()) journalArm(side > 0 ? "DV02LE" : "DV02SE", m_level, m_level - side * m_sd, m_level + side * m_br, null);
+			if (double.IsNaN(stopPx)) { m_done = true; return; }   // stopsOk refused the plan (its stop-beyond-entry line is written)
+			m_side = side; m_armBar = bar; m_entryPx = entryPx; m_sd = Math.Abs(entryPx - stopPx); m_armStructural = m_structural;   // the stop distance in whole ticks, also used from the fill
+			if (journalOn()) journalArm(side > 0 ? "DV02LE" : "DV02SE", m_entryPx, stopPx, roundPx(EPriceRole.Target, side > 0, m_entryPx + side * m_br), null);
 		}
 
 		/// <summary>Hook for POC gate modules (Ex35: A2-25/A2-26). May widen the bracket; return false to skip the day.</summary>
@@ -293,7 +296,6 @@ namespace PowerLanguage.Strategy
 			m_level = controlAdjustLevel(prior.poc);
 			string gw;
 			if (!pocGate(day, prior.poc, ref m_br, out gw)) { if (journalOn()) trace(ETraceLevel.Journal, $"DV-02 {day:yyyy-MM-dd} gate: {gw}"); m_done = true; return; }
-			m_sd = Math.Max(m_br, optionalCostFloor(1) * tickSize());   // stop = max(structural bracket, cost floor); the target stays f x ATR20d
 		}
 
 		private DateTime m_bookDay = DateTime.MinValue;
@@ -317,5 +319,58 @@ namespace PowerLanguage.Strategy
 			return true;
 		}
 
+		// GX spec rev 1.4 §4.14.4 step 1: the rounded limit price of the arm (L rounded the harder way for its side); m_sd is its rounded stop distance.
+		private double m_entryPx = double.NaN;
+		private int floorTicks()
+		{
+			return optionalCostFloor(1);   // T-C2/T-C3: Ettienne 2026-12-20 (all signals): no cost row = one Warning, floor 0, stop unchanged; any other unknown floor: Error + throw unknown-field:cost (no return-1 fallback)
+		}
+		/// <summary>GX spec rev 1.4 §4.14.4 steps 2-4 (§4.14.8 item 4, own-send study): the structural stop rounded away from the entry (Stop role, orderTick()),
+		/// widened to the cost floor and re-rounded, then stopsOk on both. A failing plan returns NaN, which is never sized or sent.</summary>
+		private double widen(bool buy, double entry, double stop)
+		{
+			int ticks = floorTicks();
+			double tick = orderTick();
+			double structural = roundPx(EPriceRole.Stop, buy, stop);   // step 2
+			double floor = ticks * tick, widened = structural;
+			if (buy && entry - structural < floor) widened = entry - floor;
+			if (!buy && structural - entry < floor) widened = entry + floor;
+			widened = roundPx(EPriceRole.Stop, buy, widened);   // step 3: the widened stop re-rounded
+			return stopsOk(buy, entry, structural, widened) ? widened : double.NaN;   // step 4
+		}
+		// GX spec rev 1.4 §4.14.4 step 2: the rounded structural stop of the last plan; the sizing call passes it to proposeSize with the rounded widened stop.
+		private double m_structural = double.NaN;
+		// #327 audit: the rounded structural stop saved at the arm; the resend sizer (sizeEntry) reuses it, so a later refused plan can't change it.
+		private double m_armStructural = double.NaN;
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// stop-beyond-entry skip (rate-limited Info line with the rule and risk$/ct). Records the structural stop for the sizing call.</summary>
+		private bool stopsOk(bool buy, double entry, double structural, double widened)
+		{
+			double tick = orderTick();
+			m_structural = structural;
+			if (stopOk(buy, entry, structural, tick) && stopOk(buy, entry, widened, tick)) return true;
+			double bpvS = double.NaN; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+			string rule = !stopOk(buy, entry, structural, tick) ? "structural" : "widened";   // the check that failed (the structural one is checked first)
+			logSkip("stop-beyond-entry", "side(" + (buy ? 1 : -1) + ") entry(" + pxText(entry) + ") structuralStop(" + pxText(structural) + ") widenedStop(" + pxText(widened) + ") tick(" + pxText(tick)
+				+ ") rule(StopOk on the rounded " + rule + " stop: at least 1 tick beyond the entry, tolerance 1e-6 x tick) risk$/ct(" + riskCt(buy, entry, widened, bpvS) + ") structuralRisk$/ct(" + riskCt(buy, entry, structural, bpvS) + ")");
+			return false;
+		}
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		private static bool stopOk(bool buy, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return buy ? stop <= entry - tick + tol : stop >= entry + tick - tol;
+		}
+		/// <summary>Skip-log rule (Ettienne): risk$/ct at a rounded stop, or n/a with the reason when it cannot be computed.</summary>
+		private static string riskCt(bool buy, double entry, double stop, double bpv)
+		{
+			if (double.IsNaN(entry) || double.IsInfinity(entry)) return "n/a: no entry price";
+			if (double.IsNaN(stop) || double.IsInfinity(stop)) return "n/a: no stop";
+			if (!(buy ? entry - stop > 0 : stop - entry > 0)) return "n/a: stop on or across the entry";
+			if (!(bpv > 0)) return "n/a: no big point value";
+			return pxText(Math.Abs(entry - stop) * bpv);
+		}
+		private static string pxText(double v) { return v.ToString("0.##########", System.Globalization.CultureInfo.InvariantCulture); }
 	}
 }

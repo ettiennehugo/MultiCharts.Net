@@ -295,8 +295,10 @@ namespace PowerLanguage.Strategy
 			var ctx = new Dictionary<string, string> { { "layer", Layer.ToString() }, { "wtd", wtd.ToString("F2") }, { "mtd", mtd.ToString("F2") }, { "qtd", qtd.ToString("F2") },
 				{ "wtdClean", wtdClean.ToString() }, { "mtdClean", mtdClean.ToString() }, { "reanchor", Reanchor.ToString() } };
 			if (side == 0) { if (journalOn()) logSignal("AV-08", hostShort ? -1 : +1, c, double.NaN, ctx, false); return; }
-			m_stop = c - side * Cfg.stopTicks * tickSize();
-			int q = entryOpen() ? proposeSize(side, c, m_stop) : 0;   // #159 / T-SR2: the shared sizer (arms M-PORT); 0 logs "size 0 (<cap>)"
+			double structural = roundPx(EPriceRole.Stop, side > 0, c - side * Cfg.stopTicks * orderTick());   // GX spec rev 1.4 §4.14.4 step 2: StopTicks from the close, rounded away from it (no cost floor, unchanged; market entry at the close)
+			if (!stopsOk(side > 0, c, structural, structural)) return;   // step 4 (stop-beyond-entry line with the rule and risk$/ct)
+			m_stop = structural;
+			int q = entryOpen() ? proposeSize(side, c, m_structural, m_stop) : 0;   // #159 / T-SR2: the shared sizer (arms M-PORT); 0 logs "size 0 (<cap>)"; step 6: the rounded stops
 			if (entryOpen() && q < 1)
 			{
 				if (journalOn()) { trace(ETraceLevel.Journal, $"AV-08 {t:yyyy-MM-dd HH:mm} skip: sizer q 0"); logSignal("AV-08", side, c, m_stop, ctx, false); }
@@ -316,5 +318,37 @@ namespace PowerLanguage.Strategy
 			if (cme.RthCloseEt.HasValue && cme.RthCloseEt.Value - Cfg.halfDayExitBefore < f) f = cme.RthCloseEt.Value - Cfg.halfDayExitBefore;
 			return f;
 		}
+		// GX spec rev 1.4 §4.14.4 step 2: the rounded structural stop of the last plan; the sizing call passes it to proposeSize with the rounded widened stop.
+		private double m_structural = double.NaN;
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// stop-beyond-entry skip (rate-limited Info line with the rule and risk$/ct). Records the structural stop for the sizing call.</summary>
+		private bool stopsOk(bool buy, double entry, double structural, double widened)
+		{
+			double tick = orderTick();
+			m_structural = structural;
+			if (stopOk(buy, entry, structural, tick) && stopOk(buy, entry, widened, tick)) return true;
+			double bpvS = double.NaN; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+			string rule = !stopOk(buy, entry, structural, tick) ? "structural" : "widened";   // the check that failed (the structural one is checked first)
+			logSkip("stop-beyond-entry", "side(" + (buy ? 1 : -1) + ") entry(" + pxText(entry) + ") structuralStop(" + pxText(structural) + ") widenedStop(" + pxText(widened) + ") tick(" + pxText(tick)
+				+ ") rule(StopOk on the rounded " + rule + " stop: at least 1 tick beyond the entry, tolerance 1e-6 x tick) risk$/ct(" + riskCt(buy, entry, widened, bpvS) + ") structuralRisk$/ct(" + riskCt(buy, entry, structural, bpvS) + ")");
+			return false;
+		}
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		private static bool stopOk(bool buy, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return buy ? stop <= entry - tick + tol : stop >= entry + tick - tol;
+		}
+		/// <summary>Skip-log rule (Ettienne): risk$/ct at a rounded stop, or n/a with the reason when it cannot be computed.</summary>
+		private static string riskCt(bool buy, double entry, double stop, double bpv)
+		{
+			if (double.IsNaN(entry) || double.IsInfinity(entry)) return "n/a: no entry price";
+			if (double.IsNaN(stop) || double.IsInfinity(stop)) return "n/a: no stop";
+			if (!(buy ? entry - stop > 0 : stop - entry > 0)) return "n/a: stop on or across the entry";
+			if (!(bpv > 0)) return "n/a: no big point value";
+			return pxText(Math.Abs(entry - stop) * bpv);
+		}
+		private static string pxText(double v) { return v.ToString("0.##########", System.Globalization.CultureInfo.InvariantCulture); }
 	}
 }
