@@ -477,8 +477,42 @@ namespace PowerLanguage.Strategy
 		/// <summary>Section 6 (NB1): the no-stop canary sizes through proposeSize with the sizing-only reference stop one tick on the protective side.</summary>
 		private int size(int side, double entry)
 		{
-			return proposeSize(side, entry, entry - side * tickSize());
+			double stop = roundPx(EPriceRole.Stop, side > 0, entry - side * orderTick());   // GX spec rev 1.3 §4.14.4 step 2: the 1-tick reference stop on the grid
+			if (!stopsOk(side > 0, entry, stop, stop)) return 0;   // step 4: no widen (the canary reports the floor only), so the widened stop is the reference stop
+			return proposeSize(side, entry, stop, stop);
 		}
+		// GX spec rev 1.3 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
+		private double m_structural = double.NaN;
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// stop-beyond-entry skip (rate-limited Info line with risk$/ct). Records the structural stop for sized().</summary>
+		private bool stopsOk(bool buy, double entry, double structural, double widened)
+		{
+			double tick = orderTick();
+			m_structural = structural;
+			if (stopOk(buy, entry, structural, tick) && stopOk(buy, entry, widened, tick)) return true;
+			double bpvS = double.NaN; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+			string rule = !stopOk(buy, entry, structural, tick) ? "structural" : "widened";   // the check that failed (the structural one is checked first)
+			logSkip("stop-beyond-entry", "side(" + (buy ? 1 : -1) + ") entry(" + pxText(entry) + ") structuralStop(" + pxText(structural) + ") widenedStop(" + pxText(widened) + ") tick(" + pxText(tick)
+				+ ") rule(StopOk on the rounded " + rule + " stop: at least 1 tick beyond the entry, tolerance 1e-6 x tick) risk$/ct(" + riskCt(buy, entry, widened, bpvS) + ") structuralRisk$/ct(" + riskCt(buy, entry, structural, bpvS) + ")");
+			return false;
+		}
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		private static bool stopOk(bool buy, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return buy ? stop <= entry - tick + tol : stop >= entry + tick - tol;
+		}
+		/// <summary>Skip-log rule (Ettienne): risk$/ct at a rounded stop, or n/a with the reason when it cannot be computed.</summary>
+		private static string riskCt(bool buy, double entry, double stop, double bpv)
+		{
+			if (double.IsNaN(entry) || double.IsInfinity(entry)) return "n/a: no entry price";
+			if (double.IsNaN(stop) || double.IsInfinity(stop)) return "n/a: no stop";
+			if (!(buy ? entry - stop > 0 : stop - entry > 0)) return "n/a: stop on or across the entry";
+			if (!(bpv > 0)) return "n/a: no big point value";
+			return pxText(Math.Abs(entry - stop) * bpv);
+		}
+		private static string pxText(double v) { return v.ToString("0.##########", System.Globalization.CultureInfo.InvariantCulture); }
 
 		private void sendExit(int posSide, int qty, string reason)
 		{
@@ -554,7 +588,7 @@ namespace PowerLanguage.Strategy
 			if (!traceOn(ETraceLevel.Info)) return;
 			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") signal(Data1 close vs RTH VWAP, typical price, Volume <= 0 skipped) reverse(host exits, no GX) stop(none) target(none) disasterStopAtr(off)"
 				+ " session(RTH value bars, flat-by 15:55 ET early-close aware, entryOpen cut-off, no 09:30-09:45 block) roll(" + RollDetection + ", roll session + next skipped) news(off) floorTicks(" + m_floorTicks
-				+ ") sizing(" + SizingMode + " fixed " + FixedContracts + " risk " + _Vw08Rules.Num(RiskPct) + " advDs " + AdvDataStream + ") needsDaily(" + NeedsDaily + ") family(" + PortfolioFamily + ")");
+				+ ")" + tickCfgFields() + " sizing(" + SizingMode + " fixed " + FixedContracts + " risk " + _Vw08Rules.Num(RiskPct) + " advDs " + AdvDataStream + ") needsDaily(" + NeedsDaily + ") family(" + PortfolioFamily + ")");
 		}
 	}
 }

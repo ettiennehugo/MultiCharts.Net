@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 // built before this program starts (see SandboxCompile.csproj). It compiles _CustomSignal,
 // the volume-profile bases, the engines, and every sandbox strategy against McStubs.
 // A type error fails that build, so this process only runs after the semantic compile succeeds.
-static class Program
+static partial class Program
 {
 	static int s_pass, s_fail;
 	static void Check(bool ok, string what) { if (ok) s_pass++; else { s_fail++; Console.WriteLine("FAIL " + what); } }
@@ -98,6 +98,7 @@ static class Program
 		SizerMigrationChecks(files);
 		CostFloorChecks(files, root);
 		SizerMigrationProbes(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Generated", "bin", "Release", "net8.0", "SandboxLib.dll"));
+		TemplateTickChecks(files, Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Generated", "bin", "Release", "net8.0", "SandboxLib.dll"));
 
 		Console.WriteLine("SandboxCompile: semantic compile succeeded; " + s_pass + " checks passed, " + s_fail + " failed");
 		return s_fail == 0 ? 0 : 1;
@@ -319,7 +320,7 @@ static class Program
 		Check(code("A2_69").Contains("m_q = atr20 > 0 ? proposeSize(side, planned, planned - side * atr20) : 0;") && Regex.IsMatch(code("A2_69"), @"\n\s*NeedsDaily = true;")
 			&& code("A2_69").Contains("if (side > 0) m_le.Send(m_q); else m_se.Send(m_q);") && !code("A2_69").Contains("Cfg.contracts"),
 			"A2_69 (T-SR2, Ettienne 2026-12-07) sizes against 1 x the daily ATR20 (always-on daily engine) and sends q");
-		Check(code("A2_28").Contains("if (!sized(entry, structural))") && code("A2_28").Contains("m_le.Send(m_q)") && code("A2_28").Contains("double edge = m_muMinor + m_side * m_sdMinor;"), "A2_28 (T-SR2) sizes its q on the structural stop (was 2 contracts) and tests its own side's edge");
+		Check(code("A2_28").Contains("if (!sized(entry, widened))") && code("A2_28").Contains("m_le.Send(m_q)") && code("A2_28").Contains("double edge = m_muMinor + m_side * m_sdMinor;"), "A2_28 (T-SR2) sizes its q on the structural stop (was 2 contracts) and tests its own side's edge");
 		foreach (string k in new[] { "YV_11", "A2_28", "A2_11", "A2_61", "A2_30", "A2_09", "A2_46", "PS_09" })
 			Check(code(k).Contains("HtfClosedBar(2,"), k + " reads closed Data2 bars (HtfClosedBar(2, ...))");
 		Check(raw.ContainsKey("A2_46") && raw["A2_46"].Contains("// Chart: Data1 = 1-minute. Data2 = 5-minute"), "A2_46 declares Data2 = 5-minute");
@@ -454,7 +455,7 @@ static class Program
 		}
 		Check(code("A2_28").Contains("mix.voidPrice[0]") && !Regex.IsMatch(code("A2_28"), @"v\[k\]\s*<\s*minV"), "A2_28 T1 is the mixture void, not the raw histogram's thinnest row");
 		Check(Regex.IsMatch(code("A2_28"), @"GxConfig\.BreakEven\s*=\s*scale\s*\?\s*EBreakEven\.AfterT1") && !code("A2_28").Contains("GxConfig.BreakEven = EBreakEven.Off;") && raw["A2_28"].Contains("move A2-28's runner stop to entry after T1"), "A2_28 runner stop to entry after T1 (owner 2026-11-22), noted in the header");
-		Check(code("A2_28").Contains("_ExitEngine.MidT1Points(longSide, entry, target, tickSize())") && code("A2_28").Contains("t1Src = \"mid\"") && code("A2_28").Contains("\" source \" + t1Src")
+		Check(code("A2_28").Contains("_ExitEngine.MidT1Points(longSide, entry, target, orderTick())") && code("A2_28").Contains("t1Src = \"mid\"") && code("A2_28").Contains("\" source \" + t1Src")
 			&& raw["A2_28"].Contains("A2-28: use T1 halfway between entry and mu_major when the void is behind entry"), "A2_28 T1 falls back to the entry / mu_major midpoint (owner 2026-11-22 16:39 CT), journals its source, header quotes the decision");
 		Check(code("A2_04").Contains("tod.Minutes % 5 == 0 && m_rthDen > 0 && Bars.Close[0] < m_rthNum / m_rthDen"), "A2_04 sVWAP trail tests 5-minute closes");
 		// Analyst #152 recheck: GX re-resolves a host's per-trade modes while flat; A2-28 journals its plan once per trade; the DVP
@@ -1332,13 +1333,13 @@ static class Program
 		Check(oldRefs.Count == 0, "T-SR2: no sandbox source references ScaleQty, ESandboxSide / Gate / Exit, ERest or _SandboxRules members (" + string.Join(", ", oldRefs) + ")");
 		Func<string, string> src = n => File.ReadAllText(files.Find(x => Path.GetFileName(x).StartsWith(n, StringComparison.Ordinal)));
 		string pf08 = src("_PF_08_");
-		Check(pf08.Contains("private int size(int side, double entry, double stop) { return proposeSize(side, entry, stop, stop); }") && pf08.Contains("int longQty = size(1, buy, exitLong);")
+		Check(pf08.Contains("double s = roundPx(EPriceRole.Stop, side > 0, stop);") && pf08.Contains("return proposeSize(side, entry, s, s);") && pf08.Contains("int longQty = size(1, buy, exitLong);")
 			&& pf08.Contains("int shortQty = size(-1, sell, exitShort);") && pf08.Contains("m_leM.Send(qty);") && !pf08.Contains("equityAvailable("),
 			"PF_08 (T-SR2): the Turtle 1 percent formula is the sizer's qR on the 20-day exit stop, not widened to the cost floor");
 		foreach (string le in new[] { "_LE_01_", "_LE_02_", "_LE_03_", "_LE_07_" })
 		{
 			string c = src(le);
-			Check(c.Contains("m_q = proposeSize(side, e, e - side * a);") && c.Contains("logSkip(\"size 0 (no ATR20)\"") && Regex.IsMatch(c, @"if \(!sizedAtr\(-?1\)\) return;\s*(m_entryHv = hv; )?\{ if \(hostGate\((true|false)\)\) m_(le|se)\.Send\(m_q\); \}"),
+			Check(c.Contains("double stop = roundPx(EPriceRole.Stop, side > 0, e - side * a);") && c.Contains("m_q = proposeSize(side, e, stop, stop);") && c.Contains("logSkip(\"size 0 (no ATR20)\"") && Regex.IsMatch(c, @"if \(!sizedAtr\(-?1\)\) return;\s*(m_entryHv = hv; )?\{ if \(hostGate\((true|false)\)\) m_(le|se)\.Send\(m_q\); \}"),
 				le + " (T-SR2): a stopless entry sizes against 1 x the daily ATR20 (the A2-69 rule) and sends the sizer's q");
 		}
 		Check(src("_PF_04_").Contains("double budget = equityBase() * _PortSize.RiskPctDefault;"), "PF_04 (T-SR2): the journalled budget is the sizer's default RiskPct of the equity base");
@@ -2283,7 +2284,7 @@ static class Program
 			&& vw08create.Contains("RollDetection = ERollDetection.Table; RollTableFromProfile = true;"), "VW_08 orders: market VW08LE / VW08SE entries and VW08LX / VW08SX host exits (Contracts.UserSpecified); RollDetection Table");
 		Check(vw08.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1); }") && vw08.Contains("(entryOpen() ? m_le : null)?.Send(q);") && vw08.Contains("(entryOpen() ? m_se : null)?.Send(q);")
 			&& vw08.Contains("if (posSide > 0) m_lx.Send(qty); else m_sx.Send(qty);"), "VW_08 entries only through entryOpen() (B3); host exits send the open quantity");
-		Check(vw08.Contains("return proposeSize(side, entry, entry - side * tickSize());") && Regex.Matches(vw08, @"proposeSize\(").Count == 1, "VW_08 sizes through proposeSize with the 1-tick sizing-only reference stop (NB1)");
+		Check(vw08.Contains("double stop = roundPx(EPriceRole.Stop, side > 0, entry - side * orderTick());") && vw08.Contains("return proposeSize(side, entry, stop, stop);") && Regex.Matches(vw08, @"proposeSize\(").Count == 1, "VW_08 sizes through proposeSize with the 1-tick sizing-only reference stop (NB1)");
 		int vw08Needs = vw08start.IndexOf("sizerNeeds(", StringComparison.Ordinal), vw08Nd = vw08start.IndexOf("NeedsDaily = false;", StringComparison.Ordinal), vw08Base = vw08start.IndexOf("base.StartCalc();", StringComparison.Ordinal),
 			vw08Reset = vw08start.IndexOf("resetRun();", StringComparison.Ordinal), vw08Floor = vw08start.IndexOf("ensureFloor();", StringComparison.Ordinal);
 		Check(vw08Needs >= 0 && vw08start.Substring(vw08start.IndexOf('{') + 1).TrimStart().StartsWith("sizerNeeds(", StringComparison.Ordinal) && vw08Nd > vw08Needs && vw08Base > vw08Nd && vw08Reset > vw08Base && vw08Floor > vw08Reset

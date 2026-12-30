@@ -15,6 +15,35 @@ class Program
 	static string Src() { return File.ReadAllText(Path.GetFullPath(Path.Combine("..", "..", "sandbox", "_OF_01_StackedImbalanceRetest.Strategy.CS"))); }
 	static string Code() { return Regex.Replace(Src(), @"//[^\n]*", ""); }
 
+	// GX spec rev 1.3 / 1.4 §4.14.4 (tick rounding phase 2): the limit entry rounded the harder way, StopOk on the rounded structural AND the rounded
+	// band / floor stop before proposeSize (tick-relative 1e-6 x tick), orderTick() for order prices and the CFG tick fields. RoundDown / RoundUp stay until phase 4.
+	static void TestTickPhase2()
+	{
+		Check(_Of01Rules.StopOk(1, 5000, 4999.75, 0.25) && _Of01Rules.StopOk(-1, 5000, 5000.25, 0.25), "tick p2: StopOk ES passes exactly 1 tick beyond the entry, long and short");
+		Check(!_Of01Rules.StopOk(1, 5000, 5000, 0.25) && !_Of01Rules.StopOk(1, 5000, 5000.25, 0.25) && !_Of01Rules.StopOk(-1, 5000, 5000, 0.25) && !_Of01Rules.StopOk(-1, 5000, 4999.75, 0.25) && !_Of01Rules.StopOk(1, 5000, double.NaN, 0.25),
+			"tick p2: StopOk ES fails on or across the entry (and NaN), long and short");
+		Check(_Of01Rules.StopOk(1, 100, 99.99, 0.01) && !_Of01Rules.StopOk(1, 100, 99.995, 0.01) && _Of01Rules.StopOk(1, 1, 0.99999999, 1e-8) && !_Of01Rules.StopOk(1, 1, 0.999999995, 1e-8) && !_Of01Rules.StopOk(1, 1, 0.9999999905, 1e-8) && !_Of01Rules.StopOk(-1, 1, 1.0000000095, 1e-8),
+			"tick p2: StopOk on a 0.01 and a 1e-8 tick: 1 tick passes, half a tick and 0.95 tick fail (tick-relative tolerance; an absolute 1e-9 would pass 0.95 tick)");
+		Check(_Of01Rules.RiskCt(1, 5000, 4999.75, 50) == "12.5" && _Of01Rules.RiskCt(-1, 5000, 5000.25, 50) == "12.5" && _Of01Rules.RiskCt(1, 5000, 5000, 50) == "n/a: stop on or across the entry"
+			&& _Of01Rules.RiskCt(-1, 5000, 4999.75, 50) == "n/a: stop on or across the entry" && _Of01Rules.RiskCt(1, 5000, double.NaN, 50) == "n/a: no stop" && _Of01Rules.RiskCt(1, 5000, 4999, 0) == "n/a: no big point value",
+			"tick p2 skip-log rule: RiskCt gives risk$/ct at a rounded stop, else n/a with the reason");
+		string c = Code();
+		Check(c.Contains("+ \") rule(StopOk on the rounded \" + (!_Of01Rules.StopOk(s, entry, structural, tick) ? \"structural\" : \"band / floor\") + \" stop") && c.Contains("_Of01Rules.RiskCt(s, entry, stop, bpv()) + \") structuralRisk$/ct(\" + _Of01Rules.RiskCt(s, entry, structural, bpv())"),
+			"tick p2 skip-log rule: the invalid-stop line names the failed StopOk rule and risk$/ct at both rounded stops");
+		Check(c.Contains("rule(Band: the structural stop beyond the entry) risk$/ct(\"") && c.Contains("+ _Of01Rules.RiskCt(s, entry, structural, bpv()) + \")\");")
+			&& c.Contains("+ \") riskPerContract$(\" + _Of01Rules.RiskCt(z.Side, z.Entry, z.Stop, bpv()) + \")") && !c.Contains("double riskPer ="),
+			"tick p2 skip-log rule: the Band invalid-stop and risk-budget lines print risk$/ct through RiskCt (n/a for a NaN or wrong-side stop), never a plain number");
+		int plan = c.IndexOf("private bool plan(Of01Zone z, double tick)", StringComparison.Ordinal);
+		int s = c.IndexOf("_Of01Rules.StopOk(s, entry, structural, tick)", plan, StringComparison.Ordinal), w = c.IndexOf("_Of01Rules.StopOk(s, entry, stop, tick)", plan, StringComparison.Ordinal);
+		int t1 = c.IndexOf("double t1;", plan, StringComparison.Ordinal), ps = c.IndexOf("int q = proposeSize(z.Side, z.Entry, z.Stop, z.Stop);", StringComparison.Ordinal);
+		Check(plan > 0 && s > plan && w > s && t1 > w && c.IndexOf("if (!z.Planned && !plan(z, tick)) return 0;", StringComparison.Ordinal) < ps,
+			"tick p2: plan() runs StopOk on the rounded STRUCTURAL stop and the rounded band / floor stop (invalid-stop) before the target and before proposeSize");
+		Check(c.Contains("return planFail(z, \"invalid-stop\", \"entry(\" + _Of01Rules.Num(entry) + \") structuralStop(\"") && c.Contains("risk$/ct("), "tick p2: the StopOk failure keeps the invalid-stop reason and logs risk$/ct");
+		Check(c.Contains("double entry = kMode ? Bars.Close[0] : roundPx(EPriceRole.LimitEntry, s > 0, _Of01Rules.EntryEdge(s, z.Lo, z.Hi));"), "tick p2: the limit entry (zone edge) is rounded the harder way; variant K plans at the close");
+		Check(!c.Contains("tickSize()") && c.Contains("double tick = orderTick();") && c.Contains("+ \")\" + tickCfgFields() + \" roll(\""), "tick p2: order prices use orderTick() (MinMove / PriceScale) and the CFG line carries tick(t) tickDp(d)");
+		Check(c.Contains("public static double RoundDown(double px, double tick)") && c.Contains("public static double RoundUp(double px, double tick)"), "tick p2: OF-01 RoundDown / RoundUp stay until phase 4");
+	}
+
 	static int Main()
 	{
 		TestLadderAndImbalances();
@@ -34,6 +63,7 @@ class Program
 		TestHeader17();
 		TestTimeSpanFormatsAndNoAdds();
 		TestD2();
+		TestTickPhase2();
 		Console.WriteLine("Of01Tests: " + s_pass + " passed, " + s_fail + " failed");
 		return s_fail == 0 ? 0 : 1;
 	}
