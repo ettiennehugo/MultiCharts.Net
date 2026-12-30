@@ -909,9 +909,9 @@ namespace PowerLanguage.Strategy
 		private void armStop(int side, DateTime day, TimeSpan closeEt)
 		{
 			double tick = orderTick();
-			double trigger = roundPx(EPriceRole.StopEntry, side > 0, _Sw06Rules.Trigger(side, m_hour.High, m_hour.Low, tick));   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way
-			double structural = roundPx(EPriceRole.Stop, side > 0, m_week.Mid);   // GX spec rev 1.3 §4.14.4 step 2: the IB-mid stop away from the entry
-			double target = roundPx(EPriceRole.Target, side > 0, _Sw06Rules.Target(side, trigger, m_week.Width, side > 0 ? TargetRangeLong : TargetRangeShort));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
+			double trigger = roundPx(EPriceRole.StopEntry, side > 0, _Sw06Rules.Trigger(side, m_hour.High, m_hour.Low, tick));   // GX spec rev 1.4 §4.14.4 step 1: the stop entry the harder way
+			double structural = roundPx(EPriceRole.Stop, side > 0, m_week.Mid);   // GX spec rev 1.4 §4.14.4 step 2: the IB-mid stop away from the entry
+			double target = roundPx(EPriceRole.Target, side > 0, _Sw06Rules.Target(side, trigger, m_week.Width, side > 0 ? TargetRangeLong : TargetRangeShort));   // GX spec rev 1.4 §4.14.4 step 5: the target away from the entry
 			int hold = holdSessions(day);
 			var ctx = new Dictionary<string, string> { { "ibHigh", _Sw06Rules.Num(m_week.IbHigh) }, { "ibLow", _Sw06Rules.Num(m_week.IbLow) }, { "mid", _Sw06Rules.Num(structural) }, { "W", _Sw06Rules.Num(m_week.Width) },
 				{ "target", _Sw06Rules.Num(target) }, { "holdDays", hold.ToString(CultureInfo.InvariantCulture) }, { "bar", _Sw06Rules.Clock(closeEt) } };
@@ -925,8 +925,8 @@ namespace PowerLanguage.Strategy
 			if (!_Sw06Rules.StopOk(side, trigger, structural, tick)) { spend(side, trigger, ctx, "stop-beyond-entry", "stop mid(" + _Sw06Rules.Num(structural) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Sw06Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")")); return; }
 			if (!_Sw06Rules.TargetOk(side, target, trigger, tick)) { spend(side, trigger, ctx, "no-target", "target(" + _Sw06Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")"); return; }
 			ensureFloor();
-			double widened = roundPx(EPriceRole.Stop, side > 0, _Sw06Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
-			if (!_Sw06Rules.StopOk(side, trigger, widened, tick)) { spend(side, trigger, ctx, "stop-beyond-entry", "widened stop(" + _Sw06Rules.Num(widened) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")" + " risk$/ct(" + _Sw06Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")"); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize (the structural check is above)
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Sw06Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
+			if (!_Sw06Rules.StopOk(side, trigger, widened, tick)) { spend(side, trigger, ctx, "stop-beyond-entry", "widened stop(" + _Sw06Rules.Num(widened) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")" + (double.IsNaN(widened) || double.IsInfinity(widened) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - widened) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Sw06Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")")); return; }   // GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize (the structural check is above)
 			int q = proposeSize(side, trigger, structural, widened);
 			m_week.Arm(side, trigger, structural, target, day);   // the attempt is used here; the entry life counts from this first send
 			if (q < 1) { m_week.Cancel(); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }

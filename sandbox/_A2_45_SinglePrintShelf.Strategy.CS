@@ -519,7 +519,7 @@ namespace PowerLanguage.Function
 		/// <summary>Section 5: the stop is at least 1 tick beyond the planned entry (else stop-beyond-entry).</summary>
 		public static bool StopValid(int side, double entry, double stop, double tick)
 		{
-			return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
+			return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative tolerance
 		}
 		/// <summary>Cost floor: a stop closer than floorDistance to the entry moves out to it; 0 (no cost row) leaves it unchanged.</summary>
 		public static double Widen(int side, double entry, double stop, double floorDistance)
@@ -917,12 +917,12 @@ namespace PowerLanguage.Strategy
 
 			// Section 5: stop, T1, runner (planned entry = the 15-minute decision close).
 			double ext2 = side > 0 ? Math.Min(m_l15, m_pl15) : Math.Max(m_h15, m_ph15);
-			double otick = orderTick();   // rev 1.3 §4.14.2 item 1: order prices use MinMove / PriceScale (the shelves above stay on the profile tick)
-			double structural = roundPx(EPriceRole.Stop, side > 0, _A245Rules.StructuralStop(side, ext2, c, side > 0 ? StopAtrLong : StopAtrShort, atr15, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, otick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double otick = orderTick();   // rev 1.4 §4.14.2 item 1: order prices use MinMove / PriceScale (the shelves above stay on the profile tick)
+			double structural = roundPx(EPriceRole.Stop, side > 0, _A245Rules.StructuralStop(side, ext2, c, side > 0 ? StopAtrLong : StopAtrShort, atr15, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, otick));   // GX spec rev 1.4 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
-			double widened = roundPx(EPriceRole.Stop, side > 0, _A245Rules.Widen(side, c, structural, m_floorTicks * otick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			double widened = roundPx(EPriceRole.Stop, side > 0, _A245Rules.Widen(side, c, structural, m_floorTicks * otick));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
 			int off = side > 0 ? TargetOffsetTicksLong : TargetOffsetTicksShort;
-			double t1 = roundPx(EPriceRole.Target, side > 0, _A245Rules.Target(side, near, off, otick)), runner = roundPx(EPriceRole.Target, side > 0, _A245Rules.Target(side, far, off, otick));   // GX spec rev 1.3 §4.14.4 step 5: both targets away from the entry
+			double t1 = roundPx(EPriceRole.Target, side > 0, _A245Rules.Target(side, near, off, otick)), runner = roundPx(EPriceRole.Target, side > 0, _A245Rules.Target(side, far, off, otick));   // GX spec rev 1.4 §4.14.4 step 5: both targets away from the entry
 			var ctx = new Dictionary<string, string> { { "shelfLo", _A245Rules.Num(shelf.Lo) }, { "shelfHi", _A245Rules.Num(shelf.Hi) }, { "near", _A245Rules.Num(near) }, { "far", _A245Rules.Num(far) },
 				{ "age", shelf.Age.ToString(CultureInfo.InvariantCulture) }, { "rows", shelf.Rows.ToString(CultureInfo.InvariantCulture) }, { "svwap", _A245Rules.Num(svw) }, { "atr15", _A245Rules.Num(atr15) }, { "atr30", _A245Rules.Num(atr30) },
 				{ "t1", _A245Rules.Num(t1) }, { "runner", _A245Rules.Num(runner) }, { "close15", time } };
@@ -933,8 +933,8 @@ namespace PowerLanguage.Strategy
 			if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { logSkip("side-off", "Side(" + Side + ") blocks side(" + side + "): the shelf is not used"); signal(side, c, widened, ctx, false); return; }
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the shelf is not used"); signal(side, c, widened, ctx, false); return; }
-			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize; bpvS is for risk$/ct on the skip line
-			if (!_A245Rules.StopValid(side, c, structural, otick) || !_A245Rules.StopValid(side, c, widened, otick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _A245Rules.Num(c) + ") stop(" + _A245Rules.Num(structural) + ") widenedStop(" + _A245Rules.Num(widened) + ") is not at least 1 tick beyond the entry" + " risk$/ct(" + _A245Rules.Num(Math.Abs(c - widened) * bpvS) + ")"); signal(side, c, widened, ctx, false); return; }
+			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }   // GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize; bpvS is for risk$/ct on the skip line
+			if (!_A245Rules.StopValid(side, c, structural, otick) || !_A245Rules.StopValid(side, c, widened, otick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _A245Rules.Num(c) + ") stop(" + _A245Rules.Num(structural) + ") widenedStop(" + _A245Rules.Num(widened) + ") is not at least 1 tick beyond the entry" + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (c - widened) > 0) ? " risk$/ct(" + _A245Rules.Num(Math.Abs(c - widened) * bpvS) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (c - structural) > 0) ? " risk$/ct(" + _A245Rules.Num(Math.Abs(c - structural) * bpvS) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)")); signal(side, c, widened, ctx, false); return; }
 			double minR = side > 0 ? MinT1RLong : MinT1RShort;
 			if (_A245Rules.T1UnderR(side, c, t1, widened, minR)) { logSkip("t1-under-r", "side(" + side + ") T1(" + _A245Rules.Num(t1) + ") reward(" + _A245Rules.Num(side * (t1 - c)) + ") < MinT1R(" + _A245Rules.Num(minR) + ") x R(" + _A245Rules.Num(Math.Abs(c - widened)) + "): the shelf is not used"); signal(side, c, widened, ctx, false); return; }
 			marketEntry(side, c, structural, widened, t1, runner, shelf, ctx);

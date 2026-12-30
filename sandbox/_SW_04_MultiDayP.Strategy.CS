@@ -308,7 +308,7 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double plannedEntry, double stop, double tick)
 		{
 			if (double.IsNaN(stop) || double.IsNaN(plannedEntry)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= plannedEntry - tick + tol : side < 0 && stop >= plannedEntry + tick - tol;
 		}
 
@@ -427,10 +427,10 @@ namespace PowerLanguage.Function
 		public string Px()
 		{
 			string s = "side(" + Side + ") entry(" + _Sw04Rules.Num(Entry) + ") poc(" + _Sw04Rules.Num(Poc) + ")";
-			if (double.IsNaN(Stop)) return s;
+			if (!double.IsNaN(Stop) || !double.IsNaN(Structural)) s += " stop(" + _Sw04Rules.Num(Structural) + ") widenedStop(" + _Sw04Rules.Num(Stop) + ")";
+			s += ((!(double.IsNaN(Stop) || double.IsInfinity(Stop)) && Side * (Entry - Stop) > 0) ? " risk$/ct(" + _Sw04Rules.Num(Math.Abs(Entry - Stop) * Bpv) + ")" : (!(double.IsNaN(Structural) || double.IsInfinity(Structural)) && Side * (Entry - Structural) > 0) ? " risk$/ct(" + _Sw04Rules.Num(Math.Abs(Entry - Structural) * Bpv) + ")" : (double.IsNaN(Stop) || double.IsInfinity(Stop)) && (double.IsNaN(Structural) || double.IsInfinity(Structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)");
 			double r = _Sw04Rules.RiskPerContract(Entry, Stop, Bpv);
-			s += " stop(" + _Sw04Rules.Num(Structural) + ") widenedStop(" + _Sw04Rules.Num(Stop) + ") risk$/ct(" + _Sw04Rules.Num(r) + ")";
-			if (Q > 0 && !double.IsNaN(r)) s += " q(" + Q + ") risk$(" + _Sw04Rules.Num(r * Q) + ")";
+			if (Q > 0 && ((!(double.IsNaN(Stop) || double.IsInfinity(Stop)) && Side * (Entry - Stop) > 0) || (!(double.IsNaN(Structural) || double.IsInfinity(Structural)) && Side * (Entry - Structural) > 0)) && !double.IsNaN(r)) s += " q(" + Q + ") risk$(" + _Sw04Rules.Num(r * Q) + ")";
 			return s;
 		}
 
@@ -518,7 +518,7 @@ namespace PowerLanguage.Function
 				else ev(key, (key == "open-below-poc" ? "P: rthOpen(" : "b: rthOpen(") + _Sw04Rules.Num(b.RthOpen) + ") not strictly " + (key == "open-below-poc" ? "above" : "below") + " poc(" + _Sw04Rules.Num(b.CompPoc) + ")");
 				return;
 			}
-			// GX spec rev 1.3 §4.14.4: the planned entry (the decision close, a bar price: StopEntry leaves an on-grid close unchanged), the structural and
+			// GX spec rev 1.4 §4.14.4: the planned entry (the decision close, a bar price: StopEntry leaves an on-grid close unchanged), the structural and
 			// the widened stop on the tick grid, stops away from the entry
 			Side = side; Poc = b.CompPoc; Atr = b.Atr; Entry = TickGrid.Round(EPriceRole.StopEntry, side > 0, b.Close, Tick);
 			Structural = TickGrid.Round(EPriceRole.Stop, side > 0, _Sw04Rules.StructuralStop(side, Poc, Atr, StopFrac), Tick);
@@ -832,7 +832,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market_(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;   // rev 1.4 §4.14.2 item 1: MinMove / PriceScale
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];   // the decision bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (hold deadline, news window)

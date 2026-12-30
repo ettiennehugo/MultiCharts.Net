@@ -848,7 +848,7 @@ namespace PowerLanguage.Function
 
 		// ---- Prices: rounding away from the entry (Prog §7.9 item 3) ----
 
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
@@ -1857,7 +1857,7 @@ namespace PowerLanguage.Strategy
 		private bool plan(Of01Zone z, double tick)
 		{
 			int s = z.Side;
-			double entry = kMode ? Bars.Close[0] : roundPx(EPriceRole.LimitEntry, s > 0, _Of01Rules.EntryEdge(s, z.Lo, z.Hi));   // GX spec rev 1.3 §4.14.4 step 1: the limit entry rounded the harder way   // variant K: market next bar, planned at this close
+			double entry = kMode ? Bars.Close[0] : roundPx(EPriceRole.LimitEntry, s > 0, _Of01Rules.EntryEdge(s, z.Lo, z.Hi));   // GX spec rev 1.4 §4.14.4 step 1: the limit entry rounded the harder way   // variant K: market next bar, planned at this close
 			if (kMode && !_Of01Rules.KTravelOk(s, z.Extreme, z.Lo, z.Hi, averageTrueRange(Bars, Data1AtrLength)))
 				return planFail(z, "no-travel", "drive extreme(" + _Of01Rules.Num(z.Extreme) + ") < 1 x ATR5 beyond the zone");
 			VpExtra comp = composite(TargetProfileSessions);
@@ -1883,7 +1883,7 @@ namespace PowerLanguage.Strategy
 			if (band == EOf01Band.SkipTight) return planFail(z, "stop-out-of-band", "(tight) d(" + _Of01Rules.Num(Math.Abs(entry - structural)) + ") " + bandTxt);
 			if (band == EOf01Band.SkipWide) return planFail(z, "stop-out-of-band", "(wide) d(" + _Of01Rules.Num(Math.Abs(entry - structural)) + ") " + bandTxt);
 			if (band == EOf01Band.FloorAboveBand) return planFail(z, "floor-above-band", "floorTicks(" + m_floorTicks + ") " + bandTxt);
-			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened (band / floor) stop before proposeSize
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened (band / floor) stop before proposeSize
 			if (!_Of01Rules.StopOk(s, entry, structural, tick) || !_Of01Rules.StopOk(s, entry, stop, tick))
 				return planFail(z, "invalid-stop", "entry(" + _Of01Rules.Num(entry) + ") structuralStop(" + _Of01Rules.Num(structural) + ") stop(" + _Of01Rules.Num(stop) + ") tick(" + _Of01Rules.Num(tick)
 					+ ") rule(StopOk on the rounded " + (!_Of01Rules.StopOk(s, entry, structural, tick) ? "structural" : "band / floor") + " stop: at least 1 tick beyond the entry, tolerance 1e-6 x tick) risk$/ct("

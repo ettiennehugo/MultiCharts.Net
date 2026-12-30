@@ -921,7 +921,7 @@ namespace PowerLanguage.Strategy
 		private void armStop(DateTime day, int side, _Pivot pv, TimeSpan confirmEt, VpExtra dev, double atr, double migration, double high, double low, int k)
 		{
 			double tick = orderTick();
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1, 2 and 5: the stop entry the harder way, the structural stop and the target away from it
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 1, 2 and 5: the stop entry the harder way, the structural stop and the target away from it
 			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps10Rules.Trigger(side, high, low, tick));
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps10Rules.StructuralStop(side, dev.val, dev.vah, pv.price, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick));
 			SessionStats s = Session;

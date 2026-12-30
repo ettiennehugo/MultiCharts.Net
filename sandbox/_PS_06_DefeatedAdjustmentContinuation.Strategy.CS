@@ -419,11 +419,11 @@ namespace PowerLanguage.Function
 			return side > 0 ? stop < entry : stop > entry;
 		}
 
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
 		}
 
@@ -897,7 +897,7 @@ namespace PowerLanguage.Strategy
 			if (!confirmingBar(pv.confirmTime, out h, out l)) return false;
 			m_sigHigh = h; m_sigLow = l;
 			double tick = orderTick();
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1, 2 and 5: the stop entry the harder way, the structural stop and the target away from it
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 1, 2 and 5: the stop entry the harder way, the structural stop and the target away from it
 			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps06Rules.Trigger(side, h, l, tick)), structural = roundPx(EPriceRole.Stop, lng, _Ps06Rules.PivotStop(side, pv.price, tick));
 			double target = roundPx(EPriceRole.Target, lng, _Ps06Rules.Target(side, m_day.Open, m_day.Gap, side > 0 ? TargetGapLong : TargetGapShort));
 			m_day.Lock(pv.price, pv.extremeTime, trigger, structural, target);
@@ -961,7 +961,7 @@ namespace PowerLanguage.Strategy
 			if (ExitMode == EPs06Exit.GapTarget && !_Ps06Rules.TargetOk(side, target, trigger, orderTick())) { m_day.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Ps06Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Ps06Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (!_Ps06Rules.StopOk(side, trigger, structural, orderTick())) { m_day.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps06Rules.Num(trigger) + ") stop(" + _Ps06Rules.Num(structural) + ") on the wrong side" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps06Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")") + ": attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			ensureFloor();
-			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps06Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: re-rounded, only further from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps06Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.4 §4.14.4 step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);
 			m_day.Arm();   // the attempt is used here; the entry life counts from this first send (I2)
 			if (q < 1) { m_day.Cancel(); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }

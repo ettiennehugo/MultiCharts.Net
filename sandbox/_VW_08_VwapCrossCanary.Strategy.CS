@@ -62,7 +62,7 @@
 // sends no entry. No NoEntryMinutesBeforeFlat input (spec 34 section 14 item 6, B3); no 09:30-09:45 block.
 //
 // ## 10. Position sizing and risk
-// Size: the #159 shared sizer q = proposeSize(side, entry, entry - side * tickSize()) with a sizing-only reference stop one tick on the protective side of the planned entry
+// Size: the #159 shared sizer q = proposeSize(side, entry, entry - side * orderTick()) with a sizing-only reference stop one tick on the protective side of the planned entry
 // (spec 34 section 6, NB1). Under FixedContracts the quantity is FixedContracts whatever the stop distance; the reference stop places no order.
 // Risk limit: none for the canary (judged by Sharpe, not R). ThreeCap would size on the 1-tick reference risk, so it applies only with the (not built) disaster-stop
 // alternative; StartCalc logs a Warning when ThreeCap is selected. q < 1 skips (size-0), never a forced 1.
@@ -108,7 +108,7 @@
 // Default: ThreeCap; AllocationPct 0 = class default (0.5 future); RiskPct 0.01; MaxAdvPct 0.2; FixedContracts 2 (_PortSize.FixedContractsDefault); AdvDataStream 0 = unset. Research chart: SizingMode = FixedContracts, FixedContracts = 1.
 // Units: fraction of equity, 0 to 1 with 1 = 100% (AllocationPct, RiskPct), fraction of ADV20, 0 to 1 (MaxAdvPct), contracts (FixedContracts), a Data index (AdvDataStream).
 // Range: 0 < AllocationPct <= 1 (0 = class default), 0 < RiskPct <= 1, 0 < MaxAdvPct <= 1 (an invalid value logs a Warning and uses the default); FixedContracts >= 1; AdvDataStream 0 or a Data index.
-// Effect: sets the entry size through proposeSize(side, entry, entry - side * tickSize()). ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row, and otherwise sizes on the 1-tick reference risk (StartCalc Warning).
+// Effect: sets the entry size through proposeSize(side, entry, entry - side * orderTick()). ThreeCap stops at StartCalc with an Error when AdvDataStream is 0, not a 1-day series or Data1, or when a future has no margin row, and otherwise sizes on the 1-tick reference risk (StartCalc Warning).
 // Interactions: in Portfolio Trader the caps use the book equity pm.book and the MM may lower or deny q (M-PORT); q < 1 skips (size-0), never a forced 1.
 // Fixed or research-tuned: fixed (FixedContracts = 1 on the research chart; no sweep, 1 config charged to the trial budget as a control)
 //
@@ -477,13 +477,13 @@ namespace PowerLanguage.Strategy
 		/// <summary>Section 6 (NB1): the no-stop canary sizes through proposeSize with the sizing-only reference stop one tick on the protective side.</summary>
 		private int size(int side, double entry)
 		{
-			double stop = roundPx(EPriceRole.Stop, side > 0, entry - side * orderTick());   // GX spec rev 1.3 §4.14.4 step 2: the 1-tick reference stop on the grid
+			double stop = roundPx(EPriceRole.Stop, side > 0, entry - side * orderTick());   // GX spec rev 1.4 §4.14.4 step 2: the 1-tick reference stop on the grid
 			if (!stopsOk(side > 0, entry, stop, stop)) return 0;   // step 4: no widen (the canary reports the floor only), so the widened stop is the reference stop
 			return proposeSize(side, entry, stop, stop);
 		}
-		// GX spec rev 1.3 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
+		// GX spec rev 1.4 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
 		private double m_structural = double.NaN;
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
 		/// stop-beyond-entry skip (rate-limited Info line with risk$/ct). Records the structural stop for sized().</summary>
 		private bool stopsOk(bool buy, double entry, double structural, double widened)
 		{
@@ -496,7 +496,7 @@ namespace PowerLanguage.Strategy
 				+ ") rule(StopOk on the rounded " + rule + " stop: at least 1 tick beyond the entry, tolerance 1e-6 x tick) risk$/ct(" + riskCt(buy, entry, widened, bpvS) + ") structuralRisk$/ct(" + riskCt(buy, entry, structural, bpvS) + ")");
 			return false;
 		}
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
 		private static bool stopOk(bool buy, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;

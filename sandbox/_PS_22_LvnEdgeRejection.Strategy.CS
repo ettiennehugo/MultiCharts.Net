@@ -301,11 +301,11 @@ namespace PowerLanguage.Function
 			if (floorDistance > 0 && side * (entry - stop) < floorDistance) return entry - side * floorDistance;
 			return stop;
 		}
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry (else stop-beyond-entry); tick-relative tolerance 1e-6 x tick.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry (else stop-beyond-entry); tick-relative tolerance 1e-6 x tick.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
 		}
 
@@ -634,7 +634,7 @@ namespace PowerLanguage.Strategy
 			if (m_st.Used) { logSkip("attempt-used", "side(" + side + ") close(" + _Ps22Rules.Num(m_c5) + ") rejects LVN edge(" + _Ps22Rules.Num(edge) + "): the day's first qualifying rejection was already used (one trade per day, both sides together)"); return; }
 			m_st.Spend();   // locked, section 14 item 6: the first qualifying rejection uses the day, traded, vetoed or blocked
 			double entry = m_c5;
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2, 3 and 5 (the market entry is the 5-minute close, a bar price on the grid): stops and target away from it
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 2, 3 and 5 (the market entry is the 5-minute close, a bar price on the grid): stops and target away from it
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps22Rules.BarStop(side, m_h5, m_l5, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick));
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, lng, _Ps22Rules.Widen(side, entry, structural, m_floorTicks * tick));
@@ -643,7 +643,7 @@ namespace PowerLanguage.Strategy
 				{ "hvnVeto", HvnVeto ? "on" : "off" }, { "target", _Ps22Rules.Num(target) }, { "close5", et5.ToString(@"hh\:mm", CultureInfo.InvariantCulture) } };
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") lvnLow(" + _Ps22Rules.Num(zLow) + ") lvnHigh(" + _Ps22Rules.Num(zHigh) + ") close(" + _Ps22Rules.Num(m_c5) + ") delta(" + _Ps22Rules.Num(delta)
 				+ ") stop(" + _Ps22Rules.Num(widened) + ") target(" + _Ps22Rules.Num(target) + ") at(" + et5.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + " ET)");
-			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
 			if (!_Ps22Rules.StopOk(side, entry, structural, tick))
 			{
 				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }

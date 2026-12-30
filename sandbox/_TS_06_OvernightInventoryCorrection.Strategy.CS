@@ -343,7 +343,7 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>The stop sits on the protective side of the planned entry.</summary>
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
@@ -704,9 +704,9 @@ namespace PowerLanguage.Strategy
 			double tick = orderTick();
 			m_sigHigh = Bars.High[0]; m_sigLow = Bars.Low[0];
 			bool atrMode = StopMode == ETs06Stop.Atr5;
-			double trigger = roundPx(EPriceRole.StopEntry, side > 0, _Ts06Rules.Trigger(side, m_sigHigh, m_sigLow, tick));   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way
-			double structural = roundPx(EPriceRole.Stop, side > 0, _Ts06Rules.Stop(side, atrMode, trigger, m_day.OnHigh, m_day.OnLow, m_atr5, side > 0 ? StopAtrLong : StopAtrShort));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
-			double target = roundPx(EPriceRole.Target, side > 0, m_day.V);   // GX spec rev 1.3 §4.14.4 step 5: the ETH-VWAP target away from the entry
+			double trigger = roundPx(EPriceRole.StopEntry, side > 0, _Ts06Rules.Trigger(side, m_sigHigh, m_sigLow, tick));   // GX spec rev 1.4 §4.14.4 step 1: the stop entry the harder way
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Ts06Rules.Stop(side, atrMode, trigger, m_day.OnHigh, m_day.OnLow, m_atr5, side > 0 ? StopAtrLong : StopAtrShort));   // GX spec rev 1.4 §4.14.4 step 2: the structural stop away from the entry
+			double target = roundPx(EPriceRole.Target, side > 0, m_day.V);   // GX spec rev 1.4 §4.14.4 step 5: the ETH-VWAP target away from the entry
 			m_day.Lock(trigger, structural, target);
 			if (traceOn(ETraceLevel.Info))
 				trace(ETraceLevel.Info, ID + " SIGNAL side(" + side + ") barTime(" + bar + " ET) trigger(" + _Ts06Rules.Num(trigger) + ") stop(" + _Ts06Rules.Num(structural) + ") target(" + _Ts06Rules.Num(target)
@@ -727,7 +727,7 @@ namespace PowerLanguage.Strategy
 			if (_Ts06Rules.BadStop(side, atrMode, trigger, structural)) { m_day.Spend(); logSkip("bad-stop", "side(" + side + ") overnight " + (side > 0 ? "low" : "high") + "(" + _Ts06Rules.Num(structural) + ") on the wrong side of the planned entry(" + _Ts06Rules.Num(trigger) + ")" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ts06Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")") + ": attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (atrMode && !(m_atr5 > 0)) { m_day.Spend(); logSkip("warmup", "side(" + side + ") StopMode Atr5: ATR5 (ATR(14) of the 5-minute Data2) not ready: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			ensureFloor();
-			double widened = roundPx(EPriceRole.Stop, side > 0, _Ts06Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Ts06Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
 			if (!_Ts06Rules.StopOk(side, trigger, structural, orderTick()) || !_Ts06Rules.StopOk(side, trigger, widened, orderTick())) { m_day.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ts06Rules.Num(trigger) + ") structuralStop(" + _Ts06Rules.Num(structural) + ") stop(" + _Ts06Rules.Num(widened) + ") not at least 1 tick beyond the trigger"  + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (trigger - widened) > 0) ? " risk$/ct(" + _Ts06Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (trigger - structural) > 0) ? " risk$/ct(" + _Ts06Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			int q = proposeSize(side, trigger, structural, widened);
 			m_day.Arm();   // the attempt is used here

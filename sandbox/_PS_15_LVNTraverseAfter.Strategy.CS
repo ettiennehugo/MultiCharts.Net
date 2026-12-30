@@ -281,7 +281,7 @@ namespace PowerLanguage.Function
 		/// <summary>Section 5: the target is at least 1 tick beyond the planned entry (else no-target).</summary>
 		public static bool TargetOk(int side, double entry, double target, double tick) { return !double.IsNaN(target) && side * (target - entry) >= tick - 1e-9; }
 		/// <summary>Section 5: the stop is at least 1 tick behind the planned entry (else stop-beyond-entry).</summary>
-		public static bool StopOk(int side, double entry, double stop, double tick) { return !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick; }   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
+		public static bool StopOk(int side, double entry, double stop, double tick) { return !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick; }   // GX spec rev 1.4 §4.14.4 item 4: tick-relative tolerance
 
 		/// <summary>The invalid-input list of StartCalc (an Error line and no trades when not empty). Pairs are (long, short).</summary>
 		public static List<string> InputProblems(int sessions, double widthL, double widthS, int midL, int midS, int bufL, int bufS, int offL, int offS, int newsExitMinutes)
@@ -695,7 +695,7 @@ namespace PowerLanguage.Strategy
 			_Ps15Lvn z = m_st.Lvns[lvn];
 			double tick = orderTick();
 			double entry = m_c5, mid = z.Mid;
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2, 3 and 5 (the market entry is the 5-minute close, a bar price on the grid): stops and target away from it
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 2, 3 and 5 (the market entry is the 5-minute close, a bar price on the grid): stops and target away from it
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps15Rules.EdgeStop(side, z.Low, z.High, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick));
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, lng, _Ps15Rules.Widen(side, entry, structural, m_floorTicks * tick));
@@ -710,7 +710,7 @@ namespace PowerLanguage.Strategy
 			if (_Ps15Rules.OpeningBlocked(d1Et)) { logSkip("opening-block", "side(" + side + ") signal on the " + d1Et.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + " ET bar before 09:45 ET: the traverse ends, the day's attempt is not used"); signal(side, entry, widened, ctx, false); return; }
 			m_st.Spend();   // locked, section 14 item 5: the attempt is used by the entry or by a no-target / stop-beyond-entry / gate / size-0 skip at the signal
 			if (!_Ps15Rules.TargetOk(side, entry, target, tick)) { logSkip("no-target", "side(" + side + ") entry(" + _Ps15Rules.Num(entry) + ") target(" + _Ps15Rules.Num(target) + ") not at least 1 tick beyond the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
-			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
 			if (!_Ps15Rules.StopOk(side, entry, structural, tick))
 			{
 				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }

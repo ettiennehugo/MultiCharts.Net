@@ -632,7 +632,7 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>T1 already passed: long px >= T1, short px <= T1 (the same test as _GenericExit.ExitSession.SkipT1).</summary>
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
@@ -1060,7 +1060,7 @@ namespace PowerLanguage.Strategy
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) newDay(day);
 
-			double tick = orderTick();   // rev 1.3 §4.14.2 item 1: order prices use MinMove / PriceScale
+			double tick = orderTick();   // rev 1.4 §4.14.2 item 1: order prices use MinMove / PriceScale
 			bool h60 = false;
 			if (!m_noSeries)
 			{
@@ -1302,24 +1302,24 @@ namespace PowerLanguage.Strategy
 		private void armTrigger(Av01Side a, double trigger, double pivotPrice, DateTime pivotTime, double tick)
 		{
 			if (ControlMode == EControlMode.ShiftLevels) { trigger = controlAdjustLevel(trigger); pivotPrice = controlAdjustLevel(pivotPrice); }
-			trigger = roundPx(EPriceRole.StopEntry, a.Side > 0, trigger);   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way (after any ShiftLevels control)
+			trigger = roundPx(EPriceRole.StopEntry, a.Side > 0, trigger);   // GX spec rev 1.4 §4.14.4 step 1: the stop entry the harder way (after any ShiftLevels control)
 			double atr = dailyAtr20();
 			if (double.IsNaN(atr))
 			{
 				skip("filter-warmup", "side(" + a.Side + ") ATR20d not ready: no trigger");
 				return;
 			}
-			double structural = roundPx(EPriceRole.Stop, a.Side > 0, _Av01Rules.StructuralStop(a.Side, pivotPrice, tick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double structural = roundPx(EPriceRole.Stop, a.Side > 0, _Av01Rules.StructuralStop(a.Side, pivotPrice, tick));   // GX spec rev 1.4 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
 			double swingFloor = a.Side > 0 ? SwingFloorAtr20dLong : SwingFloorAtr20dShort;
-			double widened = roundPx(EPriceRole.Stop, a.Side > 0, _Av01Rules.Widen(a.Side, trigger, structural, _Av01Rules.MinStopDistance(swingFloor, atr, m_floorTicks * tick)));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
-			if (!_Av01Rules.StopOk(a.Side, trigger, structural, tick) || !_Av01Rules.StopOk(a.Side, trigger, widened, tick))   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
+			double widened = roundPx(EPriceRole.Stop, a.Side > 0, _Av01Rules.Widen(a.Side, trigger, structural, _Av01Rules.MinStopDistance(swingFloor, atr, m_floorTicks * tick)));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
+			if (!_Av01Rules.StopOk(a.Side, trigger, structural, tick) || !_Av01Rules.StopOk(a.Side, trigger, widened, tick))   // GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			{
 				skip("invalid-stop", "side(" + a.Side + ") trigger(" + _Av01Rules.Num(trigger) + ") structuralStop(" + _Av01Rules.Num(structural) + ") stop(" + _Av01Rules.Num(widened) + ") not at least 1 tick beyond the trigger"  + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && a.Side * (trigger - widened) > 0) ? " risk$/ct(" + _Av01Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && a.Side * (trigger - structural) > 0) ? " risk$/ct(" + _Av01Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)"));
 				return;
 			}
 			a.Trigger = trigger; a.PivotPx = pivotPrice; a.PivotTime = pivotTime; a.Structural = structural; a.Widened = widened;
-			a.T1 = TargetMode == ETargetMode.SwingHigh ? roundPx(EPriceRole.Target, a.Side > 0, a.AnchorPx) : double.NaN;   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
+			a.T1 = TargetMode == ETargetMode.SwingHigh ? roundPx(EPriceRole.Target, a.Side > 0, a.AnchorPx) : double.NaN;   // GX spec rev 1.4 §4.14.4 step 5: the target away from the entry
 			a.Pending = true; a.Sized = false; a.Qty = 0;
 			logSignal("AV01", a.Side, trigger, widened, signalContext(a), true);
 		}
@@ -1742,7 +1742,7 @@ namespace PowerLanguage.Strategy
 					{
 						m_addLastPivotTime = Bars.Time[0];
 						double addMinR = m_side > 0 ? AddMinRLong : AddMinRShort;
-						double trig = roundPx(EPriceRole.StopEntry, m_side > 0, _Av01Rules.TriggerPrice(m_side, Bars.High[0], Bars.Low[0], tick));   // GX spec rev 1.3 §4.14.4 step 1 (adds too): the add stop entry the harder way and its stop candidate away from it, before the add risk check
+						double trig = roundPx(EPriceRole.StopEntry, m_side > 0, _Av01Rules.TriggerPrice(m_side, Bars.High[0], Bars.Low[0], tick));   // GX spec rev 1.4 §4.14.4 step 1 (adds too): the add stop entry the harder way and its stop candidate away from it, before the add risk check
 						if (!_Av01Rules.AddProfitGateOk(m_side, Bars.Close[0], StrategyInfo.AvgEntryPrice, addMinR, m_oneR))
 						{
 							skip("add-profit", "side(" + m_side + ") add(" + (m_addCount + 1) + ") close(" + _Av01Rules.Num(Bars.Close[0]) + ") avgEntry(" + _Av01Rules.Num(StrategyInfo.AvgEntryPrice) + ") AddMinR(" + _Av01Rules.Num(addMinR) + ") R(" + _Av01Rules.Num(m_oneR) + ")");

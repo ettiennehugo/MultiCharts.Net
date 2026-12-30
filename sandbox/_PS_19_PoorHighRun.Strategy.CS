@@ -308,11 +308,11 @@ namespace PowerLanguage.Function
 		/// <summary>True when the stop sits on the loss side of the entry (a plan exitPlan and the sizer can use).</summary>
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
 
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
 		}
 		/// <summary>The GX target for the journal: entry +/- TargetR x R, R = |entry - widened stop| (GX computes the same from FinalTargetUnit RMultiple).</summary>
@@ -629,7 +629,7 @@ namespace PowerLanguage.Strategy
 		private void marketEntry(int side, double level, double atr, Dictionary<string, string> ctx)
 		{
 			double tick = orderTick(), entry = m_c5;
-			double structural = roundPx(EPriceRole.Stop, side > 0, _Ps19Rules.LevelStop(side, level, side > 0 ? StopAtrLong : StopAtrShort, atr));   // GX spec rev 1.3 §4.14.4 steps 2-3 (the market entry is the 5-minute close, a bar price on the grid)
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Ps19Rules.LevelStop(side, level, side > 0 ? StopAtrLong : StopAtrShort, atr));   // GX spec rev 1.4 §4.14.4 steps 2-3 (the market entry is the 5-minute close, a bar price on the grid)
 			if (!_Ps19Rules.StopOk(side, entry, structural, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps19Rules.Num(entry) + ") stop(" + _Ps19Rules.Num(structural) + ") on the wrong side" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (entry - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps19Rules.Num(Math.Abs(entry - structural) * bpvS) + ")")); signal(side, entry, double.NaN, ctx, false); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps19Rules.Widen(side, entry, structural, m_floorTicks * tick));
@@ -734,7 +734,7 @@ namespace PowerLanguage.Strategy
 
 		private void armed(string name, int side, double entry, double structural, double widened, int q, Dictionary<string, string> ctx)
 		{
-			double tr = side > 0 ? TargetRLong : TargetRShort, target = roundPx(EPriceRole.Target, side > 0, _Ps19Rules.Target(side, entry, widened, tr));   // GX spec rev 1.3 §4.14.4 step 5: the journalled planned target away from the entry
+			double tr = side > 0 ? TargetRLong : TargetRShort, target = roundPx(EPriceRole.Target, side > 0, _Ps19Rules.Target(side, entry, widened, tr));   // GX spec rev 1.4 §4.14.4 step 5: the journalled planned target away from the entry
 			ctx["target"] = _Ps19Rules.Num(target);
 			signal(side, entry, widened, ctx, true);
 			if (!journalOn()) return;

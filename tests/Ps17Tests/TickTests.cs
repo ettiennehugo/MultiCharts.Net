@@ -3,7 +3,7 @@ using System.IO;
 using System.Collections.Generic;
 using PowerLanguage.Function;
 
-// GX spec rev 1.3 §4.14.4 (tick rounding Phase 1): the PS-17 host rounds every order price before it is checked or sized. These checks fail if the
+// GX spec rev 1.4 §4.14.4 (tick rounding Phase 1): the PS-17 host rounds every order price before it is checked or sized. These checks fail if the
 // host rounding is removed (off-grid inputs below give off-grid prices without it).
 static partial class Program
 {

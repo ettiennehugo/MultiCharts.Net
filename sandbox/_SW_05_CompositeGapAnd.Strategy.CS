@@ -656,8 +656,8 @@ namespace PowerLanguage.Strategy
 			string time = et.TimeOfDay.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
 			if (m_day.AttemptUsed) { logSkip("attempt-used", "side(" + side + ") at " + time + " ET: the day's one attempt is already used"); return; }
 			ensureFloor();
-			double structural = roundPx(EPriceRole.Stop, side > 0, _Sw05Rules.Stop(side, vah, val));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
-			double widened = roundPx(EPriceRole.Stop, side > 0, _Sw05Rules.Widen(side, c, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Sw05Rules.Stop(side, vah, val));   // GX spec rev 1.4 §4.14.4 step 2: the structural stop away from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Sw05Rules.Widen(side, c, structural, m_floorTicks * tick));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
 			if (journalOn())
 				trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") time(" + time + " ET) entry(" + _Sw05Rules.Num(c) + ") stop(" + _Sw05Rules.Num(widened) + ") structural(" + _Sw05Rules.Num(structural) + ") hold(" + HoldSessions + ") exitMode(" + ExitMode + ")");
 			if (!_Sw05Rules.SideAllowed(Side == ESide.LongOnly, Side == ESide.ShortOnly, side)) { m_day.Spend(); logSkip("side-off", "Side(" + Side + ") blocks side(" + side + "): the day is used"); signal(side, c, double.NaN, ctx, false); return; }
@@ -668,7 +668,7 @@ namespace PowerLanguage.Strategy
 				signal(side, c, double.NaN, ctx, false);
 				return;
 			}
-			if (!_Sw05Rules.StopBeyondEntryOk(side, c, structural, tick) || !_Sw05Rules.StopBeyondEntryOk(side, c, widened, tick)) { m_day.Spend(); logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Sw05Rules.Num(c) + ") structuralStop(" + _Sw05Rules.Num(structural) + ") stop(" + _Sw05Rules.Num(widened) + ") not at least 1 tick beyond the entry" + " risk$/ct(" + _Sw05Rules.Num(Math.Abs(c - widened) * bpv()) + ")" + ": the day is used"); signal(side, c, double.NaN, ctx, false); return; }
+			if (!_Sw05Rules.StopBeyondEntryOk(side, c, structural, tick) || !_Sw05Rules.StopBeyondEntryOk(side, c, widened, tick)) { m_day.Spend(); logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Sw05Rules.Num(c) + ") structuralStop(" + _Sw05Rules.Num(structural) + ") stop(" + _Sw05Rules.Num(widened) + ") not at least 1 tick beyond the entry" + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (c - widened) > 0) ? " risk$/ct(" + _Sw05Rules.Num(Math.Abs(c - widened) * bpv()) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (c - structural) > 0) ? " risk$/ct(" + _Sw05Rules.Num(Math.Abs(c - structural) * bpv()) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": the day is used"); signal(side, c, double.NaN, ctx, false); return; }
 			string g = gateKey(day);
 			if (g != null) { m_day.Spend(); logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the day is used"); signal(side, c, double.NaN, ctx, false); return; }
 			int q = proposeSize(side, c, structural, widened);

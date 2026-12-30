@@ -361,7 +361,7 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double trigger, double stop, double tick)
 		{
 			if (double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= trigger - tick + tol : stop >= trigger + tick - tol;
 		}
 
@@ -456,7 +456,7 @@ namespace PowerLanguage.Function
 		public bool PlainLh;
 		public int StallMinutes = 60;
 		public double ExtLong = 1.5, ExtShort = 1.5;
-		public double Tick = 0.25, Bpv = 50;   // Bpv: BigPointValue, for risk$/ct on the skip lines
+		public double Tick = 0.25, Bpv = 0;   // Bpv: BigPointValue, for risk$/ct on the skip lines
 		public int FloorTicks;
 	}
 
@@ -684,7 +684,7 @@ namespace PowerLanguage.Function
 			}
 			if (!_Ps11Rules.LhBar(side, HasPrev, b.FiveHigh, b.FiveLow, b.FiveClose, PrevHigh, PrevLow, b.Vah, b.Val)) return false;
 			s.LhFound = true; s.LhBlocked = true; s.LhHigh = b.FiveHigh; s.LhLow = b.FiveLow;
-			// GX spec rev 1.3 §4.14.4 steps 1 and 5: the stop entry the harder way, the developing-POC target away from it (b.Tick = MinMove / PriceScale)
+			// GX spec rev 1.4 §4.14.4 steps 1 and 5: the stop entry the harder way, the developing-POC target away from it (b.Tick = MinMove / PriceScale)
 			s.Trigger = TickGrid.Round(EPriceRole.StopEntry, side > 0, _Ps11Rules.Trigger(side, b.FiveHigh, b.FiveLow, b.Tick), b.Tick);
 			s.Target = b.HasProfile ? TickGrid.Round(EPriceRole.Target, side > 0, b.Poc, b.Tick) : double.NaN;
 			s.LhBlocked = false;   // armed (or consumed) on this bar below, after the ambiguous-signal check
@@ -710,10 +710,10 @@ namespace PowerLanguage.Function
 			if (!b.EntryOpen) { log("entry-cutoff", what + ": entry cut-off passed, not armed, attempt kept"); return; }
 			if (_Ps11Rules.SideOff(side, b.AllowLong, b.AllowShort)) { AttemptUsed = true; s.ClearLh(); log("side-off", what + " blocked by Side: attempt used"); return; }
 			if (_Ps11Rules.TriggerPassed(side, b.Close, trigger)) { AttemptUsed = true; s.ClearLh(); log("trigger-passed", what + ": close(" + _Ps11Rules.Num(b.Close) + ") already at or beyond the trigger: attempt used"); return; }
-			// GX spec rev 1.3 §4.14.4 steps 2-3: the structural and the widened stop away from the trigger, the widened stop re-rounded
+			// GX spec rev 1.4 §4.14.4 steps 2-3: the structural and the widened stop away from the trigger, the widened stop re-rounded
 			double structural = TickGrid.Round(EPriceRole.Stop, side > 0, _Ps11Rules.StructuralStop(side, s.Ref, tick), tick);
 			double widened = TickGrid.Round(EPriceRole.Stop, side > 0, _Ps11Rules.Widen(side, trigger, structural, b.FloorTicks * tick), tick);
-			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop as well as the rounded widened stop
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop as well as the rounded widened stop
 			if (!_Ps11Rules.StopOk(side, trigger, structural, tick)) { AttemptUsed = true; s.ClearLh(); log("stop-beyond-entry", what + ": structuralStop(" + _Ps11Rules.Num(structural) + ") not at least 1 tick beyond the trigger" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps11Rules.Num(Math.Abs(trigger - structural) * b.Bpv) + ")") + ": attempt used"); return; }
 			if (!_Ps11Rules.StopOk(side, trigger, widened, tick)) { AttemptUsed = true; s.ClearLh(); log("stop-beyond-entry", what + ": stop(" + _Ps11Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + (double.IsNaN(widened) || double.IsInfinity(widened) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - widened) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps11Rules.Num(Math.Abs(trigger - widened) * b.Bpv) + ")") + ": attempt used"); return; }
 			double target = s.Target;
@@ -932,7 +932,7 @@ namespace PowerLanguage.Strategy
 			b.PlainLh = ControlArm == EControlArm.PlainLh;
 			b.StallMinutes = _Ps11Rules.StallMinutes(StallWindow == EStallWindow.Thirty);
 			b.ExtLong = ExtensionAtrLong; b.ExtShort = ExtensionAtrShort;
-			b.Tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale (the book builds the stop-entry price from it)
+			b.Tick = orderTick();   // rev 1.4 §4.14.2 item 1: MinMove / PriceScale (the book builds the stop-entry price from it)
 			try { b.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			ensureFloor();
 			b.FloorTicks = m_floorTicks;

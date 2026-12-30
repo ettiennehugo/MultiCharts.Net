@@ -1195,13 +1195,13 @@ namespace PowerLanguage.Strategy
 			int side = s.Dir;
 			ensureFloor();
 			double tick = orderTick(), entry = Bars.Close[0], atr = m_s.Atr.Value, av2 = s.Av2.Value;
-			double structural = roundPx(EPriceRole.Stop, side > 0, _Av04Rules.StructuralStop(side, s.PbExtreme, av2, atr, side > 0 ? StopAtrLong : StopAtrShort, tick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
-			double widened = roundPx(EPriceRole.Stop, side > 0, _Av04Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Av04Rules.StructuralStop(side, s.PbExtreme, av2, atr, side > 0 ? StopAtrLong : StopAtrShort, tick));   // GX spec rev 1.4 §4.14.4 step 2: the structural stop away from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Av04Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
 			string risk = " risk$/ct(" + _Av04Rules.Num(Math.Abs(entry - widened) * bpv()) + ")";   // the stop exists from here on: every skip line carries risk$
 			if (!_Av04Rules.StopBeyond(side, entry, structural, tick) || !_Av04Rules.StopBeyond(side, entry, widened, tick))
 			{
 				s.UseSetup();
-				logSkip("stop-beyond-entry", "side(" + side + ") structural(" + _Av04Rules.Num(structural) + ") or widened stop(" + _Av04Rules.Num(widened) + ") not at least 1 tick beyond the planned entry(" + _Av04Rules.Num(entry) + ")" + risk + ": attempt used");
+				logSkip("stop-beyond-entry", "side(" + side + ") structural(" + _Av04Rules.Num(structural) + ") or widened stop(" + _Av04Rules.Num(widened) + ") not at least 1 tick beyond the planned entry(" + _Av04Rules.Num(entry) + ")" + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (entry - widened) > 0) ? " risk$/ct(" + _Av04Rules.Num(Math.Abs(entry - widened) * bpv()) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (entry - structural) > 0) ? " risk$/ct(" + _Av04Rules.Num(Math.Abs(entry - structural) * bpv()) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": attempt used");
 				return;
 			}
 			int q = proposeSize(side, entry, structural, widened);
@@ -1223,7 +1223,7 @@ namespace PowerLanguage.Strategy
 			if (side > 0) (entryOpen() ? m_le : null)?.Send(m_q);
 			else (entryOpen() ? m_se : null)?.Send(m_q);
 			m_sent = true; m_sentRisk = Math.Abs(entry - widened) * bpv();
-			double t1 = roundPx(EPriceRole.Target, side > 0, side > 0 ? entry + t1Points : entry - t1Points);   // GX spec rev 1.3 §4.14.4 step 5: the journalled t1 away from the entry (journal only; GX gets t1Points)
+			double t1 = roundPx(EPriceRole.Target, side > 0, side > 0 ? entry + t1Points : entry - t1Points);   // GX spec rev 1.4 §4.14.4 step 5: the journalled t1 away from the entry (journal only; GX gets t1Points)
 			if (traceOn(ETraceLevel.Info))
 				trace(ETraceLevel.Info, ID + " ARM side(" + side + ") entry(" + _Av04Rules.Num(entry) + ") stop(" + _Av04Rules.Num(gxStop) + ") t1(" + _Av04Rules.Num(t1) + ") R(" + _Av04Rules.Num(Math.Abs(entry - gxStop))
 					+ ") q(" + q + ") av1(" + _Av04Rules.Num(s.Av1.Value) + ") av2(" + _Av04Rules.Num(av2) + ") av2Slope(" + _Av04Rules.Num(av2Slope(s)) + ") p1Sma(" + _Av04Rules.Num(s.Av2.Sma) + ") pullback(" + _Av04Rules.Num(pbExtreme)

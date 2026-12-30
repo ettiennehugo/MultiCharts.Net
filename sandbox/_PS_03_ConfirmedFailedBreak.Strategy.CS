@@ -1046,13 +1046,13 @@ namespace PowerLanguage.Strategy
 		{
 			int side = ep.Side;
 			double tick = orderTick(), extreme = ep.Extreme;
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1-2: the stop entry the harder way, the structural stop away from it
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 1-2: the stop entry the harder way, the structural stop away from it
 			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps03Rules.Trigger(side, h, l, tick));
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps03Rules.StructuralStop(side, extreme, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick));
 			double t1, final;
 			EPs03Target mode = targetMode();
 			_Ps03Rules.Targets(mode, side, m_day.Poc, m_day.Vah, m_day.Val, side > 0 ? TargetOffsetTicksLong : TargetOffsetTicksShort, tick, out t1, out final);
-			t1 = roundPx(EPriceRole.Target, lng, t1); final = roundPx(EPriceRole.Target, lng, final);   // GX spec rev 1.3 §4.14.4 step 5: targets away from the entry (NaN stays NaN)
+			t1 = roundPx(EPriceRole.Target, lng, t1); final = roundPx(EPriceRole.Target, lng, final);   // GX spec rev 1.4 §4.14.4 step 5: targets away from the entry (NaN stays NaN)
 			m_sigHigh = h; m_sigLow = l;
 			if (traceOn(ETraceLevel.Info))
 				trace(ETraceLevel.Info, ID + " SIGNAL side(" + side + ") time(" + _Ps03Rules.Clock(ToEastern(pv.confirmTime).TimeOfDay) + ") " + (side > 0 ? "hl(" : "lh(") + _Ps03Rules.Num(pv.price) + ") trigger(" + _Ps03Rules.Num(trigger)

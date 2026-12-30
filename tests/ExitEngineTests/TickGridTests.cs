@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using PowerLanguage.Function;
 
-// GX spec rev 1.3 §4.14.9 (Phase 1): the TickGrid helper and every GX site that sets or moves a price, off-MC.
+// GX spec rev 1.4 §4.14.9 (Phase 1): the TickGrid helper and every GX site that sets or moves a price, off-MC.
 static partial class Program
 {
 	sealed class TickCase

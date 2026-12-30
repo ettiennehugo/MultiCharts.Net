@@ -358,7 +358,7 @@ namespace PowerLanguage.Function
 			return stop;
 		}
 		/// <summary>Section 5: the stop is at least 1 tick beyond the planned entry on the loss side (else stop-beyond-entry).</summary>
-		public static bool StopValid(int side, double entry, double stop, double tick) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick; }   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
+		public static bool StopValid(int side, double entry, double stop, double tick) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick; }   // GX spec rev 1.4 §4.14.4 item 4: tick-relative tolerance
 		/// <summary>Section 5: T1 at the far gap edge: long hi - offset x tick, short lo + offset x tick.</summary>
 		public static double T1(int side, _A246Gap g, int offsetTicks, double tick) { return side > 0 ? g.Hi - Math.Max(0, offsetTicks) * tick : g.Lo + Math.Max(0, offsetTicks) * tick; }
 		/// <summary>Section 5 (spec 11 section 5): T1 is at least 1 tick beyond the planned entry on the profit side (else no-target).</summary>
@@ -866,16 +866,16 @@ namespace PowerLanguage.Strategy
 			if (double.IsNaN(atr) || !(atr > 0)) { logSkip("warmup", "side(" + side + ") atr5(" + _A246Rules.Num(atr) + ") not ready at " + _A246Rules.Hm(et5) + " ET"); return; }
 			m_st.Spend();   // section 4 step 7: the attempt is used by the entry or by a skip at the signal
 			double tick = orderTick(), entry = m_c5;
-			double structural = roundPx(EPriceRole.Stop, side > 0, _A246Rules.StructuralStop(side, g, atr, side > 0 ? StopAtrLong : StopAtrShort));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double structural = roundPx(EPriceRole.Stop, side > 0, _A246Rules.StructuralStop(side, g, atr, side > 0 ? StopAtrLong : StopAtrShort));   // GX spec rev 1.4 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
-			double widened = roundPx(EPriceRole.Stop, side > 0, _A246Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
-			double t1 = roundPx(EPriceRole.Target, side > 0, _A246Rules.T1(side, g, side > 0 ? TargetOffsetTicksLong : TargetOffsetTicksShort, tick));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _A246Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
+			double t1 = roundPx(EPriceRole.Target, side > 0, _A246Rules.T1(side, g, side > 0 ? TargetOffsetTicksLong : TargetOffsetTicksShort, tick));   // GX spec rev 1.4 §4.14.4 step 5: the target away from the entry
 			var ctx = new Dictionary<string, string> { { "lo", _A246Rules.Num(g.Lo) }, { "hi", _A246Rules.Num(g.Hi) }, { "pLo", _A246Rules.Num(g.PLo) }, { "pHi", _A246Rules.Num(g.PHi) },
 				{ "commit", _A246Rules.Num(commit) }, { "prev5", _A246Rules.Num(m_prev5) }, { "atr5", _A246Rules.Num(atr) }, { "t1", _A246Rules.Num(t1) }, { "close5", _A246Rules.Hm(et5) } };
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") time(" + _A246Rules.Hm(et5) + ") c5(" + _A246Rules.Num(m_c5) + ") prev5(" + _A246Rules.Num(m_prev5) + ") lo(" + _A246Rules.Num(g.Lo) + ") hi(" + _A246Rules.Num(g.Hi)
 				+ ") commit(" + _A246Rules.Num(commit) + ") stop(" + _A246Rules.Num(widened) + ") t1(" + _A246Rules.Num(t1) + ")");
-			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize; bpvS is for risk$/ct on the skip line
-			if (!_A246Rules.StopValid(side, entry, structural, tick) || !_A246Rules.StopValid(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _A246Rules.Num(entry) + ") structuralStop(" + _A246Rules.Num(structural) + ") stop(" + _A246Rules.Num(widened) + ") is not 1 tick beyond the entry" + " risk$/ct(" + _A246Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" + ": the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
+			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }   // GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize; bpvS is for risk$/ct on the skip line
+			if (!_A246Rules.StopValid(side, entry, structural, tick) || !_A246Rules.StopValid(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _A246Rules.Num(entry) + ") structuralStop(" + _A246Rules.Num(structural) + ") stop(" + _A246Rules.Num(widened) + ") is not 1 tick beyond the entry" + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (entry - widened) > 0) ? " risk$/ct(" + _A246Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (entry - structural) > 0) ? " risk$/ct(" + _A246Rules.Num(Math.Abs(entry - structural) * bpvS) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
 			if (!_A246Rules.TargetValid(side, entry, t1, tick)) { logSkip("no-target", "side(" + side + ") entry(" + _A246Rules.Num(entry) + ") t1(" + _A246Rules.Num(t1) + ") is not 1 tick beyond the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
 			if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { logSkip("side-off", "Side(" + Side + ") blocks side(" + side + "): the day is used"); signal(side, entry, widened, ctx, false); return; }
 			string gk = gateKey(day);

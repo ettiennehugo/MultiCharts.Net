@@ -740,7 +740,7 @@ namespace PowerLanguage.Strategy
 			if (side == 0 || !m_day.HlFound || m_day.AcceptanceLost) return;
 			if (m_day.AttemptUsed) return;
 			double tick = orderTick();
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1, 2 and 5: the stop entry the harder way, the structural stop and the target away from it
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 1, 2 and 5: the stop entry the harder way, the structural stop and the target away from it
 			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps23Rules.Trigger(side, m_day.HlHigh, m_day.HlLow, tick));
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps23Rules.StructuralStop(side, m_day.Poc, tick));
 			double target = roundPx(EPriceRole.Target, lng, _Ps23Rules.Target(side, m_day.PriorHigh, m_day.PriorLow, side > 0 ? TargetAtrLong : TargetAtrShort, m_day.Atr));

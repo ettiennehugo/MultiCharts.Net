@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using PowerLanguage.Function;
 
-// GX spec rev 1.3 §4.14.4 / §4.14.8 (tick rounding Phase 2): the PS-10 host rounds every order price before it is checked or sized
+// GX spec rev 1.4 §4.14.4 / §4.14.8 (tick rounding Phase 2): the PS-10 host rounds every order price before it is checked or sized
 // (entries the harder way, stops and targets away from the entry, the widened stop re-rounded) with the MinMove / PriceScale tick (orderTick()).
 // The source checks fail if the host rounding is removed.
 static partial class Program
@@ -16,8 +16,8 @@ static partial class Program
 			"roundPx(EPriceRole.Target, lng, _Ps10Rules.Target",
 			"roundPx(EPriceRole.Stop, lng, _Ps10Rules.Widen",
 		})
-			Check(src.Contains(r), "rev 1.3 §4.14.4: the host rounds " + r + "(...)");
-		Check(src.Contains("tickCfgFields()") && src.Contains("orderTick()") && !src.Contains("mkt.Tick = tickSize()"), "rev 1.3 §4.14.2 item 1 / §4.14.7: order prices and GX use orderTick() (MinMove / PriceScale); the CFG line carries tick(t) tickDp(d)");
+			Check(src.Contains(r), "rev 1.4 §4.14.4: the host rounds " + r + "(...)");
+		Check(src.Contains("tickCfgFields()") && src.Contains("orderTick()") && !src.Contains("mkt.Tick = tickSize()"), "rev 1.4 §4.14.2 item 1 / §4.14.7: order prices and GX use orderTick() (MinMove / PriceScale); the CFG line carries tick(t) tickDp(d)");
 		// Ettienne's skip-log rule: every stop skip line (stop-beyond-entry, a plan-rejected / invalid-stop / bad-stop stop check) carries risk$/ct,
 		// computed at the rounded stops, or risk$/ct(n/a: reason) when it cannot be computed (no stop, or the stop on the wrong side of the entry).
 		{

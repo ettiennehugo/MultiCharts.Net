@@ -314,7 +314,7 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
-			return side * (entry - stop) >= tick - 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
+			return side * (entry - stop) >= tick - 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative tolerance
 		}
 		/// <summary>Section 5: R = |planned entry - widened stop|; the target is TargetR x R from the planned entry.</summary>
 		public static double TargetDistance(double entry, double widenedStop, double targetR) { return targetR * Math.Abs(entry - widenedStop); }
@@ -865,7 +865,7 @@ namespace PowerLanguage.Strategy
 			int side = t.Side;
 			double tick = orderTick();
 			double entry = Bars.Close[0];
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2, 3 and 5 (the market entry is the close, a bar price on the grid): stops and target away from it
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 2, 3 and 5 (the market entry is the close, a bar price on the grid): stops and target away from it
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps21Rules.StopLevel(side, t.Level, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick));
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, lng, _Ps21Rules.Widen(side, entry, structural, m_floorTicks * tick));
@@ -878,7 +878,7 @@ namespace PowerLanguage.Strategy
 			if (_Ps21Rules.SideBlocked(Side == ESide.LongOnly, Side == ESide.ShortOnly, side)) { logSkip("side-off", "Side(" + Side + ") blocks side(" + side + "): the level stays used"); signal(side, entry, widened, ctx, false); return; }
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the level stays used"); signal(side, entry, widened, ctx, false); return; }
-			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
 			if (!_Ps21Rules.StopOk(side, entry, structural, tick))
 			{
 				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
