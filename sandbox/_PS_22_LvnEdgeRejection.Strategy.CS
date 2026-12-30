@@ -617,7 +617,7 @@ namespace PowerLanguage.Strategy
 			if (!_Ps22Rules.InWindow(et5, WindowStartHHMM, WindowEndHHMM)) return;   // the 5-minute close time in [09:45, 15:00] ET (locked, section 14 item 4)
 			logLevel(day);
 			if (m_levelSkip != null) return;   // no level today (the level skip line was written once above)
-			double tick = tickSize();
+			double tick = orderTick();
 			double dL = Math.Max(0, DeltaTicksLong) * tick, dS = Math.Max(0, DeltaTicksShort) * tick;
 			int lvn;
 			int side = m_st.Check(m_h5, m_l5, m_c5, m_prev5, dL, dS, CloseHalfFracLong, CloseHalfFracShort, out lvn);
@@ -626,10 +626,11 @@ namespace PowerLanguage.Strategy
 			if (m_st.Used) { logSkip("attempt-used", "side(" + side + ") close(" + _Ps22Rules.Num(m_c5) + ") rejects LVN edge(" + _Ps22Rules.Num(edge) + "): the day's first qualifying rejection was already used (one trade per day, both sides together)"); return; }
 			m_st.Spend();   // locked, section 14 item 6: the first qualifying rejection uses the day, traded, vetoed or blocked
 			double entry = m_c5;
-			double structural = _Ps22Rules.BarStop(side, m_h5, m_l5, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick);
+			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2, 3 and 5 (the market entry is the 5-minute close, a bar price on the grid): stops and target away from it
+			double structural = roundPx(EPriceRole.Stop, lng, _Ps22Rules.BarStop(side, m_h5, m_l5, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick));
 			ensureFloor();
-			double widened = _Ps22Rules.Widen(side, entry, structural, m_floorTicks * tick);
-			double tr = side > 0 ? TargetRLong : TargetRShort, target = _Ps22Rules.Target(side, entry, widened, tr);
+			double widened = roundPx(EPriceRole.Stop, lng, _Ps22Rules.Widen(side, entry, structural, m_floorTicks * tick));
+			double tr = side > 0 ? TargetRLong : TargetRShort, target = roundPx(EPriceRole.Target, lng, _Ps22Rules.Target(side, entry, widened, tr));
 			var ctx = new Dictionary<string, string> { { "lvnLow", _Ps22Rules.Num(zLow) }, { "lvnHigh", _Ps22Rules.Num(zHigh) }, { "delta", _Ps22Rules.Num(delta) }, { "compositeSessions", CompositeSessions.ToString(CultureInfo.InvariantCulture) },
 				{ "hvnVeto", HvnVeto ? "on" : "off" }, { "target", _Ps22Rules.Num(target) }, { "close5", et5.ToString(@"hh\:mm", CultureInfo.InvariantCulture) } };
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") lvnLow(" + _Ps22Rules.Num(zLow) + ") lvnHigh(" + _Ps22Rules.Num(zHigh) + ") close(" + _Ps22Rules.Num(m_c5) + ") delta(" + _Ps22Rules.Num(delta)
@@ -689,7 +690,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_l5; mkt.SignalHigh = m_h5;   // the qualifying closed 5-minute rejection bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -756,7 +757,7 @@ namespace PowerLanguage.Strategy
 
 		private void armed(string name, int side, double entry, double structural, double widened, int q, Dictionary<string, string> ctx)
 		{
-			double tr = side > 0 ? TargetRLong : TargetRShort, target = _Ps22Rules.Target(side, entry, widened, tr);
+			double tr = side > 0 ? TargetRLong : TargetRShort, target = roundPx(EPriceRole.Target, side > 0, _Ps22Rules.Target(side, entry, widened, tr));   // the journalled target, as at the signal
 			ctx["target"] = _Ps22Rules.Num(target);
 			signal(side, entry, widened, ctx, true);
 			if (!journalOn()) return;
@@ -801,7 +802,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") compositeSessions(" + CompositeSessions + ") hvnVeto(" + HvnVeto + ") deltaTicks(" + DeltaTicksLong + "/" + DeltaTicksShort
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") compositeSessions(" + CompositeSessions + ") hvnVeto(" + HvnVeto + ") deltaTicks(" + DeltaTicksLong + "/" + DeltaTicksShort
 				+ ") closeHalfFrac(" + _Ps22Rules.Num(CloseHalfFracLong) + "/" + _Ps22Rules.Num(CloseHalfFracShort) + ") stopBufferTicks(" + StopBufferTicksLong + "/" + StopBufferTicksShort + ") targetR(" + _Ps22Rules.Num(TargetRLong) + "/" + _Ps22Rules.Num(TargetRShort)
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") window(" + WindowStartHHMM.ToString("0000", CultureInfo.InvariantCulture) + "-" + WindowEndHHMM.ToString("0000", CultureInfo.InvariantCulture)
 				+ " ET on the 5m close, inclusive) session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Ps22Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

@@ -114,7 +114,7 @@ static partial class Program
 			aArm = arm.IndexOf("m_day.Arm(side, trigger, structural, extreme, t1, final);", StringComparison.Ordinal), aSend = arm.IndexOf("if (!sendStop(q)) return;", StringComparison.Ordinal);
 		Check(aSide > 0 && aGate > aSide && aTrig > aGate && aTgt > aTrig && aStop > aTgt && aSize > aStop && aArm > aSize && aSend > aArm, "arm: side-off, gates, trigger-passed, no-target, stop-beyond-entry (each uses the attempt), sizer, Arm, first Send");
 		Check(arm.Contains("if (q < 1) { m_day.Cancel(); sizeZero(side, trigger, widened);") && arm.Contains("signal(side, trigger, double.NaN, ctx, false)") && arm.Contains(" SIGNAL side("), "arm: size-0 skip with risk$; logSignal for every arm, traded or skipped");
-		Check(code.Contains("double trigger = _Ps03Rules.Trigger(side, h, l, tick);") && code.Contains("_Ps03Rules.StructuralStop(side, extreme, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick)"), "arm: trigger 1 tick beyond the confirming bar; stop beyond the frozen poke extreme");
+		Check(code.Contains("double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps03Rules.Trigger(side, h, l, tick));") && code.Contains("_Ps03Rules.StructuralStop(side, extreme, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick)"), "arm: trigger 1 tick beyond the confirming bar; stop beyond the frozen poke extreme");
 
 		// Pending lifecycle (section 5).
 		string pend = Between(code, "private void pendingBar(", "private bool sendStop(");

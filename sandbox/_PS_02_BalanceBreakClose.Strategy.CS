@@ -852,7 +852,7 @@ namespace PowerLanguage.Strategy
 			if (day != m_day) newDay(day);
 			bool sig = takeSignal();
 			int pos = StrategyInfo.MarketPosition;
-			double tick = tickSize();
+			double tick = orderTick();
 			if (pos != 0 && !m_inTrade) onFill(pos);
 			if (pos == 0 && m_armedEntry && Bars.CurrentBar > m_entrySentBar) noteDenied();
 			if (pos != 0) manage(sig, tick);
@@ -1008,9 +1008,10 @@ namespace PowerLanguage.Strategy
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SETUP " + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " side(" + side + ") " + ctxText(ctx));
 			bool book = Variant == EVariant.BookSpec;
 			double stopW = book ? BookSpecStopW : side > 0 ? StopWidthWLong : StopWidthWShort;
-			double structural = _Ps02Rules.StructuralStop(side, m_vah, m_val, stopW);
+			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2-3 (the entry is the signal close, a bar price on the grid): the structural and the widened stop away from it
+			double structural = roundPx(EPriceRole.Stop, lng, _Ps02Rules.StructuralStop(side, m_vah, m_val, stopW));
 			ensureFloor();
-			double widened = _Ps02Rules.Widen(c, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, lng, _Ps02Rules.Widen(c, structural, m_floorTicks * tick));
 			if (book)
 			{
 				double atrD = double.NaN;
@@ -1045,16 +1046,16 @@ namespace PowerLanguage.Strategy
 				signal(side, c, widened, ctx, false);
 				return;
 			}
-			double t1Orig = _Ps02Rules.T1Level(side, m_vah, m_val, side > 0 ? TargetWLong : TargetWShort);
+			double t1Orig = roundPx(EPriceRole.Target, lng, _Ps02Rules.T1Level(side, m_vah, m_val, side > 0 ? TargetWLong : TargetWShort));   // GX spec rev 1.3 §4.14.4 step 5: targets away from the entry
 			// Spec 01 rev 1.7 (owner 2026-12-13): a planned T1 that is not beyond the planned entry is moved to MinT1RMultiple x R past it (R = planned entry to the widened stop).
 			// The adjusted T1 is the T1 everywhere (runner destination, GX plan, ARM line, journal), so Prog 7.2a T1-SKIPPED only fires if the fill is at or beyond the adjusted T1.
 			double minT1R = side > 0 ? MinT1RMultipleLong : MinT1RMultipleShort;
 			bool t1Adjusted;
-			double t1 = _Ps02Rules.PlanT1(side, c, widened, t1Orig, minT1R, tick, out t1Adjusted);
+			double t1 = roundPx(EPriceRole.Target, lng, _Ps02Rules.PlanT1(side, c, widened, t1Orig, minT1R, tick, out t1Adjusted));
 			double dest = double.NaN;
 			if (RunnerTarget == ERunnerTarget.NearestDestination)
 			{
-				dest = _Ps02Rules.NearestDestination(side, t1, destinations(side), tick, DestOffsetTicks);
+				dest = roundPx(EPriceRole.Target, lng, _Ps02Rules.NearestDestination(side, t1, destinations(side), tick, DestOffsetTicks));   // NaN (no destination) stays NaN
 				if (double.IsNaN(dest) && traceOn(ETraceLevel.Info)) trace(ETraceLevel.Info, ID + " Info: no runner destination beyond T1(" + _Ps02Rules.Num(t1) + "): trail only");
 			}
 			if (!hostGate(side > 0)) { signal(side, c, widened, ctx, false); return; }
@@ -1302,7 +1303,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // T-C2: the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") variant(" + Variant + ") side(" + Side + ") policy(" + AcceptancePolicy + ") maxTradePct(" + _Ps02Rules.Num(MaxSingleTradeNetProfitPct)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " variant(" + Variant + ") side(" + Side + ") policy(" + AcceptancePolicy + ") maxTradePct(" + _Ps02Rules.Num(MaxSingleTradeNetProfitPct)
 				+ ") outlierPct(" + _Ps02Rules.Num(OutlierRemovalPct) + ") costFloor(on) floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") evtCoverage(" + (EventConfig.allowPartialCoverage ? "partial" : "strict")
 				+ ") newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") holdoutCut(2025-01-01) holdoutMonths(n/a) detail(" + (m_sig == 1 ? "5m" : "1m")
 				+ ") signal(Data" + m_sig + " 5m) sizing(sizer " + SizingMode + " risk " + _Ps02Rules.Num(RiskFractionPct * 100) + "% of equity, allocation and ADV caps: see SIZE Info config) trail(" + (Variant == EVariant.BookSpec ? "bookspec-30m" : "ex05-pivot") + ") runner(" + RunnerTarget + ") singleLot(" + SingleLotMode + ") failedBreak(" + (FailedBreakExit ? FailClosesLong + "/" + FailClosesShort : "off")

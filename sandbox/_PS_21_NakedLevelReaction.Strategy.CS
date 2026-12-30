@@ -314,7 +314,7 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
-			return side * (entry - stop) >= tick - 1e-9;
+			return side * (entry - stop) >= tick - 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
 		}
 		/// <summary>Section 5: R = |planned entry - widened stop|; the target is TargetR x R from the planned entry.</summary>
 		public static double TargetDistance(double entry, double widenedStop, double targetR) { return targetR * Math.Abs(entry - widenedStop); }
@@ -732,7 +732,7 @@ namespace PowerLanguage.Strategy
 		private void stepLevels()
 		{
 			int barNo = Bars.FullSymbolData.Current;   // 1-based Status Bar #: the unit of e.endBar (NOT Bars.CurrentBar)
-			double eps = _Ps21Rules.Eps(tickSize());
+			double eps = _Ps21Rules.Eps(orderTick());
 			m_tr.PushBar(barNo, Bars.High[0], Bars.Low[0]);
 			List<VpExtra> top = OwnCompletedProfiles(1);
 			if (top.Count > 0 && top[0].endBar > m_lastSeenEnd)
@@ -760,7 +760,7 @@ namespace PowerLanguage.Strategy
 		{
 			double atr = atr5();
 			if (double.IsNaN(atr)) return;
-			double tick = tickSize(), c1 = Bars.Close[1];
+			double tick = orderTick(), c1 = Bars.Close[1];
 			double dL = _Ps21Rules.Delta(DeltaMinTicksLong, DeltaAtrLong, tick, atr), dS = _Ps21Rules.Delta(DeltaMinTicksShort, DeltaAtrShort, tick, atr);
 			int n = m_tr.PassiveUse(LevelSet == EPs21LevelSet.ValueEdges, c1, Bars.High[0], Bars.Low[0], dL, dS, _Ps21Rules.Eps(tick), m_busyUsed);
 			if (n == 0 || !traceOn(ETraceLevel.Verbose)) return;
@@ -812,7 +812,7 @@ namespace PowerLanguage.Strategy
 			_Ps21Level lv = _Ps21Tracker.Nearest(m_tr.Candidates(LevelSet == EPs21LevelSet.ValueEdges), c1);
 			if (lv == null) { logSkip("no-level", "no naked unused " + (LevelSet == EPs21LevelSet.Poc ? "POC" : "VAH / VAL") + " in the newest " + MaxAgeSessions + " Own RTH profiles (tracked " + m_tr.ProfileCount + ", levels " + m_tr.LevelCount + ")"); return; }
 			int side = _Ps21Rules.SideOf(c1, lv.Price);
-			double tick = tickSize(), atr = atr5();
+			double tick = orderTick(), atr = atr5();
 			double delta = side > 0 ? _Ps21Rules.Delta(DeltaMinTicksLong, DeltaAtrLong, tick, atr) : _Ps21Rules.Delta(DeltaMinTicksShort, DeltaAtrShort, tick, atr);
 			if (double.IsNaN(delta)) { logSkip("warmup", "ATR5 (14 closed 5-minute bars) not valid: the touch of level(" + _Ps21Rules.Num(lv.Price) + ") cannot be judged (the level is not used up)"); return; }
 			if (!_Ps21Rules.Touched(side, lv.Price, delta, Bars.High[0], Bars.Low[0], _Ps21Rules.Eps(tick))) return;
@@ -863,13 +863,14 @@ namespace PowerLanguage.Strategy
 		private void signalBar(Touch t, DateTime day)
 		{
 			int side = t.Side;
-			double tick = tickSize();
+			double tick = orderTick();
 			double entry = Bars.Close[0];
-			double structural = _Ps21Rules.StopLevel(side, t.Level, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick);
+			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2, 3 and 5 (the market entry is the close, a bar price on the grid): stops and target away from it
+			double structural = roundPx(EPriceRole.Stop, lng, _Ps21Rules.StopLevel(side, t.Level, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick));
 			ensureFloor();
-			double widened = _Ps21Rules.Widen(side, entry, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, lng, _Ps21Rules.Widen(side, entry, structural, m_floorTicks * tick));
 			double targetR = side > 0 ? TargetRLong : TargetRShort;
-			double target = _Ps21Rules.Target(side, entry, widened, targetR);
+			double target = roundPx(EPriceRole.Target, lng, _Ps21Rules.Target(side, entry, widened, targetR));
 			var ctx = new Dictionary<string, string> { { "level", _Ps21Rules.Num(t.Level) }, { "kind", t.Kind.ToString() }, { "session", t.SessionKey.ToString(CultureInfo.InvariantCulture) }, { "age", t.Age.ToString(CultureInfo.InvariantCulture) },
 				{ "delta", _Ps21Rules.Num(t.Delta) }, { "atr5", _Ps21Rules.Num(t.Atr5) }, { "close5", _Ps21Rules.Num(m_c5) }, { "target", _Ps21Rules.Num(target) }, { "levelSet", LevelSet.ToString() } };
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") time(" + _Ps21Rules.Hhmm(ToEastern(Bars.Time[0]).TimeOfDay) + ") entry(" + _Ps21Rules.Num(entry) + ") stop(" + _Ps21Rules.Num(widened) + ") target(" + _Ps21Rules.Num(target)
@@ -925,7 +926,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_l5; mkt.SignalHigh = m_h5;   // the confirming closed 5-minute rejection bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -1025,7 +1026,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") levelSet(" + LevelSet + ") maxAgeSessions(" + MaxAgeSessions + ") touchStart(" + _Ps21Rules.Hhmm(m_touchStart) + " ET) deltaAtr(" + _Ps21Rules.Num(DeltaAtrLong) + "/" + _Ps21Rules.Num(DeltaAtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") levelSet(" + LevelSet + ") maxAgeSessions(" + MaxAgeSessions + ") touchStart(" + _Ps21Rules.Hhmm(m_touchStart) + " ET) deltaAtr(" + _Ps21Rules.Num(DeltaAtrLong) + "/" + _Ps21Rules.Num(DeltaAtrShort)
 				+ ") deltaMinTicks(" + DeltaMinTicksLong + "/" + DeltaMinTicksShort + ") stopBufferTicks(" + StopBufferTicksLong + "/" + StopBufferTicksShort + ") targetR(" + _Ps21Rules.Num(TargetRLong) + "/" + _Ps21Rules.Num(TargetRShort)
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") levels(Own RTH, host-side naked tracking, buffer " + _Ps21Tracker.BufferCapacity + ") session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat
 				+ " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Ps21Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

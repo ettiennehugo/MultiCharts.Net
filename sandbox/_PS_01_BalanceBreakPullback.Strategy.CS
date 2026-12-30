@@ -826,7 +826,7 @@ namespace PowerLanguage.Strategy
 			if (day != m_day) newDay(day);
 			bool sig = takeSignal();
 			int pos = StrategyInfo.MarketPosition;
-			double tick = tickSize();
+			double tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale (the order prices below are built from it)
 			if (pos != 0 && !m_inTrade) onFill(pos);
 			if (pos != 0) manage(sig, tick);
 			GxMinutesToNews = minutesToNews();
@@ -1107,12 +1107,13 @@ namespace PowerLanguage.Strategy
 
 		private bool armNewTrigger(DateTime day, IInstrument s, _Pivot pv, double tick)
 		{
-			double trigger = _Ps01Rules.TriggerPrice(m_side, s.High[0], s.Low[0], tick);
+			bool lng = m_side > 0;   // GX spec rev 1.3 §4.14.4 steps 1-3: the stop entry the harder way, the structural and the widened stop away from it
+			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps01Rules.TriggerPrice(m_side, s.High[0], s.Low[0], tick));
 			int buf = m_side > 0 ? StopBufferTicksLong : StopBufferTicksShort;
 			EPs01StopMode sm = StopMode == EStopMode.HlPivot ? EPs01StopMode.HlPivot : EPs01StopMode.BalancePoc;
-			double structural = _Ps01Rules.StructuralStop(m_side, sm, m_poc, pv.price, buf, tick);
+			double structural = roundPx(EPriceRole.Stop, lng, _Ps01Rules.StructuralStop(m_side, sm, m_poc, pv.price, buf, tick));
 			ensureFloor();
-			double widened = _Ps01Rules.Widen(m_side, trigger, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, lng, _Ps01Rules.Widen(m_side, trigger, structural, m_floorTicks * tick));
 			if (!(m_side * (trigger - widened) > 0))
 			{
 				skip("invalid-stop", "side(" + m_side + ") trigger(" + _Ps01Rules.Num(trigger) + ") stop(" + _Ps01Rules.Num(widened) + ")");
@@ -1124,10 +1125,10 @@ namespace PowerLanguage.Strategy
 			int destOff = m_side > 0 ? DestOffsetTicksLong : DestOffsetTicksShort;
 			if (TargetMode == ETargetMode.BalanceWidth)
 			{
-				t1 = _Ps01Rules.T1Level(m_side, m_vah, m_val, m_side > 0 ? TargetWLong : TargetWShort);
+				t1 = roundPx(EPriceRole.Target, lng, _Ps01Rules.T1Level(m_side, m_vah, m_val, m_side > 0 ? TargetWLong : TargetWShort));   // GX spec rev 1.3 §4.14.4 step 5: targets away from the entry
 				if (RunnerTarget == ERunnerTarget.NearestDestination)
 				{
-					dest = _Ps01Rules.NearestDestination(m_side, t1, destinations(m_side), tick, destOff);
+					dest = roundPx(EPriceRole.Target, lng, _Ps01Rules.NearestDestination(m_side, t1, destinations(m_side), tick, destOff));   // NaN (no destination) stays NaN
 					if (double.IsNaN(dest) && traceOn(ETraceLevel.Info))
 						trace(ETraceLevel.Info, ID + " Info: no runner destination beyond T1(" + _Ps01Rules.Num(t1) + "): trail only");
 				}
@@ -1135,7 +1136,7 @@ namespace PowerLanguage.Strategy
 			else if (TargetMode == ETargetMode.NextHvn)
 			{
 				string hvnSkip;
-				dest = _Ps01Rules.NextHvnTarget(m_side, trigger, widened, m_side > 0 ? m_hvnLow : m_hvnHigh, tick, destOff, out hvnSkip);
+				dest = roundPx(EPriceRole.Target, lng, _Ps01Rules.NextHvnTarget(m_side, trigger, widened, m_side > 0 ? m_hvnLow : m_hvnHigh, tick, destOff, out hvnSkip));
 				if (hvnSkip != null)
 				{
 					skip(hvnSkip, "side(" + m_side + ") trigger(" + _Ps01Rules.Num(trigger) + ") widenedStop(" + _Ps01Rules.Num(widened) + ") nextHvn(" + _Ps01Rules.Num(dest) + ")");
@@ -1413,7 +1414,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") stopMode(" + StopMode + ") targetMode(" + TargetMode
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") stopMode(" + StopMode + ") targetMode(" + TargetMode
 				+ ") runner(" + RunnerTarget + ") singleLot(" + SingleLotMode + ") policy(" + AcceptancePolicy
 				+ ") maxTradePct(" + _Ps01Rules.Num(MaxSingleTradeNetProfitPct) + ") outlierPct(" + _Ps01Rules.Num(OutlierRemovalPct)
 				+ ") costFloor(on) floorTicks(" + m_floorTicks + ") roll(" + RollDetection

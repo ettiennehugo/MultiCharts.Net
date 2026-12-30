@@ -718,8 +718,9 @@ namespace PowerLanguage.Strategy
 			IInstrument d2 = BarsOfData(2);
 			if (d2.Time[0] != pa.LastBarTime) return;   // the confirming 5-minute bar is the one PRICEACTION just committed
 			m_sigHigh = d2.High[0]; m_sigLow = d2.Low[0];
-			double tick = tickSize();
-			double trigger = _Ps07Rules.StopTrigger(side, m_sigHigh, m_sigLow, tick), structural = _Ps07Rules.PivotStop(side, pv.price, tick);
+			double tick = orderTick();
+			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1-2: the stop entry the harder way, the structural stop away from it
+			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps07Rules.StopTrigger(side, m_sigHigh, m_sigLow, tick)), structural = roundPx(EPriceRole.Stop, lng, _Ps07Rules.PivotStop(side, pv.price, tick));
 			m_st.Lock(pv.price, depth, trigger, structural);
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " PULLBACK side(" + side + ") depth(" + _Ps07Rules.Num(depth) + ") pivot(" + _Ps07Rules.Num(pv.price) + ") confirmHigh(" + _Ps07Rules.Num(m_sigHigh) + ") confirmLow(" + _Ps07Rules.Num(m_sigLow)
 				+ ") D(" + _Ps07Rules.Num(m_st.Extreme) + ") O(" + _Ps07Rules.Num(m_st.Open) + ") confirm(" + ToEastern(pv.confirmTime).TimeOfDay.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + " ET)");
@@ -736,7 +737,7 @@ namespace PowerLanguage.Strategy
 			if (g != null) { m_st.Spend(); logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the locked pivot is not armed, attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (!_Ps07Rules.StopValid(side, trigger, structural)) { m_st.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps07Rules.Num(trigger) + ") stop(" + _Ps07Rules.Num(structural) + ") on the wrong side"); return; }
 			ensureFloor();
-			double widened = _Ps07Rules.Widen(side, trigger, structural, m_floorTicks * tickSize());
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps07Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);
 			m_st.Arm();   // the attempt is used here
 			if (q < 1) { m_st.Cancel(); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }
@@ -818,7 +819,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_sigLow; mkt.SignalHigh = m_sigHigh;   // the confirming 5-minute bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -917,7 +918,7 @@ namespace PowerLanguage.Strategy
 
 		private void armed(string name, int side, double entry, double structural, double widened, int q, Dictionary<string, string> ctx)
 		{
-			double tr = targetR(), target = _Ps07Rules.Target(side, entry, widened, tr);
+			double tr = targetR(), target = roundPx(EPriceRole.Target, side > 0, _Ps07Rules.Target(side, entry, widened, tr));   // GX spec rev 1.3 §4.14.4 step 5: the journalled planned target away from the entry
 			ctx["target"] = _Ps07Rules.Num(target);
 			signal(side, entry, widened, ctx, true);
 			if (!journalOn()) return;
@@ -958,7 +959,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") DriveMultLong(" + _Ps07Rules.Num(DriveMultLong) + ") DriveMultShort(" + _Ps07Rules.Num(DriveMultShort) + ") openExtreme(" + _Ps07Rules.Num(OpenExtremePctLong) + "/" + _Ps07Rules.Num(OpenExtremePctShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") DriveMultLong(" + _Ps07Rules.Num(DriveMultLong) + ") DriveMultShort(" + _Ps07Rules.Num(DriveMultShort) + ") openExtreme(" + _Ps07Rules.Num(OpenExtremePctLong) + "/" + _Ps07Rules.Num(OpenExtremePctShort)
 				+ ") pullback(" + _Ps07Rules.Num(PullbackPctLong) + "/" + _Ps07Rules.Num(PullbackPctShort) + ") ExitMode(" + ExitMode + ") validUntil(" + EntryValidUntilHHMM + ") timeStop(" + TimeStopHHMM + ") ring(" + _Ps07Rules.RingSessions
 				+ " sessions) floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") pivots(Data2) session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin("
 				+ (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Ps07Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

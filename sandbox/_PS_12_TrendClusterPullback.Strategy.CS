@@ -334,7 +334,8 @@ namespace PowerLanguage.Function
 		/// <summary>The stop is at least 1 tick beyond the planned entry.</summary>
 		public static bool StopBeyondEntry(int side, double stop, double plannedEntry, double tick)
 		{
-			return side > 0 ? stop <= plannedEntry - tick + 1e-9 : side < 0 && stop >= plannedEntry + tick - 1e-9;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= plannedEntry - tick + tol : side < 0 && stop >= plannedEntry + tick - tol;
 		}
 
 		/// <summary>The target is strictly beyond the planned entry (no target = NaN).</summary>
@@ -526,7 +527,7 @@ namespace PowerLanguage.Function
 			int best = _PS12Rules.BestRow(b.Total);
 			if (best < 0 || b.RowPrice == null || best >= b.RowPrice.Length) return;
 			if (!_PS12Rules.ClusterRowOk(b.Total[best], med, side > 0 ? MultLong : MultShort)) return;
-			double p = b.RowPrice[best];
+			double p = TickGrid.Round(EPriceRole.LimitEntry, side > 0, b.RowPrice[best], Tick);   // GX spec rev 1.3 §4.14.4 step 1: the cluster limit, the harder way
 			if (!_PS12Rules.ClusterSideOk(side, p, b.Close30)) return;
 			Side = side; Cluster = p; Count = 0; State = Tracking;
 			ClusterFound = true; FoundRowVol = b.Total[best]; FoundMedian = med; FoundRange = b.Range30; FoundAtr = b.Atr30;
@@ -847,7 +848,7 @@ namespace PowerLanguage.Strategy
 
 		private void syncBook()
 		{
-			double tick = tickSize();
+			double tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale (the book builds the cluster limit from it)
 			m_bk.Tick = tick;
 			m_bk.HlMode = EntryMode == EEntryMode.HlConfirm;
 			m_bk.LongAllowed = Side != ESide.ShortOnly; m_bk.ShortAllowed = Side != ESide.LongOnly;
@@ -930,7 +931,8 @@ namespace PowerLanguage.Strategy
 		private void planFor(int side, double cluster, out double structural, out double widened, out double target)
 		{
 			ensureFloor();
-			double tick = tickSize();
+			double tick = orderTick();
+			bool lng = side > 0;
 			VpExtra comp = null;
 			try { comp = Composite(1, CompositeSessions); } catch (Exception) { comp = null; }
 			double[] lo = null, hi = null;
@@ -939,15 +941,16 @@ namespace PowerLanguage.Strategy
 				lo = new double[comp.lvns.Count]; hi = new double[comp.lvns.Count];
 				for (int i = 0; i < comp.lvns.Count; i++) { lo[i] = comp.lvns[i].low; hi[i] = comp.lvns[i].high; }
 			}
-			structural = _PS12Rules.StructuralStop(side, cluster, tick, lo, hi, comp != null, comp != null && comp.crossesRoll, m_floorTicks);
-			widened = _PS12Rules.Widen(side, cluster, structural, m_floorTicks * tick);
+			// GX spec rev 1.3 §4.14.4 steps 2-3: the structural and the widened stop away from the cluster, the widened stop re-rounded
+			structural = roundPx(EPriceRole.Stop, lng, _PS12Rules.StructuralStop(side, cluster, tick, lo, hi, comp != null, comp != null && comp.crossesRoll, m_floorTicks));
+			widened = roundPx(EPriceRole.Stop, lng, _PS12Rules.Widen(side, cluster, structural, m_floorTicks * tick));
 			target = double.NaN;
 			_PriceActionEngine pa = null;
 			try { pa = PriceActionFor(Ds60, "trend60"); } catch (Exception) { pa = null; }
 			if (pa != null)
 			{
 				_Pivot p = side > 0 ? pa.LastHigh(0) : pa.LastLow(0);
-				if (p != null) target = p.price;
+				if (p != null) target = roundPx(EPriceRole.Target, lng, p.price);   // step 5: the 60-minute pivot target away from the entry
 			}
 		}
 
@@ -1022,7 +1025,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market_(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);
@@ -1096,7 +1099,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") EntryMode(" + EntryMode + ") ClusterMultLong(" + ClusterMultLong + ") ClusterMultShort(" + ClusterMultShort
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") EntryMode(" + EntryMode + ") ClusterMultLong(" + ClusterMultLong + ") ClusterMultShort(" + ClusterMultShort
 				+ ") pauseAtr(" + _PS12Rules.Num(PauseAtrLong) + "/" + _PS12Rules.Num(PauseAtrShort) + ") deltaTicks(" + DeltaTicksLong + "/" + DeltaTicksShort + ") validCloses(" + ValidCloses + ") compositeSessions(" + CompositeSessions
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") cutOffMin(" + NoEntryMinutesBeforeFlat
 				+ ") sizing(" + SizingMode + " risk " + _PS12Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

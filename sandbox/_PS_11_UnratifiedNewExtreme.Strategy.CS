@@ -361,7 +361,8 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double trigger, double stop, double tick)
 		{
 			if (double.IsNaN(stop)) return false;
-			return side > 0 ? stop <= trigger - tick + 1e-9 : stop >= trigger + tick - 1e-9;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= trigger - tick + tol : stop >= trigger + tick - tol;
 		}
 
 		/// <summary>Section 5: the target (developing POC) is at least 1 tick beyond the trigger.</summary>
@@ -683,8 +684,9 @@ namespace PowerLanguage.Function
 			}
 			if (!_Ps11Rules.LhBar(side, HasPrev, b.FiveHigh, b.FiveLow, b.FiveClose, PrevHigh, PrevLow, b.Vah, b.Val)) return false;
 			s.LhFound = true; s.LhBlocked = true; s.LhHigh = b.FiveHigh; s.LhLow = b.FiveLow;
-			s.Trigger = _Ps11Rules.Trigger(side, b.FiveHigh, b.FiveLow, b.Tick);
-			s.Target = b.HasProfile ? b.Poc : double.NaN;
+			// GX spec rev 1.3 §4.14.4 steps 1 and 5: the stop entry the harder way, the developing-POC target away from it (b.Tick = MinMove / PriceScale)
+			s.Trigger = TickGrid.Round(EPriceRole.StopEntry, side > 0, _Ps11Rules.Trigger(side, b.FiveHigh, b.FiveLow, b.Tick), b.Tick);
+			s.Target = b.HasProfile ? TickGrid.Round(EPriceRole.Target, side > 0, b.Poc, b.Tick) : double.NaN;
 			s.LhBlocked = false;   // armed (or consumed) on this bar below, after the ambiguous-signal check
 			ev("J", Nm(side), "time(" + _Ps11Rules.Clock(b.FiveCloseEt) + ") high(" + _Ps11Rules.Num(b.FiveHigh) + ") low(" + _Ps11Rules.Num(b.FiveLow) + ") close(" + _Ps11Rules.Num(b.FiveClose)
 				+ ") " + (side < 0 ? "vah(" + _Ps11Rules.Num(b.Vah) : "val(" + _Ps11Rules.Num(b.Val)) + ") trigger(" + _Ps11Rules.Num(s.Trigger) + ")");
@@ -708,8 +710,9 @@ namespace PowerLanguage.Function
 			if (!b.EntryOpen) { log("entry-cutoff", what + ": entry cut-off passed, not armed, attempt kept"); return; }
 			if (_Ps11Rules.SideOff(side, b.AllowLong, b.AllowShort)) { AttemptUsed = true; s.ClearLh(); log("side-off", what + " blocked by Side: attempt used"); return; }
 			if (_Ps11Rules.TriggerPassed(side, b.Close, trigger)) { AttemptUsed = true; s.ClearLh(); log("trigger-passed", what + ": close(" + _Ps11Rules.Num(b.Close) + ") already at or beyond the trigger: attempt used"); return; }
-			double structural = _Ps11Rules.StructuralStop(side, s.Ref, tick);
-			double widened = _Ps11Rules.Widen(side, trigger, structural, b.FloorTicks * tick);
+			// GX spec rev 1.3 §4.14.4 steps 2-3: the structural and the widened stop away from the trigger, the widened stop re-rounded
+			double structural = TickGrid.Round(EPriceRole.Stop, side > 0, _Ps11Rules.StructuralStop(side, s.Ref, tick), tick);
+			double widened = TickGrid.Round(EPriceRole.Stop, side > 0, _Ps11Rules.Widen(side, trigger, structural, b.FloorTicks * tick), tick);
 			if (!_Ps11Rules.StopOk(side, trigger, widened, tick)) { AttemptUsed = true; s.ClearLh(); log("stop-beyond-entry", what + ": stop(" + _Ps11Rules.Num(widened) + ") not at least 1 tick beyond the trigger: attempt used"); return; }
 			double target = s.Target;
 			if (!_Ps11Rules.TargetOk(side, trigger, target, tick)) { AttemptUsed = true; s.ClearLh(); log("no-target", what + ": developing POC(" + _Ps11Rules.Num(target) + ") not at least 1 tick beyond the trigger: attempt used"); return; }
@@ -927,7 +930,7 @@ namespace PowerLanguage.Strategy
 			b.PlainLh = ControlArm == EControlArm.PlainLh;
 			b.StallMinutes = _Ps11Rules.StallMinutes(StallWindow == EStallWindow.Thirty);
 			b.ExtLong = ExtensionAtrLong; b.ExtShort = ExtensionAtrShort;
-			b.Tick = tickSize();
+			b.Tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale (the book builds the stop-entry price from it)
 			ensureFloor();
 			b.FloorTicks = m_floorTicks;
 			return b;
@@ -993,7 +996,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market()
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = m_book.Structural; mkt.SignalLow = m_book.PLhLow; mkt.SignalHigh = m_book.PLhHigh;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);
@@ -1065,7 +1068,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") StallWindow(" + StallWindow + ") ControlArm(" + ControlArm + ") extension(" + _Ps11Rules.Num(ExtensionAtrLong) + "/" + _Ps11Rules.Num(ExtensionAtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") StallWindow(" + StallWindow + ") ControlArm(" + ControlArm + ") extension(" + _Ps11Rules.Num(ExtensionAtrLong) + "/" + _Ps11Rules.Num(ExtensionAtrShort)
 				+ " x ATR5) floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off")
 				+ ") sizing(" + SizingMode + " risk " + _Ps11Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");
 		}

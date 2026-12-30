@@ -25,6 +25,7 @@ static partial class Program
 		Day();
 		Gx();
 		Source();
+		Ticks();
 		Console.WriteLine("Ps03Tests: " + s_pass + " passed, " + s_fail + " failed");
 		if (s_fail > 0) Environment.Exit(1);
 	}

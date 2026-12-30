@@ -281,7 +281,7 @@ namespace PowerLanguage.Function
 		/// <summary>Section 5: the target is at least 1 tick beyond the planned entry (else no-target).</summary>
 		public static bool TargetOk(int side, double entry, double target, double tick) { return !double.IsNaN(target) && side * (target - entry) >= tick - 1e-9; }
 		/// <summary>Section 5: the stop is at least 1 tick behind the planned entry (else stop-beyond-entry).</summary>
-		public static bool StopOk(int side, double entry, double stop, double tick) { return !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-9; }
+		public static bool StopOk(int side, double entry, double stop, double tick) { return !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick; }   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
 
 		/// <summary>The invalid-input list of StartCalc (an Error line and no trades when not empty). Pairs are (long, short).</summary>
 		public static List<string> InputProblems(int sessions, double widthL, double widthS, int midL, int midS, int bufL, int bufS, int offL, int offS, int newsExitMinutes)
@@ -693,12 +693,13 @@ namespace PowerLanguage.Strategy
 			foreach (_Ps15Event ev in m_events) logEvent(ev, at);
 			if (side == 0) return;
 			_Ps15Lvn z = m_st.Lvns[lvn];
-			double tick = tickSize();
+			double tick = orderTick();
 			double entry = m_c5, mid = z.Mid;
-			double structural = _Ps15Rules.EdgeStop(side, z.Low, z.High, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick);
+			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2, 3 and 5 (the market entry is the 5-minute close, a bar price on the grid): stops and target away from it
+			double structural = roundPx(EPriceRole.Stop, lng, _Ps15Rules.EdgeStop(side, z.Low, z.High, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick));
 			ensureFloor();
-			double widened = _Ps15Rules.Widen(side, entry, structural, m_floorTicks * tick);
-			double target = _Ps15Rules.FarTarget(side, z.Low, z.High, side > 0 ? TargetOffsetTicksLong : TargetOffsetTicksShort, tick);
+			double widened = roundPx(EPriceRole.Stop, lng, _Ps15Rules.Widen(side, entry, structural, m_floorTicks * tick));
+			double target = roundPx(EPriceRole.Target, lng, _Ps15Rules.FarTarget(side, z.Low, z.High, side > 0 ? TargetOffsetTicksLong : TargetOffsetTicksShort, tick));
 			int bars = side > 0 ? MidBarsLong : MidBarsShort;
 			var ctx = new Dictionary<string, string> { { "lvnLow", _Ps15Rules.Num(z.Low) }, { "lvnHigh", _Ps15Rules.Num(z.High) }, { "mid", _Ps15Rules.Num(mid) }, { "atr5", _Ps15Rules.Num(m_st.Atr5) },
 				{ "compositeSessions", CompositeSessions.ToString(CultureInfo.InvariantCulture) }, { "target", _Ps15Rules.Num(target) }, { "close5", at } };
@@ -759,7 +760,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -881,7 +882,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") compositeSessions(" + CompositeSessions + ") lvnWidthAtr(" + _Ps15Rules.Num(LvnWidthAtrLong) + "/" + _Ps15Rules.Num(LvnWidthAtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") compositeSessions(" + CompositeSessions + ") lvnWidthAtr(" + _Ps15Rules.Num(LvnWidthAtrLong) + "/" + _Ps15Rules.Num(LvnWidthAtrShort)
 				+ ") midBars(" + MidBarsLong + "/" + MidBarsShort + ") stopBufferTicks(" + StopBufferTicksLong + "/" + StopBufferTicksShort + ") targetOffsetTicks(" + TargetOffsetTicksLong + "/" + TargetOffsetTicksShort
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") atr5(" + _Ps15Rules.AtrLength + " closed 5m TR) session(entries 09:45 ET to the cut-off, flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin("
 				+ (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Ps15Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

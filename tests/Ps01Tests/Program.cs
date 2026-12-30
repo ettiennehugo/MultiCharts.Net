@@ -5,7 +5,7 @@ using PowerLanguage.Function;
 
 // Off-MC spec-assertion and Check D2 tests for PS-01 (specs/strategies/02-ps-01-balance-break-pullback.md Rev 1.7;
 // specs/batch1-full-spec-plan.md Check A & Check D2). Tests long and short sides separately across every rule.
-static class Program
+static partial class Program
 {
 	static int s_fail, s_pass;
 	static void Check(bool ok, string what) { if (ok) s_pass++; else { s_fail++; Console.WriteLine("FAIL " + what); } }
@@ -31,6 +31,7 @@ static class Program
 		AcceptFlowAndNodes();
 		InputValidation();
 		CheckD2BehavioralDiff();
+		Ticks();
 		Console.WriteLine("Ps01Tests: " + s_pass + " passed, " + s_fail + " failed");
 		if (s_fail > 0) Environment.Exit(1);
 	}

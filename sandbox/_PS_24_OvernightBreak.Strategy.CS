@@ -794,7 +794,7 @@ namespace PowerLanguage.Strategy
 			double atr = atr5();
 			if (double.IsNaN(atr)) { m_st.ResetRuns(); logSkip("warmup", "ATR5 needs " + (_Ps24Rules.AtrLength + 2) + " closed 5-minute bars"); return; }
 			logLevel(day, s, atr);
-			double tick = tickSize();
+			double tick = orderTick();
 			double dL = _Ps24Rules.Delta(DeltaMinTicksLong, DeltaAtrLong, atr, tick), dS = _Ps24Rules.Delta(DeltaMinTicksShort, DeltaAtrShort, atr, tick);
 			int side = m_st.Count(m_c5, hi, lo, dL, dS, ClosesNeededLong, ClosesNeededShort);
 			if (side == 0) return;
@@ -824,11 +824,11 @@ namespace PowerLanguage.Strategy
 		{
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day)); m_st.ResetRuns(); signal(side, m_c5, double.NaN, ctx, false); return; }
-			double tick = tickSize(), entry = Bars.Close[0];
-			double structural = _Ps24Rules.LevelStop(side, level, side > 0 ? StopAtrLong : StopAtrShort, atr);
+			double tick = orderTick(), entry = Bars.Close[0];
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Ps24Rules.LevelStop(side, level, side > 0 ? StopAtrLong : StopAtrShort, atr));   // GX spec rev 1.3 §4.14.4 steps 2-3 (the market entry is the close, a bar price on the grid)
 			if (!_Ps24Rules.StopValid(side, entry, structural)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps24Rules.Num(entry) + ") stop(" + _Ps24Rules.Num(structural) + ") on the wrong side"); m_st.ResetRuns(); return; }
 			ensureFloor();
-			double widened = _Ps24Rules.Widen(side, entry, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps24Rules.Widen(side, entry, structural, m_floorTicks * tick));
 			int q = proposeSize(side, entry, structural, widened);
 			m_st.Spend();   // the attempt is used at the market Send, or at a size-0 skip at this point
 			if (q < 1) { sizeZero(side, entry, widened, "market"); signal(side, entry, widened, ctx, false); return; }
@@ -857,7 +857,7 @@ namespace PowerLanguage.Strategy
 			}
 			double atr = atr5();
 			if (double.IsNaN(atr)) return;
-			double tick = tickSize();
+			double tick = orderTick();
 			if (EntryMode == EPs24Entry.HigherLow)
 			{
 				_PriceActionEngine pa = null;
@@ -881,12 +881,14 @@ namespace PowerLanguage.Strategy
 		/// <summary>Arms the variant stop: gates, sizer, the attempt is used, exitPlan in the same CalcBar as the first Send.</summary>
 		private void armStop(DateTime day, int side, double trigger, double structural, string basis)
 		{
+			// GX spec rev 1.3 §4.14.4 steps 1-2: the stop entry the harder way, the structural stop away from it (both arm paths: HL pivot and wick)
+			trigger = roundPx(EPriceRole.StopEntry, side > 0, trigger); structural = roundPx(EPriceRole.Stop, side > 0, structural);
 			var ctx = new Dictionary<string, string> { { "level", Level.ToString() }, { "L", _Ps24Rules.Num(m_st.Level) }, { "entryMode", EntryMode.ToString() }, { "basis", basis } };
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": acceptance cancelled before the stop was armed"); m_st.ResetRuns(); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (!_Ps24Rules.StopValid(side, trigger, structural)) { logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps24Rules.Num(trigger) + ") stop(" + _Ps24Rules.Num(structural) + ") on the wrong side"); m_st.ResetRuns(); return; }
 			ensureFloor();
-			double widened = _Ps24Rules.Widen(side, trigger, structural, m_floorTicks * tickSize());
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps24Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);
 			m_st.Arm(trigger, structural, side > 0 ? EntryValidBarsLong : EntryValidBarsShort);   // the attempt is used here
 			if (q < 1) { m_st.Cancel(); sizeZero(side, trigger, widened, "stop"); signal(side, trigger, widened, ctx, false); return; }
@@ -959,7 +961,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_l5; mkt.SignalHigh = m_h5;   // the last closed 5-minute signal bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -1027,7 +1029,7 @@ namespace PowerLanguage.Strategy
 
 		private void armed(string name, int side, double entry, double structural, double widened, int q, Dictionary<string, string> ctx)
 		{
-			double tr = side > 0 ? TargetRLong : TargetRShort, target = _Ps24Rules.Target(side, entry, widened, tr);
+			double tr = side > 0 ? TargetRLong : TargetRShort, target = roundPx(EPriceRole.Target, side > 0, _Ps24Rules.Target(side, entry, widened, tr));   // GX spec rev 1.3 §4.14.4 step 5: the journalled planned target away from the entry
 			ctx["target"] = _Ps24Rules.Num(target);
 			signal(side, entry, widened, ctx, true);
 			if (!journalOn()) return;
@@ -1070,7 +1072,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") level(" + Level + ") entryMode(" + EntryMode + ") closes(" + ClosesNeededLong + "/" + ClosesNeededShort
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") level(" + Level + ") entryMode(" + EntryMode + ") closes(" + ClosesNeededLong + "/" + ClosesNeededShort
 				+ ") deltaMinTicks(" + DeltaMinTicksLong + "/" + DeltaMinTicksShort + ") deltaAtr(" + _Ps24Rules.Num(DeltaAtrLong) + "/" + _Ps24Rules.Num(DeltaAtrShort) + ") minOutsideAtr(" + _Ps24Rules.Num(MinOutsideAtrLong) + "/" + _Ps24Rules.Num(MinOutsideAtrShort)
 				+ ") stopAtr(" + _Ps24Rules.Num(StopAtrLong) + "/" + _Ps24Rules.Num(StopAtrShort) + ") targetR(" + _Ps24Rules.Num(TargetRLong) + "/" + _Ps24Rules.Num(TargetRShort) + ") validBars(" + EntryValidBarsLong + "/" + EntryValidBarsShort
 				+ ") wick(tol " + _Ps24Rules.Num(WickRetestTolAtrLong) + "/" + _Ps24Rules.Num(WickRetestTolAtrShort) + " frac " + _Ps24Rules.Num(WickFractionLong) + "/" + _Ps24Rules.Num(WickFractionShort) + " loc " + _Ps24Rules.Num(WickRetestCloseLocLong) + "/" + _Ps24Rules.Num(WickRetestCloseLocShort)

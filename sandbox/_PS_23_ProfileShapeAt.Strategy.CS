@@ -720,7 +720,7 @@ namespace PowerLanguage.Strategy
 			EPs23Hl ev = m_day.Five(high, low, end);
 			string t = _Ps23Rules.Clock(end);
 			if (ev == EPs23Hl.Found && journalOn())
-				trace(ETraceLevel.Journal, ID + " HL time(" + t + ") low(" + _Ps23Rules.Num(low) + ") high(" + _Ps23Rules.Num(high) + ") trigger(" + _Ps23Rules.Num(_Ps23Rules.Trigger(m_day.Side, high, low, tickSize())) + ")" + (m_day.Side < 0 ? " (LH)" : ""));
+				trace(ETraceLevel.Journal, ID + " HL time(" + t + ") low(" + _Ps23Rules.Num(low) + ") high(" + _Ps23Rules.Num(high) + ") trigger(" + _Ps23Rules.Num(roundPx(EPriceRole.StopEntry, m_day.Side > 0, _Ps23Rules.Trigger(m_day.Side, high, low, orderTick()))) + ")" + (m_day.Side < 0 ? " (LH)" : ""));
 			else if (ev == EPs23Hl.BrokenArmed)
 			{
 				string what = "5-minute bar " + t + " ET broke the " + (m_day.Side > 0 ? "HL low" : "LH high") + ": ";
@@ -739,10 +739,11 @@ namespace PowerLanguage.Strategy
 			int side = m_day.Side;
 			if (side == 0 || !m_day.HlFound || m_day.AcceptanceLost) return;
 			if (m_day.AttemptUsed) return;
-			double tick = tickSize();
-			double trigger = _Ps23Rules.Trigger(side, m_day.HlHigh, m_day.HlLow, tick);
-			double structural = _Ps23Rules.StructuralStop(side, m_day.Poc, tick);
-			double target = _Ps23Rules.Target(side, m_day.PriorHigh, m_day.PriorLow, side > 0 ? TargetAtrLong : TargetAtrShort, m_day.Atr);
+			double tick = orderTick();
+			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1, 2 and 5: the stop entry the harder way, the structural stop and the target away from it
+			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps23Rules.Trigger(side, m_day.HlHigh, m_day.HlLow, tick));
+			double structural = roundPx(EPriceRole.Stop, lng, _Ps23Rules.StructuralStop(side, m_day.Poc, tick));
+			double target = roundPx(EPriceRole.Target, lng, _Ps23Rules.Target(side, m_day.PriorHigh, m_day.PriorLow, side > 0 ? TargetAtrLong : TargetAtrShort, m_day.Atr));
 			string hlName = side > 0 ? "HL" : "LH";
 			if (sideOff(side)) { m_day.Spend(); logSkip("side-off", "side(" + side + ") " + hlName + " blocked by Side(" + Side + "): not armed, attempt used"); return; }
 			if (_Ps23Rules.TriggerPassed(side, Bars.Close[0], trigger)) { m_day.Spend(); logSkip("trigger-passed", "side(" + side + ") close(" + _Ps23Rules.Num(Bars.Close[0]) + ") already " + (side > 0 ? "at or above" : "at or below") + " the trigger(" + _Ps23Rules.Num(trigger) + "): no stop, attempt used"); return; }
@@ -751,7 +752,7 @@ namespace PowerLanguage.Strategy
 			if (!_Ps23Rules.StopOk(side, trigger, structural, tick)) { m_day.Spend(); logSkip("stop-beyond-entry", "side(" + side + ") stop(" + _Ps23Rules.Num(structural) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the trigger(" + _Ps23Rules.Num(trigger) + "): attempt used"); return; }
 			if (!_Ps23Rules.TargetOk(side, target, trigger)) { m_day.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Ps23Rules.Num(target) + ") not strictly " + (side > 0 ? "above" : "below") + " the trigger(" + _Ps23Rules.Num(trigger) + "): attempt used"); return; }
 			ensureFloor();
-			double widened = _Ps23Rules.Widen(side, trigger, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, lng, _Ps23Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);
 			if (q < 1) { m_day.Spend(); logSkip("size-0", "side(" + side + ") trigger(" + _Ps23Rules.Num(trigger) + ") widenedStop(" + _Ps23Rules.Num(widened) + ") risk$/ct(" + _Ps23Rules.Num(Math.Abs(trigger - widened) * bpv()) + ") (see the SIZE line for the binding cap): attempt used"); return; }
 			m_pSide = side; m_trigger = trigger; m_structural = structural; m_target = target; m_pWidened = widened;
@@ -860,7 +861,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market()
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = m_structural; mkt.SignalLow = m_sigLow; mkt.SignalHigh = m_sigHigh;   // the HL / LH bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes
@@ -938,7 +939,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") acceptPeriods(" + AcceptPeriods + ") targetAtr(" + _Ps23Rules.Num(TargetAtrLong) + "/" + _Ps23Rules.Num(TargetAtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") acceptPeriods(" + AcceptPeriods + ") targetAtr(" + _Ps23Rules.Num(TargetAtrLong) + "/" + _Ps23Rules.Num(TargetAtrShort)
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") signal(prior Own RTH shape; 30-minute / 5-minute bars built from Data1) daily(Data" + DailyConfig.dataStream
 				+ ") session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off")
 				+ ") sizing(" + SizingMode + " risk " + _Ps23Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

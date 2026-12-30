@@ -457,9 +457,11 @@ namespace PowerLanguage.Function
 		public static string PreSizeCheck(int side, double entry, double level, double tick, int floorTicks, bool usePoc, double poc,
 			out double structural, out double widened, out double target, out bool fromPoc)
 		{
-			structural = StructuralStop(side, level, tick);
-			widened = WidenedStop(side, level, tick, floorTicks);
-			target = Target(side, entry, widened, usePoc, poc, tick, out fromPoc);
+			// GX spec rev 1.3 §4.14.4 steps 2, 3 and 5 (the market entry is the 5-minute close, a bar price on the grid): the structural and the widened stop and the
+			// target on the tick grid, away from the entry, before the checks below
+			structural = TickGrid.Round(EPriceRole.Stop, side > 0, StructuralStop(side, level, tick), tick);
+			widened = TickGrid.Round(EPriceRole.Stop, side > 0, WidenedStop(side, level, tick, floorTicks), tick);
+			target = TickGrid.Round(EPriceRole.Target, side > 0, Target(side, entry, widened, usePoc, poc, tick, out fromPoc), tick);
 			if (!StopOk(side, entry, structural, tick) || !StopOk(side, entry, widened, tick)) return "stop-beyond-entry";
 			if (!TargetOk(side, target, entry, tick)) return "no-target";
 			return null;
@@ -959,7 +961,7 @@ namespace PowerLanguage.Strategy
 			int valueEnd = (int)RthValueEndEt(GlobexDate(Bars.Time[0])).TotalMinutes;
 			m_st.OnBar(et, Bars.High[0], Bars.Low[0], Bars.Close[0], Bars.Volume[0], EventBlackout, (int)DefaultRthStart.TotalMinutes, valueEnd, true);
 			if (!m_st.FiveDone) return;
-			m_st.EvaluateFive(LedgeZ, CloseFrac, DepartureBars, DepartureAtr, RevisitBars, SpeedFilter == ESpeedFilter.On, SlowRangeFrac, LevelTolTicks * tickSize());
+			m_st.EvaluateFive(LedgeZ, CloseFrac, DepartureBars, DepartureAtr, RevisitBars, SpeedFilter == ESpeedFilter.On, SlowRangeFrac, LevelTolTicks * orderTick());
 			logEvents();
 			logDiag5();
 			_Ps14Signal s = m_st.Signal;
@@ -1022,7 +1024,7 @@ namespace PowerLanguage.Strategy
 		{
 			int side = s.Side;
 			string sd = side > 0 ? "long" : "short", time = _Ps14Rules.Clock(s.CloseEt);
-			double tick = tickSize(), entry = s.Entry, poc = developingPoc();
+			double tick = orderTick(), entry = s.Entry, poc = developingPoc();
 			ensureFloor();
 			double structural, widened, target; bool fromPoc;
 			string pre = _Ps14Rules.PreSizeCheck(side, entry, s.Level, tick, m_floorTicks, TargetMode == EPs14Target.PocElseR, poc, out structural, out widened, out target, out fromPoc);
@@ -1081,7 +1083,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double widened, _Ps14Signal s)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = widened; mkt.SignalLow = s.Low; mkt.SignalHigh = s.High;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes
@@ -1151,7 +1153,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") LedgeZ(" + _Ps14Rules.Num(LedgeZ) + ") CloseFrac(" + _Ps14Rules.Num(CloseFrac) + ") DepartureBars(" + DepartureBars + ") DepartureAtr(" + _Ps14Rules.Num(DepartureAtr)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " LedgeZ(" + _Ps14Rules.Num(LedgeZ) + ") CloseFrac(" + _Ps14Rules.Num(CloseFrac) + ") DepartureBars(" + DepartureBars + ") DepartureAtr(" + _Ps14Rules.Num(DepartureAtr)
 				+ ") RevisitBars(" + RevisitBars + ") SlowRangeFrac(" + _Ps14Rules.Num(SlowRangeFrac) + ") SpeedFilter(" + SpeedFilter + ") LevelTolTicks(" + LevelTolTicks + ") TargetMode(" + TargetMode + ") Side(" + Side
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") newsExitMin(" + NewsExitMinutes + ") cut-off(" + NoEntryMinutesBeforeFlat + " min) daily(Data2, AdvDataStream " + AdvDataStream + ") sizing(" + SizingMode + ") family(" + PortfolioFamily + ")");
 		}

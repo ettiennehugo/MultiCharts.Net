@@ -769,7 +769,7 @@ namespace PowerLanguage.Strategy
 
 		private void onAccepted(int ds, int side, ELevelKind kind, double rail, DvpSnapshot s, DateTime day, int n, bool random)
 		{
-			double atr = s.atr, tick = tickSize();
+			double atr = s.atr, tick = orderTick();
 			double h0, l0, c0; sigBar(ds, 0, out h0, out l0, out c0);
 			double ext = side > 0 ? double.PositiveInfinity : double.NegativeInfinity;
 			for (int k = 0; k <= n; k++) { double h, l, c; sigBar(ds, k, out h, out l, out c); ext = side > 0 ? Math.Min(ext, l) : Math.Max(ext, h); }
@@ -798,14 +798,16 @@ namespace PowerLanguage.Strategy
 			}
 			if (EventBlackout || newsWindow()) { logSkip("news", "side(" + side + ") " + (EventBlackout ? "tier-1 blackout -2/+10" : "minutesTo(" + _Ps25Rules.Num(minutesToNews()) + ") NewsExitMinutes(" + NewsExitMinutes + ")")); signal(side, c0, double.NaN, ctx, false); return; }
 			if (!htfAccepted(side)) { logSkip("htf", "side(" + side + ") the HTF acceptance state is not met"); signal(side, c0, double.NaN, ctx, false); return; }
-			double entry = _Ps25Rules.EntryPrice(side, h0, l0, tick);
-			double structural = _Ps25Rules.FartherStop(side, ext, rail, side > 0 ? StopRailAtrLong : StopRailAtrShort, atr, tick);
+			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1-3: the stop entry the harder way, the structural and the widened stop away from it
+			double entry = roundPx(EPriceRole.StopEntry, lng, _Ps25Rules.EntryPrice(side, h0, l0, tick));
+			double structural = roundPx(EPriceRole.Stop, lng, _Ps25Rules.FartherStop(side, ext, rail, side > 0 ? StopRailAtrLong : StopRailAtrShort, atr, tick));
 			ensureFloor();
-			double widened = _Ps25Rules.Widen(entry, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, lng, _Ps25Rules.Widen(entry, structural, m_floorTicks * tick));
 			EPs25Exit mode = exitMode();
 			double target = double.NaN;
 			if (mode == EPs25Exit.NextRail) target = _Ps25Rules.NextRailTarget(side, entry, m_tgtPrices, tick);
 			else if (mode == EPs25Exit.Sigma2Rail) { double t2 = dvpRailPrice(ds, ELevelKind.DvpSigma, 2 * side); target = _Ps25Rules.TargetBeyondEntry(side, entry, t2, tick) ? t2 : double.NaN; }
+			target = roundPx(EPriceRole.Target, lng, target);   // step 5: the rail target away from the entry (NaN stays NaN)
 			if (mode != EPs25Exit.TrailEx05 && double.IsNaN(target)) { logSkip("no-target", "side(" + side + ") ExitMode(" + mode + ") no rail strictly beyond the entry " + _Ps25Rules.Num(entry)); signal(side, entry, widened, ctx, false); return; }
 			string blk = mode != EPs25Exit.TrailEx05 ? targetBlock(side, target) : null;
 			if (blk != null) { logSkip("no-target", blk); signal(side, entry, widened, ctx, false); return; }
@@ -842,7 +844,7 @@ namespace PowerLanguage.Strategy
 		{
 			configureGx(ds, m_pSide, m_pEntry, m_pTarget, q);
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = m_pStop; mkt.SignalLow = m_pSigLo; mkt.SignalHigh = m_pSigHi;   // the acceptance bar of the signal stream
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = gxBarMinutes(ds);
@@ -1052,7 +1054,7 @@ namespace PowerLanguage.Strategy
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
 			int ds = signalDs();
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") signal(Data" + ds + ") side(" + Side + (allowShort() ? "" : ", long-only in code") + ") eventRail(" + EventRail + ") acceptN(" + AcceptN + ") exit(" + exitMode() + ") attempt(" + AttemptScope
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " signal(Data" + ds + ") side(" + Side + (allowShort() ? "" : ", long-only in code") + ") eventRail(" + EventRail + ") acceptN(" + AcceptN + ") exit(" + exitMode() + ") attempt(" + AttemptScope
 				+ ") deltaAtr(" + _Ps25Rules.Num(DeltaAtrLong) + "/" + _Ps25Rules.Num(DeltaAtrShort) + ") stopRailAtr(" + _Ps25Rules.Num(StopRailAtrLong) + "/" + _Ps25Rules.Num(StopRailAtrShort) + ") maxSigmaAtr(" + _Ps25Rules.Num(MaxSigmaAtr)
 				+ ") validBars(" + EntryValidBars + ") timeStop(" + TimeStopBarsLong + "/" + TimeStopBarsShort + ") kd09(" + Kd09Arm + ") degMode(" + DvpConfig.degMode + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection
 				+ ") session(RTH, block 09:30-09:45 ET, flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Ps25Rules.Num(RiskPct)

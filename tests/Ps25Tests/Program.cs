@@ -22,6 +22,7 @@ static partial class Program
 		Kd09();
 		Gx();
 		Source();
+		Ticks();
 		Console.WriteLine("Ps25Tests: " + s_pass + " passed, " + s_fail + " failed");
 		if (s_fail > 0) Environment.Exit(1);
 	}
