@@ -149,6 +149,17 @@ static partial class Program
 			var sb = new Sim(side); sb.Widened = 5000; sb.ToArmed();
 			Check(sb.Bk.State == _PS12Book.None && sb.Has("stop-beyond-entry") && sb.Bk.AttemptUsed, S(side) + " stop not 1 tick beyond -> stop-beyond-entry");
 
+			// GX spec rev 1.3 §4.14.4 step 4: the structural stop is checked too, even when the cost floor widened the stop clear of the entry.
+			var ss = new Sim(side); ss.Structural = Sim.C; ss.Widened = ss.P(-8); ss.ToArmed();
+			Check(ss.Bk.State == _PS12Book.None && ss.Has("stop-beyond-entry") && ss.Bk.AttemptUsed, S(side) + " structural stop on the cluster with the widened stop clear -> stop-beyond-entry");
+			var sx = new Sim(side); sx.Structural = sx.P(2); sx.Widened = sx.P(-8); sx.ToArmed();
+			Check(sx.Bk.State == _PS12Book.None && sx.Has("stop-beyond-entry") && sx.Bk.AttemptUsed, S(side) + " structural stop across the cluster with the widened stop clear -> stop-beyond-entry");
+			var hs = new Sim(side, true); hs.ToArmed();
+			hs.Run(hs.Bar(11, 2, 3, -0.25, 0.5));
+			hs.Bk.Structural = hs.P(1); hs.Bk.Stop = hs.P(-8);
+			hs.Run(hs.Five(hs.Bar(11, 10, 3, 0, 1)));
+			Check(!hs.Market && hs.Has("stop-beyond-entry") && hs.Bk.AttemptUsed, S(side) + " HL structural stop on the HL close with the widened stop clear -> stop-beyond-entry");
+
 			var so = new Sim(side); if (side > 0) so.Bk.LongAllowed = false; else so.Bk.ShortAllowed = false; so.ToArmed();
 			Check(so.Has("side-off") && so.Bk.AttemptUsed, S(side) + " side-off at the arm uses the attempt");
 

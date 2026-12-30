@@ -19,6 +19,7 @@ static partial class Program
 		Attempts();
 		Gx();
 		Source();
+		Ticks();
 		Console.WriteLine("Ps24Tests: " + s_pass + " passed, " + s_fail + " failed");
 		if (s_fail > 0) Environment.Exit(1);
 	}

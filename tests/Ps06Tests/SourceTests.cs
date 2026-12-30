@@ -98,7 +98,7 @@ static partial class Program
 		int a0 = arm.IndexOf("diag(\"signal\");", StringComparison.Ordinal), a1 = arm.IndexOf("sideOff(side)", StringComparison.Ordinal), a2 = arm.IndexOf("gateKey(day)", StringComparison.Ordinal), a3 = arm.IndexOf("_Ps06Rules.TriggerPassed(", StringComparison.Ordinal),
 			a4 = arm.IndexOf("_Ps06Rules.TargetOk(", StringComparison.Ordinal), a5 = arm.IndexOf("proposeSize(side, trigger, structural, widened)", StringComparison.Ordinal), a6 = arm.IndexOf("m_day.Arm();", StringComparison.Ordinal), a7 = arm.IndexOf("sendStop(q)", StringComparison.Ordinal);
 		Check(a0 > 0 && a1 > a0 && a2 > a1 && a3 > a2 && a4 > a3 && a5 > a4 && a6 > a5 && a7 > a6, "arm: DIAG signal, side, gates, trigger-passed (I3), no-target, sizer, attempt used, first send");
-		Check(arm.Contains("ExitMode == EPs06Exit.GapTarget && !_Ps06Rules.TargetOk(side, target, trigger, tickSize())"), "no-target only with GapTarget");
+		Check(arm.Contains("ExitMode == EPs06Exit.GapTarget && !_Ps06Rules.TargetOk(side, target, trigger, orderTick())"), "no-target only with GapTarget");
 		string pend = Between(code, "private void pendingBar(", "private bool sendStop(");
 		int p1 = pend.IndexOf("_Ps06Rules.Expired(m_day.BarsSinceSend, valid)", StringComparison.Ordinal), p2 = pend.IndexOf("_Ps06Rules.TriggerPassed(", StringComparison.Ordinal), p3 = pend.IndexOf("gateKey(day)", StringComparison.Ordinal), p4 = pend.IndexOf("proposeSize(", StringComparison.Ordinal), p5 = pend.IndexOf("sendStop(q);", StringComparison.Ordinal);
 		Check(p1 > 0 && p2 > p1 && p3 > p2 && p4 > p3 && p5 > p4, "pending: expiry (I2), trigger-passed on resend (I3), gates, sizer, resend");

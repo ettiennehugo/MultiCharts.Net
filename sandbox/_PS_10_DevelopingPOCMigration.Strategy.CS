@@ -884,7 +884,7 @@ namespace PowerLanguage.Strategy
 			if (dev == null || !_Ps10Rules.ProfileUsable(dev.poc, dev.vah, dev.val)) { logSkip("no-profile", "side(" + side + ") the developing RTH profile is not usable at " + _Ps10Rules.Clock(confirmEt) + " ET"); return false; }
 			double atr = atr5();
 			if (double.IsNaN(atr) || !(atr > 0)) { logSkip("warmup", "side(" + side + ") ATR5 needs " + (_Ps10Rules.AtrLength + 2) + " closed 5-minute bars (atr5 " + _Ps10Rules.Num(atr) + ")"); return false; }
-			double tick = tickSize();
+			double tick = orderTick();
 			double migration = _Ps10Rules.Migration(side, dev.poc, m_day.IbPoc), mult = side > 0 ? MigrationAtrLong : MigrationAtrShort;
 			double delta = side > 0 ? _Ps10Rules.Delta(DeltaMinTicksLong, DeltaAtrLong, atr, tick) : _Ps10Rules.Delta(DeltaMinTicksShort, DeltaAtrShort, atr, tick);
 			double level = _Ps10Rules.Level(side, EntryLevel == EEntryLevel.Poc, dev.poc, dev.vah, dev.val);
@@ -920,11 +920,12 @@ namespace PowerLanguage.Strategy
 		/// exitPlan in the same CalcBar as the first Send.</summary>
 		private void armStop(DateTime day, int side, _Pivot pv, TimeSpan confirmEt, VpExtra dev, double atr, double migration, double high, double low, int k)
 		{
-			double tick = tickSize();
-			double trigger = _Ps10Rules.Trigger(side, high, low, tick);
-			double structural = _Ps10Rules.StructuralStop(side, dev.val, dev.vah, pv.price, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick);
+			double tick = orderTick();
+			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1, 2 and 5: the stop entry the harder way, the structural stop and the target away from it
+			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps10Rules.Trigger(side, high, low, tick));
+			double structural = roundPx(EPriceRole.Stop, lng, _Ps10Rules.StructuralStop(side, dev.val, dev.vah, pv.price, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick));
 			SessionStats s = Session;
-			double target = ExitMode == EExitMode.Target && s != null ? _Ps10Rules.Target(side, s.rthHigh, s.rthLow, s.IbRange, side > 0 ? TargetIbLong : TargetIbShort) : double.NaN;
+			double target = ExitMode == EExitMode.Target && s != null ? roundPx(EPriceRole.Target, lng, _Ps10Rules.Target(side, s.rthHigh, s.rthLow, s.IbRange, side > 0 ? TargetIbLong : TargetIbShort)) : double.NaN;
 			m_sigHigh = high; m_sigLow = low;
 			if (traceOn(ETraceLevel.Info))
 				trace(ETraceLevel.Info, ID + " SIGNAL side(" + side + ") time(" + _Ps10Rules.Clock(confirmEt) + ") trigger(" + _Ps10Rules.Num(trigger) + ") stop(" + _Ps10Rules.Num(structural) + ") target(" + (ExitMode == EExitMode.Target ? _Ps10Rules.Num(target) : "trail")
@@ -939,7 +940,7 @@ namespace PowerLanguage.Strategy
 			if (ExitMode == EExitMode.Target && !_Ps10Rules.TargetOk(side, target, trigger, tick)) { m_day.Spend(side); logSkip("no-target", "side(" + side + ") target(" + _Ps10Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Ps10Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (!_Ps10Rules.StopValid(side, trigger, structural, tick)) { m_day.Spend(side); logSkip("stop-beyond-entry", "side(" + side + ") stop(" + _Ps10Rules.Num(structural) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Ps10Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			ensureFloor();
-			double widened = _Ps10Rules.Widen(side, trigger, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, lng, _Ps10Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);
 			m_day.Arm(side, pv.price, trigger, structural, target, side > 0 ? EntryValidBarsLong : EntryValidBarsShort);   // the attempt is used here; the entry life counts from this first send
 			if (q < 1) { m_day.Cancel(); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }
@@ -1048,7 +1049,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_sigLow; mkt.SignalHigh = m_sigHigh;   // the confirming 5-minute bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar
@@ -1171,7 +1172,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") entryLevel(" + EntryLevel + ") exitMode(" + ExitMode + ") migrationStart(" + MigrationStartHHMM + ") migrationAtr(" + _Ps10Rules.Num(MigrationAtrLong) + "/" + _Ps10Rules.Num(MigrationAtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") entryLevel(" + EntryLevel + ") exitMode(" + ExitMode + ") migrationStart(" + MigrationStartHHMM + ") migrationAtr(" + _Ps10Rules.Num(MigrationAtrLong) + "/" + _Ps10Rules.Num(MigrationAtrShort)
 				+ ") deltaAtr(" + _Ps10Rules.Num(DeltaAtrLong) + "/" + _Ps10Rules.Num(DeltaAtrShort) + ") deltaMinTicks(" + DeltaMinTicksLong + "/" + DeltaMinTicksShort + ") validBars(" + EntryValidBarsLong + "/" + EntryValidBarsShort
 				+ ") stopBufferTicks(" + StopBufferTicksLong + "/" + StopBufferTicksShort + ") targetIb(" + _Ps10Rules.Num(TargetIbLong) + "/" + _Ps10Rules.Num(TargetIbShort) + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection
 				+ ") signal(Data2 5-minute, ATR5 " + _Ps10Rules.AtrLength + ") session(IB 10:30 ET, flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off")

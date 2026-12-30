@@ -362,7 +362,7 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
-			return side * (entry - stop) >= tick - 1e-9;
+			return side * (entry - stop) >= tick - 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
 		}
 		/// <summary>Section 5 (locked, section 14 item 5): the developing POC must be at least 1 tick beyond the planned entry (long above, short below), else no-target.</summary>
 		public static bool TargetOk(int side, double entry, double poc, double tick)
@@ -860,13 +860,15 @@ namespace PowerLanguage.Strategy
 			double zLow = m_st.LvnLow[t.Lvn], zHigh = m_st.LvnHigh[t.Lvn], edge = side > 0 ? zHigh : zLow;
 			if (m_st.Used) { logSkip("attempt-used", "side(" + side + ") close(" + _Ps16Rules.Num(m_c5) + ") rejects LVN edge(" + _Ps16Rules.Num(edge) + ") at " + _Ps16Rules.Hhmm(et5) + " ET: the day's attempt was already used (one attempt per day, both sides together)"); return; }
 			m_st.Spend();   // locked, section 14 item 6 / step 10: a qualifying signal uses the day, traded or blocked
-			double tick = tickSize();
+			double tick = orderTick();
 			double entry = m_c5;
-			double structural = _Ps16Rules.FarStop(side, zLow, zHigh, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick);
+			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2, 3 and 5 (the market entry is the 5-minute close, a bar price on the grid): stops and target away from it
+			double structural = roundPx(EPriceRole.Stop, lng, _Ps16Rules.FarStop(side, zLow, zHigh, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick));
 			ensureFloor();
-			double widened = _Ps16Rules.Widen(side, entry, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, lng, _Ps16Rules.Widen(side, entry, structural, m_floorTicks * tick));
 			double poc = double.NaN;
 			try { VpExtra dev = RthProfile(); if (dev != null) poc = dev.poc; } catch (Exception) { poc = double.NaN; }
+			poc = roundPx(EPriceRole.Target, lng, poc);   // the developing-POC target away from the entry (NaN stays NaN)
 			var ctx = new Dictionary<string, string> { { "lvnLow", _Ps16Rules.Num(zLow) }, { "lvnHigh", _Ps16Rules.Num(zHigh) }, { "compositeSessions", CompositeSessions.ToString(CultureInfo.InvariantCulture) },
 				{ "rangeMean", _Ps16Rules.Num(b.MeanRange) }, { "atr5", _Ps16Rules.Num(b.Atr5) }, { "zApp", _Ps16Rules.Num(b.ZApp) }, { "target", _Ps16Rules.Num(poc) }, { "close5", _Ps16Rules.Hhmm(et5) } };
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") time(" + _Ps16Rules.Hhmm(et5) + ") close(" + _Ps16Rules.Num(m_c5) + ") stop(" + _Ps16Rules.Num(widened) + ") target(" + _Ps16Rules.Num(poc)
@@ -875,6 +877,14 @@ namespace PowerLanguage.Strategy
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the day is used"); signal(side, entry, widened, ctx, false); return; }
 			if (!_Ps16Rules.TargetOk(side, entry, poc, tick)) { logSkip("no-target", "side(" + side + ") entry(" + _Ps16Rules.Num(entry) + ") developing RTH POC(" + _Ps16Rules.Num(poc) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
+			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
+			if (!_Ps16Rules.StopOk(side, entry, structural, tick))
+			{
+				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+				logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps16Rules.Num(entry) + ") structuralStop(" + _Ps16Rules.Num(structural) + ") not at least 1 tick beyond the entry"
+					+ (double.IsNaN(structural) ? "" : " risk$/ct(" + _Ps16Rules.Num(Math.Abs(entry - structural) * bpvS) + ")") + ": the day is used");
+				signal(side, entry, widened, ctx, false); return;
+			}
 			if (!_Ps16Rules.StopOk(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps16Rules.Num(entry) + ") stop(" + _Ps16Rules.Num(widened) + ") not at least 1 tick beyond the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
 			marketEntry(side, entry, structural, widened, poc, ctx);
 		}
@@ -923,7 +933,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_l5; mkt.SignalHigh = m_h5;   // the qualifying closed 5-minute rejection bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -1055,7 +1065,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") compositeSessions(" + CompositeSessions + ") approachBars(" + ApproachBars + ") slowRangeAtr(" + _Ps16Rules.Num(SlowRangeAtrLong) + "/" + _Ps16Rules.Num(SlowRangeAtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") compositeSessions(" + CompositeSessions + ") approachBars(" + ApproachBars + ") slowRangeAtr(" + _Ps16Rules.Num(SlowRangeAtrLong) + "/" + _Ps16Rules.Num(SlowRangeAtrShort)
 				+ ") volZMax(" + _Ps16Rules.Num(VolZMaxLong) + "/" + _Ps16Rules.Num(VolZMaxShort) + ") lvnWidthAtr(" + _Ps16Rules.Num(LvnWidthAtrLong) + "/" + _Ps16Rules.Num(LvnWidthAtrShort) + ") stopBufferTicks(" + StopBufferTicksLong + "/" + StopBufferTicksShort
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") tod(Volume, sessions " + TodSessions + ", min " + TodMinSessions + ", bucket 1) ring(" + m_ring.Capacity + ") session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat
 				+ " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Ps16Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

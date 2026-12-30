@@ -416,6 +416,14 @@ namespace PowerLanguage.Function
 			return side > 0 ? stop < entry : stop > entry;
 		}
 
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
+
 		/// <summary>Section 5 / 5a: the ZoneTarget price, rthHigh + mult x zone height (short: rthLow - mult x zone height), the session extreme read on the signal bar.</summary>
 		public static double Target(int side, double rthExtreme, double zoneHeight, double mult) { return side > 0 ? rthExtreme + mult * zoneHeight : rthExtreme - mult * zoneHeight; }
 
@@ -805,7 +813,7 @@ namespace PowerLanguage.Strategy
 			bool signalNow = false;
 			if (pv != null && tradingDayKey(pv.confirmTime) == day)
 			{
-				EPs20Pivot k = _Ps20Rules.Classify(side, pv.isHigh, labelOf(pv), pv.extremeTime, m_day.LatchTime, pv.price, m_day.ZoneLow, m_day.ZoneHigh, EntryDepth == EPs20Depth.TopOfZone, side > 0 ? TopTicksLong : TopTicksShort, tickSize());
+				EPs20Pivot k = _Ps20Rules.Classify(side, pv.isHigh, labelOf(pv), pv.extremeTime, m_day.LatchTime, pv.price, m_day.ZoneLow, m_day.ZoneHigh, EntryDepth == EPs20Depth.TopOfZone, side > 0 ? TopTicksLong : TopTicksShort, orderTick());
 				if (k == EPs20Pivot.ZoneFilled) { zoneFilled("post-latch pivot " + (side > 0 ? "low(" : "high(") + _Ps20Rules.Num(pv.price) + ") at " + _Ps20Rules.Clock(ToEastern(pv.extremeTime).TimeOfDay) + " ET"); return; }
 				if (m_day.Searching)
 				{
@@ -857,10 +865,11 @@ namespace PowerLanguage.Strategy
 			double h, l;
 			if (!confirmingBar(pv.confirmTime, out h, out l)) return false;
 			m_sigHigh = h; m_sigLow = l;
-			double tick = tickSize();
-			double trigger = _Ps20Rules.Trigger(side, h, l, tick), structural = _Ps20Rules.ZoneStop(side, m_day.ZoneLow, m_day.ZoneHigh, tick);
+			double tick = orderTick();
+			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1, 2 and 5: the stop entry the harder way, the structural stop and the target away from it
+			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps20Rules.Trigger(side, h, l, tick)), structural = roundPx(EPriceRole.Stop, lng, _Ps20Rules.ZoneStop(side, m_day.ZoneLow, m_day.ZoneHigh, tick));
 			double rthExtreme = Session != null ? (side > 0 ? Session.rthHigh : Session.rthLow) : double.NaN;
-			double target = _Ps20Rules.Target(side, rthExtreme, m_day.Height, side > 0 ? TargetZoneLong : TargetZoneShort);
+			double target = roundPx(EPriceRole.Target, lng, _Ps20Rules.Target(side, rthExtreme, m_day.Height, side > 0 ? TargetZoneLong : TargetZoneShort));
 			m_day.Lock(pv.price, pv.extremeTime, trigger, structural, target, rthExtreme);
 			if (traceOn(ETraceLevel.Info))
 				trace(ETraceLevel.Info, ID + " SIGNAL side(" + side + ") pivotTime(" + _Ps20Rules.Clock(ToEastern(pv.extremeTime).TimeOfDay) + ") confirm(" + _Ps20Rules.Clock(ToEastern(pv.confirmTime).TimeOfDay) + ") pivot(" + _Ps20Rules.Num(pv.price)
@@ -885,7 +894,7 @@ namespace PowerLanguage.Strategy
 		{
 			if (pv == null || !m_day.Latched || tradingDayKey(pv.confirmTime) != day) return;
 			int side = m_day.Side;
-			EPs20Pivot k = _Ps20Rules.Classify(side, pv.isHigh, labelOf(pv), pv.extremeTime, m_day.LatchTime, pv.price, m_day.ZoneLow, m_day.ZoneHigh, EntryDepth == EPs20Depth.TopOfZone, side > 0 ? TopTicksLong : TopTicksShort, tickSize());
+			EPs20Pivot k = _Ps20Rules.Classify(side, pv.isHigh, labelOf(pv), pv.extremeTime, m_day.LatchTime, pv.price, m_day.ZoneLow, m_day.ZoneHigh, EntryDepth == EPs20Depth.TopOfZone, side > 0 ? TopTicksLong : TopTicksShort, orderTick());
 			if (k != EPs20Pivot.Signal) return;
 			logSkip("attempt-used", "side(" + side + ") " + (side > 0 ? "HL" : "LH") + "(" + _Ps20Rules.Num(pv.price) + ") confirmed " + _Ps20Rules.Clock(ToEastern(pv.confirmTime).TimeOfDay) + " ET after the day's one attempt");
 		}
@@ -912,10 +921,10 @@ namespace PowerLanguage.Strategy
 			string g = gateKey(day);
 			if (g != null) { m_day.Spend(g); logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the locked trigger is not armed, attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (_Ps20Rules.TriggerPassed(side, Bars.Close[0], trigger)) { m_day.Spend("trigger-passed"); logSkip("trigger-passed", "side(" + side + ") close(" + _Ps20Rules.Num(Bars.Close[0]) + ") already " + (side > 0 ? "at or above" : "at or below") + " the trigger(" + _Ps20Rules.Num(trigger) + ") at the first send: no stop, attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
-			if (ExitMode == EPs20Exit.ZoneTarget && !_Ps20Rules.TargetOk(side, target, trigger, tickSize())) { m_day.Spend("no-target"); logSkip("no-target", "side(" + side + ") target(" + _Ps20Rules.Num(target) + ") = rthExtreme(" + _Ps20Rules.Num(m_day.RthExtreme) + ") " + (side > 0 ? "+ " : "- ") + _Ps20Rules.Num(side > 0 ? TargetZoneLong : TargetZoneShort) + " x zone height(" + _Ps20Rules.Num(m_day.Height) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Ps20Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
-			if (!_Ps20Rules.StopValid(side, trigger, structural)) { m_day.Spend("plan-rejected"); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps20Rules.Num(trigger) + ") stop(" + _Ps20Rules.Num(structural) + ") on the wrong side: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
+			if (ExitMode == EPs20Exit.ZoneTarget && !_Ps20Rules.TargetOk(side, target, trigger, orderTick())) { m_day.Spend("no-target"); logSkip("no-target", "side(" + side + ") target(" + _Ps20Rules.Num(target) + ") = rthExtreme(" + _Ps20Rules.Num(m_day.RthExtreme) + ") " + (side > 0 ? "+ " : "- ") + _Ps20Rules.Num(side > 0 ? TargetZoneLong : TargetZoneShort) + " x zone height(" + _Ps20Rules.Num(m_day.Height) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Ps20Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
+			if (!_Ps20Rules.StopOk(side, trigger, structural, orderTick())) { m_day.Spend("plan-rejected"); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps20Rules.Num(trigger) + ") stop(" + _Ps20Rules.Num(structural) + ") on the wrong side: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			ensureFloor();
-			double widened = _Ps20Rules.Widen(side, trigger, structural, m_floorTicks * tickSize());
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps20Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);
 			m_day.Arm();   // the attempt is used here; the entry life counts from this first send
 			if (q < 1) { m_day.Cancel("size-0"); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }
@@ -1021,7 +1030,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_sigLow; mkt.SignalHigh = m_sigHigh;   // the confirming 5-minute bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar
@@ -1153,7 +1162,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") entryDepth(" + EntryDepth + ") exitMode(" + ExitMode + ") zoneMinTicks(" + ZoneMinTicksLong + "/" + ZoneMinTicksShort + ") topTicks(" + TopTicksLong + "/" + TopTicksShort
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") entryDepth(" + EntryDepth + ") exitMode(" + ExitMode + ") zoneMinTicks(" + ZoneMinTicksLong + "/" + ZoneMinTicksShort + ") topTicks(" + TopTicksLong + "/" + TopTicksShort
 				+ ") targetZone(" + _Ps20Rules.Num(TargetZoneLong) + "/" + _Ps20Rules.Num(TargetZoneShort) + ") validBars(" + EntryValidBarsLong + "/" + EntryValidBarsShort + ") zoneStart(" + ZoneStartHHMM + ") zoneEnd(" + ZoneEndHHMM
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") signal(Data2 5-minute, RTH RangeProfile on Data1) session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin("
 				+ (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Ps20Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ") short(unconfirmed)");

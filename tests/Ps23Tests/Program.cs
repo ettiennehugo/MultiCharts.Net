@@ -17,6 +17,7 @@ static partial class Program
 		Rules();
 		Day();
 		Source();
+		Ticks();
 		Console.WriteLine("Ps23Tests: " + s_pass + " passed, " + s_fail + " failed");
 		if (s_fail > 0) Environment.Exit(1);
 	}

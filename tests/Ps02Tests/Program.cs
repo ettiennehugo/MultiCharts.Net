@@ -6,7 +6,7 @@ using PowerLanguage.Function;
 // Off-MC tests for PS-02 (specs/strategies/01-ps-02-balance-break-close.md Rev 1.6; batch-1 plan PS-02 check A):
 // the acceptance / failed-break counters, levels, skips, the 50% split for q = 1 / 2 / 3, exit precedence, EX-05 / BookSpec
 // trail monotonicity through GX BarExtreme host levels, and T1-SKIPPED. Long and short are checked separately.
-static class Program
+static partial class Program
 {
 	static int s_fail, s_pass;
 	static void Check(bool ok, string what) { if (ok) s_pass++; else { s_fail++; Console.WriteLine("FAIL " + what); } }
@@ -36,6 +36,7 @@ static class Program
 		T1Skipped();
 		MinT1RMultiple();
 		RiskSizedScaleOut();
+		Ticks();
 		Console.WriteLine("Ps02Tests: " + s_pass + " passed, " + s_fail + " failed");
 		if (s_fail > 0) Environment.Exit(1);
 	}
