@@ -375,12 +375,12 @@ namespace PowerLanguage.Function
 		}
 	}
 
-	/// <summary>GX spec rev 1.3 §4.14.3: the role of a strategy price, which sets the rounding direction (longSide = the trade's side).
+	/// <summary>GX spec rev 1.4 §4.14.3: the role of a strategy price, which sets the rounding direction (longSide = the trade's side).
 	/// Stop and Target round away from the entry; LimitEntry and StopEntry round the harder way.</summary>
 	public enum EPriceRole { Stop, Target, LimitEntry, StopEntry }
 
 	/// <summary>
-	/// GX spec rev 1.3 §4.14.3: the one tick-rounding helper for GX, _CustomSignal and every host. Absolute grid anchored at 0 (never at
+	/// GX spec rev 1.4 §4.14.3: the one tick-rounding helper for GX, _CustomSignal and every host. Absolute grid anchored at 0 (never at
 	/// the entry), a scaled tolerance max(1e-9, 1.5e-14 x |q|) in grid steps, and a decimal result built from the tick's decimal places
 	/// so grid prices do not drift. The tick is always the instrument's own MinMove / PriceScale (§4.14.2): no asset-class branch and no
 	/// tick table here. BigPointValue never enters this class.
@@ -817,7 +817,7 @@ namespace PowerLanguage.Function
 
 		public static double RawStop(EInitialStop mode, bool longSide, double entry, ExitMarket mkt, ExitConfig c)
 		{
-			double tick = mkt.Tick;   // rev 1.3 §4.14.2 item 4: the instrument's own tick, no futures fallback (an unusable tick is the startup Error)
+			double tick = mkt.Tick;   // rev 1.4 §4.14.2 item 4: the instrument's own tick, no futures fallback (an unusable tick is the startup Error)
 			if (mode == EInitialStop.EntryProvided) return mkt.EntryStop;
 			if (mode == EInitialStop.FixedTicks) return longSide ? entry - c.StopTicks * tick : entry + c.StopTicks * tick;
 			if (mode == EInitialStop.SignalBarExtreme) return longSide ? mkt.SignalLow - tick : mkt.SignalHigh + tick;
@@ -875,7 +875,7 @@ namespace PowerLanguage.Function
 			return true;
 		}
 
-		/// <summary>The live stop rebuilt from the fill (fill -/+ the planned distance), rounded with the Stop role (rev 1.3 §4.14.5).</summary>
+		/// <summary>The live stop rebuilt from the fill (fill -/+ the planned distance), rounded with the Stop role (rev 1.4 §4.14.5).</summary>
 		public static double HandoverStop(bool longSide, double fill, double priorDisasterDistance, double tick)
 		{
 			return TickGrid.Round(EPriceRole.Stop, longSide, longSide ? fill - priorDisasterDistance : fill + priorDisasterDistance, tick);
@@ -889,16 +889,13 @@ namespace PowerLanguage.Function
 			return true;
 		}
 
+		/// <summary>GX spec rev 1.4 §4.14.5 / §4.14.8 item 3 (Phase 3): a target level rounded away from the entry on the absolute tick grid,
+		/// TickGrid.Round(Target, ..) with the side taken from where the level lies (above the entry = long, up; below = short, down). No longer
+		/// anchored at the entry: an off-grid entry no longer shifts the grid. A NaN entry or level gives NaN; an unusable tick throws (TickGrid, no fallback).</summary>
 		public static double RoundAway(double entry, double level, double tick)
 		{
-			if (!(tick > 0) || double.IsNaN(level) || double.IsNaN(entry)) return level;
-			double dist = Math.Abs(level - entry);
-			if (dist < tick * 1e-9) return entry;
-			double steps = dist / tick;
-			double whole = Math.Round(steps);
-			if (Math.Abs(steps - whole) < 1e-8) return entry + Math.Sign(level - entry) * whole * tick;
-			double away = Math.Ceiling(steps - 1e-12);
-			return entry + Math.Sign(level - entry) * away * tick;
+			if (double.IsNaN(level) || double.IsNaN(entry)) return double.NaN;
+			return TickGrid.Round(EPriceRole.Target, level >= entry, level, tick);
 		}
 
 		public static double TriggerDistance(ETriggerUnit unit, double value, double entry, double initialRPrice, double tick, double bpv, out string error)
@@ -1457,13 +1454,13 @@ namespace PowerLanguage.Function
 			return Math.Min(oldStop, cappedS);
 		}
 
-		/// <summary>The BE level (fill +/- offset ticks) rounded with the Stop role (rev 1.3 §4.14.5): at offset 0 an off-grid fill rounds away from the entry.</summary>
+		/// <summary>The BE level (fill +/- offset ticks) rounded with the Stop role (rev 1.4 §4.14.5): at offset 0 an off-grid fill rounds away from the entry.</summary>
 		public static double BreakEvenStop(bool longSide, double entry, int offsetTicks, double tick)
 		{
 			return TickGrid.Round(EPriceRole.Stop, longSide, longSide ? entry + offsetTicks * tick : entry - offsetTicks * tick, tick);
 		}
 
-		/// <summary>The trail candidate of the mode, rounded with the Stop role before Tighten (rev 1.3 §4.14.5).</summary>
+		/// <summary>The trail candidate of the mode, rounded with the Stop role before Tighten (rev 1.4 §4.14.5).</summary>
 		public double TrailCandidate(ExitPosition p, ExitBar bar)
 		{
 			double raw = RawTrailCandidate(p, bar);
@@ -1616,7 +1613,7 @@ namespace PowerLanguage.Function
 			p.SegmentQty = p.OpenQty;
 			if (Config.AddStopMode == EAddStopMode.RaiseToAddLow)
 			{
-				double candidate = TickGrid.Round(EPriceRole.Stop, p.Long, p.Long ? addExtreme - tick : addExtreme + tick, tick);   // rev 1.3 §4.14.5
+				double candidate = TickGrid.Round(EPriceRole.Stop, p.Long, p.Long ? addExtreme - tick : addExtreme + tick, tick);   // rev 1.4 §4.14.5
 				bool through;
 				p.Stop = Tighten(p.Long, p.Stop, candidate, close, tick, out through);
 			}
@@ -2155,7 +2152,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket Market()
 		{
 			var m = new ExitMarket();
-			m.Tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale for order prices
+			m.Tick = orderTick();   // rev 1.4 §4.14.2 item 1: MinMove / PriceScale for order prices
 			try { m.Bpv = Bars.Info.BigPointValue; } catch (Exception) { m.Bpv = 1; }
 			m.FloorTicks = FloorTicks();
 			m.AtrStop = m_atrS; m.AtrTrail = m_atrT; m.Ema = m_ema;

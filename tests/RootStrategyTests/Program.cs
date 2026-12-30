@@ -1326,7 +1326,17 @@ static class Program
 			Check(Near(Ppb.widenStop(true, 5000, 4999, 14, 0.25), 4996.5) && Near(Ppb.widenStop(true, 5000, 4990, 14, 0.25), 4990), "D10 2.6 long: min(structural, entry - floor)");
 			Check(Near(Ppb.widenStop(false, 5000, 5001, 14, 0.25), 5003.5) && Near(Ppb.widenStop(false, 5000, 5010, 14, 0.25), 5010), "D10 2.6 short: max(structural, entry + floor)");
 			Check(Near(Ppb.widenStop(true, 100, 99.75, 35, 0.25), 91.25) && Near(Ppb.widenStop(false, 100, 100.25, 20, 0.25), 105), "D10 2.6 MNQ 35 / MES 20 tick floors");
-			Check(Ppb.stopBeyondEntry(true, 10, 9) && !Ppb.stopBeyondEntry(true, 10, 10) && Ppb.stopBeyondEntry(false, 10, 11) && !Ppb.stopBeyondEntry(false, 10, 9), "D10 2.9 stop wrong side test, both sides");
+			Check(Ppb.stopOk(true, 10, 9, 0.25) && !Ppb.stopOk(true, 10, 10, 0.25) && Ppb.stopOk(false, 10, 11, 0.25) && !Ppb.stopOk(false, 10, 9, 0.25), "D10 2.9 stop wrong side test, both sides");
+			// GX spec rev 1.4 §4.14.4 step 4 (Phase 3): StopOk needs at least 1 tick beyond the planned entry, with a tick-relative tolerance (1e-6 x tick), for any tick size
+			Check(Ppb.stopOk(true, 5000, 4999.75, 0.25) && !Ppb.stopOk(true, 5000, 4999.8, 0.25) && Ppb.stopOk(false, 5000, 5000.25, 0.25) && !Ppb.stopOk(false, 5000, 5000.2, 0.25)
+				&& Ppb.stopOk(true, 5000, 4999.75 + 1e-9, 0.25) && Ppb.stopOk(true, 0.00002138, 0.00002137, 1e-8) && !Ppb.stopOk(true, 0.00002138, 0.000021375, 1e-8)
+				&& !Ppb.stopOk(true, 5000, double.NaN, 0.25) && !Ppb.stopOk(true, double.NaN, 4999, 0.25), "D10 2.9 / GX 4.14.4 StopOk: exactly 1 tick passes, less fails, tick-relative tolerance (ES, a 1e-8 crypto tick), NaN fails");
+			Check(Ppb.riskCtText(true, 5000, 4996.5, 50) == "175.00" && Ppb.riskCtText(false, 5000, 5003.5, 5) == "17.50" && Ppb.riskCtText(true, 5000, 5000, 50) == "n/a: stop on or across the entry"
+				&& Ppb.riskCtText(false, 5000, 4999.75, 50) == "n/a: stop on or across the entry" && Ppb.riskCtText(true, 5000, double.NaN, 50) == "n/a: no stop" && Ppb.riskCtText(true, double.NaN, 4999, 50) == "n/a: no entry price"
+				&& Ppb.riskCtText(true, 5000, 4999, 0) == "n/a: no big point value", "D10 / skip-log rule: risk$/ct at the rounded stop, or n/a with the reason");
+			Check(Ppb.skipDetail(true, 5000, 5000, "structural", 50, "StopBufferTicks=1") == "entry(5000) structural(5000) not 1 tick below the entry risk$/ct(n/a: stop on or across the entry) rule(StopBufferTicks=1)"
+				&& Ppb.skipDetail(false, 5000, 4999.75, "widened", 50, "CostFloorTicks=0") == "entry(5000) widened(4999.75) not 1 tick above the entry risk$/ct(n/a: stop on or across the entry) rule(CostFloorTicks=0)",
+				"D10 2.9 'stop wrong side' detail: entry, the failing rounded stop, risk$/ct(..) rule(..)");
 			Check(Near(Ppb.riskPerContract(5000, 4996.5, 50), 175) && Near(Ppb.riskPerContract(5000, 5003.5, 5), 17.5), "D10 2.6 risk$/ct = |entry - widened| x bpv");
 			// §2.9 detail suffix
 			Check(Ppb.skipDetail("a(1)", double.NaN, "X=1") == "a(1) risk$/ct(NA) rule(X=1)" && Ppb.skipDetail("", 175, "R") == "risk$/ct(175.00) rule(R)", "D10 2.9 every detail ends with risk$/ct(<x|NA>) rule(<rule>)");
@@ -1341,9 +1351,9 @@ static class Program
 				Check(calc9.Contains("DateTime day = tradingDayKey(Bars.Time[0]);") && calc9.Contains("m_resting.Filled = false; m_resting.SeenEntries = 0; m_resting.On = false;")
 					&& dec9.Contains("pocAnchor(m_day)"), "D10 2.8 items 6 / 9 " + f + ": anchor from tradingDayKey(Bars.Time[0]); Filled / SeenEntries / On reset at the Globex day change");
 			}
-			// §5.3 structural stop rounded away from the entry; §5.2 limit, touch, untouched, away; §5.3 band
-			Check(Near(Ppb.pocStructuralStop(true, 5000, 0.15, 40, 0.25), 4994) && Near(Ppb.pocStructuralStop(true, 5000, 0.15, 41, 0.25), 4993.75)
-				&& Near(Ppb.pocStructuralStop(false, 5000, 0.15, 41, 0.25), 5006.25) && Near(Ppb.pocStructuralStop(false, 5000, 0.15, 40, 0.25), 5006), "D10 5.3 POC stop = P -/+ StopAdrFrac x Atr20d, rounded away from the entry to a tick");
+			// §5.3 structural stop (unrounded; GX spec rev 1.4 Phase 3: the host rounds it away from the entry with TickGrid, see the host source check below); §5.2 limit, touch, untouched, away; §5.3 band
+			Check(Near(Ppb.pocStructuralStop(true, 5000, 0.15, 40), 4994) && Near(Ppb.pocStructuralStop(true, 5000, 0.15, 41), 4993.85)
+				&& Near(Ppb.pocStructuralStop(false, 5000, 0.15, 41), 5006.15) && Near(Ppb.pocStructuralStop(false, 5000, 0.15, 40), 5006), "D10 5.3 POC stop = P -/+ StopAdrFrac x Atr20d (raw; TickGrid rounds it in the host)");
 			Check(Near(Ppb.pocLimitPrice(true, 5000, 0, 0.25), 5000) && Near(Ppb.pocLimitPrice(true, 5000, 2, 0.25), 5000.5) && Near(Ppb.pocLimitPrice(false, 5000, 2, 0.25), 4999.5), "D10 5.2 limit at P, FrontRunTicks above (LE) / below (SE)");
 			Check(Ppb.pocTouched(true, 5000, 5010, 5000) && !Ppb.pocTouched(true, 5000.25, 5010, 5000) && Ppb.pocTouched(false, 4990, 5000, 5000) && !Ppb.pocTouched(false, 4990, 4999.75, 5000), "D10 5.2 touch: LE Low <= P, SE High >= P");
 			Check(Ppb.pocUntouchedToday(true, 5001, 5020, 5000) && !Ppb.pocUntouchedToday(true, 5000, 5020, 5000) && !Ppb.pocUntouchedToday(true, 0, 0, 5000)
@@ -1352,7 +1362,7 @@ static class Program
 				"D10 5.2 away proxy: LE D >= P + 0.15 A, SE D <= P - 0.15 A (boundary inclusive)");
 			Check(Ppb.pocBandOk(8, 0.20, 40) && !Ppb.pocBandOk(8.25, 0.20, 40) && Ppb.pocBandOk(-8, 0.20, 40), "D10 5.3 band: widened distance <= MaxStopAdrFrac x Atr20d");
 			// ES with Atr20d 40: stop 6 points structural (24 ticks) > floor 14 -> no widening; MNQ quiet day: floor 35 ticks = 8.75 > 0.20 x 40 = 8 -> stop too wide
-			Check(Near(Ppb.widenStop(true, 5000, Ppb.pocStructuralStop(true, 5000, 0.15, 40, 0.25), 14, 0.25), 4994) && !Ppb.pocBandOk(5000 - Ppb.widenStop(true, 5000, 4994, 35, 0.25), 0.20, 40),
+			Check(Near(Ppb.widenStop(true, 5000, Ppb.pocStructuralStop(true, 5000, 0.15, 40), 14, 0.25), 4994) && !Ppb.pocBandOk(5000 - Ppb.widenStop(true, 5000, 4994, 35, 0.25), 0.20, 40),
 				"D10 5.3 floor widening then band: ES no widening; a 35-tick floor beyond 0.20 Atr20d skips (never shrunk)");
 			Check(Ppb.pocRestEndKey(true, true) == "entry window (flat-by)" && Ppb.pocRestEndKey(false, true) == "first test used" && Ppb.pocRestEndKey(false, false) == null, "D10 2.8 item 7 resting POC limit end keys");
 			Check(Ppb.pocInputProblem(0.15, 0.15, 0.20, 0, 1.0, 1) == null, "D10 5.5 the decided defaults are in range");
@@ -1696,7 +1706,7 @@ static class Program
 			string enL = Body(sL, "private void decide()") ?? "";
 			string axL = Body(sL, "private void armExit(") ?? "";
 			// D10-4 (D-10 §12.8 item 2; the spec's L1694-1698 are tests/RootStrategyTests/Program.cs lines at 19a9970): enterLong became decide(); the hurdle and m_stopPrice are gone (P-1)
-			int lWrong = enL.IndexOf("stopBeyondEntry(true, entry, structural)"), lFloor = lWrong < 0 ? -1 : enL.IndexOf("ensureFloor();", lWrong), lWiden = enL.IndexOf("widenStop(true, entry, structural, m_floorTicks, tick)"),
+			int lWrong = enL.IndexOf("stopOk(BUY, entry, structural, tick)"), lFloor = lWrong < 0 ? -1 : enL.IndexOf("ensureFloor();", lWrong), lWiden = enL.IndexOf("widenStop(BUY, entry, structural, m_floorTicks, tick)"),
 				lSize = enL.IndexOf("proposeSize(+1, entry, structural, widened)"), lSend = enL.IndexOf("m_le.Send(q);"), lArmX = enL.IndexOf("armExit(");
 			int xPlan = axL.IndexOf("exitPlan(BUY,"), xJournal = axL.IndexOf("journalArm(");
 			Check(lWrong >= 0 && lFloor > lWrong && lWiden > lFloor && lSize > lWiden && lSend > lSize && lArmX > lSend && xPlan >= 0 && xJournal > xPlan,
@@ -1726,7 +1736,7 @@ static class Program
 			// the long's numbers: ES, swing low 4999.75 + 1 tick buffer = structural 4999.50 below a 5003.00 close; the 14-tick floor is 3.50
 			Check(Ppb.widenStop(true, 5003.0, 4999.5, 14, 0.25) == 4999.5 && Ppb.widenStop(true, 5003.0, 4999.75, 14, 0.25) == 4999.5 && Ppb.widenStop(true, 5003.0, 4990.0, 14, 0.25) == 4990.0,
 				"D4 LELX long: the stop is the lower of the structural stop and entry - floor (a wider structural stop is kept)");
-			Check(Math.Abs(Ppb.riskPerContract(5003.0, Ppb.widenStop(true, 5003.0, 4999.75, 14, 0.25), 50.0) - 175.0) < 1e-9 && Ppb.stopBeyondEntry(true, 5000.0, 4999.75) && !Ppb.stopBeyondEntry(true, 5000.0, 5000.0) && !Ppb.stopBeyondEntry(true, 5000.0, 5000.25),
+			Check(Math.Abs(Ppb.riskPerContract(5003.0, Ppb.widenStop(true, 5003.0, 4999.75, 14, 0.25), 50.0) - 175.0) < 1e-9 && Ppb.stopOk(true, 5000.0, 4999.75, 0.25) && !Ppb.stopOk(true, 5000.0, 5000.0, 0.25) && !Ppb.stopOk(true, 5000.0, 5000.25, 0.25),
 				"D4 LELX long: risk per contract on the widened stop (ES 3.50 x 50 = 175.00); a stop at or above the entry is the wrong side");
 			// K7 / D10-4 (tests/RootStrategyTests L1719-1723 at 19a9970, per D-10 §12.8 item 2): the entry send comes first, then armExit -> exitPlan(.., DDRLE), then exactly one journalArm for the entry
 			// name with the widened stop and the planned target (exitPlan arms it with no target; a later journalArm for the same name replaces it)
@@ -1734,9 +1744,9 @@ static class Program
 			Check(iSend >= 0 && iArmX > iSend && axL.Contains("exitPlan(BUY, entry, structural, q, market(structural), ID);") && axL.Contains("if (journalOn()) journalArm(ID, entry, widened, plannedTarget);")
 				&& axL.IndexOf("journalArm(ID, entry, widened,") > axL.IndexOf("exitPlan(BUY,") && Regex.Matches(sL, @"journalArm\(").Count == 1 && !sL.Contains("journalArm(\"LEDDR\"") && sL.Contains("private const string ID = \"DDRLE\";"),
 				"K7 / D10-4 LELX: m_le.Send(q) first, then armExit -> exitPlan(BUY, .., DDRLE) -> exactly one journalArm(DDRLE, entry, widened, plannedTarget); no journalArm(\"LEDDR\"");
-			Check(axL.Contains("ExitSession.RoundAway(entry, entry + TargetR * (entry - widened), tickSize())") && axL.Contains("TargetMode == EDdrTarget.Structural ? entry + targetPts"),
-				"K7 / D10-4 LELX journal target: RMultiple = entry + TargetR x (entry - widened) rounded away from the entry to the next tick (GX §4.2); Structural = the chosen level");
-			Check(enL.Contains("double widened = _POCPullbackLELX.widenStop(true, entry, structural, m_floorTicks, tick);") && enL.IndexOf("double widened = _POCPullbackLELX.widenStop", StringComparison.Ordinal) < iArmX,
+			Check(axL.Contains("roundPx(EPriceRole.Target, BUY, entry + TargetR * (entry - widened))") && axL.Contains("TargetMode == EDdrTarget.Structural ? entry + targetPts") && !sL.Contains("RoundAway("),
+				"K7 / D10-4 LELX journal target: RMultiple = entry + TargetR x (entry - widened) rounded away from the entry on the absolute tick grid (GX §4.2, rev 1.4 §4.14 Phase 3: TickGrid via roundPx, no RoundAway); Structural = the rounded level");
+			Check(enL.Contains("double widened = roundPx(EPriceRole.Stop, BUY, _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tick));") && enL.IndexOf("double widened = roundPx(EPriceRole.Stop", StringComparison.Ordinal) < iArmX,
 				"K7 LELX journal initialStop is the widened stop (widened), not the structural stop");
 			Check(Src("_CustomSignal.Strategy.CS").Contains("m_journalArms[entryOrderName] = new JournalArm { tag = entryOrderName, plannedEntry = plannedEntry, initialStop = initialStop, target = target, context = ctx };")
 				&& Src("_CustomSignal.Strategy.CS").Contains("double riskPerUnit = armed ? Math.Abs(entryPrice - arm.initialStop) : double.NaN;"),
@@ -1854,12 +1864,31 @@ static class Program
 				&& ctX.Contains("PivotStrength = 3; EqualLowTicks = 1; DeltaRiseMult = 1.0; MaxEntryDistanceTicks = 8; StopBufferTicks = 1;") && ctX.Contains("RequireBullishClose = true;") && ctX.Contains("TargetMode = EDdrTarget.RMultiple;")
 				&& ctX.Contains("AdvDataStream = DEFAULT_ADV_DATA_STREAM;") && sX.Contains("public const int DEFAULT_ADV_DATA_STREAM = 2;") && !crX.Contains("TargetR =") && !crX.Contains("PivotStrength ="),
 				"D10-4 12.2 / 12.6 LELX defaults set in the constructor (not Create): 25 / 0 / 2.0 R / None / 30-12-8-6-5 / DataLoader / Medium / Session / 20 / 3-1-1.0-8-1 / true / RMultiple / Data2");
+			// GX spec rev 1.4 §4.14.8 item 3 (tick-rounding Phase 3): the 8 root D-10 hosts round on TickGrid in the §4.14.4 order with the MinMove / PriceScale tick
+			foreach (string h3 in new[] { "_AbsorptionRevFuturesLELX", "_AbsorptionRevFuturesSESX", "_DeltaDivRevFuturesLELX", "_DeltaDivRevFuturesSESX", "_POCPullbackLELX", "_POCPullbackSESX", "_StackedImblContLELX", "_StackedImblContSESX" })
+			{
+				string s3 = Src(h3 + ".Strategy.CS");
+				bool ddr3 = h3.StartsWith("_DeltaDiv"), sic3 = h3.StartsWith("_StackedImbl");
+				string pre3 = h3 == "_POCPullbackLELX" ? "" : "_POCPullbackLELX.";
+				Check(!s3.Contains("tickSize()") && s3.Contains("double tick = orderTick();") && s3.Contains("mkt.Tick = orderTick();"), "TR3 " + h3 + ": every price and the GX market tick use orderTick() (MinMove / PriceScale), never tickSize()");
+				Check(!s3.Contains("stopBeyondEntry(") && !s3.Contains("RoundAway(") && !Regex.IsMatch(s3, @"Math\.(Floor|Ceiling)\([^)]*\b1e-9\)\s*\*\s*tick"), "TR3 " + h3 + ": no local floor / ceiling stop rounding, no RoundAway, no sign-only stop check");
+				int i3Entry = s3.IndexOf("double entry = ", StringComparison.Ordinal), i3Struct = s3.IndexOf("double structural = roundPx(EPriceRole.Stop, BUY, ", StringComparison.Ordinal),
+					i3Ok1 = s3.IndexOf(pre3 + "stopOk(BUY, entry, structural, tick)", StringComparison.Ordinal), i3Wid = s3.IndexOf("double widened = roundPx(EPriceRole.Stop, BUY, " + pre3 + "widenStop(BUY, entry, structural, m_floorTicks, tick));", StringComparison.Ordinal),
+					i3Ok2 = s3.IndexOf(pre3 + "stopOk(BUY, entry, widened, tick)", StringComparison.Ordinal), i3Size = s3.IndexOf("proposeSize(", i3Ok2 < 0 ? 0 : i3Ok2, StringComparison.Ordinal);
+				Check(i3Entry >= 0 && i3Struct > i3Entry && i3Ok1 > i3Struct && i3Wid > i3Ok1 && i3Ok2 > i3Wid && i3Size > i3Ok2, "TR3 " + h3 + ": entry, rounded structural, StopOk, rounded widened, StopOk, then proposeSize (§4.14.4 steps 1-4, 6)");
+				string entry3 = ddr3 ? "double entry = close;" : sic3 ? "double entry = arm == 1 ? roundPx(EPriceRole.StopEntry, BUY, Bars.Close[0]) : roundPx(EPriceRole.LimitEntry, BUY, " : "double entry = roundPx(EPriceRole.LimitEntry, BUY, ";
+				Check(s3.Contains(entry3), "TR3 " + h3 + ": entry role (" + (ddr3 ? "market: no order price, the bar close" : sic3 ? "Arm A StopEntry, Arm B LimitEntry" : "LimitEntry") + ")");
+				Check(Regex.Matches(s3, @"logSkip\(""stop wrong side"", " + Regex.Escape(pre3) + @"skipDetail\(BUY, entry, (structural|widened), ""(structural|widened)"", ").Count == 2, "TR3 " + h3 + ": both StopOk skips log the rounded stop with risk$/ct(..) rule(..)");
+				Check(Regex.IsMatch(s3, @"""CFG "" \+ ID \+ "" " + h3 + @" side\([^\n]*\+ tickCfgFields\(\)"), "TR3 " + h3 + ": the CFG line carries tick(..) tickDp(..) (§4.14.7)");
+				if (ddr3) Check(s3.Contains("level = roundPx(EPriceRole.Target, BUY, level);"), "TR3 " + h3 + ": the Structural target level rounds with the Target role (§4.14.4 step 5)");
+				else Check(s3.Contains("riskPerContract(entry, roundPx(EPriceRole.Stop, BUY, " + pre3 + "widenStop(BUY, entry, structural, m_floorTicks, orderTick())), Bars.Info.BigPointValue);"), "TR3 " + h3 + ": riskNow is risk$/ct at the rounded widened stop");
+			}
 			// §12.4.3 decide steps 1-10 in order
 			string dX = Body(sX, "private void decide()") ?? "";
 			string[] orderX = { "LelxRules.stallOrLowerLow(", "_DeltaDivRevFuturesSESX.samePeriod(", "CumDelta(k)", "m_absDelta.Ready", "LelxRules.bullishDivergence(", "LelxRules.cvdRising(", "LelxRules.noChaseLong(", "LelxRules.bullishClose(",
 				"if (!IsRth())", "if (!IsExist(2)) { logMissingData(\"Data2 daily\"); return; }", "ensureFloor();", "sessionEntryAllowed(entries, MaxEntriesPerSession)", "if (rollOn(1))", "if (entryCutoff()) return;",
-				"LelxRules.ddrLeStructuralStop(", "stopBeyondEntry(true, entry, structural)", "\"point value missing\"", "ensureFloor();", "widenStop(true, entry, structural, m_floorTicks, tick)", "riskPerContract(entry, widened, pointValue)",
-				"structuralLevel(entry, entry - widened, risk, out level)", "targetPts = level - entry;", "if (RecalcPending) { noteSkip(\"flow recalc pending\"); return; }", "proposeSize(+1, entry, structural, widened)", "if (q < 1) return;", "m_le.Send(q);", "armExit(entry, structural, widened, q, targetPts);", "m_armed = true;" };
+				"LelxRules.ddrLeStructuralStop(", "stopOk(BUY, entry, structural, tick)", "\"point value missing\"", "ensureFloor();", "widenStop(BUY, entry, structural, m_floorTicks, tick)", "stopOk(BUY, entry, widened, tick)", "riskPerContract(entry, widened, pointValue)",
+				"structuralLevel(entry, entry - widened, risk, out level)", "level = roundPx(EPriceRole.Target, BUY, level);", "targetPts = level - entry;", "if (RecalcPending) { noteSkip(\"flow recalc pending\"); return; }", "proposeSize(+1, entry, structural, widened)", "if (q < 1) return;", "m_le.Send(q);", "armExit(entry, structural, widened, q, targetPts);", "m_armed = true;" };
 			int prevX = -1; string brokeX = null;
 			foreach (string o in orderX) { int i = dX.IndexOf(o, prevX + 1, StringComparison.Ordinal); if (i < 0) { brokeX = o; break; } prevX = i; }
 			Check(brokeX == null, "D10-4 12.4.3 LELX decide runs steps 1-10 in the spec order (first missing or out of order: " + brokeX + ")");

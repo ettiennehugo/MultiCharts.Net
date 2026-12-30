@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using PowerLanguage.Function;
 
-// GX spec rev 1.3 §4.14.9 (Phase 1): the TickGrid helper and every GX site that sets or moves a price, off-MC.
+// GX spec rev 1.4 §4.14.9 (Phase 1; Phase 3 RoundAway and root D-10 hosts in TickGridPhase3): the TickGrid helper and every GX site that sets or moves a price, off-MC.
 static partial class Program
 {
 	sealed class TickCase
@@ -56,6 +56,55 @@ static partial class Program
 		TickGridGxSpy();
 		TickGridDv07Regression();
 		TickGridSource();
+		TickGridPhase3();
+	}
+
+	/// <summary>GX spec rev 1.4 §4.14.8 item 3 (Phase 3): ExitSession.RoundAway on the absolute grid for every instrument row, the D-10 host prices
+	/// rounded through TickGrid, and the source of RoundAway and the 8 root D-10 hosts.</summary>
+	static void TickGridPhase3()
+	{
+		foreach (TickCase tc in TickCases)
+		{
+			double t = tc.Tick, on = tc.Price, entryOff = on + 0.3 * t;   // an off-grid entry: the old entry-anchored grid would shift the level by 0.3 tick
+			foreach (bool up in new[] { true, false })
+			{
+				double level = up ? on + 3 * t + 0.4 * t : on - 3 * t - 0.4 * t;   // 0.4 tick past a grid step, beyond the entry in the level's direction
+				double expect = up ? GridPx(TickGrid.Step(on, t, false) + 4, t) : GridPx(TickGrid.Step(on, t, false) - 4, t);
+				double ra = ExitSession.RoundAway(entryOff, level, t);
+				Check(ra == expect && OnGrid(ra, t) && ra == TickGrid.Round(EPriceRole.Target, up, level, t), "TR3 RoundAway " + tc.Name + (up ? " above" : " below") + " the entry: away from it on the absolute grid (" + ExitSession.Px(ra) + ")");
+				double onLevel = up ? GridPx(TickGrid.Step(on, t, false) + 3, t) : GridPx(TickGrid.Step(on, t, false) - 3, t);
+				Check(ExitSession.RoundAway(entryOff, onLevel, t) == onLevel, "TR3 RoundAway " + tc.Name + ": an on-grid level stays even when the entry is off the grid");
+				Check(ExitSession.RoundAway(entryOff, ra, t) == ra, "TR3 RoundAway idempotent " + tc.Name);
+			}
+		}
+		Check(double.IsNaN(ExitSession.RoundAway(5000, double.NaN, 0.25)) && double.IsNaN(ExitSession.RoundAway(double.NaN, 5003.1, 0.25)), "TR3 RoundAway: a NaN entry or level gives NaN");
+		bool threw = false;
+		try { ExitSession.RoundAway(5000, 5003.1, 0); } catch (InvalidOperationException ex) { threw = ex.Message.StartsWith("TICK Error:", StringComparison.Ordinal); }
+		Check(threw, "TR3 RoundAway with tick 0 throws (no fallback; was: returned the level unrounded)");
+		// DDR LE journal target (K7): RMultiple 2R from a 5003.00 close and a widened 4999.43 stop = 5010.14 -> 5010.25 (long), mirrored short
+		Check(TickGrid.Round(EPriceRole.Target, true, 5003.0 + 2.0 * (5003.0 - 4999.43), 0.25) == 5010.25 && TickGrid.Round(EPriceRole.Target, false, 5003.0 - 2.0 * (5006.57 - 5003.0), 0.25) == 4995.75,
+			"TR3 DDR journal target: TargetR x R rounds away from the entry on the grid");
+		// D-10 §5.3 POC stop (now unrounded in the rule) through TickGrid: ES P 5000, 0.15 x 41 -> 4993.85 long -> 4993.75; short 5006.15 -> 5006.25
+		Check(TickGrid.Round(EPriceRole.Stop, true, 5000 - 0.15 * 41, 0.25) == 4993.75 && TickGrid.Round(EPriceRole.Stop, false, 5000 + 0.15 * 41, 0.25) == 5006.25
+			&& TickGrid.Round(EPriceRole.Stop, true, 5000 - 0.15 * 40, 0.25) == 4994.0, "TR3 POC structural stop: rounded away from the entry by TickGrid (same values as the old local floor / ceiling)");
+		// a widened stop from an ES 14-tick floor stays 14 ticks and on the grid; a POC limit at an off-grid POC rounds the harder way
+		Check(TickGrid.Round(EPriceRole.Stop, true, 5003.0 - 14 * 0.25, 0.25) == 4999.5 && TickGrid.Round(EPriceRole.LimitEntry, true, 5000.13, 0.25) == 5000.0 && TickGrid.Round(EPriceRole.LimitEntry, false, 5000.13, 0.25) == 5000.25,
+			"TR3 widened stop on the grid; an off-grid POC limit: buy down, sell up");
+		// SIC Arm B: the D-10 nearest-tick mid-zone (n x tick in double) is cleaned onto the decimal grid with no value change
+		Check(TickGrid.Round(EPriceRole.LimitEntry, true, 19999 * 0.25, 0.25) == 4999.75 && TickGrid.Round(EPriceRole.LimitEntry, true, 108437 * 0.00001, 0.00001) == 1.08437,
+			"TR3 SIC mid-zone n x tick snaps to its own grid step");
+
+		string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+		string gx = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "_GenericExit.Strategy.CS"));
+		string ras = Slice(gx, "public static double RoundAway(", "public static double TriggerDistance(");
+		Check(ras.IndexOf("TickGrid.Round(EPriceRole.Target, level >= entry, level, tick)", StringComparison.Ordinal) >= 0 && ras.IndexOf("Math.Ceiling", StringComparison.Ordinal) < 0 && ras.IndexOf("entry + Math.Sign", StringComparison.Ordinal) < 0,
+			"TR3 RoundAway is TickGrid.Round(Target, ..) on the absolute grid, no entry-anchored step math");
+		foreach (string h in new[] { "_AbsorptionRevFuturesLELX", "_AbsorptionRevFuturesSESX", "_DeltaDivRevFuturesLELX", "_DeltaDivRevFuturesSESX", "_POCPullbackLELX", "_POCPullbackSESX", "_StackedImblContLELX", "_StackedImblContSESX" })
+		{
+			string src = System.IO.File.ReadAllText(System.IO.Path.Combine(root, h + ".Strategy.CS"));
+			Check(src.IndexOf("roundPx(EPriceRole.Stop, BUY, ", StringComparison.Ordinal) >= 0 && src.IndexOf("tickSize()", StringComparison.Ordinal) < 0 && src.IndexOf("RoundAway(", StringComparison.Ordinal) < 0,
+				"TR3 " + h + ": rounds through roundPx (TickGrid, orderTick()), no tickSize(), no RoundAway");
+		}
 	}
 
 	static void TickGridDirections()
@@ -261,8 +310,9 @@ static partial class Program
 			var em = Eng(c => { c.T1Mode = ET1Mode.MidToTarget; c.FinalTargetValue = 3; c.FinalTargetUnit = ETriggerUnit.Points; });
 			double mid = em.MidT1Level(lng, 5000.13, lng ? 5003.25 : 4997.0, T);
 			Check(OnGrid(mid, T), "TG MidT1 " + s + " on the grid (" + ExitSession.Px(mid) + ")");
-			// RoundAway itself is unchanged in Phase 1 (entry-anchored grid)
-			Check(Near(ExitSession.RoundAway(5000.13, lng ? 5003.1 : 4997.1, T), lng ? 5003.13 : 4996.88), "TG RoundAway unchanged in Phase 1 (entry-anchored) " + s);
+			// Phase 3 (rev 1.4 §4.14.8 item 3): RoundAway is on the absolute grid, the same price as TriggerLevel (Phase 1/2 pin: entry-anchored 5003.13 / 4996.88)
+			double ra = ExitSession.RoundAway(5000.13, lng ? 5003.1 : 4997.1, T);
+			Check(ra == (lng ? 5003.25 : 4997.0), "TG RoundAway on the absolute grid in Phase 3 " + s + " (" + ExitSession.Px(ra) + ", was entry-anchored " + (lng ? "5003.13" : "4996.88") + ")");
 		}
 		// the add re-base stop
 		var ea = Eng(c => { c.AddStopMode = EAddStopMode.RaiseToAddLow; });

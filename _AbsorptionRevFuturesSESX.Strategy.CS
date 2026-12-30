@@ -509,7 +509,7 @@ namespace PowerLanguage.Strategy
 				return;
 			}
 			// §3.2 / §3.3 items 4-5: the level set, the nearest level and the entry from the right side
-			double tick = tickSize();
+			double tick = orderTick();   // GX spec rev 1.4 §4.14.2 item 1: the MinMove / PriceScale order-price tick (never the profile tick)
 			double extreme = BUY ? fp.TradeLow : fp.TradeHigh;
 			string priorProblem;
 			int priorStart;
@@ -536,10 +536,12 @@ namespace PowerLanguage.Strategy
 			if (!IsRth()) { logSkip("not RTH", _POCPullbackLELX.skipDetail("time(" + Bars.Time[0].ToString("yyyy-MM-dd HH:mm", ci) + ")", double.NaN, "RTH only")); return; }
 			if (entryCutoff()) return;
 			// §3.4 order, stop, size
-			double entry = _AbsorptionRevFuturesLELX.absEntryPrice(BUY, extreme, EdgeTicks, tick);
-			double structural = _AbsorptionRevFuturesLELX.absStructuralStop(BUY, extreme, StopBufferTicks, tick);
-			if (!_POCPullbackLELX.stopBeyondEntry(BUY, entry, structural)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail("entry stop side", double.NaN, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }
-			double widened = _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tick);
+			double entry = roundPx(EPriceRole.LimitEntry, BUY, _AbsorptionRevFuturesLELX.absEntryPrice(BUY, extreme, EdgeTicks, tick));   // GX spec rev 1.4 §4.14.4 step 1: LimitEntry role, the harder way (buy down, sell up)
+			double structural = roundPx(EPriceRole.Stop, BUY, _AbsorptionRevFuturesLELX.absStructuralStop(BUY, extreme, StopBufferTicks, tick));   // GX spec rev 1.4 §4.14.4 step 2: Stop role, away from the entry
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk (at least 1 tick beyond the planned entry, tolerance 1e-6 x tick) on the rounded structural stop
+			if (!_POCPullbackLELX.stopOk(BUY, entry, structural, tick)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail(BUY, entry, structural, "structural", Bars.Info.BigPointValue, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }
+			double widened = roundPx(EPriceRole.Stop, BUY, _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tick));   // GX spec rev 1.4 §4.14.4 step 3: widen, then re-round (Stop role)
+			if (!_POCPullbackLELX.stopOk(BUY, entry, widened, tick)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail(BUY, entry, widened, "widened", Bars.Info.BigPointValue, "CostFloorTicks=" + m_floorTicks.ToString(CultureInfo.InvariantCulture))); return; }
 			if (RecalcPending) { noteSkip("flow recalc pending"); return; }
 			int q = proposeSize(BUY ? 1 : -1, entry, structural, widened);   // q < 1: the sizer logged "size 0 (<bind>)" itself
 			if (q < 1) return;
@@ -592,7 +594,7 @@ namespace PowerLanguage.Strategy
 		private double riskNow(double entry, double structural)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(structural) || !m_floorResolved) return double.NaN;
-			return _POCPullbackLELX.riskPerContract(entry, _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tickSize()), Bars.Info.BigPointValue);
+			return _POCPullbackLELX.riskPerContract(entry, roundPx(EPriceRole.Stop, BUY, _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, orderTick())), Bars.Info.BigPointValue);   // GX spec rev 1.4 §4.14.4: risk$/ct at the rounded widened stop
 		}
 
 		/// <summary>D-10 §2.6 item 5 / §2.7: arm embedded GX on every bar the entry is live. GX widens to the same floor, sends the fill-bar stop.</summary>
@@ -618,7 +620,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize();
+			mkt.Tick = orderTick();
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
@@ -647,7 +649,7 @@ namespace PowerLanguage.Strategy
 			GxConfig.ControlExitBarsH1 = ControlExitBarsH1; GxConfig.ControlExitBarsD1 = ControlExitBarsD1;
 			int n = ExitSession.ControlBars(GxConfig, mkt, out mapped, out warn);
 			CultureInfo ci = CultureInfo.InvariantCulture;
-			trace(ETraceLevel.Info, "CFG " + ID + " _AbsorptionRevFuturesSESX side(" + (BUY ? "long" : "short") + ") tf(" + mkt.ResolutionLabel + ")"
+			trace(ETraceLevel.Info, "CFG " + ID + " _AbsorptionRevFuturesSESX side(" + (BUY ? "long" : "short") + ") tf(" + mkt.ResolutionLabel + ")" + tickCfgFields()
 				+ " data2(" + (IsExist(2) ? "daily" : "missing") + ") data3(" + (IsExist(3) ? BarsOfData(3).Info.Name : "none") + ")"
 				+ " profile(own-rth src=" + DevelopingSource.ToString() + " window=" + OwnProfileWindow.ToString() + " ds=" + DevProfileDataStream.ToString(ci) + ")"
 				+ " htfVwap(" + htf + ") flow(on src=" + FlowSource.ToString() + " minQ=" + MinFlowQuality.ToString() + " reset=" + CvdReset.ToString() + ") floor(" + floor + ")"
