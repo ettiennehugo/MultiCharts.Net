@@ -779,8 +779,8 @@ namespace PowerLanguage.Strategy
 			if (f != null) { logSkip(f, "side(" + side + ") two closes beyond the band at " + _Vw03Rules.Clock(s.CloseEt) + " ET but " + filterDetail(f, side, hist.Count, atr, slope, ratio) + ": no signal"); return; }
 			if (m_day.Used) { logSkip("attempt-used", "side(" + side + ") signal at " + _Vw03Rules.Clock(s.CloseEt) + " ET: the trading day's one attempt is already used"); return; }
 			double entry = Bars.Close[0];
-			double stop = _Vw03Rules.BandLevel(side, s.Vwap, s.Sigma, side > 0 ? StopSigmaLong : StopSigmaShort);
-			double target = ExitMode == EVw03Exit.BandTarget ? _Vw03Rules.BandLevel(side, s.Vwap, s.Sigma, side > 0 ? TargetSigmaLong : TargetSigmaShort) : double.NaN;
+			double stop = roundPx(EPriceRole.Stop, side > 0, _Vw03Rules.BandLevel(side, s.Vwap, s.Sigma, side > 0 ? StopSigmaLong : StopSigmaShort));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double target = ExitMode == EVw03Exit.BandTarget ? roundPx(EPriceRole.Target, side > 0, _Vw03Rules.BandLevel(side, s.Vwap, s.Sigma, side > 0 ? TargetSigmaLong : TargetSigmaShort)) : double.NaN;   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			var ctx = new Dictionary<string, string> { { "vwap", _Vw03Rules.Num(s.Vwap) }, { "sigma", _Vw03Rules.Num(s.Sigma) }, { "atr5", _Vw03Rules.Num(atr) }, { "slopePerBar", _Vw03Rules.Num(slope) },
 				{ "sigmaRatio", _Vw03Rules.Num(ratio) }, { "anchor", VwapAnchor.ToString() }, { "exitMode", ExitMode.ToString() }, { "bar", _Vw03Rules.Clock(closeEt) } };
 			logSignalLine(side, s, entry, stop, target);
@@ -788,10 +788,10 @@ namespace PowerLanguage.Strategy
 			string g = gateKey(day);
 			if (g != null) { m_day.Spend(); logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": attempt used"); signal(side, entry, double.NaN, ctx, false); return; }
 			if (_Vw03Rules.OpeningBlock(closeEt)) { logSkip("opening-block", "side(" + side + ") bar " + _Vw03Rules.Clock(closeEt) + " ET before 09:45 ET (shared opening block): attempt kept"); signal(side, entry, double.NaN, ctx, false); return; }
-			if (_Vw03Rules.StopBeyondEntry(side, entry, stop, tickSize())) { m_day.Spend(); logSkip("stop-beyond-entry", "side(" + side + ") stop(" + _Vw03Rules.Num(stop) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Vw03Rules.Num(entry) + "): attempt used"); signal(side, entry, double.NaN, ctx, false); return; }
-			if (ExitMode == EVw03Exit.BandTarget && !_Vw03Rules.TargetOk(side, target, entry, tickSize())) { m_day.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Vw03Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Vw03Rules.Num(entry) + "): attempt used"); signal(side, entry, double.NaN, ctx, false); return; }
+			if (_Vw03Rules.StopBeyondEntry(side, entry, stop, orderTick())) { m_day.Spend(); logSkip("stop-beyond-entry", "side(" + side + ") stop(" + _Vw03Rules.Num(stop) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Vw03Rules.Num(entry) + "): attempt used"); signal(side, entry, double.NaN, ctx, false); return; }
+			if (ExitMode == EVw03Exit.BandTarget && !_Vw03Rules.TargetOk(side, target, entry, orderTick())) { m_day.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Vw03Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Vw03Rules.Num(entry) + "): attempt used"); signal(side, entry, double.NaN, ctx, false); return; }
 			ensureFloor();
-			double widened = _Vw03Rules.Widen(side, entry, stop, m_floorTicks * tickSize());
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Vw03Rules.Widen(side, entry, stop, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			int q = proposeSize(side, entry, stop, widened);
 			m_day.Spend();   // the attempt is used at the signal from here on
 			if (q < 1) { sizeZero(side, entry, widened); signal(side, entry, widened, ctx, false); return; }
@@ -874,7 +874,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];   // the signal's Data1 bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar
@@ -1007,7 +1007,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") anchor(" + VwapAnchor + ") exitMode(" + ExitMode + ") bandSigma(" + _Vw03Rules.Num(BandSigmaLong) + "/" + _Vw03Rules.Num(BandSigmaShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") anchor(" + VwapAnchor + ") exitMode(" + ExitMode + ") bandSigma(" + _Vw03Rules.Num(BandSigmaLong) + "/" + _Vw03Rules.Num(BandSigmaShort)
 				+ ") slopeAtr(" + _Vw03Rules.Num(SlopeAtrPerBarLong) + "/" + _Vw03Rules.Num(SlopeAtrPerBarShort) + ") slopeBars(" + SlopeBars + ") sigmaExpand(" + _Vw03Rules.Num(SigmaExpandPctLong) + "/" + _Vw03Rules.Num(SigmaExpandPctShort)
 				+ ") stopSigma(" + _Vw03Rules.Num(StopSigmaLong) + "/" + _Vw03Rules.Num(StopSigmaShort) + ") targetSigma(" + _Vw03Rules.Num(TargetSigmaLong) + "/" + _Vw03Rules.Num(TargetSigmaShort) + ") floorTicks(" + m_floorTicks
 				+ ") roll(" + RollDetection + ") signal(Data2 5-minute) session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off")

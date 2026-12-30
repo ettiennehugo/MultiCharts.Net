@@ -835,7 +835,7 @@ namespace PowerLanguage.Strategy
 		private void signalBar(DateTime day, EA213BranchRule br, TimeSpan closeEt, double atr)
 		{
 			int gs = m_day.GapSide, side = _A213Rules.TradeSide(br, gs);
-			double entry = Bars.Close[0], av = m_day.Avwap, tick = tickSize();
+			double entry = Bars.Close[0], av = m_day.Avwap, tick = orderTick();
 			if (m_day.Used)
 			{
 				if (!m_day.UsedLogged) { m_day.UsedLogged = true; logSkip("attempt-used", "branch(" + Branch + ") side(" + side + ") at " + _A213Rules.Hhmm(closeEt) + " ET: the day's attempt was already used (one attempt per day)"); }
@@ -844,11 +844,11 @@ namespace PowerLanguage.Strategy
 			m_day.Spend();   // section 4 step 6: the day's signal uses the attempt, traded or blocked
 			var ctx = new Dictionary<string, string> { { "branch", Branch.ToString() }, { "gapSide", gs.ToString(CultureInfo.InvariantCulture) }, { "avwap", _A213Rules.Num(av) }, { "atr5", _A213Rules.Num(atr) }, { "time", _A213Rules.Hhmm(closeEt) } };
 			double structural, target = double.NaN; string tsrc = null;
-			if (br == EA213BranchRule.Hold) structural = _A213Rules.HoldStop(gs, av, gs > 0 ? StopAtrLong : StopAtrShort, atr);
+			if (br == EA213BranchRule.Hold) structural = roundPx(EPriceRole.Stop, side > 0, _A213Rules.HoldStop(gs, av, gs > 0 ? StopAtrLong : StopAtrShort, atr));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry (trade side)
 			else
 			{
-				structural = _A213Rules.FailStop(gs, m_day.FailExtreme, tick);
-				target = _A213Rules.FailTarget(side, entry, m_day.Vah, m_day.Val, m_day.PriorClose, tick, out tsrc);
+				structural = roundPx(EPriceRole.Stop, side > 0, _A213Rules.FailStop(gs, m_day.FailExtreme, tick));   // GX spec rev 1.3 §4.14.4 step 2
+				target = roundPx(EPriceRole.Target, side > 0, _A213Rules.FailTarget(side, entry, m_day.Vah, m_day.Val, m_day.PriorClose, tick, out tsrc));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			}
 			if (journalOn())
 				trace(ETraceLevel.Journal, ID + " SIGNAL branch(" + Branch + ") side(" + side + ") time(" + _A213Rules.Hhmm(closeEt) + ") avwap(" + _A213Rules.Num(av) + ") atr5(" + _A213Rules.Num(atr) + ") stop(" + _A213Rules.Num(structural) + ") target(" + _A213Rules.Num(target) + (tsrc != null ? " " + tsrc : "") + ")");
@@ -865,7 +865,7 @@ namespace PowerLanguage.Strategy
 		{
 			if (!_A213Rules.StopValid(side, entry, structural)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _A213Rules.Num(entry) + ") stop(" + _A213Rules.Num(structural) + ") on the wrong side"); signal(side, entry, double.NaN, ctx, false); return; }
 			ensureFloor();
-			double widened = _A213Rules.Widen(side, entry, structural, m_floorTicks * tickSize());
+			double widened = roundPx(EPriceRole.Stop, side > 0, _A213Rules.Widen(side, entry, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			int q = proposeSize(side, entry, structural, widened);
 			if (q < 1) { sizeZero(side, entry, widened); signal(side, entry, widened, ctx, false); return; }
 			configureGx(br, entry, target);
@@ -918,7 +918,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];   // the signal Data1 bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -1033,7 +1033,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") branch(" + Branch + ") side(" + Side + ") holdExit(" + HoldExit + ") gapMinAtr(" + _A213Rules.Num(GapMinAtrLong) + "/" + _A213Rules.Num(GapMinAtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " branch(" + Branch + ") side(" + Side + ") holdExit(" + HoldExit + ") gapMinAtr(" + _A213Rules.Num(GapMinAtrLong) + "/" + _A213Rules.Num(GapMinAtrShort)
 				+ ") pullbackAtr(" + _A213Rules.Num(PullbackAtrLong) + "/" + _A213Rules.Num(PullbackAtrShort) + ") stopAtr(" + _A213Rules.Num(StopAtrLong) + "/" + _A213Rules.Num(StopAtrShort)
 				+ ") holdCheck(" + HoldCheckHHMM.ToString("0000", CultureInfo.InvariantCulture) + ") failDeadline(" + FailDeadlineHHMM.ToString("0000", CultureInfo.InvariantCulture) + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection
 				+ ") session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _A213Rules.Num(RiskPct)

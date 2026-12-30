@@ -422,7 +422,7 @@ namespace PowerLanguage.Function
 		/// <summary>Section 5 / 5a: the target eVah + mult x W (short: eVal - mult x W), rounded to the tick toward the entry.</summary>
 		public static double TargetPrice(int side, double eVah, double eVal, double w, double mult, double tick)
 		{
-			return side > 0 ? Floor(eVah + mult * w, tick) : Ceil(eVal - mult * w, tick);
+			return side > 0 ? Ceil(eVah + mult * w, tick) : Floor(eVal - mult * w, tick);   // GX spec rev 1.3 §4.14.1 Target role: away from the entry (long up, short down); the Floor / Ceil helpers move to TickGrid in Phase 4
 		}
 
 		public static double Floor(double x, double tick) { if (!(tick > 0)) return x; return Math.Round(Math.Floor(x / tick + 1e-9) * tick, 10); }
@@ -912,8 +912,8 @@ namespace PowerLanguage.Strategy
 			}
 			double h, l;
 			if (!confirmingBar(pv.confirmTime, out h, out l)) return false;
-			double tick = tickSize();
-			double trigger = _Sw01Rules.Trigger(side, h, l, tick);
+			double tick = orderTick();
+			double trigger = roundPx(EPriceRole.StopEntry, side > 0, _Sw01Rules.Trigger(side, h, l, tick));   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way (structural and target are on the grid from the rules' Floor / Ceil)
 			double structural = _Sw01Rules.StructuralStop(side, m_brk.EVah, m_brk.EVal, m_brk.W, side > 0 ? StopWidthLong : StopWidthShort, tick);
 			double target = _Sw01Rules.TargetPrice(side, m_brk.EVah, m_brk.EVal, m_brk.W, side > 0 ? TargetWidthLong : TargetWidthShort, tick);
 			m_brk.Lock(pv.price, pv.extremeTime, pv.confirmTime, h, l, trigger, structural, target);
@@ -946,10 +946,10 @@ namespace PowerLanguage.Strategy
 			string g = gateKey(day);
 			if (g != null) { dropSignal(g, "side(" + side + ") " + gateDetail(g, day) + ": the locked trigger is not sent; the break stays armed", trigger, ctx); return; }
 			if (_Sw01Rules.TriggerPassed(side, Bars.Close[0], trigger)) { dropSignal("trigger-passed", "side(" + side + ") close(" + _Sw01Rules.Num(Bars.Close[0]) + ") already " + (side > 0 ? "at or above" : "at or below") + " the trigger(" + _Sw01Rules.Num(trigger) + ") at the first send: no stop; the break stays armed", trigger, ctx); return; }
-			if (!_Sw01Rules.TargetOk(side, target, trigger, tickSize())) { dropSignal("no-target", "side(" + side + ") target(" + _Sw01Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Sw01Rules.Num(trigger) + "); the break stays armed", trigger, ctx); return; }
+			if (!_Sw01Rules.TargetOk(side, target, trigger, orderTick())) { dropSignal("no-target", "side(" + side + ") target(" + _Sw01Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Sw01Rules.Num(trigger) + "); the break stays armed", trigger, ctx); return; }
 			if (!_Sw01Rules.StopValid(side, trigger, structural)) { dropSignal("plan-rejected", "side(" + side + ") trigger(" + _Sw01Rules.Num(trigger) + ") stop(" + _Sw01Rules.Num(structural) + ") on the wrong side; the break stays armed", trigger, ctx); return; }
 			ensureFloor();
-			double widened = _Sw01Rules.Widen(side, trigger, structural, m_floorTicks * tickSize());
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Sw01Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			int q = proposeSize(side, trigger, structural, widened);
 			if (q < 1)
 			{
@@ -1065,7 +1065,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_brk.SigLow; mkt.SignalHigh = m_brk.SigHigh;   // the confirming 60-minute bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar
@@ -1163,7 +1163,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") Weeks(" + Weeks + ") overlapMinPct(" + _Sw01Rules.Num(OverlapMinPct) + ") AcceptDays(" + AcceptDays + ") acceptAtr(" + _Sw01Rules.Num(AcceptAtrLong) + "/" + _Sw01Rules.Num(AcceptAtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") Weeks(" + Weeks + ") overlapMinPct(" + _Sw01Rules.Num(OverlapMinPct) + ") AcceptDays(" + AcceptDays + ") acceptAtr(" + _Sw01Rules.Num(AcceptAtrLong) + "/" + _Sw01Rules.Num(AcceptAtrShort)
 				+ ") stopW(" + _Sw01Rules.Num(StopWidthLong) + "/" + _Sw01Rules.Num(StopWidthShort) + ") targetW(" + _Sw01Rules.Num(TargetWidthLong) + "/" + _Sw01Rules.Num(TargetWidthShort) + ") validBars(" + EntryValidBarsLong + "/" + EntryValidBarsShort
 				+ ") breakValidDays(" + BreakValidDays + ") maxHold(" + MaxHoldSessions + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") signal(Data2 60-minute, daily Data" + DailyDs
 				+ ") session(HoldOvernight, RTH-only entries, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Sw01Rules.Num(RiskPct)

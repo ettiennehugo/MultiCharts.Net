@@ -314,7 +314,7 @@ static class Program
 			if (Regex.IsMatch(src[k], @"\.Send\(2\)") && src[k].Contains("exitPlan("))
 				Check(!Regex.IsMatch(src[k], @"exitPlan\([^;]*,\s*1,\s*mkt"), k + " plans as many GX lots as it sends");
 		// A2-45 full-spec rebuild (spec 24 Rev 1.2 section 12 pin :314): T1ScalePct is an input (constructor default 0.60) and the runner still targets the far shelf edge.
-		Check(code("A2_45").Contains("T1ScalePct = 0.60;") && code("A2_45").Contains("GxConfig.T1ScalePct = T1ScalePct;") && code("A2_45").Contains("runner = _A245Rules.Target(side, far, off, tick)")
+		Check(code("A2_45").Contains("T1ScalePct = 0.60;") && code("A2_45").Contains("GxConfig.T1ScalePct = T1ScalePct;") && code("A2_45").Contains("runner = roundPx(EPriceRole.Target, side > 0, _A245Rules.Target(side, far, off, otick))")
 			&& code("A2_45").Contains("double near = _A245Rules.Near(side, shelf.Lo, shelf.Hi), far = _A245Rules.Far(side, shelf.Lo, shelf.Hi);"), "A2_45 runs the second lot to the far shelf edge");
 		Check(code("A2_69").Contains("m_q = atr20 > 0 ? proposeSize(side, planned, planned - side * atr20) : 0;") && Regex.IsMatch(code("A2_69"), @"\n\s*NeedsDaily = true;")
 			&& code("A2_69").Contains("if (side > 0) m_le.Send(m_q); else m_se.Send(m_q);") && !code("A2_69").Contains("Cfg.contracts"),
@@ -3389,7 +3389,7 @@ static class Program
 			"A2_14 intra-bar order: date change / dailyClose, roll flatten, GxInvalidate cleared when flat or set for the back-below exit, GxMinutesToNews, exitBar, the unfilled disarm, the RTH-open entry (spec 41 section 4)");
 		Check(a214.Contains("if (m_sent) { m_sent = false; if (GxArmed) { exitDisarm(); logSkip(\"unfilled\""), "A2_14 unfilled market entry disarms GX (unfilled)");
 		string a214OpenBody = MethodBody(a214, @"void\s+openEntry\s*\(\s*DateTime\s+day\s*\)");
-		Check(a214OpenBody.Contains("double widened = _A214Rules.Widen(px, m_structural, m_floorTicks * tick);") && a214OpenBody.Contains("if (!_A214Rules.StopBeyondEntryOk(px, widened))")
+		Check(a214OpenBody.Contains("double widened = roundPx(EPriceRole.Stop, true, _A214Rules.Widen(px, m_structural, m_floorTicks * tick));") && a214OpenBody.Contains("if (!_A214Rules.StopBeyondEntryOk(px, widened))")
 			&& a214OpenBody.Contains("IsRollWindow(day) || rollOn(1)") && a214OpenBody.Contains("_A214Rules.RollLead(sessionsToRoll, _A214Rules.RollFlattenSessions)") && a214OpenBody.Contains("if (EventBlackout)")
 			&& a214OpenBody.Contains("int q = proposeSize(1, px, m_structural, widened);") && a214OpenBody.Contains("exitPlan(true, px, widened, q, market(widened), \"A214LE\")") && a214OpenBody.Contains("m_le.Send(q);")
 			&& a214OpenBody.IndexOf("proposeSize(", StringComparison.Ordinal) < a214OpenBody.IndexOf("exitPlan(", StringComparison.Ordinal) && a214OpenBody.IndexOf("exitPlan(", StringComparison.Ordinal) < a214OpenBody.IndexOf("m_le.Send(q);", StringComparison.Ordinal),

@@ -5,7 +5,7 @@ using System.IO;
 using System.Text.RegularExpressions;
 using PowerLanguage.Function;
 
-class Program
+partial class Program
 {
 	static int s_pass, s_fail;
 	static void Check(bool ok, string what) { if (ok) s_pass++; else { s_fail++; Console.WriteLine("FAIL " + what); } }
@@ -13,6 +13,7 @@ class Program
 
 	static int Main()
 	{
+		Ticks();   // GX spec rev 1.3 §4.14.4 tick rounding (TickTests.cs)
 		TestRthVwapAccumulator();
 		TestClassifier();
 		TestTouchEpisodesAndLvn();

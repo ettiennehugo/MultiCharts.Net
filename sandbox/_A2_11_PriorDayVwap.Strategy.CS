@@ -283,7 +283,7 @@ namespace PowerLanguage.Function
 		public static bool StopBeyondEntry(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(stop) || double.IsNaN(entry)) return true;
-			return side * (entry - stop) < tick - 1e-9;
+			return side * (entry - stop) < tick - 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 		}
 		/// <summary>Cost floor: a stop closer than floorDistance to the entry moves out to it; 0 (no cost row) leaves it unchanged.</summary>
 		public static double Widen(int side, double entry, double stop, double floorDistance)
@@ -778,7 +778,7 @@ namespace PowerLanguage.Strategy
 		private void signalBar(DateTime day, TimeSpan closeEt)
 		{
 			int side = m_day.Side;
-			double entry = Bars.Close[0], tick = tickSize();
+			double entry = Bars.Close[0], tick = orderTick();
 			if (_A211Rules.OpeningBlock(closeEt)) { logSkip("opening-block", "trigger close(" + _A211Rules.Num(entry) + ") at " + _A211Rules.Hhmm(closeEt) + " ET before 09:45 (Prog 7.6a): ignored, the attempt is kept"); return; }
 			if (m_day.Used)
 			{
@@ -789,11 +789,11 @@ namespace PowerLanguage.Strategy
 			string g = gateKey(side, day);
 			if (g != null && !_A211Rules.ConsumesAttempt(g)) { logSkip(g, "side(" + side + ") " + gateDetail(g, side, day) + ": the attempt is kept (G11)"); return; }
 			m_day.Spend();   // section 4 step 7: the trigger uses the day's attempt, traded or skipped (except event-blackout / news above)
-			double structural = _A211Rules.StructuralStop(side, m_day.HlLow, m_day.HlHigh, tick);
+			double structural = roundPx(EPriceRole.Stop, side > 0, _A211Rules.StructuralStop(side, m_day.HlLow, m_day.HlHigh, tick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
-			double widened = _A211Rules.Widen(side, entry, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, side > 0, _A211Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			string tsrc;
-			double target = _A211Rules.Target(side, entry, m_day.PriorHigh, m_day.PriorLow, m_day.Vah, m_day.Val, m_day.ValueUsable, out tsrc);
+			double target = roundPx(EPriceRole.Target, side > 0, _A211Rules.Target(side, entry, m_day.PriorHigh, m_day.PriorLow, m_day.Vah, m_day.Val, m_day.ValueUsable, out tsrc));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			double minR = side > 0 ? MinTargetRLong : MinTargetRShort;
 			var ctx = new Dictionary<string, string> { { "pdVwap", _A211Rules.Num(m_day.Pd) }, { "hlLow", _A211Rules.Num(m_day.HlLow) }, { "hlHigh", _A211Rules.Num(m_day.HlHigh) }, { "acceptBars", AcceptBars.ToString() }, { "time", _A211Rules.Hhmm(closeEt) } };
 			if (journalOn())
@@ -851,7 +851,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];   // the signal Data1 bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -954,7 +954,7 @@ namespace PowerLanguage.Strategy
 			if (d2 != 0 && d2 != _A211Rules.Data2Minutes)
 				trace(ETraceLevel.Warning, ID + " Warning: Data2 is " + d2 + "-minute; spec 35 section 2 needs Data2 = 15-minute for the acceptance closes");
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") acceptBars(" + AcceptBars + ") minTargetR(" + _A211Rules.Num(MinTargetRLong) + "/" + _A211Rules.Num(MinTargetRShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") acceptBars(" + AcceptBars + ") minTargetR(" + _A211Rules.Num(MinTargetRLong) + "/" + _A211Rules.Num(MinTargetRShort)
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") data2(" + d2 + "m) session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin("
 				+ (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _A211Rules.Num(RiskPct) + " advDs " + AdvDataStream
 				+ ") family(" + PortfolioFamily + ")");

@@ -57,7 +57,7 @@ static partial class Program
 		Check(Near(_Sw01Rules.StructuralStop(1, 5010, 5000, 10, 0.25, Tick), 5007.5) && Near(_Sw01Rules.StructuralStop(-1, 5010, 5000, 10, 0.25, Tick), 5002.5), "stop: eVah - 0.25 W (short: eVal + 0.25 W) from the frozen edges");
 		Check(Near(_Sw01Rules.StructuralStop(1, 5010, 4998.5, 11.5, 0.25, Tick), 5007) && Near(_Sw01Rules.StructuralStop(-1, 5010, 4998.5, 11.5, 0.25, Tick), 5001.5), "stop off the tick grid rounds away from the entry (0.25 x 11.5: 5007.125 -> 5007 long, 5001.375 -> 5001.5 short)");
 		Check(Near(_Sw01Rules.TargetPrice(1, 5010, 5000, 10, 1.0, Tick), 5020) && Near(_Sw01Rules.TargetPrice(-1, 5010, 5000, 10, 1.0, Tick), 4990), "target: eVah + 1.0 W (short: eVal - 1.0 W)");
-		Check(Near(_Sw01Rules.TargetPrice(1, 5010, 5000, 10, 0.33, Tick), 5013.25) && Near(_Sw01Rules.TargetPrice(-1, 5010, 5000, 10, 0.33, Tick), 4996.75), "target off the grid rounds toward the entry");
+		Check(Near(_Sw01Rules.TargetPrice(1, 5010, 5000, 10, 0.33, Tick), 5013.5) && Near(_Sw01Rules.TargetPrice(-1, 5010, 5000, 10, 0.33, Tick), 4996.5), "target off the grid rounds away from the entry (GX spec rev 1.3 §4.14.1 Target role; was 5013.25 / 4996.75, toward the entry)");
 		Check(Near(_Sw01Rules.Widen(1, 5012, 5010, 14 * Tick), 5008.5) && Near(_Sw01Rules.Widen(1, 5012, 5007.5, 14 * Tick), 5007.5) && Near(_Sw01Rules.Widen(-1, 4998, 5000, 14 * Tick), 5001.5) && Near(_Sw01Rules.Widen(1, 5012, 5010, 0), 5010),
 			"cost floor widens a stop closer than floor ticks (long min, short max); 0 (no cost row) leaves it unchanged");
 		Check(_Sw01Rules.StopValid(1, 5012, 5007.5) && !_Sw01Rules.StopValid(1, 5012, 5012) && _Sw01Rules.StopValid(-1, 4998, 5002.5) && !_Sw01Rules.StopValid(-1, 4998, double.NaN), "the stop sits on the protective side");

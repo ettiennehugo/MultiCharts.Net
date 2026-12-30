@@ -69,7 +69,7 @@ static partial class Program
 		// Cost floor (section 5, Ettienne 2026-12-20, N6).
 		Check(code.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Count(code, "optionalCostFloor(") == 1 && !code.Contains("requireCostFloor(") && Between(code, "private void resetRun()", "private void resetTrade()").Contains("m_floorResolved = false;"),
 			"cost floor: optionalCostFloor(1) once per run (no-cost row = one startup Warning, stop unchanged), reset in resetRun");
-		Check(code.Contains("_Vw03Rules.Widen(side, entry, stop, m_floorTicks * tickSize())") && code.Contains("mkt.FloorTicks = m_floorTicks;"), "cost floor: the stored floor widens the stop and goes to GX (never optionalCostFloor per widen)");
+		Check(code.Contains("_Vw03Rules.Widen(side, entry, stop, m_floorTicks * orderTick())") && code.Contains("mkt.FloorTicks = m_floorTicks;"), "cost floor: the stored floor widens the stop and goes to GX (never optionalCostFloor per widen)");
 
 		// Intra-bar order (section 4, B2).
 		string calc = Between(code, "protected override void CalcBar()", "private void accumulate(DateTime et)");
@@ -91,8 +91,8 @@ static partial class Program
 		// Entry path and skip order (sections 4 steps 6-8, 5, 6).
 		string setup = Between(code, "private void setup(", "private string filterDetail(");
 		int eTrig = At(setup, "_Vw03Rules.Trigger(hist, BandSigmaLong, BandSigmaShort)"), eFilt = At(setup, "_Vw03Rules.Filters(hist, side, SlopeBars, atr,"), eUsed = At(setup, "if (m_day.Used) { logSkip(\"attempt-used\""), eSide = At(setup, "if (sideOff(side)) { m_day.Spend(); logSkip(\"side-off\""),
-			eGate = At(setup, "string g = gateKey(day);"), eBlock = At(setup, "if (_Vw03Rules.OpeningBlock(closeEt))"), eStop = At(setup, "if (_Vw03Rules.StopBeyondEntry(side, entry, stop, tickSize())) { m_day.Spend(); logSkip(\"stop-beyond-entry\""),
-			eTgt = At(setup, "if (ExitMode == EVw03Exit.BandTarget && !_Vw03Rules.TargetOk(side, target, entry, tickSize())) { m_day.Spend(); logSkip(\"no-target\""), eSize = At(setup, "int q = proposeSize(side, entry, stop, widened);"),
+			eGate = At(setup, "string g = gateKey(day);"), eBlock = At(setup, "if (_Vw03Rules.OpeningBlock(closeEt))"), eStop = At(setup, "if (_Vw03Rules.StopBeyondEntry(side, entry, stop, orderTick())) { m_day.Spend(); logSkip(\"stop-beyond-entry\""),
+			eTgt = At(setup, "if (ExitMode == EVw03Exit.BandTarget && !_Vw03Rules.TargetOk(side, target, entry, orderTick())) { m_day.Spend(); logSkip(\"no-target\""), eSize = At(setup, "int q = proposeSize(side, entry, stop, widened);"),
 			eSpend = At(setup, "m_day.Spend();   "), eZero = At(setup, "if (q < 1) { sizeZero("), ePlan = At(setup, "double gxStop = exitPlan(side > 0, entry, stop, q, market(stop), name);"), eSendL = At(setup, "if (side > 0) (entryOpen() ? m_le : null)?.Send(q);"),
 			eSendS = At(setup, "else (entryOpen() ? m_se : null)?.Send(q);");
 		Check(eTrig > 0 && eFilt > eTrig && eUsed > eFilt && eSide > eUsed && eGate > eSide && eBlock > eGate && eStop > eBlock && eTgt > eStop && eSize > eTgt && eSpend > eSize && eZero > eSpend && ePlan > eZero && eSendL > ePlan && eSendS > eSendL,

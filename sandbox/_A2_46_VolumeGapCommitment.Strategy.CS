@@ -358,7 +358,7 @@ namespace PowerLanguage.Function
 			return stop;
 		}
 		/// <summary>Section 5: the stop is at least 1 tick beyond the planned entry on the loss side (else stop-beyond-entry).</summary>
-		public static bool StopValid(int side, double entry, double stop, double tick) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) >= tick - Eps; }
+		public static bool StopValid(int side, double entry, double stop, double tick) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick; }   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
 		/// <summary>Section 5: T1 at the far gap edge: long hi - offset x tick, short lo + offset x tick.</summary>
 		public static double T1(int side, _A246Gap g, int offsetTicks, double tick) { return side > 0 ? g.Hi - Math.Max(0, offsetTicks) * tick : g.Lo + Math.Max(0, offsetTicks) * tick; }
 		/// <summary>Section 5 (spec 11 section 5): T1 is at least 1 tick beyond the planned entry on the profit side (else no-target).</summary>
@@ -865,11 +865,11 @@ namespace PowerLanguage.Strategy
 			double atr = atr5();
 			if (double.IsNaN(atr) || !(atr > 0)) { logSkip("warmup", "side(" + side + ") atr5(" + _A246Rules.Num(atr) + ") not ready at " + _A246Rules.Hm(et5) + " ET"); return; }
 			m_st.Spend();   // section 4 step 7: the attempt is used by the entry or by a skip at the signal
-			double tick = tickSize(), entry = m_c5;
-			double structural = _A246Rules.StructuralStop(side, g, atr, side > 0 ? StopAtrLong : StopAtrShort);
+			double tick = orderTick(), entry = m_c5;
+			double structural = roundPx(EPriceRole.Stop, side > 0, _A246Rules.StructuralStop(side, g, atr, side > 0 ? StopAtrLong : StopAtrShort));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
-			double widened = _A246Rules.Widen(side, entry, structural, m_floorTicks * tick);
-			double t1 = _A246Rules.T1(side, g, side > 0 ? TargetOffsetTicksLong : TargetOffsetTicksShort, tick);
+			double widened = roundPx(EPriceRole.Stop, side > 0, _A246Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			double t1 = roundPx(EPriceRole.Target, side > 0, _A246Rules.T1(side, g, side > 0 ? TargetOffsetTicksLong : TargetOffsetTicksShort, tick));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			var ctx = new Dictionary<string, string> { { "lo", _A246Rules.Num(g.Lo) }, { "hi", _A246Rules.Num(g.Hi) }, { "pLo", _A246Rules.Num(g.PLo) }, { "pHi", _A246Rules.Num(g.PHi) },
 				{ "commit", _A246Rules.Num(commit) }, { "prev5", _A246Rules.Num(m_prev5) }, { "atr5", _A246Rules.Num(atr) }, { "t1", _A246Rules.Num(t1) }, { "close5", _A246Rules.Hm(et5) } };
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") time(" + _A246Rules.Hm(et5) + ") c5(" + _A246Rules.Num(m_c5) + ") prev5(" + _A246Rules.Num(m_prev5) + ") lo(" + _A246Rules.Num(g.Lo) + ") hi(" + _A246Rules.Num(g.Hi)
@@ -929,7 +929,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_l5; mkt.SignalHigh = m_h5;   // the committing closed 5-minute bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (hold cutoff, news window)
@@ -1066,7 +1066,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") compositeSessions(" + CompositeSessions + ") commitDepth(" + _A246Rules.Num(CommitDepthLong) + "/" + _A246Rules.Num(CommitDepthShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") compositeSessions(" + CompositeSessions + ") commitDepth(" + _A246Rules.Num(CommitDepthLong) + "/" + _A246Rules.Num(CommitDepthShort)
 				+ ") gapFloorFrac(" + _A246Rules.Num(GapFloorFracLong) + "/" + _A246Rules.Num(GapFloorFracShort) + ") gapMinAtr30(" + _A246Rules.Num(GapMinAtrLong) + "/" + _A246Rules.Num(GapMinAtrShort)
 				+ ") stopAtr5(" + _A246Rules.Num(StopAtrLong) + "/" + _A246Rules.Num(StopAtrShort) + ") t1OffsetTicks(" + TargetOffsetTicksLong + "/" + TargetOffsetTicksShort + ") t1Scale(" + _A246Rules.Num(T1ScalePct)
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") window(" + WindowStartHHMM.ToString("0000", CultureInfo.InvariantCulture) + "-" + WindowEndHHMM.ToString("0000", CultureInfo.InvariantCulture)

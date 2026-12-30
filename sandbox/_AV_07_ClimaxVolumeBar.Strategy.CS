@@ -892,7 +892,7 @@ namespace PowerLanguage.Strategy
 			// (4)
 			if (m_st.FiveDone)
 			{
-				double tick = tickSize(), atr = m_st.Atr5;
+				double tick = orderTick(), atr = m_st.Atr5;
 				double dL = _Av07Rules.Delta(DeltaMinTicksLong, tick, DeltaAtrLong, atr);
 				double dS = _Av07Rules.Delta(DeltaMinTicksShort, tick, DeltaAtrShort, atr);
 				m_st.EvaluateFive(ClimaxZ, dL, dS, tick);
@@ -949,8 +949,8 @@ namespace PowerLanguage.Strategy
 		{
 			if (!m_st.Anchored || !m_st.Crossed || !m_st.HlFound) return;
 			int side = m_st.Side;
-			double tick = tickSize();
-			double trigger = _Av07Rules.Trigger(side, m_st.HlHigh, m_st.HlLow, tick);
+			double tick = orderTick();
+			double trigger = roundPx(EPriceRole.StopEntry, side > 0, _Av07Rules.Trigger(side, m_st.HlHigh, m_st.HlLow, tick));   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way
 			if (m_st.AttemptUsed) { m_st.ClearHl(); logSkip("attempt-used", "side(" + side + ") HL trigger(" + _Av07Rules.Num(trigger) + ") after the day's attempt: no arm"); return; }
 			if (closeEt < _Av07Rules.ArmFrom || !IsRthValueBarEt(ToEastern(Bars.Time[0])))
 			{
@@ -966,10 +966,10 @@ namespace PowerLanguage.Strategy
 			if (_Av07Rules.TriggerPassed(side, Bars.Close[0], trigger)) { m_st.AttemptUsed = true; m_st.ClearHl(); logSkip("trigger-passed", "side(" + side + ") close(" + _Av07Rules.Num(Bars.Close[0]) + ") already through trigger(" + _Av07Rules.Num(trigger) + "): attempt used"); return; }
 
 			ensureFloor();
-			double structural = _Av07Rules.Stop(side, m_st.ClimaxHigh, m_st.ClimaxLow, tick);
-			double widened = _Av07Rules.Widen(side, trigger, structural, m_floorTicks * tick);
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Av07Rules.Stop(side, m_st.ClimaxHigh, m_st.ClimaxLow, tick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Av07Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			if (!_Av07Rules.StopBeyond(side, trigger, structural, tick) || !_Av07Rules.StopBeyond(side, trigger, widened, tick)) { m_st.AttemptUsed = true; m_st.ClearHl(); logSkip("stop-beyond-entry", "side(" + side + ") structural(" + _Av07Rules.Num(structural) + ") or widened stop(" + _Av07Rules.Num(widened) + ") not at least 1 tick beyond trigger(" + _Av07Rules.Num(trigger) + "): attempt used"); return; }
-			double target = _Av07Rules.Target(side, trigger, widened, side > 0 ? TargetRLong : TargetRShort);
+			double target = roundPx(EPriceRole.Target, side > 0, _Av07Rules.Target(side, trigger, widened, side > 0 ? TargetRLong : TargetRShort));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			if (!_Av07Rules.TargetOk(side, target, trigger)) { m_st.AttemptUsed = true; m_st.ClearHl(); logSkip("no-target", "side(" + side + ") target(" + _Av07Rules.Num(target) + ") not beyond trigger(" + _Av07Rules.Num(trigger) + "): attempt used"); return; }
 			int q = proposeSize(side, trigger, structural, widened);
 			m_st.AttemptUsed = true;   // the attempt is used when the stop is first armed (or by size-0 here)
@@ -1046,7 +1046,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market()
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = m_pStructural; mkt.SignalLow = m_st.HlLow; mkt.SignalHigh = m_st.HlHigh;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);
@@ -1114,7 +1114,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") ClimaxZ(" + _Av07Rules.Num(ClimaxZ) + ") Side(" + Side + ") deltaTicks(" + DeltaMinTicksLong + "/" + DeltaMinTicksShort
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " ClimaxZ(" + _Av07Rules.Num(ClimaxZ) + ") Side(" + Side + ") deltaTicks(" + DeltaMinTicksLong + "/" + DeltaMinTicksShort
 				+ ") deltaAtr(" + _Av07Rules.Num(DeltaAtrLong) + "/" + _Av07Rules.Num(DeltaAtrShort) + ") targetR(" + _Av07Rules.Num(TargetRLong) + "/" + _Av07Rules.Num(TargetRShort)
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") newsExitMin(" + NewsExitMinutes + ") cut-off(" + NoEntryMinutesBeforeFlat + " min) sizing(" + SizingMode + ") family(" + PortfolioFamily + ")");
 		}

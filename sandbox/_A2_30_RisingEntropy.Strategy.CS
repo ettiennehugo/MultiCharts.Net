@@ -294,7 +294,7 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>Section 5: the stop must be at least 1 tick beyond the planned entry.</summary>
-		public static bool StopOk(int side, double entry, double stop, double tick) { return !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-9; }
+		public static bool StopOk(int side, double entry, double stop, double tick) { return !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick; }   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
 
 		public static double T1(int side, double lo, double hi, double w, double frac) { return side > 0 ? hi + frac * w : lo - frac * w; }
 		public static double FinalTarget(int side, double lo, double hi, double w, double mult) { return side > 0 ? hi + mult * w : lo - mult * w; }
@@ -860,16 +860,16 @@ namespace PowerLanguage.Strategy
 			if (!entryOpen()) { logSkip("entry-cutoff", at + ": at or after the entry cut-off (NoEntryMinutesBeforeFlat " + NoEntryMinutesBeforeFlat + "): the day's attempt is kept"); return; }
 			if (_A230Rules.SideBlocked(Side == ESide.LongOnly, Side == ESide.ShortOnly, side)) { m_st.Spend(); logSkip("side-off", at + ": Side(" + Side + ") blocks this side: the day is used"); return; }
 
-			double tick = tickSize();
+			double tick = orderTick();
 			double entry = m_c5;
 			double w = m_hi - m_lo;
 			double atr30 = m_atr30.Atr;
 			if (double.IsNaN(atr30)) { logSkip("warmup", at + ": ATR(14, 30m) not available (" + m_atr30.Count + " complete RTH 30-minute bars, 14 needed)"); return; }
-			double structural = _A230Rules.StructuralStop(side, entry, m_lo, m_hi, w, side > 0 ? StopInsideFracLong : StopInsideFracShort, side > 0 ? StopCapAtrLong : StopCapAtrShort, atr30);
+			double structural = roundPx(EPriceRole.Stop, side > 0, _A230Rules.StructuralStop(side, entry, m_lo, m_hi, w, side > 0 ? StopInsideFracLong : StopInsideFracShort, side > 0 ? StopCapAtrLong : StopCapAtrShort, atr30));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
-			double widened = _A230Rules.Widen(side, entry, structural, m_floorTicks * tick);
-			double t1 = _A230Rules.T1(side, m_lo, m_hi, w, side > 0 ? T1RangeFracLong : T1RangeFracShort);
-			double target = _A230Rules.FinalTarget(side, m_lo, m_hi, w, side > 0 ? TargetRangeLong : TargetRangeShort);
+			double widened = roundPx(EPriceRole.Stop, side > 0, _A230Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			double t1 = roundPx(EPriceRole.Target, side > 0, _A230Rules.T1(side, m_lo, m_hi, w, side > 0 ? T1RangeFracLong : T1RangeFracShort));   // GX spec rev 1.3 §4.14.4 step 5: both targets away from the entry
+			double target = roundPx(EPriceRole.Target, side > 0, _A230Rules.FinalTarget(side, m_lo, m_hi, w, side > 0 ? TargetRangeLong : TargetRangeShort));
 			string plan = _A230Rules.TargetPlan(side, entry, t1, target);
 			if (plan == "target-passed") { m_st.Spend(); logSkip("target-passed", at + ": planned entry " + _A230Rules.Num(entry) + " is at or beyond the final target " + _A230Rules.Num(target) + ": the day is used"); return; }
 			if (plan == "no-target") { m_st.Spend(); logSkip("no-target", at + ": neither T1 " + _A230Rules.Num(t1) + " nor the final target " + _A230Rules.Num(target) + " is beyond the planned entry " + _A230Rules.Num(entry) + ": the day is used"); return; }
@@ -928,7 +928,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes
@@ -1004,7 +1004,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") BalanceAtrMult(" + _A230Rules.Num(BalanceAtrMult) + ") alertWindowMin(" + AlertWindowMinutes
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") BalanceAtrMult(" + _A230Rules.Num(BalanceAtrMult) + ") alertWindowMin(" + AlertWindowMinutes
 				+ ") stopInsideFrac(" + _A230Rules.Num(StopInsideFracLong) + "/" + _A230Rules.Num(StopInsideFracShort) + ") stopCapAtr(" + _A230Rules.Num(StopCapAtrLong) + "/" + _A230Rules.Num(StopCapAtrShort)
 				+ ") t1RangeFrac(" + _A230Rules.Num(T1RangeFracLong) + "/" + _A230Rules.Num(T1RangeFracShort) + ") targetRange(" + _A230Rules.Num(TargetRangeLong) + "/" + _A230Rules.Num(TargetRangeShort)
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ", slope history kept across rolls) daily(Data" + DailyConfig.dataStream + ", atr " + DailyConfig.atrLength

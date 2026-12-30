@@ -966,7 +966,7 @@ namespace PowerLanguage.Strategy
 		{
 			if (m_diagDay != DateTime.MinValue && day != m_diagDay) logDiagDay();
 			m_diagDay = day;
-			m_st.Step(PinchAtr, PinchBars, DeltaMinTicksLong, DeltaAtrLong, DeltaMinTicksShort, DeltaAtrShort, tickSize());
+			m_st.Step(PinchAtr, PinchBars, DeltaMinTicksLong, DeltaAtrLong, DeltaMinTicksShort, DeltaAtrShort, orderTick());
 			logEvents();
 			logDiag60();
 			_Av03Signal s = m_st.Signal;
@@ -1045,11 +1045,11 @@ namespace PowerLanguage.Strategy
 			}
 			if (EventBlackout) { logSkip("event-blackout", at + "tier-1 blackout -2/+10"); return; }
 			if (newsWindow()) { logSkip("news", at + "inside the NewsExitMinutes(" + NewsExitMinutes + ") window"); return; }
-			double tick = tickSize(), planned = Bars.Close[0];
+			double tick = orderTick(), planned = Bars.Close[0];
 			if (!_Av03Rules.TargetOk(s.Range, tick)) { logSkip("no-target", at + "pinch-period range(" + _Av03Rules.Num(s.Range) + ") is below 1 tick"); return; }
 			ensureFloor();
-			double structural = _Av03Rules.StructuralStop(side, s.Upper, s.Lower, s.Delta);
-			double widened = _Av03Rules.Widen(side, planned, structural, m_floorTicks * tick);
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Av03Rules.StructuralStop(side, s.Upper, s.Lower, s.Delta));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Av03Rules.Widen(side, planned, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			if (!_Av03Rules.StopBeyond(side, planned, structural, tick) || !_Av03Rules.StopBeyond(side, planned, widened, tick))
 			{
 				logSkip("stop-beyond-entry", at + "entry(" + _Av03Rules.Num(planned) + ") structuralStop(" + _Av03Rules.Num(structural) + ") or widenedStop(" + _Av03Rules.Num(widened) + ") is not at least 1 tick beyond the planned entry (the run's attempt is used)");
@@ -1061,7 +1061,7 @@ namespace PowerLanguage.Strategy
 				logSkip("size-0", at + "entry(" + _Av03Rules.Num(planned) + ") widenedStop(" + _Av03Rules.Num(widened) + ") risk$/ct(" + _Av03Rules.Num(Math.Abs(planned - widened) * bpv()) + ") (see the SIZE line for the binding cap)");
 				return;
 			}
-			double target = _Av03Rules.Target(side, planned, s.Range, side > 0 ? TargetRangeMultLong : TargetRangeMultShort);
+			double target = roundPx(EPriceRole.Target, side > 0, _Av03Rules.Target(side, planned, s.Range, side > 0 ? TargetRangeMultLong : TargetRangeMultShort));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			configureGx(Math.Abs(target - planned));
 			string name = side > 0 ? "AV03LE" : "AV03SE";
 			double gxStop = exitPlan(side > 0, planned, widened, q, market(widened), name);
@@ -1097,7 +1097,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double widened)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = widened; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes
@@ -1190,7 +1190,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") AnchorK(" + _Av03Rules.Num(AnchorK) + ") PinchAtr(" + _Av03Rules.Num(PinchAtr) + ") PinchBars(" + PinchBars + ") Direction(" + Direction + ") Side(" + Side
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " AnchorK(" + _Av03Rules.Num(AnchorK) + ") PinchAtr(" + _Av03Rules.Num(PinchAtr) + ") PinchBars(" + PinchBars + ") Direction(" + Direction + ") Side(" + Side
 				+ ") deltaTicks(" + DeltaMinTicksLong + "/" + DeltaMinTicksShort + ") deltaAtr(" + _Av03Rules.Num(DeltaAtrLong) + "/" + _Av03Rules.Num(DeltaAtrShort) + ") targetRangeMult(" + _Av03Rules.Num(TargetRangeMultLong) + "/" + _Av03Rules.Num(TargetRangeMultShort)
 				+ ") MaxHoldSessions(" + MaxHoldSessions + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") newsExitMin(" + NewsExitMinutes + ") cut-off(" + NoEntryMinutesBeforeFlat + " min) data2(60m"
 				+ (m_noSeries ? ", NOT 60m: no trades" : "") + ") daily(Data3, sma20) sizing(" + SizingMode + ") family(" + PortfolioFamily + ")");

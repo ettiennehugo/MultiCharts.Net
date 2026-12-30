@@ -68,7 +68,7 @@ static partial class Program
 		Check(tt.Contains("if (et.TimeOfDay < _Av04Rules.TriggerFrom)") && tt.Contains("if (!IsRthValueBarEt(et)) continue;"), "trigger only on RTH value bars at or after 09:45 ET (a trigger before waits)");
 		string arm = Between(code, "private void arm(", "private static double av2Slope(");
 		Check(arm.Contains("StopBeyond(side, entry, structural, tick)") && arm.Contains("StopBeyond(side, entry, widened, tick)") && arm.IndexOf("StopBeyond", StringComparison.Ordinal) < arm.IndexOf("proposeSize(side, entry, structural, widened)", StringComparison.Ordinal)
-			&& arm.Contains("double widened = _Av04Rules.Widen(side, entry, structural, m_floorTicks * tick);") && arm.Contains("ensureFloor();"), "stop-beyond-entry on the structural and widened stops before the 4-argument proposeSize; floor from the stored m_floorTicks");
+			&& arm.Contains("_Av04Rules.Widen(side, entry, structural, m_floorTicks * tick)") && arm.Contains("ensureFloor();"), "stop-beyond-entry on the structural and widened stops before the 4-argument proposeSize; floor from the stored m_floorTicks");
 		int stAt = arm.IndexOf("!_Av04Rules.StopBeyond(side, entry, structural, tick)", StringComparison.Ordinal), wdAt = arm.IndexOf("!_Av04Rules.StopBeyond(side, entry, widened, tick)", StringComparison.Ordinal), psAt = arm.IndexOf("proposeSize(side, entry, structural, widened)", StringComparison.Ordinal);
 		Check(stAt >= 0 && wdAt > stAt && psAt > wdAt && arm.Substring(stAt, psAt - stAt).Contains("logSkip(\"stop-beyond-entry\"") && arm.Substring(stAt, psAt - stAt).Contains("return;"),
 			"regression: arm tests the structural stop (then the widened stop) and returns stop-beyond-entry before proposeSize");

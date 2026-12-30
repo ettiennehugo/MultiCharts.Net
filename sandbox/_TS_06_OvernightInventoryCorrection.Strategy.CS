@@ -694,12 +694,12 @@ namespace PowerLanguage.Strategy
 			if (!_Ts06Rules.Signal(side, Bars.High[0], Bars.High[1], Bars.Low[0], Bars.Low[1])) return;
 			string bar = closeEt.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
 			if (m_day.Used) { logSkip("attempt-used", "side(" + side + ") " + (side > 0 ? "higher low" : "lower high") + " at " + bar + " ET after the day's one attempt"); return; }
-			double tick = tickSize();
+			double tick = orderTick();
 			m_sigHigh = Bars.High[0]; m_sigLow = Bars.Low[0];
 			bool atrMode = StopMode == ETs06Stop.Atr5;
-			double trigger = _Ts06Rules.Trigger(side, m_sigHigh, m_sigLow, tick);
-			double structural = _Ts06Rules.Stop(side, atrMode, trigger, m_day.OnHigh, m_day.OnLow, m_atr5, side > 0 ? StopAtrLong : StopAtrShort);
-			double target = m_day.V;
+			double trigger = roundPx(EPriceRole.StopEntry, side > 0, _Ts06Rules.Trigger(side, m_sigHigh, m_sigLow, tick));   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Ts06Rules.Stop(side, atrMode, trigger, m_day.OnHigh, m_day.OnLow, m_atr5, side > 0 ? StopAtrLong : StopAtrShort));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double target = roundPx(EPriceRole.Target, side > 0, m_day.V);   // GX spec rev 1.3 §4.14.4 step 5: the ETH-VWAP target away from the entry
 			m_day.Lock(trigger, structural, target);
 			if (traceOn(ETraceLevel.Info))
 				trace(ETraceLevel.Info, ID + " SIGNAL side(" + side + ") barTime(" + bar + " ET) trigger(" + _Ts06Rules.Num(trigger) + ") stop(" + _Ts06Rules.Num(structural) + ") target(" + _Ts06Rules.Num(target)
@@ -720,7 +720,7 @@ namespace PowerLanguage.Strategy
 			if (_Ts06Rules.BadStop(side, atrMode, trigger, structural)) { m_day.Spend(); logSkip("bad-stop", "side(" + side + ") overnight " + (side > 0 ? "low" : "high") + "(" + _Ts06Rules.Num(structural) + ") on the wrong side of the planned entry(" + _Ts06Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (atrMode && !(m_atr5 > 0)) { m_day.Spend(); logSkip("warmup", "side(" + side + ") StopMode Atr5: ATR5 (ATR(14) of the 5-minute Data2) not ready: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			ensureFloor();
-			double widened = _Ts06Rules.Widen(side, trigger, structural, m_floorTicks * tickSize());
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Ts06Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			if (!_Ts06Rules.StopValid(side, trigger, widened)) { m_day.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ts06Rules.Num(trigger) + ") stop(" + _Ts06Rules.Num(widened) + ") on the wrong side: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			int q = proposeSize(side, trigger, structural, widened);
 			m_day.Arm();   // the attempt is used here
@@ -829,7 +829,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_sigLow; mkt.SignalHigh = m_sigHigh;   // the 1-minute signal bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar
@@ -930,7 +930,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") stopMode(" + StopMode + ") inventoryAtr(" + _Ts06Rules.Num(InventoryAtrLong) + "/" + _Ts06Rules.Num(InventoryAtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") stopMode(" + StopMode + ") inventoryAtr(" + _Ts06Rules.Num(InventoryAtrLong) + "/" + _Ts06Rules.Num(InventoryAtrShort)
 				+ ") stopAtr(" + _Ts06Rules.Num(StopAtrLong) + "/" + _Ts06Rules.Num(StopAtrShort) + ") window(" + EntryStartHHMM + "-" + EntryEndHHMM + ") timeStop(" + TimeStopHHMM + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection
 				+ ") signal(Data1 1-minute, ATR5 Data2 5-minute) session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Ts06Rules.Num(RiskPct)
 				+ ") family(" + PortfolioFamily + ") longSide(unconfirmed)");

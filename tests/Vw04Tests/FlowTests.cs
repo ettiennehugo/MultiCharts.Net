@@ -18,6 +18,7 @@ static partial class Program
 		public int Q = 3;
 		public bool AllowLong = true, AllowShort = true, EntryOpen = true, Blackout, News, RollWindow, Rth = true, GxArmed = true, OneSigma;
 		public int Position, Floor = 0;
+		public double Tk = Tick;                  // the instrument tick (TickTests runs a stock tick 0.01 too)
 		public DateTime Day = Day1;
 		public List<string> Last = new List<string>();
 		public readonly List<string> All = new List<string>();
@@ -42,7 +43,7 @@ static partial class Program
 			b.EntryOpen = EntryOpen; b.Blackout = Blackout; b.News = News; b.RollWindow = RollWindow; b.RthValueBar = Rth;
 			b.Position = Position; b.GxArmed = GxArmed; b.AllowLong = AllowLong; b.AllowShort = AllowShort;
 			b.OneSigmaLong = OneSigma; b.OneSigmaShort = OneSigma;
-			b.Tick = Tick; b.Bpv = Bpv; b.FloorTicks = Floor;
+			b.Tick = Tk; b.Bpv = Bpv; b.FloorTicks = Floor;
 			return b;
 		}
 

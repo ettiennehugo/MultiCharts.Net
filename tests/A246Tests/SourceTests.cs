@@ -27,7 +27,7 @@ static partial class Program
 		Check(Count(code, "optionalCostFloor(") == 1 && code.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }"), "cost floor: optionalCostFloor(1) resolved once per run (one call site)");
 		Check(!code.Contains("requireCostFloor(") && !code.Contains("costFloorTicks("), "cost floor: no hard requireCostFloor / costFloorTicks for a missing cost row");
 		Check(Between(code, "private void resetRun()", "private void resetTrade()").Contains("m_floorResolved = false;"), "cost floor: m_floorResolved reset in resetRun");
-		Check(code.Contains("double widened = _A246Rules.Widen(side, entry, structural, m_floorTicks * tick);"), "cost floor: the widening uses the stored m_floorTicks (not optionalCostFloor per widen)");
+		Check(code.Contains("_A246Rules.Widen(side, entry, structural, m_floorTicks * tick)"), "cost floor: the widening uses the stored m_floorTicks (not optionalCostFloor per widen)");
 
 		// StartCalc order.
 		string start = Between(code, "protected override void StartCalc()", "private void resetRun()");

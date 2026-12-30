@@ -24,7 +24,7 @@ static partial class Program
 		Check(Count(code, "optionalCostFloor(") == 1 && code.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }"), "cost floor: optionalCostFloor(1) resolved once per run (one call site)");
 		Check(!code.Contains("requireCostFloor(") && !code.Contains("costFloorTicks("), "cost floor: no hard requireCostFloor / costFloorTicks for a missing cost row");
 		Check(Between(code, "private void resetRun()", "private void resetTrade()").Contains("m_floorResolved = false;"), "cost floor: m_floorResolved reset in resetRun");
-		Check(Regex.IsMatch(code, @"m_floorTicks \* tickSize\(\)") && !Regex.IsMatch(Between(code, "private void marketEntry(", "private void configureGx("), @"optionalCostFloor"), "cost floor: the widening uses the stored m_floorTicks, never a per-widen optionalCostFloor call (N6)");
+		Check(Regex.IsMatch(code, @"m_floorTicks \* orderTick\(\)") && !Regex.IsMatch(Between(code, "private void marketEntry(", "private void configureGx("), @"optionalCostFloor"), "cost floor: the widening uses the stored m_floorTicks, never a per-widen optionalCostFloor call (N6)");
 		string start = Between(code, "protected override void StartCalc()", "private void resetRun()");
 		int iNeeds = start.IndexOf("sizerNeeds(", StringComparison.Ordinal), iHh = start.IndexOf("throw new ArgumentException(\"_A2_13_GapAvwapOpen: \" + hhmm);", StringComparison.Ordinal), iHtf = start.IndexOf("HtfStreams = new[] { 2 };", StringComparison.Ordinal);
 		int iDaily = start.IndexOf("NeedsDaily = true; DailyConfig.dataStream = 3;", StringComparison.Ordinal), iOwn = start.IndexOf("DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;", StringComparison.Ordinal);

@@ -1053,7 +1053,7 @@ namespace PowerLanguage.Strategy
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) newDay(day);
 
-			double tick = tickSize();
+			double tick = orderTick();   // rev 1.3 §4.14.2 item 1: order prices use MinMove / PriceScale
 			bool h60 = false;
 			if (!m_noSeries)
 			{
@@ -1295,23 +1295,24 @@ namespace PowerLanguage.Strategy
 		private void armTrigger(Av01Side a, double trigger, double pivotPrice, DateTime pivotTime, double tick)
 		{
 			if (ControlMode == EControlMode.ShiftLevels) { trigger = controlAdjustLevel(trigger); pivotPrice = controlAdjustLevel(pivotPrice); }
+			trigger = roundPx(EPriceRole.StopEntry, a.Side > 0, trigger);   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way (after any ShiftLevels control)
 			double atr = dailyAtr20();
 			if (double.IsNaN(atr))
 			{
 				skip("filter-warmup", "side(" + a.Side + ") ATR20d not ready: no trigger");
 				return;
 			}
-			double structural = _Av01Rules.StructuralStop(a.Side, pivotPrice, tick);
+			double structural = roundPx(EPriceRole.Stop, a.Side > 0, _Av01Rules.StructuralStop(a.Side, pivotPrice, tick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
 			double swingFloor = a.Side > 0 ? SwingFloorAtr20dLong : SwingFloorAtr20dShort;
-			double widened = _Av01Rules.Widen(a.Side, trigger, structural, _Av01Rules.MinStopDistance(swingFloor, atr, m_floorTicks * tick));
+			double widened = roundPx(EPriceRole.Stop, a.Side > 0, _Av01Rules.Widen(a.Side, trigger, structural, _Av01Rules.MinStopDistance(swingFloor, atr, m_floorTicks * tick)));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			if (!(a.Side * (trigger - widened) > 0) || double.IsNaN(widened))
 			{
 				skip("invalid-stop", "side(" + a.Side + ") trigger(" + _Av01Rules.Num(trigger) + ") stop(" + _Av01Rules.Num(widened) + ")");
 				return;
 			}
 			a.Trigger = trigger; a.PivotPx = pivotPrice; a.PivotTime = pivotTime; a.Structural = structural; a.Widened = widened;
-			a.T1 = TargetMode == ETargetMode.SwingHigh ? a.AnchorPx : double.NaN;
+			a.T1 = TargetMode == ETargetMode.SwingHigh ? roundPx(EPriceRole.Target, a.Side > 0, a.AnchorPx) : double.NaN;   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			a.Pending = true; a.Sized = false; a.Qty = 0;
 			logSignal("AV01", a.Side, trigger, widened, signalContext(a), true);
 		}
@@ -1490,7 +1491,7 @@ namespace PowerLanguage.Strategy
 			ctx["avwap"] = _Av01Rules.Num(a.Av.Value);
 			ctx["fakeAnchorAvwap"] = _Av01Rules.Num(fakeAnchorAvwap(a));
 			ctx["smaCtrl"] = _Av01Rules.Num(a.Av.Sma);
-			ctx["delta60"] = _Av01Rules.Num(_Av01Rules.Delta60(tickSize(), m_atr60.Value));
+			ctx["delta60"] = _Av01Rules.Num(_Av01Rules.Delta60(orderTick(), m_atr60.Value));
 			ctx["spell"] = a.Count.ToString(CultureInfo.InvariantCulture);
 			ctx["filter"] = fd + " " + f;
 			ctx["pivot"] = _Av01Rules.Num(a.PivotPx);
@@ -1734,14 +1735,14 @@ namespace PowerLanguage.Strategy
 					{
 						m_addLastPivotTime = Bars.Time[0];
 						double addMinR = m_side > 0 ? AddMinRLong : AddMinRShort;
-						double trig = _Av01Rules.TriggerPrice(m_side, Bars.High[0], Bars.Low[0], tick);
+						double trig = roundPx(EPriceRole.StopEntry, m_side > 0, _Av01Rules.TriggerPrice(m_side, Bars.High[0], Bars.Low[0], tick));   // GX spec rev 1.3 §4.14.4 step 1 (adds too): the add stop entry the harder way and its stop candidate away from it, before the add risk check
 						if (!_Av01Rules.AddProfitGateOk(m_side, Bars.Close[0], StrategyInfo.AvgEntryPrice, addMinR, m_oneR))
 						{
 							skip("add-profit", "side(" + m_side + ") add(" + (m_addCount + 1) + ") close(" + _Av01Rules.Num(Bars.Close[0]) + ") avgEntry(" + _Av01Rules.Num(StrategyInfo.AvgEntryPrice) + ") AddMinR(" + _Av01Rules.Num(addMinR) + ") R(" + _Av01Rules.Num(m_oneR) + ")");
 							return;
 						}
 						EAv01AddStopMode asm = AddStopMode == EAddStopMode.KeepCurrent ? EAv01AddStopMode.KeepCurrent : EAv01AddStopMode.RaiseToAddLow;
-						double candStop = _Av01Rules.AddStopCandidate(m_side, asm, p.Stop, pv.price, tick);
+						double candStop = roundPx(EPriceRole.Stop, m_side > 0, _Av01Rules.AddStopCandidate(m_side, asm, p.Stop, pv.price, tick));
 						if (SizingMode == ESizingMode.ThreeCap && !_Av01Rules.AddOpenRiskOk(m_side, Math.Abs(pos), StrategyInfo.AvgEntryPrice, AddContracts, trig, candStop, bpv(), equityNow(), RiskPct))
 						{
 							skip("add-risk", "side(" + m_side + ") add(" + (m_addCount + 1) + ") risk$ exceeds RiskPct(" + _Av01Rules.Num(RiskPct) + ") x equity(" + _Av01Rules.Num(equityNow()) + ")");
@@ -1830,7 +1831,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") anchorK(" + _Av01Rules.Num(AnchorKLong) + "/" + _Av01Rules.Num(AnchorKShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") anchorK(" + _Av01Rules.Num(AnchorKLong) + "/" + _Av01Rules.Num(AnchorKShort)
 				+ ") signalTf(" + SignalTf + ") targetMode(" + TargetMode + ") spell(" + BarsBelowMinLong + "/" + BarsAboveMinShort + ") trendFilter(" + TrendFilter
 				+ ") swingFloorAtr20d(" + _Av01Rules.Num(SwingFloorAtr20dLong) + "/" + _Av01Rules.Num(SwingFloorAtr20dShort)
 				+ ") maxHold(" + MaxHoldSessions + " sessions) rollFlatten(" + RollFlattenSessions + ") trailOffset(" + TrailOffsetTicksLong + "/" + TrailOffsetTicksShort + ") singleLot(" + SingleLotMode

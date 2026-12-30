@@ -650,14 +650,14 @@ namespace PowerLanguage.Strategy
 		/// sizer, then exitPlan and the market Send in the same CalcBar. Every skip here uses the day's attempt.</summary>
 		private void entry(DateTime day, DateTime et, int side, double c, double vah, double val, double poc, double atr, double rthOpen)
 		{
-			double tick = tickSize(), avwap = m_day.Daily.Value;
+			double tick = orderTick(), avwap = m_day.Daily.Value;
 			var ctx = new Dictionary<string, string> { { "vah", _Sw05Rules.Num(vah) }, { "val", _Sw05Rules.Num(val) }, { "poc", _Sw05Rules.Num(poc) }, { "atr20d", _Sw05Rules.Num(atr) }, { "rthOpen", _Sw05Rules.Num(rthOpen) },
 				{ "avwap", _Sw05Rules.Num(avwap) }, { "hold", HoldSessions.ToString(CultureInfo.InvariantCulture) }, { "exitMode", ExitMode.ToString() } };
 			string time = et.TimeOfDay.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
 			if (m_day.AttemptUsed) { logSkip("attempt-used", "side(" + side + ") at " + time + " ET: the day's one attempt is already used"); return; }
 			ensureFloor();
-			double structural = _Sw05Rules.Stop(side, vah, val);
-			double widened = _Sw05Rules.Widen(side, c, structural, m_floorTicks * tick);
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Sw05Rules.Stop(side, vah, val));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Sw05Rules.Widen(side, c, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			if (journalOn())
 				trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") time(" + time + " ET) entry(" + _Sw05Rules.Num(c) + ") stop(" + _Sw05Rules.Num(widened) + ") structural(" + _Sw05Rules.Num(structural) + ") hold(" + HoldSessions + ") exitMode(" + ExitMode + ")");
 			if (!_Sw05Rules.SideAllowed(Side == ESide.LongOnly, Side == ESide.ShortOnly, side)) { m_day.Spend(); logSkip("side-off", "Side(" + Side + ") blocks side(" + side + "): the day is used"); signal(side, c, double.NaN, ctx, false); return; }
@@ -706,7 +706,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];   // the decision bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (hold deadline, news window)
@@ -812,7 +812,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG rules(" + RulesVersion + ") side(" + Side + ") exitMode(" + ExitMode + ") compositeSessions(" + CompositeSessions + ") firstHourMinutes(" + FirstHourMinutes
+			trace(ETraceLevel.Info, ID + " CFG rules(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") exitMode(" + ExitMode + ") compositeSessions(" + CompositeSessions + ") firstHourMinutes(" + FirstHourMinutes
 				+ ") decision(" + decisionTime().ToString(@"hh\:mm", CultureInfo.InvariantCulture) + " ET) gapAtr(" + _Sw05Rules.Num(GapAtrLong) + "/" + _Sw05Rules.Num(GapAtrShort) + ") holdSessions(" + HoldSessions
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") daily(Data2) session(HoldOvernight, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin("
 				+ (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Sw05Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

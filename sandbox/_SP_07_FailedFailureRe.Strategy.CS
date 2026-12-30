@@ -371,7 +371,8 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double trigger, double stop, double tick)
 		{
 			if (double.IsNaN(stop)) return false;
-			return side > 0 ? stop <= trigger - tick + 1e-9 : stop >= trigger + tick - 1e-9;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= trigger - tick + tol : stop >= trigger + tick - tol;
 		}
 
 		/// <summary>Section 5 / 5a: target = trigger + TargetWidthLong x W (short: trigger - TargetWidthShort x W).</summary>
@@ -867,7 +868,7 @@ namespace PowerLanguage.Strategy
 		private void sideBar(_Sp07Side s, DateTime day, TimeSpan closeEt, bool prevOk, double prevLow, double prevHigh)
 		{
 			int side = s.Side;
-			double tick = tickSize();
+			double tick = orderTick();
 			// Steps 3-5 on a stored failure first: the re-break and HL use later bars only.
 			if (s.HasFailure && !(s.FailTime == m_bEnd && s.FailDay == m_bDay))
 			{
@@ -924,7 +925,7 @@ namespace PowerLanguage.Strategy
 			}
 			if (!_Sp07Rules.HlBar(side, prevOk, m_bL, m_bH, prevLow, prevHigh, s.Edge)) return;
 			s.HlFound = true; s.HlLow = m_bL; s.HlHigh = m_bH; s.HlBlocked = false;
-			s.Trigger = _Sp07Rules.Trigger(side, m_bH, m_bL, tickSize());
+			s.Trigger = roundPx(EPriceRole.StopEntry, side > 0, _Sp07Rules.Trigger(side, m_bH, m_bL, orderTick()));   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way
 			if (journalOn())
 				trace(ETraceLevel.Journal, ID + " HL time(" + _Sp07Rules.Clock(m_bEnd.TimeOfDay) + ") side(" + side + ") low(" + _Sp07Rules.Num(m_bL) + ") high(" + _Sp07Rules.Num(m_bH) + ") trigger(" + _Sp07Rules.Num(s.Trigger) + ")");
 			tryArm(s, day, closeEt);
@@ -934,7 +935,7 @@ namespace PowerLanguage.Strategy
 		private void tryArm(_Sp07Side s, DateTime day, TimeSpan closeEt)
 		{
 			int side = s.Side;
-			double tick = tickSize(), trigger = s.Trigger;
+			double tick = orderTick(), trigger = s.Trigger;
 			string what = "side(" + side + ") trigger(" + _Sp07Rules.Num(trigger) + ") at " + _Sp07Rules.Clock(closeEt) + " ET";
 			if (m_armed) return;
 			if (StrategyInfo.MarketPosition != 0) { logSkip("position-open", what + ": position open, not armed"); return; }
@@ -946,12 +947,12 @@ namespace PowerLanguage.Strategy
 			if (!entryOpen()) { logSkip("entry-cutoff", what + ": entry cut-off passed, not armed, attempt kept"); s.HlBlocked = true; return; }
 			if (_Sp07Rules.SideOff(side, Side != ESide.ShortOnly, Side != ESide.LongOnly)) { spend(s); logSkip("side-off", what + " blocked by Side(" + Side + "): attempt and failure used"); return; }
 			if (_Sp07Rules.TriggerPassed(side, Bars.Close[0], trigger)) { spend(s); logSkip("trigger-passed", what + ": close(" + _Sp07Rules.Num(Bars.Close[0]) + ") already at or beyond the trigger: attempt and failure used"); return; }
-			double structural = _Sp07Rules.StructuralStop(side, s.FailExtreme, tick);
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Sp07Rules.StructuralStop(side, s.FailExtreme, tick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
 			if (!_Sp07Rules.StopOk(side, trigger, structural, tick)) { spend(s); logSkip("stop-beyond-entry", what + ": stop(" + _Sp07Rules.Num(structural) + ") not at least 1 tick beyond the trigger: attempt and failure used"); return; }
-			double target = _Sp07Rules.Target(side, trigger, side > 0 ? TargetWidthLong : TargetWidthShort, s.W);
+			double target = roundPx(EPriceRole.Target, side > 0, _Sp07Rules.Target(side, trigger, side > 0 ? TargetWidthLong : TargetWidthShort, s.W));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			if (!_Sp07Rules.TargetOk(side, trigger, target, tick)) { spend(s); logSkip("no-target", what + ": target(" + _Sp07Rules.Num(target) + ") not at least 1 tick beyond the trigger: attempt and failure used"); return; }
 			ensureFloor();
-			double widened = _Sp07Rules.Widen(side, trigger, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Sp07Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			int q = proposeSize(side, trigger, structural, widened);
 			m_book.AttemptUsed = true;                                  // the attempt is used when the stop is first armed
 			if (q < 1)
@@ -1070,7 +1071,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market()
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = m_structural; mkt.SignalLow = m_sigLow; mkt.SignalHigh = m_sigHigh;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);
@@ -1142,7 +1143,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") RebreakWindow(" + RebreakWindow + ") delta(max(" + DeltaMinTicksLong + "/" + DeltaMinTicksShort + " ticks, "
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") RebreakWindow(" + RebreakWindow + ") delta(max(" + DeltaMinTicksLong + "/" + DeltaMinTicksShort + " ticks, "
 				+ _Sp07Rules.Num(DeltaAtrLong) + "/" + _Sp07Rules.Num(DeltaAtrShort) + " x ATR5)) targetWidth(" + _Sp07Rules.Num(TargetWidthLong) + "/" + _Sp07Rules.Num(TargetWidthShort) + " x W) floorTicks(" + m_floorTicks
 				+ ") roll(" + RollDetection + ") session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off")
 				+ ") sizing(" + SizingMode + " risk " + _Sp07Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

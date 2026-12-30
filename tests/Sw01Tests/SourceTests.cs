@@ -51,7 +51,7 @@ static partial class Program
 
 		// Cost floor (Ettienne 2026-12-20): optionalCostFloor(1) once per run, reset in resetRun; the stop widening uses the stored ticks.
 		Check(Count(code, "optionalCostFloor(") == 1 && code.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }") && Method(code, "private void resetRun()").Contains("m_floorResolved = false;")
-			&& code.Contains("_Sw01Rules.Widen(side, trigger, structural, m_floorTicks * tickSize())") && !code.Contains("requireCostFloor("), "cost floor: optionalCostFloor(1) resolved once per run (no-cost row = one startup Warning, stop unchanged), m_floorResolved reset in resetRun");
+			&& code.Contains("_Sw01Rules.Widen(side, trigger, structural, m_floorTicks * orderTick())") && !code.Contains("requireCostFloor("), "cost floor: optionalCostFloor(1) resolved once per run (no-cost row = one startup Warning, stop unchanged), m_floorResolved reset in resetRun");
 
 		// Intra-bar order (section 4, B2).
 		string calc = Method(code, "protected override void CalcBar()");

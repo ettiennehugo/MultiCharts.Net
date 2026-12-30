@@ -490,7 +490,7 @@ namespace PowerLanguage.Strategy
 				logSkip("setup-crosses-roll", "date " + dayText(m_day) + ": the below days and the reclaim day span a roll splice (first below bar " + m_setup.FirstBelowBar + ", bar " + Bars.FullSymbolData.Current + ")");
 				m_setup.Reset(); return;
 			}
-			m_structural = _A214Rules.StructuralStop(m_setup.LowBelow, StopAtrBuffer, atr);   // Rev 1.1 G8: no cost-floor widening at the signal close
+			m_structural = roundPx(EPriceRole.Stop, true, _A214Rules.StructuralStop(m_setup.LowBelow, StopAtrBuffer, atr));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop down (long only)   // Rev 1.1 G8: no cost-floor widening at the signal close
 			m_setup.Reset();
 			m_pending = true; m_pendingDay = DateTime.MinValue;   // the new trading date is set by openEntry
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SIGNAL date(" + dayText(m_day) + ") close(" + _A214Rules.Num(close) + ") stop(" + _A214Rules.Num(m_structural) + ") pendingNextOpen");
@@ -511,9 +511,9 @@ namespace PowerLanguage.Strategy
 			if (et.Date != day.Date || et.TimeOfDay < m_rthStart) return;   // still the evening or the overnight session
 			m_pending = false;
 			string time = et.TimeOfDay.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
-			double px = Bars.Close[0], tick = tickSize();   // the pre-open price
+			double px = Bars.Close[0], tick = orderTick();   // the pre-open price
 			ensureFloor();
-			double widened = _A214Rules.Widen(px, m_structural, m_floorTicks * tick);   // Rev 1.1 G8: widened once, from the planned entry at the open
+			double widened = roundPx(EPriceRole.Stop, true, _A214Rules.Widen(px, m_structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded   // Rev 1.1 G8: widened once, from the planned entry at the open
 			if (!_A214Rules.StopBeyondEntryOk(px, widened))
 			{
 				logSkip("stop-beyond-entry", "day " + dayText(day) + " " + time + " ET: the pre-open price " + _A214Rules.Num(px) + " is at or below the widened stop " + _A214Rules.Num(widened));
@@ -536,7 +536,7 @@ namespace PowerLanguage.Strategy
 				logSkip("size-0", "day " + dayText(day) + " " + time + " ET: entry(" + _A214Rules.Num(px) + ") widenedStop(" + _A214Rules.Num(widened) + ") risk$/ct(" + _A214Rules.Num((px - widened) * bpv()) + ") (see the SIZE line for the binding cap)");
 				return;
 			}
-			double target = _A214Rules.Target(px, widened, TargetR);
+			double target = roundPx(EPriceRole.Target, true, _A214Rules.Target(px, widened, TargetR));   // GX spec rev 1.3 §4.14.4 step 5: the target up
 			configureGx(target - px);
 			double gxStop = exitPlan(true, px, widened, q, market(widened), "A214LE");
 			if (double.IsNaN(gxStop)) { logSkip("plan-rejected", "day " + dayText(day) + " " + time + " ET: GX exitPlan rejected the plan"); return; }
@@ -569,7 +569,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double widened)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = widened; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes
@@ -660,7 +660,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG rules(" + RulesVersion + ") DaysBelow(" + daysBelow() + ") stopAtrBuffer(" + _A214Rules.Num(StopAtrBuffer) + ") targetR(" + _A214Rules.Num(TargetR)
+			trace(ETraceLevel.Info, ID + " CFG rules(" + RulesVersion + ")" + tickCfgFields() + " DaysBelow(" + daysBelow() + ") stopAtrBuffer(" + _A214Rules.Num(StopAtrBuffer) + ") targetR(" + _A214Rules.Num(TargetR)
 				+ ") MaxHoldSessions(" + MaxHoldSessions + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") daily(Data2) session(HoldOvernight) side(long only) family(" + PortfolioFamily + ")");
 		}
 
