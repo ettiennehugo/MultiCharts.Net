@@ -36,7 +36,7 @@ namespace PowerLanguage.Strategy
 	//
 	// ## 5. Timing
 	// Signal evaluated: closed Data1 bars (zone creation on bar c, arms on bars after c)
-	// Order sent: Arm A buy stop at the test bar close; Arm B buy limit at the zone middle (tick-rounded; a half tick rounds up, D-10 rev 1.6 §4.3)
+	// Order sent: Arm A buy stop at the test bar close; Arm B buy limit at the zone middle rounded down to the tick (the harder way, GX spec rev 1.4 §4.14.3; a half tick no longer rounds up)
 	// Can fill: the bar after it is sent, or any later bar it is resent for
 	//
 	// ## 6. Position and re-entry
@@ -383,19 +383,6 @@ namespace PowerLanguage.Strategy
 		public static int orderValidity(int entryValidBars, int zoneMaxBars, int barsSinceCreation)
 		{
 			return Math.Max(0, Math.Min(entryValidBars, zoneMaxBars - barsSinceCreation + 1));
-		}
-
-		/// <summary>D-10 §4.3 Arm B (rev 1.6): the zone middle rounded to the nearest tick. A half tick rounds toward the side price arrives
-		/// from, so SE mirrors LE: buy (LE) up toward zHi, !buy (SE) down toward zLo.</summary>
-		public static double midZone(bool buy, double zLo, double zHi, double tick)
-		{
-			double mid = (zLo + zHi) / 2;
-			if (!(tick > 0)) return mid;
-			double x = mid / tick;
-			double below = Math.Floor(x), frac = x - below;   // frac in [0, 1)
-			if (frac > 0.5) return (below + 1) * tick;
-			if (frac < 0.5) return below * tick;
-			return (buy ? below + 1 : below) * tick;   // exactly half a tick: LE up, SE down
 		}
 
 		/// <summary>D-10 §4.4: structural stop beyond the zone extreme. LE: zLo - StopBufferTicks x tick; SE: zHi + StopBufferTicks x tick.</summary>
@@ -746,11 +733,13 @@ namespace PowerLanguage.Strategy
 			if (!IsRth()) { logSkip("not RTH", _POCPullbackLELX.skipDetail("time(" + Bars.Time[0].ToString("yyyy-MM-dd HH:mm", ci) + ")", double.NaN, "RTH only")); return; }
 			if (entryCutoff()) return;
 			int arm = m_sigArm;
-			double tick = tickSize();
-			double entry = arm == 1 ? Bars.Close[0] : midZone(BUY, m_zLo, m_zHi, tick);
-			double structural = sicStructuralStop(BUY, m_zLo, m_zHi, StopBufferTicks, tick);
-			if (!_POCPullbackLELX.stopBeyondEntry(BUY, entry, structural)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail("entry stop side", double.NaN, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }
-			double widened = _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tick);
+			double tick = orderTick();   // GX spec rev 1.4 §4.14.2 item 1: the MinMove / PriceScale order-price tick (never the profile tick)
+			double entry = arm == 1 ? roundPx(EPriceRole.StopEntry, BUY, Bars.Close[0]) : roundPx(EPriceRole.LimitEntry, BUY, (m_zLo + m_zHi) / 2);   // GX spec rev 1.4 §4.14.4 step 1: Arm A stop entry at the close (StopEntry); Arm B limit at the raw zone middle (zLo + zHi) / 2 rounded the harder way (LimitEntry: LE down, SE up; replaces the D-10 rev 1.6 §4.3 half-tick rule, Ettienne 2026-12-29)
+			double structural = roundPx(EPriceRole.Stop, BUY, sicStructuralStop(BUY, m_zLo, m_zHi, StopBufferTicks, tick));   // GX spec rev 1.4 §4.14.4 step 2: Stop role, away from the entry
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk (at least 1 tick beyond the planned entry, tolerance 1e-6 x tick) on the rounded structural stop
+			if (!_POCPullbackLELX.stopOk(BUY, entry, structural, tick)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail(BUY, entry, structural, "structural", Bars.Info.BigPointValue, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }
+			double widened = roundPx(EPriceRole.Stop, BUY, _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tick));   // GX spec rev 1.4 §4.14.4 step 3: widen, then re-round (Stop role)
+			if (!_POCPullbackLELX.stopOk(BUY, entry, widened, tick)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail(BUY, entry, widened, "widened", Bars.Info.BigPointValue, "CostFloorTicks=" + m_floorTicks.ToString(CultureInfo.InvariantCulture))); return; }
 			int validity = orderValidity(EntryValidBars, ZoneMaxBars, Bars.CurrentBar - m_zC);
 			if (RecalcPending) { noteSkip("flow recalc pending"); return; }
 			int q = proposeSize(BUY ? 1 : -1, entry, structural, widened);   // q < 1: the sizer logged "size 0 (<bind>)" itself
@@ -790,7 +779,7 @@ namespace PowerLanguage.Strategy
 		private double riskNow(double entry, double structural)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(structural) || !m_floorResolved) return double.NaN;
-			return _POCPullbackLELX.riskPerContract(entry, _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tickSize()), Bars.Info.BigPointValue);
+			return _POCPullbackLELX.riskPerContract(entry, roundPx(EPriceRole.Stop, BUY, _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, orderTick())), Bars.Info.BigPointValue);   // GX spec rev 1.4 §4.14.4: risk$/ct at the rounded widened stop
 		}
 
 		/// <summary>D-10 §2.6 item 5 / §2.7: arm embedded GX on every bar the entry is live. GX widens to the same floor, sends the fill-bar stop.</summary>
@@ -816,7 +805,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize();
+			mkt.Tick = orderTick();
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
@@ -845,7 +834,7 @@ namespace PowerLanguage.Strategy
 			GxConfig.ControlExitBarsH1 = ControlExitBarsH1; GxConfig.ControlExitBarsD1 = ControlExitBarsD1;
 			int n = ExitSession.ControlBars(GxConfig, mkt, out mapped, out warn);
 			CultureInfo ci = CultureInfo.InvariantCulture;
-			trace(ETraceLevel.Info, "CFG " + ID + " _StackedImblContLELX side(" + (BUY ? "long" : "short") + ") tf(" + mkt.ResolutionLabel + ")"
+			trace(ETraceLevel.Info, "CFG " + ID + " _StackedImblContLELX side(" + (BUY ? "long" : "short") + ") tf(" + mkt.ResolutionLabel + ")" + tickCfgFields()
 				+ " data2(" + (IsExist(2) ? "daily" : "missing") + ") data3(" + (IsExist(3) ? BarsOfData(3).Info.Name : "none") + ")"
 				+ " profile(default src=" + DevelopingSource.ToString() + " window=" + OwnProfileWindow.ToString() + " ds=" + DevProfileDataStream.ToString(ci) + ")"
 				+ " htfVwap(" + htf + ") flow(on src=" + FlowSource.ToString() + " minQ=" + MinFlowQuality.ToString() + " reset=" + CvdReset.ToString() + ") floor(" + floor + ")"

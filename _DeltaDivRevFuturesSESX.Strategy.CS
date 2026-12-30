@@ -591,7 +591,7 @@ namespace PowerLanguage.Strategy
 		{
 			CultureInfo ci = CultureInfo.InvariantCulture;
 			int k = PivotStrength, prevAgo = m_candPrevAgo;
-			double tick = tickSize();
+			double tick = orderTick();   // GX spec rev 1.4 §4.14.2 item 1: the MinMove / PriceScale order-price tick (never the profile tick)
 			double swingHigh = m_candSwingHigh, prevHigh = m_candPrevHigh;
 			if (!stallOrHigherHigh(swingHigh, prevHigh, EqualHighTicks, tick))
 			{
@@ -652,16 +652,19 @@ namespace PowerLanguage.Strategy
 			}
 			if (rollOn(1)) { logSkip("roll day", _POCPullbackLELX.skipDetail("Data1 is on a roll: no entry", double.NaN, "RollDetection=" + RollDetectionText(RollDetection))); return; }   // D-10 §2.9: the detail ends with risk$/ct(..) rule(..)
 			if (entryCutoff()) return;
-			double entry = close;
-			double structural = ddrStructuralStop(swingHigh, StopBufferTicks, tick);
-			if (!_POCPullbackLELX.stopBeyondEntry(BUY, entry, structural)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail("entry stop side", double.NaN, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }
-			double widened = _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tick);
+			double entry = close;   // GX spec rev 1.4 §4.14.3: a market entry carries no order price; its planned entry is the bar close, already on the grid
+			double structural = roundPx(EPriceRole.Stop, BUY, ddrStructuralStop(swingHigh, StopBufferTicks, tick));   // GX spec rev 1.4 §4.14.4 step 2: Stop role, away from the entry
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk (at least 1 tick beyond the planned entry, tolerance 1e-6 x tick) on the rounded structural stop
+			if (!_POCPullbackLELX.stopOk(BUY, entry, structural, tick)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail(BUY, entry, structural, "structural", Bars.Info.BigPointValue, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }
+			double widened = roundPx(EPriceRole.Stop, BUY, _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tick));   // GX spec rev 1.4 §4.14.4 step 3: widen, then re-round (Stop role)
+			if (!_POCPullbackLELX.stopOk(BUY, entry, widened, tick)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail(BUY, entry, widened, "widened", Bars.Info.BigPointValue, "CostFloorTicks=" + m_floorTicks.ToString(CultureInfo.InvariantCulture))); return; }
 			double risk = _POCPullbackLELX.riskPerContract(entry, widened, Bars.Info.BigPointValue);
 			double targetPts = double.NaN;
 			if (TargetMode == EDdrTarget.Structural)
 			{
 				double level;
 				if (!structuralLevel(entry, widened - entry, risk, out level)) return;
+				level = roundPx(EPriceRole.Target, BUY, level);   // GX spec rev 1.4 §4.14.4 step 5: Target role, away from the entry (only moves it further past the hurdle)
 				targetPts = entry - level;
 			}
 			if (RecalcPending) { noteSkip("flow recalc pending"); return; }
@@ -706,7 +709,7 @@ namespace PowerLanguage.Strategy
 			level = structuralTarget(entry, riskDistance, TargetR, levels);
 			if (double.IsNaN(level))
 			{
-				logSkip("no target clears hurdle", _POCPullbackLELX.skipDetail("levels(" + levels.Count.ToString(ci) + ") needTicks(" + _POCPullbackLELX.ticksOf(TargetR * riskDistance, tickSize()).ToString(ci) + ")", risk, "TargetR=" + _POCPullbackLELX.px(TargetR)));
+				logSkip("no target clears hurdle", _POCPullbackLELX.skipDetail("levels(" + levels.Count.ToString(ci) + ") needTicks(" + _POCPullbackLELX.ticksOf(TargetR * riskDistance, orderTick()).ToString(ci) + ")", risk, "TargetR=" + _POCPullbackLELX.px(TargetR)));
 				return false;
 			}
 			return true;
@@ -753,7 +756,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize();
+			mkt.Tick = orderTick();
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
@@ -783,7 +786,7 @@ namespace PowerLanguage.Strategy
 			int n = ExitSession.ControlBars(GxConfig, mkt, out mapped, out warn);
 			CultureInfo ci = CultureInfo.InvariantCulture;
 			bool own = TargetMode == EDdrTarget.Structural;
-			trace(ETraceLevel.Info, "CFG " + ID + " _DeltaDivRevFuturesSESX side(" + (BUY ? "long" : "short") + ") tf(" + mkt.ResolutionLabel + ")"
+			trace(ETraceLevel.Info, "CFG " + ID + " _DeltaDivRevFuturesSESX side(" + (BUY ? "long" : "short") + ") tf(" + mkt.ResolutionLabel + ")" + tickCfgFields()
 				+ " data2(" + (IsExist(2) ? "daily" : "missing") + ") data3(" + (IsExist(3) ? BarsOfData(3).Info.Name : "none") + ")"
 				+ " profile(" + (own ? "own-rth" : "default") + " src=" + DevelopingSource.ToString() + " window=" + OwnProfileWindow.ToString() + " ds=" + DevProfileDataStream.ToString(ci) + ")"
 				+ " htfVwap(" + htf + ") flow(on src=" + FlowSource.ToString() + " minQ=" + MinFlowQuality.ToString() + " reset=" + CvdReset.ToString() + ") floor(" + floor + ")"
