@@ -90,9 +90,17 @@ static partial class Program
 		// a widened stop from an ES 14-tick floor stays 14 ticks and on the grid; a POC limit at an off-grid POC rounds the harder way
 		Check(TickGrid.Round(EPriceRole.Stop, true, 5003.0 - 14 * 0.25, 0.25) == 4999.5 && TickGrid.Round(EPriceRole.LimitEntry, true, 5000.13, 0.25) == 5000.0 && TickGrid.Round(EPriceRole.LimitEntry, false, 5000.13, 0.25) == 5000.25,
 			"TR3 widened stop on the grid; an off-grid POC limit: buy down, sell up");
-		// SIC Arm B: the D-10 nearest-tick mid-zone (n x tick in double) is cleaned onto the decimal grid with no value change
-		Check(TickGrid.Round(EPriceRole.LimitEntry, true, 19999 * 0.25, 0.25) == 4999.75 && TickGrid.Round(EPriceRole.LimitEntry, true, 108437 * 0.00001, 0.00001) == 1.08437,
-			"TR3 SIC mid-zone n x tick snaps to its own grid step");
+		// SIC Arm B (audit of #324): the raw zone middle rounds the harder way, LE (buy limit) down, SE (sell limit) up; the old D-10 rev 1.6 midZone
+		// rounded a half tick LE up / SE down (old values in the comments)
+		Func<bool, double, double, double> mz = (buy, lo, hi) => TickGrid.Round(EPriceRole.LimitEntry, buy, (lo + hi) / 2, 0.25);
+		Check(mz(true, 4999.0, 5000.0) == 4999.5 && mz(false, 4999.0, 5000.0) == 4999.5 && mz(true, 4999.0, 4999.5) == 4999.25 && mz(false, 4999.0, 4999.5) == 4999.25,
+			"TR3 SIC mid-zone on a tick (even-tick zone): unchanged, both sides the same");
+		Check(mz(true, 4999.0, 4999.75) == 4999.25 && mz(false, 4999.0, 4999.75) == 4999.5, "TR3 SIC mid-zone half tick, 3-tick zone: LE 4999.25 (was 4999.5), SE 4999.5 (was 4999.25)");
+		Check(mz(true, 4999.0, 4999.25) == 4999.0 && mz(false, 4999.0, 4999.25) == 4999.25, "TR3 SIC mid-zone half tick, 1-tick zone: LE 4999.0 (was 4999.25), SE 4999.25 (was 4999.0)");
+		Check(mz(true, 4999.0, 5000.25) == 4999.5 && mz(false, 4999.0, 5000.25) == 4999.75, "TR3 SIC mid-zone half tick, 5-tick zone: LE 4999.5 (was 4999.75), SE 4999.75 (was 4999.5)");
+		Check(mz(true, -5.0, -4.75) == -5.0 && mz(false, -5.0, -4.75) == -4.75, "TR3 SIC mid-zone negative prices: LE -5.0 (was -4.75), SE -4.75 (was -5.0)");
+		Check(TickGrid.Round(EPriceRole.LimitEntry, true, (1.08435 + 1.0844) / 2, 0.00005) == 1.08435 && TickGrid.Round(EPriceRole.LimitEntry, false, (1.08435 + 1.0844) / 2, 0.00005) == 1.0844,
+			"TR3 SIC mid-zone half tick on a 6E 0.00005 tick: buy down, sell up");
 
 		string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
 		string gx = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "_GenericExit.Strategy.CS"));

@@ -36,7 +36,7 @@ namespace PowerLanguage.Strategy
 	//
 	// ## 5. Timing
 	// Signal evaluated: closed Data1 bars (zone creation on bar c, arms on bars after c)
-	// Order sent: Arm A buy stop at the test bar close; Arm B buy limit at the zone middle (tick-rounded; a half tick rounds up, D-10 rev 1.6 §4.3)
+	// Order sent: Arm A buy stop at the test bar close; Arm B buy limit at the zone middle rounded down to the tick (the harder way, GX spec rev 1.4 §4.14.3; a half tick no longer rounds up)
 	// Can fill: the bar after it is sent, or any later bar it is resent for
 	//
 	// ## 6. Position and re-entry
@@ -383,19 +383,6 @@ namespace PowerLanguage.Strategy
 		public static int orderValidity(int entryValidBars, int zoneMaxBars, int barsSinceCreation)
 		{
 			return Math.Max(0, Math.Min(entryValidBars, zoneMaxBars - barsSinceCreation + 1));
-		}
-
-		/// <summary>D-10 §4.3 Arm B (rev 1.6): the zone middle rounded to the nearest tick. A half tick rounds toward the side price arrives
-		/// from, so SE mirrors LE: buy (LE) up toward zHi, !buy (SE) down toward zLo.</summary>
-		public static double midZone(bool buy, double zLo, double zHi, double tick)
-		{
-			double mid = (zLo + zHi) / 2;
-			if (!(tick > 0)) return mid;
-			double x = mid / tick;
-			double below = Math.Floor(x), frac = x - below;   // frac in [0, 1)
-			if (frac > 0.5) return (below + 1) * tick;
-			if (frac < 0.5) return below * tick;
-			return (buy ? below + 1 : below) * tick;   // exactly half a tick: LE up, SE down
 		}
 
 		/// <summary>D-10 §4.4: structural stop beyond the zone extreme. LE: zLo - StopBufferTicks x tick; SE: zHi + StopBufferTicks x tick.</summary>
@@ -747,7 +734,7 @@ namespace PowerLanguage.Strategy
 			if (entryCutoff()) return;
 			int arm = m_sigArm;
 			double tick = orderTick();   // GX spec rev 1.4 §4.14.2 item 1: the MinMove / PriceScale order-price tick (never the profile tick)
-			double entry = arm == 1 ? roundPx(EPriceRole.StopEntry, BUY, Bars.Close[0]) : roundPx(EPriceRole.LimitEntry, BUY, midZone(BUY, m_zLo, m_zHi, tick));   // GX spec rev 1.4 §4.14.4 step 1: Arm A stop entry, Arm B limit entry, the harder way
+			double entry = arm == 1 ? roundPx(EPriceRole.StopEntry, BUY, Bars.Close[0]) : roundPx(EPriceRole.LimitEntry, BUY, (m_zLo + m_zHi) / 2);   // GX spec rev 1.4 §4.14.4 step 1: Arm A stop entry at the close (StopEntry); Arm B limit at the raw zone middle (zLo + zHi) / 2 rounded the harder way (LimitEntry: LE down, SE up; replaces the D-10 rev 1.6 §4.3 half-tick rule, Ettienne 2026-12-29)
 			double structural = roundPx(EPriceRole.Stop, BUY, sicStructuralStop(BUY, m_zLo, m_zHi, StopBufferTicks, tick));   // GX spec rev 1.4 §4.14.4 step 2: Stop role, away from the entry
 			// GX spec rev 1.4 §4.14.4 step 4: StopOk (at least 1 tick beyond the planned entry, tolerance 1e-6 x tick) on the rounded structural stop
 			if (!_POCPullbackLELX.stopOk(BUY, entry, structural, tick)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail(BUY, entry, structural, "structural", Bars.Info.BigPointValue, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }

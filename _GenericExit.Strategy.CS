@@ -831,7 +831,7 @@ namespace PowerLanguage.Function
 			return GridStop(Effective.InitialStop, longSide, entry, mkt, Config);
 		}
 
-		/// <summary>Rev 1.3 §4.14.5: RawStop rounded with the Stop role (away from the entry), widened to the cost floor (Widen stays a pure
+		/// <summary>Rev 1.4 §4.14.5: RawStop rounded with the Stop role (away from the entry), widened to the cost floor (Widen stays a pure
 		/// distance function), then rounded again, on the absolute grid of mkt.Tick. Every EInitialStop mode, Percent and EntryProvided included.</summary>
 		public static double GridStop(EInitialStop mode, bool longSide, double entry, ExitMarket mkt, ExitConfig c)
 		{
@@ -912,7 +912,7 @@ namespace PowerLanguage.Function
 			return d;
 		}
 
-		/// <summary>Rev 1.3 §4.14.5: the level on the absolute grid, Target role (away from the entry; replaces the entry-anchored RoundAway here).</summary>
+		/// <summary>Rev 1.4 §4.14.5: the level on the absolute grid, Target role (away from the entry; replaces the entry-anchored RoundAway here).</summary>
 		public static double TriggerLevel(bool longSide, double entry, double distance, double tick)
 		{
 			double raw = longSide ? entry + distance : entry - distance;
