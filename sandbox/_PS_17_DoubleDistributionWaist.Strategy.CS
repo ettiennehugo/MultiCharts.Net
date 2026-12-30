@@ -404,7 +404,8 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double plannedEntry, double stop, double tick)
 		{
 			if (double.IsNaN(stop) || double.IsNaN(plannedEntry)) return false;
-			return side > 0 ? stop <= plannedEntry - tick + Eps : side < 0 && stop >= plannedEntry + tick - Eps;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= plannedEntry - tick + tol : side < 0 && stop >= plannedEntry + tick - tol;
 		}
 
 		/// <summary>Section 5: the target is at least 1 tick beyond the planned entry.</summary>
@@ -677,14 +678,16 @@ namespace PowerLanguage.Function
 
 		private void hl(_Ps17Bar b, Func<int, double, double, double, int> size)
 		{
-			double entry = _Ps17Rules.EntryPrice(Side, b.FiveHigh, b.FiveLow, Tick);
-			double structural = _Ps17Rules.StructuralStop(Side, Waist, OldPeak, StopFrac);
-			double widened = _Ps17Rules.Widen(Side, entry, structural, FloorTicks * Tick);
+			// GX spec rev 1.3 §4.14.4 steps 1-3: the stop entry the harder way (buy stop up, sell stop down), the structural and the widened stop away from it
+			bool lng = Side > 0;
+			double entry = TickGrid.Round(EPriceRole.StopEntry, lng, _Ps17Rules.EntryPrice(Side, b.FiveHigh, b.FiveLow, Tick), Tick);
+			double structural = TickGrid.Round(EPriceRole.Stop, lng, _Ps17Rules.StructuralStop(Side, Waist, OldPeak, StopFrac), Tick);
+			double widened = TickGrid.Round(EPriceRole.Stop, lng, _Ps17Rules.Widen(Side, entry, structural, FloorTicks * Tick), Tick);
 			StopPx = entry; Structural = structural; Widened = widened;
 			// AV-07 / VW-04 bug class: both stops against the planned entry, before any proposeSize
 			if (!_Ps17Rules.StopOk(Side, entry, structural, Tick) || !_Ps17Rules.StopOk(Side, entry, widened, Tick))
 			{ spend("stop-beyond-entry", "structural or widened stop not at least 1 tick beyond the HL stop entry: setup spent"); return; }
-			double target = _Ps17Rules.Target(Side, DevVahTarget, b.SessHigh, b.SessLow, b.DevVah, b.DevVal);
+			double target = TickGrid.Round(EPriceRole.Target, lng, _Ps17Rules.Target(Side, DevVahTarget, b.SessHigh, b.SessLow, b.DevVah, b.DevVal), Tick);   // step 5: away from the entry
 			if (!_Ps17Rules.TargetOk(Side, target, entry, Tick)) { spend("no-target", "target(" + _Ps17Rules.Num(target) + ", " + (DevVahTarget ? "DevVah" : "DistExtreme") + ") not at least 1 tick beyond the entry: setup spent"); return; }
 			Target = target;
 			int q = size(Side, entry, structural, widened);
@@ -917,7 +920,7 @@ namespace PowerLanguage.Strategy
 
 		private void syncBook()
 		{
-			m_bk.Tick = tickSize();
+			m_bk.Tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale (the rule book builds the stop-entry price from it)
 			m_bk.Bpv = bpv();
 			m_bk.FloorTicks = m_floorTicks;
 			m_bk.LongAllowed = Side != ESide.ShortOnly; m_bk.ShortAllowed = Side != ESide.LongOnly;
@@ -1109,7 +1112,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market_(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);
@@ -1176,7 +1179,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") Variant(" + Variant + ") WaistTolFrac(" + _Ps17Rules.Num(WaistTolFrac) + ") HlBars(" + HlBars
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") Variant(" + Variant + ") WaistTolFrac(" + _Ps17Rules.Num(WaistTolFrac) + ") HlBars(" + HlBars
 				+ ") StopFrac(" + _Ps17Rules.Num(StopFrac) + ") TargetMode(" + TargetMode + ") Side(" + Side + ") shape(ProfileMath " + _Ps17Rules.Num(ProfileMath.SHAPE_DOUBLE_PEAK) + "/" + _Ps17Rules.Num(ProfileMath.SHAPE_DOUBLE_VALLEY)
 				+ "/" + _Ps17Rules.Num(ProfileMath.SHAPE_DOUBLE_SEPARATION) + ") setupFrom(12:00 ET) waistSmooth(" + _Ps17Rules.SmoothRows + " rows) daily(Data" + AdvDataStream + " ADV20) newsExitMin("
 				+ (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") cutOffMin(" + NoEntryMinutesBeforeFlat + ") sizing(" + SizingMode + " risk " + _Ps17Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

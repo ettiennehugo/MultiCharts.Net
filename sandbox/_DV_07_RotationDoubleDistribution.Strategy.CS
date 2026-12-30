@@ -418,7 +418,8 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double plannedEntry, double stop, double tick)
 		{
 			if (double.IsNaN(stop) || double.IsNaN(plannedEntry)) return false;
-			return side > 0 ? stop <= plannedEntry - tick + Eps : side < 0 && stop >= plannedEntry + tick - Eps;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= plannedEntry - tick + tol : side < 0 && stop >= plannedEntry + tick - tol;
 		}
 
 		/// <summary>Section 4 step 4: the waist target is at least 1 tick inside the level (long above, short below).</summary>
@@ -517,6 +518,8 @@ namespace PowerLanguage.Function
 		public double LevelOf(int side) { return side > 0 ? Lower : Upper; }
 		public double StructOf(int side) { return side > 0 ? StructL : StructU; }
 		public double WideOf(int side) { return side > 0 ? WideL : WideU; }
+		/// <summary>The side's waist target on the tick grid, away from the level (GX spec rev 1.3 §4.14.4 step 5).</summary>
+		public double TargetOf(int side) { return TickGrid.Round(EPriceRole.Target, side > 0, Waist, Tick); }
 		public bool LiveOf(int side) { return side > 0 ? LowerLive : UpperLive; }
 
 		public void ResetRun()
@@ -542,7 +545,7 @@ namespace PowerLanguage.Function
 			string s = "side(" + side + ") level(" + _Dv07Rules.Num(level) + ")";
 			if (double.IsNaN(wide)) return s;
 			double r = _Dv07Rules.RiskPerContract(level, wide, Bpv);
-			s += " stop(" + _Dv07Rules.Num(StructOf(side)) + ") widenedStop(" + _Dv07Rules.Num(wide) + ") target(" + _Dv07Rules.Num(Waist) + ") risk$/ct(" + _Dv07Rules.Num(r) + ")";
+			s += " stop(" + _Dv07Rules.Num(StructOf(side)) + ") widenedStop(" + _Dv07Rules.Num(wide) + ") target(" + _Dv07Rules.Num(TargetOf(side)) + ") risk$/ct(" + _Dv07Rules.Num(r) + ")";
 			if (Q > 0 && side == WorkSide && !double.IsNaN(r)) s += " q(" + Q + ") risk$(" + _Dv07Rules.Num(r * Q) + ")";
 			return s;
 		}
@@ -610,6 +613,9 @@ namespace PowerLanguage.Function
 		{
 			Formed = true; Checked = false;
 			clearLevels();
+			// GX spec rev 1.3 §4.14.4 step 1: the levels are the limit prices, rounded the harder way (buy limit down, sell limit up)
+			lower = TickGrid.Round(EPriceRole.LimitEntry, true, lower, Tick);
+			upper = TickGrid.Round(EPriceRole.LimitEntry, false, upper, Tick);
 			Lower = lower; Upper = upper; Waist = waist; Atr = atr20d; RthOpen = rthOpen;
 			if (Balance != _Dv07Balance.Off)
 			{
@@ -633,12 +639,12 @@ namespace PowerLanguage.Function
 			{
 				if (!LiveOf(s)) continue;
 				double level = LevelOf(s);
-				double st = _Dv07Rules.StructuralStop(s, level, StopAtrFrac, atr20d);
-				double wd = _Dv07Rules.Widen(s, level, st, FloorTicks * Tick);
+				double st = TickGrid.Round(EPriceRole.Stop, s > 0, _Dv07Rules.StructuralStop(s, level, StopAtrFrac, atr20d), Tick);   // rev 1.3 §4.14.4 steps 2-3
+				double wd = TickGrid.Round(EPriceRole.Stop, s > 0, _Dv07Rules.Widen(s, level, st, FloorTicks * Tick), Tick);
 				if (s > 0) { StructL = st; WideL = wd; } else { StructU = st; WideU = wd; }
 				// Section 4 step 4: StopOk on the structural and the widened stop against the planned entry (the level), before any proposeSize (AV-07 / VW-04 bug class)
 				if (!_Dv07Rules.StopOk(s, level, st, Tick) || !_Dv07Rules.StopOk(s, level, wd, Tick)) { spend(s, "stop-beyond-entry", "structural or widened stop not at least 1 tick beyond the level: side spent"); continue; }
-				if (!_Dv07Rules.TargetOk(s, waist, level, Tick)) { spend(s, "no-target", "waist(" + _Dv07Rules.Num(waist) + ") not at least 1 tick inside the level: side spent"); continue; }
+				if (!_Dv07Rules.TargetOk(s, TargetOf(s), level, Tick)) { spend(s, "no-target", "waist(" + _Dv07Rules.Num(waist) + ") not at least 1 tick inside the level: side spent"); continue; }
 				if (sideOff(s)) { spend(s, "side-off", "blocked by Side: side spent"); continue; }
 			}
 			return AnyLive;
@@ -909,7 +915,7 @@ namespace PowerLanguage.Strategy
 
 		private void syncBook()
 		{
-			m_bk.Tick = tickSize();
+			m_bk.Tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale
 			m_bk.Bpv = bpv();
 			m_bk.LongAllowed = Side != ESide.ShortOnly; m_bk.ShortAllowed = Side != ESide.LongOnly;
 			m_bk.StopAtrFrac = StopAtrFrac;
@@ -983,8 +989,8 @@ namespace PowerLanguage.Strategy
 				foreach (int s in new[] { -1, +1 })
 					if (m_bk.LiveOf(s))
 						trace(ETraceLevel.Journal, ID + " ARM side(" + s + ") level(" + _Dv07Rules.Num(m_bk.LevelOf(s)) + ") stop(" + _Dv07Rules.Num(m_bk.StructOf(s)) + ") widenedStop(" + _Dv07Rules.Num(m_bk.WideOf(s))
-							+ ") target(" + _Dv07Rules.Num(m_bk.Waist) + ") rewardTicks(" + _Dv07Rules.Num(_Dv07Rules.Ticks(m_bk.Waist, m_bk.LevelOf(s), tickSize())) + ") riskTicks("
-							+ _Dv07Rules.Num(_Dv07Rules.Ticks(m_bk.WideOf(s), m_bk.LevelOf(s), tickSize())) + ")");
+							+ ") target(" + _Dv07Rules.Num(m_bk.TargetOf(s)) + ") rewardTicks(" + _Dv07Rules.Num(_Dv07Rules.Ticks(m_bk.TargetOf(s), m_bk.LevelOf(s), m_bk.Tick)) + ") riskTicks("
+							+ _Dv07Rules.Num(_Dv07Rules.Ticks(m_bk.WideOf(s), m_bk.LevelOf(s), m_bk.Tick)) + ")");
 		}
 
 		private int sizeFor(int side, double entry) { return proposeSize(side, entry, m_bk.StructOf(side), m_bk.WideOf(side)); }
@@ -1025,7 +1031,7 @@ namespace PowerLanguage.Strategy
 			m_q = m_bk.Q;
 			if (plan || m_q != m_restQty || !GxArmed)
 			{
-				configureGx(level, m_bk.Waist);
+				configureGx(level, m_bk.TargetOf(side));
 				double gxStop = exitPlan(side > 0, level, structural, m_q, market_(structural), name);
 				if (double.IsNaN(gxStop))
 				{
@@ -1041,7 +1047,7 @@ namespace PowerLanguage.Strategy
 			else (entryOpen() ? m_se : null)?.Send(upper, m_q);
 			if (journalOn())
 			{
-				if (plan) journalArm(name, level, m_bk.WideOf(side), m_bk.Waist, null);
+				if (plan) journalArm(name, level, m_bk.WideOf(side), m_bk.TargetOf(side), null);
 				if (side != m_lastSendSide || m_q != m_lastSendQ)
 					trace(ETraceLevel.Journal, ID + " SEND time(" + _Dv07Rules.Clock(b.CloseEt) + ") side(" + side + ") q(" + m_q + ") level(" + _Dv07Rules.Num(level) + ") tie(" + (tie ? 1 : 0) + ") tieSends(" + m_bk.TieSends + ")");
 			}
@@ -1067,7 +1073,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market_(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);
@@ -1134,7 +1140,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") CompositeSessions(" + CompositeSessions + ") ValleyFrac(" + _Dv07Rules.Num(ValleyFrac)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") CompositeSessions(" + CompositeSessions + ") ValleyFrac(" + _Dv07Rules.Num(ValleyFrac)
 				+ ") BalanceMode(" + BalanceMode + ") BalanceOverlap(" + _Dv07Rules.Num(BalanceOverlap) + ") StopAtrFrac(" + _Dv07Rules.Num(StopAtrFrac) + ") Side(" + Side + ") daily(Data" + DailyConfig.dataStream
 				+ " atr" + DailyConfig.atrLength + ") newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") cutOffMin(" + NoEntryMinutesBeforeFlat + ") sizing("
 				+ SizingMode + " risk " + _Dv07Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

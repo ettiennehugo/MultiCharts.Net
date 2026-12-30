@@ -17,6 +17,7 @@ static partial class Program
 	{
 		Rules();
 		Book();
+		Ticks();
 		Gx();
 		Source();
 		Console.WriteLine("Sw04Tests: " + s_pass + " passed, " + s_fail + " failed");

@@ -313,7 +313,8 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double plannedEntry, double stop, double tick)
 		{
 			if (double.IsNaN(stop)) return false;
-			return side > 0 ? stop <= plannedEntry - tick + Eps : side < 0 && stop >= plannedEntry + tick - Eps;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= plannedEntry - tick + tol : side < 0 && stop >= plannedEntry + tick - tol;
 		}
 
 		/// <summary>Section 5: target = edge + side x frac x ATR20d.</summary>
@@ -514,7 +515,7 @@ namespace PowerLanguage.Function
 			if (k < 0) { ev("no-profile", "no HVN with a peak"); return; }
 			int side = EvalDir;
 			PickPeak = b.HvnPeak[k]; PickLow = b.HvnLow[k]; PickHigh = b.HvnHigh[k];
-			double edge = _Dv06Rules.NearEdge(side, PickLow, PickHigh);
+			double edge = TickGrid.Round(EPriceRole.LimitEntry, side > 0, _Dv06Rules.NearEdge(side, PickLow, PickHigh), Tick);   // GX spec rev 1.3 §4.14.4 step 1: the limit, the harder way
 			Side = side; Edge = edge; LevelNow = true;
 			if (!_Dv06Rules.EdgeSideOk(side, edge, b.Close))
 			{
@@ -527,9 +528,10 @@ namespace PowerLanguage.Function
 				clearSetup(); return;
 			}
 			Atr = b.Atr;
-			Structural = _Dv06Rules.StructuralStop(side, edge, Atr, side > 0 ? StopFracLong : StopFracShort);
-			Stop = _Dv06Rules.Widen(side, edge, Structural, FloorTicks * Tick);
-			Target = _Dv06Rules.Target(side, edge, Atr, side > 0 ? TargetFracLong : TargetFracShort);
+			// GX spec rev 1.3 §4.14.4 steps 2, 3 and 5: the structural stop, the widened stop and the target on the tick grid, stops and target away from the edge
+			Structural = TickGrid.Round(EPriceRole.Stop, side > 0, _Dv06Rules.StructuralStop(side, edge, Atr, side > 0 ? StopFracLong : StopFracShort), Tick);
+			Stop = TickGrid.Round(EPriceRole.Stop, side > 0, _Dv06Rules.Widen(side, edge, Structural, FloorTicks * Tick), Tick);
+			Target = TickGrid.Round(EPriceRole.Target, side > 0, _Dv06Rules.Target(side, edge, Atr, side > 0 ? TargetFracLong : TargetFracShort), Tick);
 			State = Setup;
 			tryArm(b, size, true);
 		}
@@ -739,7 +741,7 @@ namespace PowerLanguage.Strategy
 
 		private void syncBook()
 		{
-			m_bk.Tick = tickSize(); m_bk.Bpv = bpv(); m_bk.FloorTicks = m_floorTicks;
+			m_bk.Tick = orderTick(); m_bk.Bpv = bpv(); m_bk.FloorTicks = m_floorTicks;
 			m_bk.LongAllowed = Side != ESide.ShortOnly; m_bk.ShortAllowed = Side != ESide.LongOnly;
 			m_bk.WindowStart = _Dv06Rules.HhmmToTime(WindowStartHHMM);
 			m_bk.TrendFrac = TrendDayFrac;
@@ -864,7 +866,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market_(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);
@@ -931,7 +933,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") WindowStart(" + WindowStartHHMM.ToString(CultureInfo.InvariantCulture) + ") TrendDayFrac(" + _Dv06Rules.Num(TrendDayFrac)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") WindowStart(" + WindowStartHHMM.ToString(CultureInfo.InvariantCulture) + ") TrendDayFrac(" + _Dv06Rules.Num(TrendDayFrac)
 				+ ") LevelLookback(" + LevelLookbackMinutes + ") StopAtrFrac(" + _Dv06Rules.Num(StopAtrFracLong) + "/" + _Dv06Rules.Num(StopAtrFracShort) + ") TargetAtrFrac(" + _Dv06Rules.Num(TargetAtrFracLong) + "/" + _Dv06Rules.Num(TargetAtrFracShort)
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") daily(Data" + DailyConfig.dataStream + ") newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") cutOffMin(" + NoEntryMinutesBeforeFlat
 				+ ") sizing(" + SizingMode + " risk " + _Dv06Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

@@ -350,6 +350,8 @@ namespace PowerLanguage.Strategy
 		private bool m_runIdIssued;      // issueRunId() made this StartCalc's id already; StartCalc keeps it and clears the flag
 		private bool m_runEndLogged;     // CS-3: RUN-END line written for this run
 		private double m_tick;           // tickSize() cache, reset in StartCalc (VPB-20, moved here by CS-1)
+		private double m_orderTick;      // orderTick() cache (GX spec rev 1.3 §4.14.2: MinMove / PriceScale), reset in StartCalc
+		private bool m_orderTickProfileChecked;   // the one profile-vs-MinMove tick Warning was considered this StartCalc
 		private TradeJournal m_journal;  // CS-1, created lazily when ETraceLevel.Journal is on
 		private Dictionary<string, JournalArm> m_journalArms;   // CS-1: by entry order name
 		private HashSet<string> m_journalWritten;              // CS-1: trades already written (identity key)
@@ -4775,6 +4777,7 @@ namespace PowerLanguage.Strategy
 			m_calcThreadId = 0;                   // set by the first CalcBar of this pass (noteCalcThread)
 			System.Threading.Volatile.Write(ref m_lastCalcBarTicks, 0L);   // MinValue until the first CalcBar
 			m_tick = 0;   // tickSize() re-resolved on first use
+			m_orderTick = 0; m_orderTickProfileChecked = false;   // orderTick() re-resolved on first use (rev 1.3 §4.14.2)
 			m_instr = null;   // PR-M4: the Data1 profile tick comes from this pass's buildProfiles() only
 			m_journal = null;                                   // CS-1: one file per run
 			m_journalArms = new Dictionary<string, JournalArm>(StringComparer.Ordinal);
@@ -5027,6 +5030,49 @@ namespace PowerLanguage.Strategy
 		}
 
 		/// <summary>
+		/// GX spec rev 1.3 §4.14.2 item 1: the tick for order prices, always Bars.Info.MinMove / PriceScale (tickFromMinMove), never the profile tick.
+		/// Resolved once per StartCalc, lazily: an unusable tick is the Error line and a throw (as resolveTick); TickGrid.Validate caches the decimal
+		/// places and logs the one non-decimal-tick Warning; when buildProfiles() built a Data1 profile whose tick differs, one Warning names both.
+		/// The same code for every asset class: no symbol category or tick table is read here (BigPointValue only converts to dollars).
+		/// </summary>
+		protected double orderTick()
+		{
+			if (!(m_orderTick > 0))
+			{
+				double t = minMoveTick();
+				var lines = new List<string>();
+				try { TickGrid.Validate(t, lines); }
+				catch (InvalidOperationException)
+				{
+					foreach (string l in lines) traceAlways(ETraceLevel.Error, null, l);
+					throw;
+				}
+				foreach (string l in lines) if (traceOn(ETraceLevel.Warning)) traceAlways(ETraceLevel.Warning, null, l);
+				m_orderTick = t;
+			}
+			if (!m_orderTickProfileChecked && m_instr != null)
+			{
+				m_orderTickProfileChecked = true;
+				InstrumentProfile p1 = InstrumentProfileOf(1);
+				if (p1 != null && p1.tick > 0 && p1.tick != m_orderTick && traceOn(ETraceLevel.Warning))
+					traceAlways(ETraceLevel.Warning, null, TickGrid.ProfileTickText(p1.tick, m_orderTick));
+			}
+			return m_orderTick;
+		}
+
+		/// <summary>GX spec rev 1.3 §4.14.3: px on the order-price tick grid (orderTick()) in the role's direction. A |q| &gt; 1e13 price writes its
+		/// Error line (traceAlways) before the throw.</summary>
+		protected double roundPx(EPriceRole role, bool longSide, double px)
+		{
+			double t = orderTick();
+			try { return TickGrid.Round(role, longSide, px, t); }
+			catch (InvalidOperationException ex) { traceAlways(ETraceLevel.Error, null, ex.Message); throw; }
+		}
+
+		/// <summary>The §4.14.7 startup CFG fields " tick(t) tickDp(d)" for the order-price tick.</summary>
+		protected string tickCfgFields() { return TickGrid.CfgFields(orderTick()); }
+
+		/// <summary>
 		/// M-INSTR F4 (spec R6) + PR-M4 (§11.1 item 4): the Data1 profile tick when buildProfiles() built one (the preset's exact tick
 		/// after the cross-check, else the detected MinMove / PriceScale), so engines and the profile use the same tick. Without a
 		/// profile (InstrumentConfig.enabled false, or before buildProfiles ran in this StartCalc): Bars.Info.MinMove / PriceScale, strict
@@ -5037,6 +5083,12 @@ namespace PowerLanguage.Strategy
 		{
 			InstrumentProfile p1 = InstrumentProfileOf(1);
 			if (p1 != null && p1.tick > 0 && !double.IsInfinity(p1.tick)) return p1.tick;   // Build refuses any other tick ('tick' / mismatch:tick)
+			return minMoveTick();
+		}
+
+		/// <summary>Bars.Info.MinMove / PriceScale (tickFromMinMove), strict: an unresolved tick or a failing Bars.Info read is the Error line, then a throw.</summary>
+		private double minMoveTick()
+		{
 			double mm = double.NaN, ps = double.NaN;
 			string name = null;
 			try
@@ -7703,7 +7755,8 @@ namespace PowerLanguage.Strategy
 				m_gxExitReason = "";
 				GxLastCloseReason = null;
 			}
-			if (mkt.Tick <= 0) mkt.Tick = tickSize();
+			mkt.Tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale whatever the host passed
+			structuralStop = roundPx(EPriceRole.Stop, longSide, structuralStop);   // rev 1.3 §4.14.4: idempotent for a host that already rounded
 			if (mkt.Bpv <= 0) { try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { } }
 			if (mkt.FloorTicks == 0) mkt.FloorTicks = gxFloorTicks();
 			mkt.EntryStop = structuralStop;
@@ -7713,7 +7766,9 @@ namespace PowerLanguage.Strategy
 			// on this trade, not the modes the engine resolved at its first exitPlan.
 			if (StrategyInfo.MarketPosition == 0 && m_gx.Reconfigure()) gxEmitLog();
 			createGxOrders();
-			double stop = m_gx.InitialStop(longSide, plannedEntry, mkt);
+			double stop;
+			try { stop = m_gx.InitialStop(longSide, plannedEntry, mkt); }
+			catch (InvalidOperationException ex) { traceAlways(ETraceLevel.Error, null, ex.Message); throw; }   // rev 1.3 §4.14.3 item 5: the q limit
 			m_gxMkt = mkt;
 			m_gxLong = longSide;
 			m_gxQty = qty;
@@ -8176,7 +8231,7 @@ namespace PowerLanguage.Strategy
 				if (gxPrimaryStopFilled()) gxMarkFullSpent(lots);
 				double fill = StrategyInfo.AvgEntryPrice;
 				double equity = this.InitialCapital + this.NetProfit;
-				double live = m_gxStopDist > 0 ? ExitSession.HandoverStop(longSide, fill, m_gxStopDist) : m_gxPlanStop;
+				double live = m_gxStopDist > 0 ? ExitSession.HandoverStop(longSide, fill, m_gxStopDist, m_gxMkt.Tick) : m_gxPlanStop;
 				m_gx.Open(m_gxPos, longSide, m_gxPlanEntry, m_gxPlanStop, fill, live, lots, m_gxMkt.Tick, m_gxMkt.Bpv, equity, m_gxEntryOrder, gxExchangeTime(Bars.Time[0]), 0);
 				m_gxQty = lots;
 				m_gxPos.T1PlanSource = m_gxPlanSource;
