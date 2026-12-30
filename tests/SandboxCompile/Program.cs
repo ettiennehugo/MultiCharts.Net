@@ -99,6 +99,7 @@ static partial class Program
 		CostFloorChecks(files, root);
 		SizerMigrationProbes(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Generated", "bin", "Release", "net8.0", "SandboxLib.dll"));
 		TemplateTickChecks(files, Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Generated", "bin", "Release", "net8.0", "SandboxLib.dll"));
+		OwnSendTickChecks(files, Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Generated", "bin", "Release", "net8.0", "SandboxLib.dll"));
 
 		Console.WriteLine("SandboxCompile: semantic compile succeeded; " + s_pass + " checks passed, " + s_fail + " failed");
 		return s_fail == 0 ? 0 : 1;
@@ -317,9 +318,9 @@ static partial class Program
 		// A2-45 full-spec rebuild (spec 24 Rev 1.2 section 12 pin :314): T1ScalePct is an input (constructor default 0.60) and the runner still targets the far shelf edge.
 		Check(code("A2_45").Contains("T1ScalePct = 0.60;") && code("A2_45").Contains("GxConfig.T1ScalePct = T1ScalePct;") && code("A2_45").Contains("runner = roundPx(EPriceRole.Target, side > 0, _A245Rules.Target(side, far, off, otick))")
 			&& code("A2_45").Contains("double near = _A245Rules.Near(side, shelf.Lo, shelf.Hi), far = _A245Rules.Far(side, shelf.Lo, shelf.Hi);"), "A2_45 runs the second lot to the far shelf edge");
-		Check(code("A2_69").Contains("m_q = atr20 > 0 ? proposeSize(side, planned, planned - side * atr20) : 0;") && Regex.IsMatch(code("A2_69"), @"\n\s*NeedsDaily = true;")
+		Check(code("A2_69").Contains("m_q = atr20 > 0 && stopsOk(side > 0, planned, stop, stop) ? proposeSize(side, planned, stop, stop) : 0;") && Regex.IsMatch(code("A2_69"), @"\n\s*NeedsDaily = true;")
 			&& code("A2_69").Contains("if (side > 0) m_le.Send(m_q); else m_se.Send(m_q);") && !code("A2_69").Contains("Cfg.contracts"),
-			"A2_69 (T-SR2, Ettienne 2026-12-07) sizes against 1 x the daily ATR20 (always-on daily engine) and sends q");
+			"A2_69 (T-SR2, Ettienne 2026-12-07) sizes against 1 x the daily ATR20 (always-on daily engine; GX spec rev 1.4 §4.14.4: the sizing stop rounded and StopOk-checked) and sends q");
 		Check(code("A2_28").Contains("if (!sized(entry, widened))") && code("A2_28").Contains("m_le.Send(m_q)") && code("A2_28").Contains("double edge = m_muMinor + m_side * m_sdMinor;"), "A2_28 (T-SR2) sizes its q on the structural stop (was 2 contracts) and tests its own side's edge");
 		foreach (string k in new[] { "YV_11", "A2_28", "A2_11", "A2_61", "A2_30", "A2_09", "A2_46", "PS_09" })
 			Check(code(k).Contains("HtfClosedBar(2,"), k + " reads closed Data2 bars (HtfClosedBar(2, ...))");

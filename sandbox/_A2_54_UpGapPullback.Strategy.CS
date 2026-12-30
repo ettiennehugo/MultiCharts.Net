@@ -53,7 +53,7 @@
 // ## 10. Position sizing and risk
 // Size: the #159 shared sizer q = min(qA, qR, qV) (programme overview §7.8.1), or FixedContracts in the mechanics mode (section 17). The resting entry stop sends q.
 // Risk limit: qR keeps q x the stop distance (the protective stop m_stop, cost-floor widened when wider) x BigPointValue at or below RiskPct (default 0.01 = 1%) of equity (pm.book in Portfolio Trader). q < 1 skips with a rate-limited "size 0 (<cap>)" line, never a forced 1.
-// Size is never shrunk to fit a stop: yes. The floor is InstrumentProfile.costFloorTicks times tickSize().
+// Size is never shrunk to fit a stop: yes. The floor is InstrumentProfile.costFloorTicks times orderTick() (MinMove / PriceScale; GX spec rev 1.4 §4.14.2).
 //
 // ## 11. Orders, execution, and costs
 // Entry order: named in Create when this file trades.
@@ -215,16 +215,20 @@ namespace PowerLanguage.Strategy
 			if (!(atr > 0)) return;
 			bool up = gap > 0;
 			m_side = up ? -1 : 1;
-			m_stop = up ? s.rthHigh + tickSize() : s.rthLow - tickSize();
-			double floor = Math.Max(atr, floorTicks() * tickSize());
+			double tick = orderTick();
+			m_stop = roundPx(EPriceRole.Stop, !up, up ? s.rthHigh + tick : s.rthLow - tick);   // GX spec rev 1.4 §4.14.4 step 2: the structural stop beyond today's RTH extreme, rounded away from the entry
+			double structural = m_stop;
+			double floor = Math.Max(atr, floorTicks() * tick);
 			if (up && m_stop - s.priorRthClose < floor) m_stop = s.priorRthClose + floor;
 			if (!up && s.priorRthClose - m_stop < floor) m_stop = s.priorRthClose - floor;
+			m_stop = roundPx(EPriceRole.Stop, !up, m_stop);   // step 3: the floored stop re-rounded
 			// The protective stop sent with the entry is the exit for that side (the short's buy-to-cover stop on an up gap; it was the
 			// long's sell stop before, which protected nothing).
-			m_restPx = up ? s.priorRthClose - tickSize() : s.priorRthClose + tickSize();
+			m_restPx = roundPx(EPriceRole.StopEntry, !up, up ? s.priorRthClose - tick : s.priorRthClose + tick);   // GX spec rev 1.4 §4.14.4 step 1: the stop entry the harder way
 			// pr191-sizing-followup §4.7: the #159 sizer at the resting entry price with the protective stop m_stop (was a fixed 1). q 0 skips
 			// the day's setup; proposeSize wrote the rate-limited "size 0 (<cap>)" line.
-			m_restQty = proposeSize(m_side, m_restPx, m_stop);
+			if (!stopsOk(!up, m_restPx, structural, m_stop)) { m_done = true; return; }   // step 4: StopOk on both (stop-beyond-entry line with the rule and risk$/ct)
+			m_restQty = proposeSize(m_side, m_restPx, m_structural, m_stop);   // step 6: the rounded structural and widened stops
 			if (m_restQty < 1) { m_done = true; return; }
 			m_restBuy = !up; m_resting.On = true;
 			if (up) { (entryOpen() ? m_se : null)?.Send(m_restPx, m_restQty); m_ss.Send(m_stop); } else { (entryOpen() ? m_le : null)?.Send(m_restPx, m_restQty); m_ls.Send(m_stop); }
@@ -267,5 +271,37 @@ namespace PowerLanguage.Strategy
 			return true;
 		}
 
+		// GX spec rev 1.4 §4.14.4 step 2: the rounded structural stop of the last plan; the sizing call passes it to proposeSize with the rounded widened stop.
+		private double m_structural = double.NaN;
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// stop-beyond-entry skip (rate-limited Info line with the rule and risk$/ct). Records the structural stop for the sizing call.</summary>
+		private bool stopsOk(bool buy, double entry, double structural, double widened)
+		{
+			double tick = orderTick();
+			m_structural = structural;
+			if (stopOk(buy, entry, structural, tick) && stopOk(buy, entry, widened, tick)) return true;
+			double bpvS = double.NaN; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+			string rule = !stopOk(buy, entry, structural, tick) ? "structural" : "widened";   // the check that failed (the structural one is checked first)
+			logSkip("stop-beyond-entry", "side(" + (buy ? 1 : -1) + ") entry(" + pxText(entry) + ") structuralStop(" + pxText(structural) + ") widenedStop(" + pxText(widened) + ") tick(" + pxText(tick)
+				+ ") rule(StopOk on the rounded " + rule + " stop: at least 1 tick beyond the entry, tolerance 1e-6 x tick) risk$/ct(" + riskCt(buy, entry, widened, bpvS) + ") structuralRisk$/ct(" + riskCt(buy, entry, structural, bpvS) + ")");
+			return false;
+		}
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		private static bool stopOk(bool buy, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return buy ? stop <= entry - tick + tol : stop >= entry + tick - tol;
+		}
+		/// <summary>Skip-log rule (Ettienne): risk$/ct at a rounded stop, or n/a with the reason when it cannot be computed.</summary>
+		private static string riskCt(bool buy, double entry, double stop, double bpv)
+		{
+			if (double.IsNaN(entry) || double.IsInfinity(entry)) return "n/a: no entry price";
+			if (double.IsNaN(stop) || double.IsInfinity(stop)) return "n/a: no stop";
+			if (!(buy ? entry - stop > 0 : stop - entry > 0)) return "n/a: stop on or across the entry";
+			if (!(bpv > 0)) return "n/a: no big point value";
+			return pxText(Math.Abs(entry - stop) * bpv);
+		}
+		private static string pxText(double v) { return v.ToString("0.##########", System.Globalization.CultureInfo.InvariantCulture); }
 	}
 }
