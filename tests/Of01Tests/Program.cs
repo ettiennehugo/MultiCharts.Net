@@ -24,7 +24,12 @@ class Program
 			"tick p2: StopOk ES fails on or across the entry (and NaN), long and short");
 		Check(_Of01Rules.StopOk(1, 100, 99.99, 0.01) && !_Of01Rules.StopOk(1, 100, 99.995, 0.01) && _Of01Rules.StopOk(1, 1, 0.99999999, 1e-8) && !_Of01Rules.StopOk(1, 1, 0.999999995, 1e-8) && !_Of01Rules.StopOk(1, 1, 0.9999999905, 1e-8) && !_Of01Rules.StopOk(-1, 1, 1.0000000095, 1e-8),
 			"tick p2: StopOk on a 0.01 and a 1e-8 tick: 1 tick passes, half a tick and 0.95 tick fail (tick-relative tolerance; an absolute 1e-9 would pass 0.95 tick)");
+		Check(_Of01Rules.RiskCt(1, 5000, 4999.75, 50) == "12.5" && _Of01Rules.RiskCt(-1, 5000, 5000.25, 50) == "12.5" && _Of01Rules.RiskCt(1, 5000, 5000, 50) == "n/a: stop on or across the entry"
+			&& _Of01Rules.RiskCt(-1, 5000, 4999.75, 50) == "n/a: stop on or across the entry" && _Of01Rules.RiskCt(1, 5000, double.NaN, 50) == "n/a: no stop" && _Of01Rules.RiskCt(1, 5000, 4999, 0) == "n/a: no big point value",
+			"tick p2 skip-log rule: RiskCt gives risk$/ct at a rounded stop, else n/a with the reason");
 		string c = Code();
+		Check(c.Contains("+ \") rule(StopOk on the rounded \" + (!_Of01Rules.StopOk(s, entry, structural, tick) ? \"structural\" : \"band / floor\") + \" stop") && c.Contains("_Of01Rules.RiskCt(s, entry, stop, bpv()) + \") structuralRisk$/ct(\" + _Of01Rules.RiskCt(s, entry, structural, bpv())"),
+			"tick p2 skip-log rule: the invalid-stop line names the failed StopOk rule and risk$/ct at both rounded stops");
 		int plan = c.IndexOf("private bool plan(Of01Zone z, double tick)", StringComparison.Ordinal);
 		int s = c.IndexOf("_Of01Rules.StopOk(s, entry, structural, tick)", plan, StringComparison.Ordinal), w = c.IndexOf("_Of01Rules.StopOk(s, entry, stop, tick)", plan, StringComparison.Ordinal);
 		int t1 = c.IndexOf("double t1;", plan, StringComparison.Ordinal), ps = c.IndexOf("int q = proposeSize(z.Side, z.Entry, z.Stop, z.Stop);", StringComparison.Ordinal);

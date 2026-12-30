@@ -100,8 +100,10 @@ static partial class Program
 			Check(!ticks.Contains("tickSize()"), p + " §4.14.2 item 1: order prices, deltas and checks use orderTick() (MinMove / PriceScale), no tickSize() outside profile binning");
 			string so = MethodBody(code, @"private bool stopsOk\(bool buy, double entry, double structural, double widened\)");
 			int sIdx = so.IndexOf("stopOk(buy, entry, structural, tick)", StringComparison.Ordinal), wIdx = so.IndexOf("stopOk(buy, entry, widened, tick)", StringComparison.Ordinal);
-			Check(sIdx > 0 && wIdx > sIdx && so.Contains("logSkip(\"stop-beyond-entry\"") && so.Contains("risk$/ct(") && so.Contains("m_structural = structural;"),
-				p + " §4.14.4 step 4: stopsOk checks the rounded STRUCTURAL stop and the rounded widened stop, logs stop-beyond-entry with risk$/ct");
+			Check(sIdx > 0 && wIdx > sIdx && so.Contains("logSkip(\"stop-beyond-entry\"") && so.Contains("risk$/ct(") && so.Contains("m_structural = structural;")
+				&& so.Contains("string rule = !stopOk(buy, entry, structural, tick) ? \"structural\" : \"widened\";") && so.Contains("rule(StopOk on the rounded \" + rule + \" stop")
+				&& so.Contains("risk$/ct(\" + riskCt(buy, entry, widened, bpvS) + \") structuralRisk$/ct(\" + riskCt(buy, entry, structural, bpvS) + \")"),
+				p + " §4.14.4 step 4: stopsOk checks the rounded STRUCTURAL stop and the rounded widened stop; the stop-beyond-entry line names the failed rule and risk$/ct at both rounded stops (n/a with the reason)");
 			Check(code.Contains("double tol = 1e-6 * tick;") && code.Contains("return buy ? stop <= entry - tick + tol : stop >= entry + tick - tol;"), p + " §4.14.4 step 4: stopOk is tick-relative (1e-6 x tick)");
 			if (code.Contains("ExitMarket mkt")) Check(code.Contains("mkt.Tick = orderTick();"), p + " §4.14.2: GX gets the MinMove / PriceScale tick (mkt.Tick = orderTick())");
 			if (code.Contains("private double widen("))
@@ -205,6 +207,12 @@ static partial class Program
 					p + " stopsOk ES: a STRUCTURAL stop on or across the entry (or NaN) fails although the floor-widened stop is valid, long and short (the audit case)");
 				Check(!S(o, true, 5000, 4999.75, 5000) && !S(o, false, 5000, 5000.25, 4999.75), p + " stopsOk ES: a widened stop on or across the entry fails");
 				Check((double)TplMember(o, "m_structural") == 5000.25 && TplRun(o).Contains("stop-beyond-entry="), p + " stopsOk records the structural stop for sized() and counts the stop-beyond-entry skip: " + TplRun(o));
+				MethodInfo rc = null;
+				for (Type b = t; b != null && rc == null; b = b.BaseType) rc = b.GetMethod("riskCt", BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly);
+				Func<bool, double, double, double, string> R = (buy, e, s, bpv) => (string)rc.Invoke(null, new object[] { buy, e, s, bpv });
+				Check(R(true, 5000, 4999.75, 50) == "12.5" && R(false, 5000, 5003.5, 50) == "175" && R(true, 5000, 5000.25, 50) == "n/a: stop on or across the entry" && R(false, 5000, 5000, 50) == "n/a: stop on or across the entry"
+					&& R(true, 5000, double.NaN, 50) == "n/a: no stop" && R(true, double.NaN, 4999, 50) == "n/a: no entry price" && R(true, 5000, 4999, double.NaN) == "n/a: no big point value",
+					p + " skip-log rule: risk$/ct at a rounded stop (ES 1 tick = 12.5, short 14 ticks = 175), else n/a with the reason (across the entry, no stop, no entry, no BPV)");
 				MethodInfo sz = MethodUp(t, "sized", 2);
 				if (sz != null)
 				{

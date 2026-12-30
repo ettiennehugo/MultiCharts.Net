@@ -243,9 +243,10 @@ namespace PowerLanguage.Strategy
 			double tick = orderTick();
 			m_structural = structural;
 			if (stopOk(buy, entry, structural, tick) && stopOk(buy, entry, widened, tick)) return true;
-			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
-			logSkip("stop-beyond-entry", "side(" + (buy ? 1 : -1) + ") entry(" + pxText(entry) + ") structuralStop(" + pxText(structural) + ") widenedStop(" + pxText(widened)
-				+ ") not at least 1 tick beyond the entry" + (double.IsNaN(entry) || double.IsNaN(widened) ? "" : " risk$/ct(" + pxText(Math.Abs(entry - widened) * bpvS) + ")"));
+			double bpvS = double.NaN; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+			string rule = !stopOk(buy, entry, structural, tick) ? "structural" : "widened";   // the check that failed (the structural one is checked first)
+			logSkip("stop-beyond-entry", "side(" + (buy ? 1 : -1) + ") entry(" + pxText(entry) + ") structuralStop(" + pxText(structural) + ") widenedStop(" + pxText(widened) + ") tick(" + pxText(tick)
+				+ ") rule(StopOk on the rounded " + rule + " stop: at least 1 tick beyond the entry, tolerance 1e-6 x tick) risk$/ct(" + riskCt(buy, entry, widened, bpvS) + ") structuralRisk$/ct(" + riskCt(buy, entry, structural, bpvS) + ")");
 			return false;
 		}
 		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
@@ -254,6 +255,15 @@ namespace PowerLanguage.Strategy
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
 			double tol = 1e-6 * tick;
 			return buy ? stop <= entry - tick + tol : stop >= entry + tick - tol;
+		}
+		/// <summary>Skip-log rule (Ettienne): risk$/ct at a rounded stop, or n/a with the reason when it cannot be computed.</summary>
+		private static string riskCt(bool buy, double entry, double stop, double bpv)
+		{
+			if (double.IsNaN(entry) || double.IsInfinity(entry)) return "n/a: no entry price";
+			if (double.IsNaN(stop) || double.IsInfinity(stop)) return "n/a: no stop";
+			if (!(buy ? entry - stop > 0 : stop - entry > 0)) return "n/a: stop on or across the entry";
+			if (!(bpv > 0)) return "n/a: no big point value";
+			return pxText(Math.Abs(entry - stop) * bpv);
 		}
 		private static string pxText(double v) { return v.ToString("0.##########", System.Globalization.CultureInfo.InvariantCulture); }
 		// #159 / T-SR2: the shared sizer's q for the pending entry (0 = skip; proposeSize writes the rate-limited "size 0 (<cap>)" line).

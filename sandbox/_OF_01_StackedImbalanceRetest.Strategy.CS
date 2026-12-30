@@ -855,6 +855,15 @@ namespace PowerLanguage.Function
 			double tol = 1e-6 * tick;
 			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
 		}
+		/// <summary>Skip-log rule (Ettienne): risk$/ct at a rounded stop, or n/a with the reason when it cannot be computed.</summary>
+		public static string RiskCt(int side, double entry, double stop, double bpv)
+		{
+			if (double.IsNaN(entry) || double.IsInfinity(entry)) return "n/a: no entry price";
+			if (double.IsNaN(stop) || double.IsInfinity(stop)) return "n/a: no stop";
+			if (!(side * (entry - stop) > 0)) return "n/a: stop on or across the entry";
+			if (!(bpv > 0)) return "n/a: no big point value";
+			return Num(Math.Abs(entry - stop) * bpv);
+		}
 		public static double RoundDown(double px, double tick) { return tick > 0 ? Math.Floor(px / tick + 1e-9) * tick : px; }
 		public static double RoundUp(double px, double tick) { return tick > 0 ? Math.Ceiling(px / tick - 1e-9) * tick : px; }
 
@@ -1876,8 +1885,9 @@ namespace PowerLanguage.Strategy
 			if (band == EOf01Band.FloorAboveBand) return planFail(z, "floor-above-band", "floorTicks(" + m_floorTicks + ") " + bandTxt);
 			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened (band / floor) stop before proposeSize
 			if (!_Of01Rules.StopOk(s, entry, structural, tick) || !_Of01Rules.StopOk(s, entry, stop, tick))
-				return planFail(z, "invalid-stop", "entry(" + _Of01Rules.Num(entry) + ") structuralStop(" + _Of01Rules.Num(structural) + ") stop(" + _Of01Rules.Num(stop) + ") not at least 1 tick beyond the entry"
-					+ (double.IsNaN(stop) ? "" : " risk$/ct(" + _Of01Rules.Num(Math.Abs(entry - stop) * bpv()) + ")"));
+				return planFail(z, "invalid-stop", "entry(" + _Of01Rules.Num(entry) + ") structuralStop(" + _Of01Rules.Num(structural) + ") stop(" + _Of01Rules.Num(stop) + ") tick(" + _Of01Rules.Num(tick)
+					+ ") rule(StopOk on the rounded " + (!_Of01Rules.StopOk(s, entry, structural, tick) ? "structural" : "band / floor") + " stop: at least 1 tick beyond the entry, tolerance 1e-6 x tick) risk$/ct("
+					+ _Of01Rules.RiskCt(s, entry, stop, bpv()) + ") structuralRisk$/ct(" + _Of01Rules.RiskCt(s, entry, structural, bpv()) + ")");
 			double t1;
 			if (kMode) t1 = _Of01Rules.KT1(s, z.Extreme, tick);
 			else if (TargetMode == ETargetMode.FixedR) t1 = _Of01Rules.FixedRTarget(s, entry, stop, targetR(s), tick);
