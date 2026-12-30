@@ -456,7 +456,7 @@ namespace PowerLanguage.Function
 		public bool PlainLh;
 		public int StallMinutes = 60;
 		public double ExtLong = 1.5, ExtShort = 1.5;
-		public double Tick = 0.25;
+		public double Tick = 0.25, Bpv = 50;   // Bpv: BigPointValue, for risk$/ct on the skip lines
 		public int FloorTicks;
 	}
 
@@ -714,8 +714,8 @@ namespace PowerLanguage.Function
 			double structural = TickGrid.Round(EPriceRole.Stop, side > 0, _Ps11Rules.StructuralStop(side, s.Ref, tick), tick);
 			double widened = TickGrid.Round(EPriceRole.Stop, side > 0, _Ps11Rules.Widen(side, trigger, structural, b.FloorTicks * tick), tick);
 			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop as well as the rounded widened stop
-			if (!_Ps11Rules.StopOk(side, trigger, structural, tick)) { AttemptUsed = true; s.ClearLh(); log("stop-beyond-entry", what + ": structuralStop(" + _Ps11Rules.Num(structural) + ") not at least 1 tick beyond the trigger: attempt used"); return; }
-			if (!_Ps11Rules.StopOk(side, trigger, widened, tick)) { AttemptUsed = true; s.ClearLh(); log("stop-beyond-entry", what + ": stop(" + _Ps11Rules.Num(widened) + ") not at least 1 tick beyond the trigger: attempt used"); return; }
+			if (!_Ps11Rules.StopOk(side, trigger, structural, tick)) { AttemptUsed = true; s.ClearLh(); log("stop-beyond-entry", what + ": structuralStop(" + _Ps11Rules.Num(structural) + ") not at least 1 tick beyond the trigger" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps11Rules.Num(Math.Abs(trigger - structural) * b.Bpv) + ")") + ": attempt used"); return; }
+			if (!_Ps11Rules.StopOk(side, trigger, widened, tick)) { AttemptUsed = true; s.ClearLh(); log("stop-beyond-entry", what + ": stop(" + _Ps11Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + (double.IsNaN(widened) || double.IsInfinity(widened) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - widened) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps11Rules.Num(Math.Abs(trigger - widened) * b.Bpv) + ")") + ": attempt used"); return; }
 			double target = s.Target;
 			if (!_Ps11Rules.TargetOk(side, trigger, target, tick)) { AttemptUsed = true; s.ClearLh(); log("no-target", what + ": developing POC(" + _Ps11Rules.Num(target) + ") not at least 1 tick beyond the trigger: attempt used"); return; }
 			int q = size(side, trigger, structural, widened);
@@ -933,6 +933,7 @@ namespace PowerLanguage.Strategy
 			b.StallMinutes = _Ps11Rules.StallMinutes(StallWindow == EStallWindow.Thirty);
 			b.ExtLong = ExtensionAtrLong; b.ExtShort = ExtensionAtrShort;
 			b.Tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale (the book builds the stop-entry price from it)
+			try { b.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			ensureFloor();
 			b.FloorTicks = m_floorTicks;
 			return b;

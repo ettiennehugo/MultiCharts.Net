@@ -276,7 +276,7 @@ namespace PowerLanguage.Function
 		public static bool StopBeyondEntry(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(stop) || double.IsNaN(entry)) return true;
-			return side * (entry - stop) < tick - 1e-9;
+			return side * (entry - stop) < tick - 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 		}
 		/// <summary>Cost floor: a stop closer than floorDistance to the entry moves out to it; 0 (no cost row) leaves it unchanged.</summary>
 		public static double Widen(int side, double entry, double stop, double floorDistance)
@@ -781,7 +781,7 @@ namespace PowerLanguage.Strategy
 
 		private void signalBar(int side, DateTime day, TimeSpan closeEt, double close, int pos)
 		{
-			double entry = close, tick = tickSize();
+			double entry = close, tick = orderTick();
 			double edge = m_day.Edge(side);
 			if (m_day.Used)
 			{
@@ -794,17 +794,18 @@ namespace PowerLanguage.Strategy
 			double atr = m_atr.Atr;
 			if (double.IsNaN(atr)) { logSkip("warmup", "side(" + side + ") ATR(14, 30m) not ready (" + m_atr.Bars + " complete RTH 30-minute bars): the attempt is kept"); return; }
 			m_day.Spend();   // section 4 step 6: the entry, or a side-off / stop-beyond-entry / no-target / size-0 skip, uses the day's attempt
-			double structural = _A232Rules.StructuralStop(side, edge, side > 0 ? StopAtrLong : StopAtrShort, atr);
+			double structural = roundPx(EPriceRole.Stop, side > 0, _A232Rules.StructuralStop(side, edge, side > 0 ? StopAtrLong : StopAtrShort, atr));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
-			double widened = _A232Rules.Widen(side, entry, structural, m_floorTicks * tick);
-			double target = _A232Rules.Target(side, entry, m_levels.Centres);
+			double widened = roundPx(EPriceRole.Stop, side > 0, _A232Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			double target = roundPx(EPriceRole.Target, side > 0, _A232Rules.Target(side, entry, m_levels.Centres));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			double minR = side > 0 ? MinTargetRLong : MinTargetRShort;
 			var ctx = new Dictionary<string, string> { { "edge", _A232Rules.Num(edge) }, { "atr30m", _A232Rules.Num(atr) }, { "sigmaHat", _A232Rules.Num(m_levels.SigmaHat) }, { "time", _A232Rules.Hhmm(closeEt) } };
 			if (journalOn())
 				trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") time(" + _A232Rules.Hhmm(closeEt) + ") entry(" + _A232Rules.Num(entry) + ") edge(" + _A232Rules.Num(edge) + ") atr30m(" + _A232Rules.Num(atr)
 					+ ") stop(" + _A232Rules.Num(structural) + ") widenedStop(" + _A232Rules.Num(widened) + ") target(" + _A232Rules.Num(target) + ")");
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, side, day) + ": the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
-			if (_A232Rules.StopBeyondEntry(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") stop(" + _A232Rules.Num(widened) + ") not at least 1 tick beyond the entry: the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
+			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize; bpvS is for risk$/ct on the skip line
+			if (_A232Rules.StopBeyondEntry(side, entry, structural, tick) || _A232Rules.StopBeyondEntry(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") structuralStop(" + _A232Rules.Num(structural) + ") stop(" + _A232Rules.Num(widened) + ") not at least 1 tick beyond the entry" + " risk$/ct(" + _A232Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" + ": the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
 			if (double.IsNaN(target)) { logSkip("no-target", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") no component centre beyond the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
 			if (!_A232Rules.FarEnough(side, entry, widened, target, minR))
 			{
@@ -818,7 +819,7 @@ namespace PowerLanguage.Strategy
 		/// <summary>Section 4 step 4: market next bar, exitPlan in the same CalcBar with the signal close as the planned entry.</summary>
 		private void marketEntry(int side, double entry, double structural, double widened, double target, Dictionary<string, string> ctx)
 		{
-			if (!_A232Rules.StopValid(side, entry, structural)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") stop(" + _A232Rules.Num(structural) + ") on the wrong side"); signal(side, entry, double.NaN, ctx, false); return; }
+			if (!_A232Rules.StopValid(side, entry, structural)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") stop(" + _A232Rules.Num(structural) + ") on the wrong side" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (entry - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _A232Rules.Num(Math.Abs(entry - structural) * bpvS) + ")")); signal(side, entry, double.NaN, ctx, false); return; }
 			m_q = proposeSize(side, entry, structural, widened);
 			if (m_q < 1) { sizeZero(side, entry, widened); signal(side, entry, widened, ctx, false); return; }
 			configureGx(entry, target);
@@ -855,7 +856,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];   // the signal Data1 bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -955,7 +956,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") stopAtr(" + _A232Rules.Num(StopAtrLong) + "/" + _A232Rules.Num(StopAtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") stopAtr(" + _A232Rules.Num(StopAtrLong) + "/" + _A232Rules.Num(StopAtrShort)
 				+ ") minTargetR(" + _A232Rules.Num(MinTargetRLong) + "/" + _A232Rules.Num(MinTargetRShort)
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") daily(Data" + DailyConfig.dataStream + ") session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin("
 				+ (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _A232Rules.Num(RiskPct) + " advDs " + AdvDataStream

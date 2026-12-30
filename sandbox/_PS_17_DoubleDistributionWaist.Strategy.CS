@@ -686,7 +686,7 @@ namespace PowerLanguage.Function
 			StopPx = entry; Structural = structural; Widened = widened;
 			// AV-07 / VW-04 bug class: both stops against the planned entry, before any proposeSize
 			if (!_Ps17Rules.StopOk(Side, entry, structural, Tick) || !_Ps17Rules.StopOk(Side, entry, widened, Tick))
-			{ spend("stop-beyond-entry", "structural or widened stop not at least 1 tick beyond the HL stop entry: setup spent"); return; }
+			{ spend("stop-beyond-entry", "structuralStop(" + _Ps17Rules.Num(structural) + ") or widenedStop(" + _Ps17Rules.Num(widened) + ") not at least 1 tick beyond the HL stop entry(" + _Ps17Rules.Num(entry) + ")" + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && Side * (entry - widened) > 0) ? " risk$/ct(" + _Ps17Rules.Num(Math.Abs(entry - widened) * Bpv) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && Side * (entry - structural) > 0) ? " risk$/ct(" + _Ps17Rules.Num(Math.Abs(entry - structural) * Bpv) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": setup spent"); return; }
 			double target = TickGrid.Round(EPriceRole.Target, lng, _Ps17Rules.Target(Side, DevVahTarget, b.SessHigh, b.SessLow, b.DevVah, b.DevVal), Tick);   // step 5: away from the entry
 			if (!_Ps17Rules.TargetOk(Side, target, entry, Tick)) { spend("no-target", "target(" + _Ps17Rules.Num(target) + ", " + (DevVahTarget ? "DevVah" : "DistExtreme") + ") not at least 1 tick beyond the entry: setup spent"); return; }
 			Target = target;

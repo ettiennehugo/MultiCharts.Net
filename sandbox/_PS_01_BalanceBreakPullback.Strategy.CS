@@ -1126,7 +1126,7 @@ namespace PowerLanguage.Strategy
 			{
 				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
 				skip("stop-beyond-entry", "side(" + m_side + ") trigger(" + _Ps01Rules.Num(trigger) + ") structuralStop(" + _Ps01Rules.Num(structural) + ") not at least 1 tick beyond the trigger"
-					+ (double.IsNaN(structural) ? "" : " risk$/ct(" + _Ps01Rules.Num(Math.Abs(trigger - structural) * bpvS) + ")"));
+					+ (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(m_side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps01Rules.Num(Math.Abs(trigger - structural) * bpvS) + ")"));
 				disarmPending();
 				m_done = true;
 				return false;
@@ -1134,7 +1134,7 @@ namespace PowerLanguage.Strategy
 			double widened = roundPx(EPriceRole.Stop, lng, _Ps01Rules.Widen(m_side, trigger, structural, m_floorTicks * tick));
 			if (!(m_side * (trigger - widened) > 0))
 			{
-				skip("invalid-stop", "side(" + m_side + ") trigger(" + _Ps01Rules.Num(trigger) + ") stop(" + _Ps01Rules.Num(widened) + ")");
+				skip("invalid-stop", "side(" + m_side + ") trigger(" + _Ps01Rules.Num(trigger) + ") stop(" + _Ps01Rules.Num(widened) + ")" + (double.IsNaN(widened) || double.IsInfinity(widened) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)"));
 				disarmPending();
 				m_done = true;
 				return false;

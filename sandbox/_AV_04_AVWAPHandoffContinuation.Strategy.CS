@@ -1194,9 +1194,9 @@ namespace PowerLanguage.Strategy
 		{
 			int side = s.Dir;
 			ensureFloor();
-			double tick = tickSize(), entry = Bars.Close[0], atr = m_s.Atr.Value, av2 = s.Av2.Value;
-			double structural = _Av04Rules.StructuralStop(side, s.PbExtreme, av2, atr, side > 0 ? StopAtrLong : StopAtrShort, tick);
-			double widened = _Av04Rules.Widen(side, entry, structural, m_floorTicks * tick);
+			double tick = orderTick(), entry = Bars.Close[0], atr = m_s.Atr.Value, av2 = s.Av2.Value;
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Av04Rules.StructuralStop(side, s.PbExtreme, av2, atr, side > 0 ? StopAtrLong : StopAtrShort, tick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Av04Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			string risk = " risk$/ct(" + _Av04Rules.Num(Math.Abs(entry - widened) * bpv()) + ")";   // the stop exists from here on: every skip line carries risk$
 			if (!_Av04Rules.StopBeyond(side, entry, structural, tick) || !_Av04Rules.StopBeyond(side, entry, widened, tick))
 			{
@@ -1223,7 +1223,7 @@ namespace PowerLanguage.Strategy
 			if (side > 0) (entryOpen() ? m_le : null)?.Send(m_q);
 			else (entryOpen() ? m_se : null)?.Send(m_q);
 			m_sent = true; m_sentRisk = Math.Abs(entry - widened) * bpv();
-			double t1 = side > 0 ? entry + t1Points : entry - t1Points;
+			double t1 = roundPx(EPriceRole.Target, side > 0, side > 0 ? entry + t1Points : entry - t1Points);   // GX spec rev 1.3 §4.14.4 step 5: the journalled t1 away from the entry (journal only; GX gets t1Points)
 			if (traceOn(ETraceLevel.Info))
 				trace(ETraceLevel.Info, ID + " ARM side(" + side + ") entry(" + _Av04Rules.Num(entry) + ") stop(" + _Av04Rules.Num(gxStop) + ") t1(" + _Av04Rules.Num(t1) + ") R(" + _Av04Rules.Num(Math.Abs(entry - gxStop))
 					+ ") q(" + q + ") av1(" + _Av04Rules.Num(s.Av1.Value) + ") av2(" + _Av04Rules.Num(av2) + ") av2Slope(" + _Av04Rules.Num(av2Slope(s)) + ") p1Sma(" + _Av04Rules.Num(s.Av2.Sma) + ") pullback(" + _Av04Rules.Num(pbExtreme)
@@ -1262,7 +1262,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(_Av04Side s, double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = s.RefLow; mkt.SignalHigh = s.RefHigh;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);
@@ -1334,7 +1334,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") Side(" + Side + ") PivotN(" + PivotN + ") AccelBars(" + AccelBars + ") testAtr(" + _Av04Rules.Num(TestAtrLong) + "/" + _Av04Rules.Num(TestAtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " Side(" + Side + ") PivotN(" + PivotN + ") AccelBars(" + AccelBars + ") testAtr(" + _Av04Rules.Num(TestAtrLong) + "/" + _Av04Rules.Num(TestAtrShort)
 				+ ") PullbackAtr(" + _Av04Rules.Num(PullbackAtrLong) + "/" + _Av04Rules.Num(PullbackAtrShort) + ") failAtr(" + _Av04Rules.Num(FailAtrLong) + "/" + _Av04Rules.Num(FailAtrShort)
 				+ ") stopAtr(" + _Av04Rules.Num(StopAtrLong) + "/" + _Av04Rules.Num(StopAtrShort) + ") t1R(" + _Av04Rules.Num(T1RLong) + "/" + _Av04Rules.Num(T1RShort) + ") MaxHoldSessions(" + MaxHoldSessions
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") data2(" + (m_noSeries ? "not 60m: no trades" : "60m") + ") adv(Data" + AdvDataStream + ") newsExitMin(" + NewsExitMinutes + ") cut-off(" + NoEntryMinutesBeforeFlat

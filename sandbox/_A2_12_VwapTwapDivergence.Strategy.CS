@@ -317,6 +317,14 @@ namespace PowerLanguage.Function
 			return stop;
 		}
 		/// <summary>True when the stop sits on the loss side of the entry (a plan exitPlan and the sizer can use).</summary>
+
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
 
 		/// <summary>Section 5 / 5a: on a bucket-ending bar in position, a close across the live sVWAP (long below, short above) invalidates the trade.</summary>
@@ -623,10 +631,11 @@ namespace PowerLanguage.Strategy
 			if ((Side == ESide.LongOnly && side < 0) || (Side == ESide.ShortOnly && side > 0)) { logSkip("side-off", "side(" + side + ") D(" + _A212Rules.Num(d) + ") blocked by Side(" + Side + ")"); signal(side, close, double.NaN, ctx, false); return; }
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day)); signal(side, close, double.NaN, ctx, false); return; }
-			double structural = _A212Rules.AtrStop(side, close, atr, side > 0 ? StopAtrLong : StopAtrShort);
-			if (!_A212Rules.StopValid(side, close, structural)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _A212Rules.Num(close) + ") stop(" + _A212Rules.Num(structural) + ") on the wrong side"); return; }
+			double structural = roundPx(EPriceRole.Stop, side > 0, _A212Rules.AtrStop(side, close, atr, side > 0 ? StopAtrLong : StopAtrShort));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			if (!_A212Rules.StopOk(side, close, structural, orderTick())) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") entry(" + _A212Rules.Num(close) + ") stop(" + _A212Rules.Num(structural) + ") not at least 1 tick beyond the entry" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (close - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _A212Rules.Num(Math.Abs(close - structural) * bpvS) + ")")); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			ensureFloor();
-			double widened = _A212Rules.Widen(side, close, structural, m_floorTicks * tickSize());
+			double widened = roundPx(EPriceRole.Stop, side > 0, _A212Rules.Widen(side, close, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (!_A212Rules.StopOk(side, close, widened, orderTick())) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") entry(" + _A212Rules.Num(close) + ") widenedStop(" + _A212Rules.Num(widened) + ") not at least 1 tick beyond the entry" + " risk$/ct(" + _A212Rules.Num(Math.Abs(close - widened) * bpvS) + ")"); return; }
 			int q = proposeSize(side, close, structural, widened);
 			if (q < 1) { sizeZero(side, close, widened); signal(side, close, widened, ctx, false); return; }
 			configureGx();
@@ -687,7 +696,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];   // the decision bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -809,7 +818,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") decision(" + DecisionHHMM + " ET) DeltaMinLong(" + _A212Rules.Num(DeltaMinLong) + ") DeltaMinShort(" + _A212Rules.Num(DeltaMinShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") decision(" + DecisionHHMM + " ET) DeltaMinLong(" + _A212Rules.Num(DeltaMinLong) + ") DeltaMinShort(" + _A212Rules.Num(DeltaMinShort)
 				+ ") stopAtr(" + _A212Rules.Num(StopAtrLong) + "/" + _A212Rules.Num(StopAtrShort) + ") AtrLength(" + AtrLength + " RTH 30m buckets) VwapAnchor(" + VwapAnchor + ") vwapCrossExit(" + (VwapCrossExit ? "on" : "off")
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin("
 				+ (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _A212Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

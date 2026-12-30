@@ -745,6 +745,13 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>Reward-to-risk b = (T1 - entry) / R for long, (entry - T1) / R for short (EX-08).</summary>
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static double RewardToRisk(int side, double entry, double stop, double t1)
 		{
 			double r = Math.Abs(entry - stop);
@@ -1197,7 +1204,7 @@ namespace PowerLanguage.Strategy
 			if (day != m_day) newDay(day);
 
 			bool sig = takeSignal();
-			double tick = tickSize();
+			double tick = orderTick();   // rev 1.3 §4.14.2 item 1: order prices and GX (mkt.Tick below) use MinMove / PriceScale
 
 			// Always update RTH VWAP accumulator, RTH extremes, IB POC, and classifier/declassification on closed 5m RTH bars
 			if (sig) updateRthSignalBar(day, tick);
@@ -1548,19 +1555,21 @@ namespace PowerLanguage.Strategy
 
 		private bool armTriggerPrices(double trigger, double pivotPrice, double vwap, double sigma, double tick)
 		{
+			trigger = roundPx(EPriceRole.StopEntry, m_side > 0, trigger);   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way (both arm paths)
 			double stopSig = m_side > 0 ? StopSigmaLong : StopSigmaShort;
-			double structural = _Vw01Rules.StructuralStop(m_side, vwap, sigma, stopSig, pivotPrice, tick);
+			double structural = roundPx(EPriceRole.Stop, m_side > 0, _Vw01Rules.StructuralStop(m_side, vwap, sigma, stopSig, pivotPrice, tick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
-			double widened = _Vw01Rules.Widen(m_side, trigger, structural, m_floorTicks * tick);
-			if (!(m_side * (trigger - widened) > 0))
+			double widened = roundPx(EPriceRole.Stop, m_side > 0, _Vw01Rules.Widen(m_side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (!_Vw01Rules.StopOk(m_side, trigger, structural, tick) || !_Vw01Rules.StopOk(m_side, trigger, widened, tick))   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			{
-				skip("invalid-stop", "side(" + m_side + ") trigger(" + _Vw01Rules.Num(trigger) + ") stop(" + _Vw01Rules.Num(widened) + ")");
+				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }   // risk$/ct on the skip line
+				skip("invalid-stop", "side(" + m_side + ") trigger(" + _Vw01Rules.Num(trigger) + ") structuralStop(" + _Vw01Rules.Num(structural) + ") stop(" + _Vw01Rules.Num(widened) + ") not at least 1 tick beyond the trigger"  + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && m_side * (trigger - widened) > 0) ? " risk$/ct(" + _Vw01Rules.Num(Math.Abs(trigger - widened) * bpvS) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && m_side * (trigger - structural) > 0) ? " risk$/ct(" + _Vw01Rules.Num(Math.Abs(trigger - structural) * bpvS) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)"));
 				disarmPending();
 				m_done = true;
 				return false;
 			}
 
-			double t1 = TargetMode == ETargetMode.SessionHigh ? (m_side > 0 ? rthHighNow() : rthLowNow()) : double.NaN;
+			double t1 = TargetMode == ETargetMode.SessionHigh ? roundPx(EPriceRole.Target, m_side > 0, m_side > 0 ? rthHighNow() : rthLowNow()) : double.NaN;   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			double b = _Vw01Rules.RewardToRisk(m_side, trigger, widened, t1);
 			double dAtr = dailyAtr20();
 			double stopPctDaily = (dAtr > 0 && !double.IsNaN(dAtr)) ? Math.Abs(trigger - widened) / dAtr : double.NaN;
@@ -1851,9 +1860,9 @@ namespace PowerLanguage.Strategy
 							m_addLastPivotTime = s.Time[0];
 							double addMinR = m_side > 0 ? AddMinRLong : AddMinRShort;
 							if (!_Vw01Rules.AddProfitGateOk(m_side, s.Close[0], StrategyInfo.AvgEntryPrice, addMinR, m_oneR)) return;
-							double trig = _Vw01Rules.TriggerPrice(m_side, s.High[0], s.Low[0], tick);
+							double trig = roundPx(EPriceRole.StopEntry, m_side > 0, _Vw01Rules.TriggerPrice(m_side, s.High[0], s.Low[0], tick));   // GX spec rev 1.3 §4.14.4 step 1 (adds too): the add stop entry the harder way and its stop candidate away from it, before the add risk check
 							EVw01AddStopMode asm = AddStopMode == EAddStopMode.KeepCurrent ? EVw01AddStopMode.KeepCurrent : EVw01AddStopMode.RaiseToAddLow;
-							double candStop = _Vw01Rules.AddStopCandidate(m_side, asm, p.Stop, pv.price, tick);
+							double candStop = roundPx(EPriceRole.Stop, m_side > 0, _Vw01Rules.AddStopCandidate(m_side, asm, p.Stop, pv.price, tick));
 							double bpv = 1.0; try { bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 							if (SizingMode == ESizingMode.ThreeCap && !_Vw01Rules.AddOpenRiskOk(m_side, Math.Abs(pos), StrategyInfo.AvgEntryPrice, AddContracts, trig, candStop, bpv, equityNow(), RiskPct))
 							{
@@ -1942,7 +1951,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") classify(" + ClassifyHHMM
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") classify(" + ClassifyHHMM
 				+ ") touchMode(" + TouchMode + ") lvnSkip(" + (LvnSkip ? "on" : "off")
 				+ ") acceptAcross(" + (AcceptAcrossExit ? "on" : "off") + " " + AcceptAcrossClosesLong + "/" + AcceptAcrossClosesShort
 				+ ") vwapAnchor(" + VwapAnchor + ") targetMode(" + TargetMode + ") singleLot(" + SingleLotMode

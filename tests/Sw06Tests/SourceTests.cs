@@ -91,7 +91,7 @@ static partial class Program
 		Check(aCut > 0 && aTp > aCut && aSize > aTp && arm.Contains("the week's attempt is kept\"); return; }") && !Between(arm, "if (!entryOpen())", "\n").Contains("Spend"), "arm: the entry-cutoff skip comes first and does not use the attempt (G5)");
 		Check(arm.Contains("spend(side, trigger, ctx, \"side-off\"") && arm.Contains("spend(side, trigger, ctx, \"stop-beyond-entry\"") && arm.Contains("spend(side, trigger, ctx, \"no-target\"") && arm.Contains("spend(side, trigger, ctx, \"trigger-passed\"") && arm.Contains("sizeZero(side, trigger, widened);"),
 			"arm: trigger-passed, side-off, gates, stop-beyond-entry, no-target and size-0 use the attempt");
-		Check(arm.Contains("double structural = m_week.Mid;") && arm.Contains("_Sw06Rules.Widen(side, trigger, structural, m_floorTicks * tick)") && arm.Contains("int hold = holdSessions(day);"), "arm: stop at the IB midpoint, widened by the stored floor ticks; the hold for the entry day");
+		Check(arm.Contains("double structural = roundPx(EPriceRole.Stop, side > 0, m_week.Mid);") && arm.Contains("_Sw06Rules.Widen(side, trigger, structural, m_floorTicks * tick)") && arm.Contains("int hold = holdSessions(day);"), "arm: stop at the IB midpoint, widened by the stored floor ticks; the hold for the entry day");
 
 		// GX and the hold (section 5).
 		string hold = Between(code, "private void applyHold()", "private void configureGx(");

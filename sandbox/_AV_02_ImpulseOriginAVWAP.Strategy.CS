@@ -585,6 +585,13 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>T1 already passed: long px >= T1, short px <= T1.</summary>
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static bool IsT1Passed(int side, double px, double t1)
 		{
 			if (double.IsNaN(t1)) return false;
@@ -993,7 +1000,7 @@ namespace PowerLanguage.Strategy
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) newDay(day);
 
-			double tick = tickSize();
+			double tick = orderTick();   // rev 1.3 §4.14.2 item 1: order prices use MinMove / PriceScale
 			bool sig = !m_noSignalSeries && takeSignal();
 			if (sig) updateSignalBar(tick);
 
@@ -1188,19 +1195,20 @@ namespace PowerLanguage.Strategy
 		private void armTrigger(Av02Side a, double trigger, double pivotPrice, double tick)
 		{
 			if (ControlMode == EControlMode.ShiftLevels) { trigger = controlAdjustLevel(trigger); pivotPrice = controlAdjustLevel(pivotPrice); }
+			trigger = roundPx(EPriceRole.StopEntry, a.Side > 0, trigger);   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way (after any ShiftLevels control)
 			double avwap = a.Av.Value, sigma = a.Av.Sigma;
 			double stopSig = a.Side > 0 ? StopSigmaLong : StopSigmaShort;
-			double structural = _Av02Rules.StructuralStop(a.Side, avwap, sigma, stopSig, pivotPrice, tick);
+			double structural = roundPx(EPriceRole.Stop, a.Side > 0, _Av02Rules.StructuralStop(a.Side, avwap, sigma, stopSig, pivotPrice, tick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
-			double widened = _Av02Rules.Widen(a.Side, trigger, structural, m_floorTicks * tick);
-			if (!(a.Side * (trigger - widened) > 0) || double.IsNaN(widened))
+			double widened = roundPx(EPriceRole.Stop, a.Side > 0, _Av02Rules.Widen(a.Side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (!_Av02Rules.StopOk(a.Side, trigger, structural, tick) || !_Av02Rules.StopOk(a.Side, trigger, widened, tick))   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			{
-				skip("invalid-stop", "side(" + a.Side + ") trigger(" + _Av02Rules.Num(trigger) + ") stop(" + _Av02Rules.Num(widened) + ")");
+				skip("invalid-stop", "side(" + a.Side + ") trigger(" + _Av02Rules.Num(trigger) + ") structuralStop(" + _Av02Rules.Num(structural) + ") stop(" + _Av02Rules.Num(widened) + ") not at least 1 tick beyond the trigger"  + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && a.Side * (trigger - widened) > 0) ? " risk$/ct(" + _Av02Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && a.Side * (trigger - structural) > 0) ? " risk$/ct(" + _Av02Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)"));
 				a.Failed = true; a.FailReason = "invalid-stop";
 				return;
 			}
 			a.Trigger = trigger; a.PivotPx = pivotPrice; a.Structural = structural; a.Widened = widened;
-			a.T1 = TargetMode == ETargetMode.ImpulseHigh ? a.Extreme : double.NaN;
+			a.T1 = TargetMode == ETargetMode.ImpulseHigh ? roundPx(EPriceRole.Target, a.Side > 0, a.Extreme) : double.NaN;   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			a.Pending = true; a.Sized = false; a.Qty = 0;
 			logSignal("AV02", a.Side, trigger, widened, signalContext(a), true);
 		}
@@ -1592,14 +1600,14 @@ namespace PowerLanguage.Strategy
 						{
 							m_addLastPivotTime = s.Time[0];
 							double addMinR = m_side > 0 ? AddMinRLong : AddMinRShort;
-							double trig = _Av02Rules.TriggerPrice(m_side, s.High[0], s.Low[0], tick);
+							double trig = roundPx(EPriceRole.StopEntry, m_side > 0, _Av02Rules.TriggerPrice(m_side, s.High[0], s.Low[0], tick));   // GX spec rev 1.3 §4.14.4 step 1 (adds too): the add stop entry the harder way and its stop candidate away from it, before the add risk check
 							if (!_Av02Rules.AddProfitGateOk(m_side, s.Close[0], StrategyInfo.AvgEntryPrice, addMinR, m_oneR))
 							{
 								skip("add-profit", "side(" + m_side + ") add(" + (m_addCount + 1) + ") close(" + _Av02Rules.Num(s.Close[0]) + ") avgEntry(" + _Av02Rules.Num(StrategyInfo.AvgEntryPrice) + ") AddMinR(" + _Av02Rules.Num(addMinR) + ") R(" + _Av02Rules.Num(m_oneR) + ")");
 								return;
 							}
 							EAv02AddStopMode asm = AddStopMode == EAddStopMode.KeepCurrent ? EAv02AddStopMode.KeepCurrent : EAv02AddStopMode.RaiseToAddLow;
-							double candStop = _Av02Rules.AddStopCandidate(m_side, asm, p.Stop, pv.price, tick);
+							double candStop = roundPx(EPriceRole.Stop, m_side > 0, _Av02Rules.AddStopCandidate(m_side, asm, p.Stop, pv.price, tick));
 							if (SizingMode == ESizingMode.ThreeCap && !_Av02Rules.AddOpenRiskOk(m_side, Math.Abs(pos), StrategyInfo.AvgEntryPrice, AddContracts, trig, candStop, bpv(), equityNow(), RiskPct))
 							{
 								skip("add-risk", "side(" + m_side + ") add(" + (m_addCount + 1) + ") risk$ exceeds RiskPct(" + _Av02Rules.Num(RiskPct) + ") x equity(" + _Av02Rules.Num(equityNow()) + ")");
@@ -1686,7 +1694,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") impulseAtr(" + _Av02Rules.Num(ImpulseAtrLong) + "/" + _Av02Rules.Num(ImpulseAtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") impulseAtr(" + _Av02Rules.Num(ImpulseAtrLong) + "/" + _Av02Rules.Num(ImpulseAtrShort)
 				+ ") touchLower(" + _Av02Rules.Num(TouchLowerSigmaLong) + "/" + _Av02Rules.Num(TouchLowerSigmaShort) + ") touchUpper(" + _Av02Rules.Num(TouchUpperSigmaLong) + "/" + _Av02Rules.Num(TouchUpperSigmaShort)
 				+ ") targetMode(" + TargetMode + ") stopSigma(" + _Av02Rules.Num(StopSigmaLong) + "/" + _Av02Rules.Num(StopSigmaShort)
 				+ ") trailOffset(" + TrailOffsetTicksLong + "/" + TrailOffsetTicksShort + ") singleLot(" + SingleLotMode

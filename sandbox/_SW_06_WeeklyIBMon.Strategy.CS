@@ -865,7 +865,7 @@ namespace PowerLanguage.Strategy
 			if (!m_hours.Add(day, closeEt, SessionClock.RthStart, valueEnd, Bars.Open[0], Bars.High[0], Bars.Low[0], Bars.Close[0], cur, out h)) return;
 			m_atr.Add(h.High, h.Low, h.Close, _Sw06Rules.SpansRoll(ResetBars, h.StartBar, h.EndBar));
 			m_hour = h; m_newHour = true;
-			m_evt = m_week.OnHour(dow, h.High, h.Low, h.Close, m_atr.Value, tickSize(), Delta60AtrLong, Delta60AtrShort);
+			m_evt = m_week.OnHour(dow, h.High, h.Low, h.Close, m_atr.Value, orderTick(), Delta60AtrLong, Delta60AtrShort);
 			if (m_evt.AcceptLong) logAccept(+1);
 			if (m_evt.AcceptShort) logAccept(-1);
 			if (m_evt.Warmup && !m_week.Used) logSkip("warmup", "week " + wkText() + ": ATR14(60m) not ready (" + m_atr.Count + " of 14 complete 60-minute bars): no acceptance at " + _Sw06Rules.Clock(h.EndEt) + " ET");
@@ -908,10 +908,10 @@ namespace PowerLanguage.Strategy
 		/// the sizer; the session exit for the entry day (B1); exitPlan in the same CalcBar as the first Send.</summary>
 		private void armStop(int side, DateTime day, TimeSpan closeEt)
 		{
-			double tick = tickSize();
-			double trigger = _Sw06Rules.Trigger(side, m_hour.High, m_hour.Low, tick);
-			double structural = m_week.Mid;
-			double target = _Sw06Rules.Target(side, trigger, m_week.Width, side > 0 ? TargetRangeLong : TargetRangeShort);
+			double tick = orderTick();
+			double trigger = roundPx(EPriceRole.StopEntry, side > 0, _Sw06Rules.Trigger(side, m_hour.High, m_hour.Low, tick));   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way
+			double structural = roundPx(EPriceRole.Stop, side > 0, m_week.Mid);   // GX spec rev 1.3 §4.14.4 step 2: the IB-mid stop away from the entry
+			double target = roundPx(EPriceRole.Target, side > 0, _Sw06Rules.Target(side, trigger, m_week.Width, side > 0 ? TargetRangeLong : TargetRangeShort));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			int hold = holdSessions(day);
 			var ctx = new Dictionary<string, string> { { "ibHigh", _Sw06Rules.Num(m_week.IbHigh) }, { "ibLow", _Sw06Rules.Num(m_week.IbLow) }, { "mid", _Sw06Rules.Num(structural) }, { "W", _Sw06Rules.Num(m_week.Width) },
 				{ "target", _Sw06Rules.Num(target) }, { "holdDays", hold.ToString(CultureInfo.InvariantCulture) }, { "bar", _Sw06Rules.Clock(closeEt) } };
@@ -922,10 +922,11 @@ namespace PowerLanguage.Strategy
 			if (sideOff(side)) { spend(side, trigger, ctx, "side-off", "blocked by Side(" + Side + ")"); return; }
 			string g = gateKey(day);
 			if (g != null) { spend(side, trigger, ctx, g, gateDetail(g, day)); return; }
-			if (!_Sw06Rules.StopOk(side, trigger, structural, tick)) { spend(side, trigger, ctx, "stop-beyond-entry", "stop mid(" + _Sw06Rules.Num(structural) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")"); return; }
+			if (!_Sw06Rules.StopOk(side, trigger, structural, tick)) { spend(side, trigger, ctx, "stop-beyond-entry", "stop mid(" + _Sw06Rules.Num(structural) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Sw06Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")")); return; }
 			if (!_Sw06Rules.TargetOk(side, target, trigger, tick)) { spend(side, trigger, ctx, "no-target", "target(" + _Sw06Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")"); return; }
 			ensureFloor();
-			double widened = _Sw06Rules.Widen(side, trigger, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Sw06Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (!_Sw06Rules.StopOk(side, trigger, widened, tick)) { spend(side, trigger, ctx, "stop-beyond-entry", "widened stop(" + _Sw06Rules.Num(widened) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")" + " risk$/ct(" + _Sw06Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")"); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize (the structural check is above)
 			int q = proposeSize(side, trigger, structural, widened);
 			m_week.Arm(side, trigger, structural, target, day);   // the attempt is used here; the entry life counts from this first send
 			if (q < 1) { m_week.Cancel(); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }
@@ -1066,7 +1067,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_hour.Low; mkt.SignalHigh = m_hour.High;   // the HL / LH 60-minute bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar
@@ -1150,7 +1151,7 @@ namespace PowerLanguage.Strategy
 		private void logAccept(int side)
 		{
 			if (!traceOn(ETraceLevel.Info)) return;
-			double d60 = _Sw06Rules.Delta60(m_atr.Value, side > 0 ? Delta60AtrLong : Delta60AtrShort, tickSize());
+			double d60 = _Sw06Rules.Delta60(m_atr.Value, side > 0 ? Delta60AtrLong : Delta60AtrShort, orderTick());
 			trace(ETraceLevel.Info, ID + " ACCEPT side(" + side + ") time(" + _Sw06Rules.Clock(m_hour.EndEt) + ") close(" + _Sw06Rules.Num(m_hour.Close) + ") edge(" + _Sw06Rules.Num(side > 0 ? m_week.IbHigh : m_week.IbLow)
 				+ ") delta60(" + _Sw06Rules.Num(d60) + ") atr60(" + _Sw06Rules.Num(m_atr.Value) + ")");
 		}
@@ -1193,7 +1194,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") NarrowIbFilter(" + NarrowIbFilter + ") lookback(" + NarrowLookbackWeeks + ") Delta60Atr(" + _Sw06Rules.Num(Delta60AtrLong) + "/" + _Sw06Rules.Num(Delta60AtrShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") NarrowIbFilter(" + NarrowIbFilter + ") lookback(" + NarrowLookbackWeeks + ") Delta60Atr(" + _Sw06Rules.Num(Delta60AtrLong) + "/" + _Sw06Rules.Num(Delta60AtrShort)
 				+ ") validBars(" + EntryValidBarsLong + "/" + EntryValidBarsShort + " x 60m) targetRange(" + _Sw06Rules.Num(TargetRangeLong) + "/" + _Sw06Rules.Num(TargetRangeShort) + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection
 				+ ") bars(Data1 " + barMinutes(1) + "-minute, RTH 60-minute built from Data1, daily Data" + DailyDs + ") exit(week's last open RTH session flat-by, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin("
 				+ (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Sw06Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

@@ -75,19 +75,19 @@ static partial class Program
 		Check(daily.Contains("if (!(close > vwap) || !m_setup.Ready(daysBelow())) { m_setup.Reset(); return; }"), "dailyClose: a close equal to the AVWAP resets; the reclaim must be strictly above");
 		Check(daily.Contains("logSkip(\"warmup\"") && daily.Contains("logSkip(\"trend-down\"") && daily.Contains("logSkip(\"setup-crosses-roll\""), "dailyClose: warmup, trend-down and setup-crosses-roll skips");
 		Check(daily.Contains("_A214Rules.CrossesRoll(m_setup.FirstBelowBar, Bars.FullSymbolData.Current, ResetBars)"), "dailyClose: splice test through ResetBars from the first below day's first bar");
-		Check(daily.Contains("m_structural = _A214Rules.StructuralStop(m_setup.LowBelow, StopAtrBuffer, atr);"), "dailyClose: structural stop = lowest low of the below days - StopAtrBuffer x ATR20d");
+		Check(daily.Contains("m_structural = roundPx(EPriceRole.Stop, true, _A214Rules.StructuralStop(m_setup.LowBelow, StopAtrBuffer, atr));"), "dailyClose: structural stop = lowest low of the below days - StopAtrBuffer x ATR20d");
 
 		// openEntry
 		string open = Between(code, "private void openEntry(DateTime day)", "// ---- GX");
 		Check(open.Contains("if (day != m_pendingDay || IsNoRthDay(day))") && open.Contains("logSkip(\"no-rth-open\""), "openEntry: a no-RTH or passed entry date drops the pending entry (no-rth-open)");
 		Check(open.Contains("if (et.Date != day.Date || et.TimeOfDay < m_rthStart) return;"), "openEntry: waits for the bar stamped 09:30 ET");
-		Check(open.Contains("double px = Bars.Close[0], tick = tickSize();") && open.Contains("double widened = _A214Rules.Widen(px, m_structural, m_floorTicks * tick);"), "openEntry: planned entry = the pre-open close; stop widened from it");
-		Check(open.Contains("if (!_A214Rules.StopBeyondEntryOk(px, widened))") && open.Contains("logSkip(\"stop-beyond-entry\""), "openEntry: stop-beyond-entry re-checked at the open");
+		Check(open.Contains("double px = Bars.Close[0], tick = orderTick();") && open.Contains("double widened = roundPx(EPriceRole.Stop, true, _A214Rules.Widen(px, m_structural, m_floorTicks * tick));"), "openEntry: planned entry = the pre-open close; stop widened from it");
+		Check(open.Contains("if (!_A214Rules.StopOk(1, px, m_structural, tick) || !_A214Rules.StopOk(1, px, widened, tick))") && open.Contains("logSkip(\"stop-beyond-entry\""), "openEntry: stop-beyond-entry re-checked at the open");
 		Check(open.Contains("IsRollWindow(day) || rollOn(1)") && open.Contains("_A214Rules.RollLead(sessionsToRoll, _A214Rules.RollFlattenSessions)") && open.Contains("logSkip(\"roll-window\""), "openEntry: roll-window day or roll lead skips");
 		Check(open.Contains("if (EventBlackout)") && open.Contains("logSkip(\"event-blackout\""), "openEntry: tier-1 event blackout skips");
 		int q = open.IndexOf("int q = proposeSize(1, px, m_structural, widened);", StringComparison.Ordinal), plan = open.IndexOf("exitPlan(true, px, widened, q, market(widened), \"A214LE\")", StringComparison.Ordinal), send = open.IndexOf("m_le.Send(q);", StringComparison.Ordinal);
 		Check(q > 0 && plan > q && send > plan && open.Contains("logSkip(\"size-0\""), "openEntry: proposeSize, exitPlan with the widened stop, then A214LE with q");
-		Check(open.Contains("double target = _A214Rules.Target(px, widened, TargetR);") && open.Contains("configureGx(target - px);"), "openEntry: target 2 R from the planned entry, GX Points = target - planned entry");
+		Check(open.Contains("double target = roundPx(EPriceRole.Target, true, _A214Rules.Target(px, widened, TargetR));") && open.Contains("configureGx(target - px);"), "openEntry: target 2 R from the planned entry, GX Points = target - planned entry");
 
 		// GX config
 		string gx = Between(code, "private void configureGx(double targetPoints)", "private ExitMarket market");

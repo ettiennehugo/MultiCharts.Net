@@ -269,6 +269,13 @@ namespace PowerLanguage.Function
 			return stop;
 		}
 		/// <summary>True when the stop sits on the loss side of the entry (a plan exitPlan and the sizer can use).</summary>
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
 
 		/// <summary>Section 4 steps 1-5 on the decision bar: null when the day has a side and a target, else the skip key (no-ib, ib-touched, at-mid, no-target).
@@ -280,7 +287,7 @@ namespace PowerLanguage.Function
 			if (touched) return "ib-touched";
 			side = SideOf(close, Mid(ibHigh, ibLow), tick);
 			if (side == 0) return "at-mid";
-			target = Target(side, ibHigh, ibLow, side > 0 ? offsetTicksLong : offsetTicksShort, tick);
+			target = TickGrid.Round(EPriceRole.Target, side > 0, Target(side, ibHigh, ibLow, side > 0 ? offsetTicksLong : offsetTicksShort, tick), tick);   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry, before the room check
 			if (!TargetRoom(side, close, target, tick)) return "no-target";
 			return null;
 		}
@@ -543,7 +550,7 @@ namespace PowerLanguage.Strategy
 
 		private void decide(DateTime day, TimeSpan et)
 		{
-			double close = Bars.Close[0], tick = tickSize();
+			double close = Bars.Close[0], tick = orderTick();
 			int side; double target;
 			string key = _Dv23Rules.Decide(m_st.IbReady, m_st.Touched, close, m_st.IbHigh, m_st.IbLow, tick, TargetOffsetTicksLong, TargetOffsetTicksShort, out side, out target);
 			m_st.Decide(side);   // one decision per session, traded or not; at-mid / no-target end the session (locked item 8)
@@ -553,10 +560,11 @@ namespace PowerLanguage.Strategy
 			if ((Side == ESide.LongOnly && side < 0) || (Side == ESide.ShortOnly && side > 0)) { logSkip("side-off", "side(" + side + ") blocked by Side(" + Side + "): the day is decided"); signal(side, close, double.NaN, ctx, false); return; }
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the day is decided"); signal(side, close, double.NaN, ctx, false); return; }
-			double structural = _Dv23Rules.Stop(side, m_st.Mid, m_st.Width, side > 0 ? StopIbLong : StopIbShort);
-			if (!_Dv23Rules.StopValid(side, close, structural)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Dv23Rules.Num(close) + ") stop(" + _Dv23Rules.Num(structural) + ") on the wrong side"); return; }
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Dv23Rules.Stop(side, m_st.Mid, m_st.Width, side > 0 ? StopIbLong : StopIbShort));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			if (!_Dv23Rules.StopOk(side, close, structural, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") entry(" + _Dv23Rules.Num(close) + ") stop(" + _Dv23Rules.Num(structural) + ") not at least 1 tick beyond the entry" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (close - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Dv23Rules.Num(Math.Abs(close - structural) * bpvS) + ")")); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			ensureFloor();
-			double widened = _Dv23Rules.Widen(side, close, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Dv23Rules.Widen(side, close, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (!_Dv23Rules.StopOk(side, close, widened, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") entry(" + _Dv23Rules.Num(close) + ") widenedStop(" + _Dv23Rules.Num(widened) + ") not at least 1 tick beyond the entry" + " risk$/ct(" + _Dv23Rules.Num(Math.Abs(close - widened) * bpvS) + ")"); return; }
 			int q = proposeSize(side, close, structural, widened);
 			if (q < 1) { sizeZero(side, close, widened); signal(side, close, widened, ctx, false); return; }
 			configureGx(target, close);
@@ -628,7 +636,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];   // the decision bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -750,7 +758,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") DecisionHHMM(" + DecisionHHMM.ToString("0000", CultureInfo.InvariantCulture) + " ET, first 5m close after) stopIb(" + _Dv23Rules.Num(StopIbLong) + "/" + _Dv23Rules.Num(StopIbShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") DecisionHHMM(" + DecisionHHMM.ToString("0000", CultureInfo.InvariantCulture) + " ET, first 5m close after) stopIb(" + _Dv23Rules.Num(StopIbLong) + "/" + _Dv23Rules.Num(StopIbShort)
 				+ ") targetOffsetTicks(" + TargetOffsetTicksLong + "/" + TargetOffsetTicksShort + ") touchInclusive(" + TouchInclusive + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat
 				+ " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Dv23Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");
 		}

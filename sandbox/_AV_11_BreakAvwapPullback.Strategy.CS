@@ -480,6 +480,13 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>The stop sits on the protective side of the planned entry.</summary>
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static bool StopValid(int side, double entry, double stop)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
@@ -911,7 +918,7 @@ namespace PowerLanguage.Strategy
 		/// sets GxInvalidate; flat, a live setup takes the bar (anchor, acceptance, touch, setup-failed) and a setup still searching after the window ends.</summary>
 		private void fiveMinuteBar(int pos)
 		{
-			double tick = tickSize();
+			double tick = orderTick();
 			m_atr5 = atr5();
 			m_dL = _Av11Rules.Delta(tick, m_atr5, DeltaMinTicksLong, DeltaAtrLong);
 			m_dS = _Av11Rules.Delta(tick, m_atr5, DeltaMinTicksShort, DeltaAtrShort);
@@ -1002,11 +1009,11 @@ namespace PowerLanguage.Strategy
 			if (pv == null || !_Av11Rules.PivotMatches(side, pv.isHigh, labelOf(pv))) return;
 			if (m_st.Used) { logSkip("attempt-used", "side(" + side + ") pivot(" + _Av11Rules.Num(pv.price) + ") after the day's one attempt"); return; }
 			if (m_et5 > _Av11Rules.Hhmm(WindowEndHHMM)) return;   // the window end already ended the setup in fiveMinuteBar
-			double tick = tickSize(), av = m_st.Avwap.Value, sg = m_st.Avwap.Sigma;
+			double tick = orderTick(), av = m_st.Avwap.Value, sg = m_st.Avwap.Sigma;
 			m_sigHigh = m_h5; m_sigLow = m_l5;
-			double trigger = _Av11Rules.Trigger(side, m_sigHigh, m_sigLow, tick);
-			double structural = _Av11Rules.Stop(side, StopMode == EAv11Stop.VahMinusW, av, sg, side > 0 ? StopSigmaLong : StopSigmaShort, m_vah, m_val, m_w, side > 0 ? StopVahFracLong : StopVahFracShort);
-			double target = _Av11Rules.Target(side, m_vah, m_val, m_w, side > 0 ? TargetWLong : TargetWShort);
+			double trigger = roundPx(EPriceRole.StopEntry, side > 0, _Av11Rules.Trigger(side, m_sigHigh, m_sigLow, tick));   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Av11Rules.Stop(side, StopMode == EAv11Stop.VahMinusW, av, sg, side > 0 ? StopSigmaLong : StopSigmaShort, m_vah, m_val, m_w, side > 0 ? StopVahFracLong : StopVahFracShort));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double target = roundPx(EPriceRole.Target, side > 0, _Av11Rules.Target(side, m_vah, m_val, m_w, side > 0 ? TargetWLong : TargetWShort));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
 			m_st.Lock(trigger, structural, target, av, sg);
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") trigger(" + _Av11Rules.Num(trigger) + ") avwap(" + _Av11Rules.Num(av) + ") sigma(" + _Av11Rules.Num(sg) + ") stop(" + _Av11Rules.Num(structural)
 				+ ") target(" + _Av11Rules.Num(target) + ") stopMode(" + StopMode + ") pivot(" + _Av11Rules.Num(pv.price) + ") confirm(" + m_et5.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + " ET)");
@@ -1025,8 +1032,8 @@ namespace PowerLanguage.Strategy
 			if (g != null) { m_st.Spend(); logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the locked trigger is not armed, attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (!_Av11Rules.TargetOk(side, target, trigger)) { m_st.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Av11Rules.Num(target) + ") not beyond the planned entry(" + _Av11Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			ensureFloor();
-			double widened = _Av11Rules.Widen(side, trigger, structural, m_floorTicks * tickSize());
-			if (!_Av11Rules.StopValid(side, trigger, widened)) { m_st.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Av11Rules.Num(trigger) + ") stop(" + _Av11Rules.Num(widened) + ") on the wrong side: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Av11Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (!_Av11Rules.StopOk(side, trigger, structural, orderTick()) || !_Av11Rules.StopOk(side, trigger, widened, orderTick())) { m_st.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Av11Rules.Num(trigger) + ") structuralStop(" + _Av11Rules.Num(structural) + ") stop(" + _Av11Rules.Num(widened) + ") not at least 1 tick beyond the trigger"  + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (trigger - widened) > 0) ? " risk$/ct(" + _Av11Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (trigger - structural) > 0) ? " risk$/ct(" + _Av11Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			int q = proposeSize(side, trigger, structural, widened);
 			m_st.Arm();   // the attempt is used here
 			if (q < 1) { m_st.Cancel(); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }
@@ -1103,7 +1110,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_sigLow; mkt.SignalHigh = m_sigHigh;   // the confirming 5-minute bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -1204,7 +1211,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") stopMode(" + StopMode + ") compositeSessions(" + CompositeSessions + ") balanceOverlap(" + _Av11Rules.Num(BalanceOverlap) + ") minV(" + MinVScoreLong + "/" + MinVScoreShort
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") stopMode(" + StopMode + ") compositeSessions(" + CompositeSessions + ") balanceOverlap(" + _Av11Rules.Num(BalanceOverlap) + ") minV(" + MinVScoreLong + "/" + MinVScoreShort
 				+ ") accept(" + AcceptClosesLong + "/" + AcceptClosesShort + ") deltaTicks(" + DeltaMinTicksLong + "/" + DeltaMinTicksShort + ") deltaAtr(" + _Av11Rules.Num(DeltaAtrLong) + "/" + _Av11Rules.Num(DeltaAtrShort)
 				+ ") zoneSigma(" + _Av11Rules.Num(ZoneSigmaLong) + "/" + _Av11Rules.Num(ZoneSigmaShort) + ") stopSigma(" + _Av11Rules.Num(StopSigmaLong) + "/" + _Av11Rules.Num(StopSigmaShort) + ") stopVahFrac(" + _Av11Rules.Num(StopVahFracLong) + "/" + _Av11Rules.Num(StopVahFracShort)
 				+ ") targetW(" + _Av11Rules.Num(TargetWLong) + "/" + _Av11Rules.Num(TargetWShort) + ") window(" + WindowStartHHMM + "-" + WindowEndHHMM + ") validUntil(" + EntryValidUntilHHMM + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection

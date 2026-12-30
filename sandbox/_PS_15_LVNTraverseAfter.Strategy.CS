@@ -715,10 +715,10 @@ namespace PowerLanguage.Strategy
 			{
 				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
 				logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps15Rules.Num(entry) + ") structuralStop(" + _Ps15Rules.Num(structural) + ") not at least 1 tick behind the entry"
-					+ (double.IsNaN(structural) ? "" : " risk$/ct(" + _Ps15Rules.Num(Math.Abs(entry - structural) * bpvS) + ")") + ": the day is used");
+					+ (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (entry - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps15Rules.Num(Math.Abs(entry - structural) * bpvS) + ")") + ": the day is used");
 				signal(side, entry, widened, ctx, false); return;
 			}
-			if (!_Ps15Rules.StopOk(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps15Rules.Num(entry) + ") stop(" + _Ps15Rules.Num(widened) + ") not at least 1 tick behind the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
+			if (!_Ps15Rules.StopOk(side, entry, widened, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps15Rules.Num(entry) + ") stop(" + _Ps15Rules.Num(widened) + ") not at least 1 tick behind the entry" + (double.IsNaN(widened) || double.IsInfinity(widened) ? " risk$/ct(n/a: no stop)" : !(side * (entry - widened) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps15Rules.Num(Math.Abs(entry - widened) * bpvS) + ")") + ": the day is used"); signal(side, entry, widened, ctx, false); return; }
 			if (Side == ESide.LongOnly && side < 0 || Side == ESide.ShortOnly && side > 0) { logSkip("side-off", "Side(" + Side + ") blocks side(" + side + "): the day is used"); signal(side, entry, widened, ctx, false); return; }
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the day is used"); signal(side, entry, widened, ctx, false); return; }

@@ -30,7 +30,7 @@ static partial class Program
 		Check(Count(code, "optionalCostFloor(") == 1 && code.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }"), "cost floor: optionalCostFloor(1) resolved once per run (one call site)");
 		Check(!code.Contains("requireCostFloor(") && !code.Contains("costFloorTicks("), "cost floor: no hard requireCostFloor / costFloorTicks for a missing cost row");
 		Check(Between(code, "private void resetRun()", "private void resetTrade()").Contains("m_floorResolved = false;"), "cost floor: m_floorResolved reset in resetRun");
-		Check(code.Contains("double widened = _Sw05Rules.Widen(side, c, structural, m_floorTicks * tick);"), "cost floor: the widening uses the stored m_floorTicks (never optionalCostFloor per widen)");
+		Check(code.Contains("_Sw05Rules.Widen(side, c, structural, m_floorTicks * tick)"), "cost floor: the widening uses the stored m_floorTicks (never optionalCostFloor per widen)");
 		string start = Between(code, "protected override void StartCalc()", "private void resetRun()");
 		int iNeeds = At(start, "sizerNeeds("), iDaily = At(start, "NeedsDaily = true; DailyConfig.dataStream = 2; DailyConfig.atrRestartOnRoll = false;"), iAtr = At(start, "DailyConfig.atrLength = 20;"),
 			iOwn = At(start, "DevelopingSource = EDevelopingSource.Own; OwnProfileWindow = EOwnProfileWindow.Rth;"), iBase = At(start, "base.StartCalc();"), iReset = At(start, "resetRun();"), iFloor = At(start, "ensureFloor();");
@@ -101,7 +101,7 @@ static partial class Program
 		Check(Count(ent, "m_day.Spend();") == 5 && ent.Contains("logSkip(\"side-off\"") && ent.Contains("logSkip(\"avwap-wrong-side\"") && ent.Contains("logSkip(\"stop-beyond-entry\"") && ent.Contains("logSkip(g,") && ent.Contains("logSkip(\"size-0\""),
 			"entry: side-off, avwap-wrong-side, stop-beyond-entry, a gate skip and size-0 each use the day's attempt (section 4 step 7)");
 		Check(ent.Contains("risk$/ct(") && ent.Contains("see the SIZE line for the binding cap"), "entry: the size-0 skip names risk$ and the binding cap");
-		Check(ent.Contains("if (ExitMode == ESw05ExitMode.AvwapTrail && _Sw05Rules.AvwapWrongSide(side, c, avwap))") && ent.Contains("double tick = tickSize(), avwap = m_day.Daily.Value;"), "entry: avwap-wrong-side reads the daily RTH-open AVWAP, AvwapTrail only (Rev 1.1 G4b)");
+		Check(ent.Contains("if (ExitMode == ESw05ExitMode.AvwapTrail && _Sw05Rules.AvwapWrongSide(side, c, avwap))") && ent.Contains("double tick = orderTick(), avwap = m_day.Daily.Value;"), "entry: avwap-wrong-side reads the daily RTH-open AVWAP, AvwapTrail only (Rev 1.1 G4b)");
 		string gate = Between(code, "private string gateKey(DateTime day)", "private string gateDetail(");
 		Check(gate.Contains("if (rollDay(day)) return \"roll-window\";") && gate.Contains("if (EventBlackout) return \"event-blackout\";") && gate.Contains("if (newsWindow()) return \"news\";") && gate.Contains("if (!entryOpen()) return \"entry-cutoff\";"), "gates: roll-window, event-blackout, news, entry-cutoff (section 4 step 6)");
 		Check(code.Contains("private bool rollDay(DateTime day) { return IsRollWindow(day) || rollOn(1); }") && code.Contains("private bool entryOpen() { return !gxPastFlatCutoff(-1, NoEntryMinutesBeforeFlat); }"), "gates: the roll gate IsRollWindow(day) || rollOn(1) and the exact entryOpen() cut-off");

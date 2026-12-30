@@ -16,6 +16,7 @@ static partial class Program
 
 	static void Main()
 	{
+		Ticks();   // GX spec rev 1.3 §4.14.4 tick rounding (TickTests.cs)
 		Rules();
 		Day();
 		Gx();

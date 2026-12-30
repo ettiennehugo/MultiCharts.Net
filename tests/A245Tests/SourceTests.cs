@@ -23,7 +23,7 @@ static partial class Program
 		// optionalCostFloor: one call site (ensureFloor, guarded by m_floorResolved), resolved in StartCalc after the run reset -> one startup Warning.
 		Check(Count(code, "optionalCostFloor(") == 1 && code.Contains("if (!m_floorResolved) { m_floorTicks = optionalCostFloor(1); m_floorResolved = true; }"), "cost floor: optionalCostFloor(1) resolved once per run (one call site)");
 		Check(!code.Contains("requireCostFloor(") && !code.Contains("costFloorTicks("), "cost floor: no hard requireCostFloor / costFloorTicks for a missing cost row");
-		Check(code.Contains("double widened = _A245Rules.Widen(side, c, structural, m_floorTicks * tick);") && code.Contains("mkt.FloorTicks = m_floorTicks;"), "cost floor: the stored m_floorTicks widens the stop (never optionalCostFloor per widen)");
+		Check(code.Contains("_A245Rules.Widen(side, c, structural, m_floorTicks * otick)") && code.Contains("mkt.FloorTicks = m_floorTicks;"), "cost floor: the stored m_floorTicks widens the stop (never optionalCostFloor per widen)");
 		string start = Between(code, "protected override void StartCalc()", "private void resetRun()");
 		int iNeeds = start.IndexOf("sizerNeeds(", StringComparison.Ordinal), iWin = start.IndexOf("_A245Rules.DecisionWindowProblem(DecisionStartHHMM, DecisionEndHHMM)", StringComparison.Ordinal), iHtf = start.IndexOf("HtfStreams = new[] { 2 };", StringComparison.Ordinal);
 		int iVw = start.IndexOf("if (VwapAnchor == EA245VwapAnchor.ChartSession) { Vwap1Type = EVwapType.Session; Vwap1DataStream = 1; }", StringComparison.Ordinal);
@@ -103,7 +103,7 @@ static partial class Program
 			"GxConfig.FinalTargetUnit = ETriggerUnit.Points; GxConfig.FinalTargetValue = runnerPoints;", "GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;", "GxConfig.BreakEven = EBreakEven.AfterT1; GxConfig.BreakEvenOffsetTicks = 0;", "GxConfig.TrailMode = ETrailMode.None;",
 			"GxConfig.SessionExit = ESessionExit.FlatBy;", "GxConfig.FlatByHHMM = -1;", "GxConfig.MaxHoldDays = 0;", "GxConfig.TimeStopBars = 0; GxConfig.TimeStopMinutes = 0;", "GxConfig.NewsExitMinutes = NewsExitMinutes;" })
 			Check(gx.Contains(s), "GX: " + s);
-		Check(code.Contains("configureGx(Math.Abs(t1 - entry), Math.Abs(runner - entry));") && code.Contains("runner = _A245Rules.Target(side, far, off, tick)"), "GX: T1 / runner distances in points from the planned entry; the runner targets the far edge");
+		Check(code.Contains("configureGx(Math.Abs(t1 - entry), Math.Abs(runner - entry));") && code.Contains("runner = roundPx(EPriceRole.Target, side > 0, _A245Rules.Target(side, far, off, otick))"), "GX: T1 / runner distances in points from the planned entry; the runner targets the far edge");
 		Check(code.Contains("mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);") && code.Contains("private int barMinutes(int ds)"), "GX: Data1 bar minutes through the private barMinutes helper");
 		Check(code.Contains("protected override string PortfolioFamily { get { return \"PS\"; } }") && !code.Contains("portfolioArm("), "M-PORT: PortfolioFamily = PS, no separate portfolioArm");
 		Check(create.Contains("EventConfig.enabled = true; EventConfig.allowPartialCoverage = true; EventConfig.blackoutTier = EEventTier.T1; EventConfig.blackoutPreMin = 2; EventConfig.blackoutPostMin = 10; EventConfig.blackoutFlatten = false;"), "M-EVENT: the calendar on in Create, tier-1 blackout -2/+10 blocks entries (no flatten)");

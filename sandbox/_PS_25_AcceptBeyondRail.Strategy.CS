@@ -824,7 +824,7 @@ namespace PowerLanguage.Strategy
 			{
 				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
 				logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps25Rules.Num(entry) + ") structuralStop(" + _Ps25Rules.Num(structural) + ") widenedStop(" + _Ps25Rules.Num(widened) + ") not at least 1 tick beyond the entry"
-					+ (double.IsNaN(widened) ? "" : " risk$/ct(" + _Ps25Rules.Num(Math.Abs(entry - widened) * bpvS) + ")"));
+					+ ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (entry - widened) > 0) ? " risk$/ct(" + _Ps25Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (entry - structural) > 0) ? " risk$/ct(" + _Ps25Rules.Num(Math.Abs(entry - structural) * bpvS) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)"));
 				signal(side, entry, widened, ctx, false); return;
 			}
 			int q = proposeSize(side, entry, structural, widened);

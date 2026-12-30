@@ -313,7 +313,7 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>Section 5: the widened stop must be at least 1 tick beyond the planned entry.</summary>
-		public static bool StopOk(int side, double entry, double stop, double tick) { return !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-9; }
+		public static bool StopOk(int side, double entry, double stop, double tick) { return !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick; }   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
 
 		/// <summary>Section 5 (G8): true when T1 (the far edge) is beyond the planned entry (ScaleOutThenRunner); otherwise a single target at the far mu.</summary>
 		public static bool ScalePlan(int side, double entry, double t1) { return side * (t1 - entry) > 0; }
@@ -849,16 +849,16 @@ namespace PowerLanguage.Strategy
 			if (!entryOpen()) { logSkip("entry-cutoff", at + ": at or after the entry cut-off (NoEntryMinutesBeforeFlat " + NoEntryMinutesBeforeFlat + "): the day's attempt is kept"); return; }
 			if (_A227Rules.SideBlocked(Side == ESide.LongOnly, Side == ESide.ShortOnly, side)) { m_st.Spend(); logSkip("side-off", at + ": Side(" + Side + ") blocks this side: the day is used"); return; }
 
-			double tick = tickSize();
+			double tick = orderTick();
 			double entry = c5;
 			double atr5 = m_atr5.Atr;
 			if (double.IsNaN(atr5)) { logSkip("warmup", at + ": ATR5 not available (" + m_atr5.Count + " closed 24-hour 5-minute bars, 14 needed)"); return; }
-			double structural = _A227Rules.StructuralStop(side, entry, side > 0 ? m_st.Mu1 : m_st.Mu2, tick, side > 0 ? StopCapAtrLong : StopCapAtrShort, atr5);
+			double structural = roundPx(EPriceRole.Stop, side > 0, _A227Rules.StructuralStop(side, entry, side > 0 ? m_st.Mu1 : m_st.Mu2, tick, side > 0 ? StopCapAtrLong : StopCapAtrShort, atr5));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
-			double widened = _A227Rules.Widen(side, entry, structural, m_floorTicks * tick);
-			if (!_A227Rules.StopOk(side, entry, widened, tick)) { m_st.Spend(); logSkip("stop-beyond-entry", at + ": widened stop " + _A227Rules.Num(widened) + " is not at least 1 tick beyond the planned entry " + _A227Rules.Num(entry) + ": the day is used"); return; }
-			double t1 = side > 0 ? m_st.E2 : m_st.E1;
-			double target = side > 0 ? m_st.Mu2 : m_st.Mu1;
+			double widened = roundPx(EPriceRole.Stop, side > 0, _A227Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			if (!_A227Rules.StopOk(side, entry, structural, tick) || !_A227Rules.StopOk(side, entry, widened, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } m_st.Spend(); logSkip("stop-beyond-entry", at + ": structural stop " + _A227Rules.Num(structural) + " or widened stop " + _A227Rules.Num(widened) + " is not at least 1 tick beyond the planned entry " + _A227Rules.Num(entry) + " risk$/ct(" + _A227Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" + ": the day is used"); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
+			double t1 = roundPx(EPriceRole.Target, side > 0, side > 0 ? m_st.E2 : m_st.E1);   // GX spec rev 1.3 §4.14.4 step 5: both targets away from the entry
+			double target = roundPx(EPriceRole.Target, side > 0, side > 0 ? m_st.Mu2 : m_st.Mu1);
 			double minR = side > 0 ? MinTargetRLong : MinTargetRShort;
 			if (!_A227Rules.TargetOk(side, entry, target, widened, minR))
 			{ m_st.Spend(); logSkip("no-target", at + ": far mu " + _A227Rules.Num(target) + " is closer than " + _A227Rules.Num(minR) + " R from the planned entry " + _A227Rules.Num(entry) + " (R " + _A227Rules.Num(side * (entry - widened)) + " on the widened stop): the day is used"); return; }
@@ -917,7 +917,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes
@@ -993,7 +993,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") AcceptCloses(" + AcceptCloses + ") MinComponentPi(" + _A227Rules.Num(MinComponentPi) + ") MinVoidDepth(" + _A227Rules.Num(MinVoidDepth)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") AcceptCloses(" + AcceptCloses + ") MinComponentPi(" + _A227Rules.Num(MinComponentPi) + ") MinVoidDepth(" + _A227Rules.Num(MinVoidDepth)
 				+ ") MinSepAtr30(" + _A227Rules.Num(MinSepAtr30) + ") EdgeSigma(" + _A227Rules.Num(EdgeSigmaLong) + "/" + _A227Rules.Num(EdgeSigmaShort) + ") stopCapAtr(" + _A227Rules.Num(StopCapAtrLong) + "/" + _A227Rules.Num(StopCapAtrShort)
 				+ ") minTargetR(" + _A227Rules.Num(MinTargetRLong) + "/" + _A227Rules.Num(MinTargetRShort) + ") timeStopMin(" + TimeStopMinutes + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ")"
 				+ " session(entries 09:45-14:30 ET, flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off")

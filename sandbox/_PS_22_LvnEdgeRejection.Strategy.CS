@@ -648,10 +648,10 @@ namespace PowerLanguage.Strategy
 			{
 				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
 				logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _Ps22Rules.Num(entry) + ") structuralStop(" + _Ps22Rules.Num(structural) + ") not at least 1 tick beyond the entry"
-					+ (double.IsNaN(structural) ? "" : " risk$/ct(" + _Ps22Rules.Num(Math.Abs(entry - structural) * bpvS) + ")") + ": the day is used");
+					+ (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (entry - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps22Rules.Num(Math.Abs(entry - structural) * bpvS) + ")") + ": the day is used");
 				signal(side, entry, widened, ctx, false); return;
 			}
-			if (!_Ps22Rules.StopValid(side, entry, widened)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps22Rules.Num(entry) + ") stop(" + _Ps22Rules.Num(widened) + ") on the wrong side: the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
+			if (!_Ps22Rules.StopValid(side, entry, widened)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps22Rules.Num(entry) + ") stop(" + _Ps22Rules.Num(widened) + ") on the wrong side" + (double.IsNaN(widened) || double.IsInfinity(widened) ? " risk$/ct(n/a: no stop)" : !(side * (entry - widened) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps22Rules.Num(Math.Abs(entry - widened) * bpvS) + ")") + ": the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
 			if (HvnVeto && _Ps22Rules.Vetoed(side, entry, target, m_st.HvnLow, m_st.HvnHigh))
 			{
 				logSkip("hvn-veto", "side(" + side + ") target(" + _Ps22Rules.Num(target) + ") beyond the nearest composite HVN " + (side > 0 ? "ceiling" : "floor") + "(" + _Ps22Rules.Num(_Ps22Rules.Ceiling(side, entry, m_st.HvnLow, m_st.HvnHigh)) + "): the day is used");
