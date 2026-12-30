@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <Compile Include="TemplateTickTests.cs" />
   </ItemGroup>
   <Target Name="SemanticCompile" BeforeTargets="CoreCompile">
     <Exec Command="python3 stage.py" WorkingDirectory="$(MSBuildProjectDirectory)" />

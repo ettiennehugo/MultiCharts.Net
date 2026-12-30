@@ -196,14 +196,41 @@ namespace PowerLanguage.Strategy
 			{ if (hostGate(true)) m_le.Send(m_q); }
 		}
 
+		/// <summary>GX spec rev 1.3 §4.14.4 steps 2-4: the structural stop rounded away from the entry (Stop role, orderTick()), widened to the cost floor and
+		/// re-rounded, then stopsOk on both. A failing plan returns NaN, which sized() never sizes.</summary>
 		private double widen(bool buy, double entry, double stop)
 		{
 			int ticks = optionalCostFloor(1);   // T-C2/T-C3: M-INSTR cost floor; Ettienne 2026-12-20 (all signals): no cost row = one Warning, floor 0, stop unchanged; any other unknown floor: Error + throw unknown-field:cost (no 1-tick fallback)
-			double floor = ticks * tickSize();
-			if (buy && entry - stop < floor) return entry - floor;
-			if (!buy && stop - entry < floor) return entry + floor;
-			return stop;
+			double tick = orderTick();
+			double structural = roundPx(EPriceRole.Stop, buy, stop);   // step 2
+			double floor = ticks * tick, widened = structural;
+			if (buy && entry - structural < floor) widened = entry - floor;
+			if (!buy && structural - entry < floor) widened = entry + floor;
+			widened = roundPx(EPriceRole.Stop, buy, widened);   // step 3: the widened stop re-rounded
+			return stopsOk(buy, entry, structural, widened) ? widened : double.NaN;   // step 4
 		}
+		// GX spec rev 1.3 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
+		private double m_structural = double.NaN;
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// stop-beyond-entry skip (rate-limited Info line with risk$/ct). Records the structural stop for sized().</summary>
+		private bool stopsOk(bool buy, double entry, double structural, double widened)
+		{
+			double tick = orderTick();
+			m_structural = structural;
+			if (stopOk(buy, entry, structural, tick) && stopOk(buy, entry, widened, tick)) return true;
+			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+			logSkip("stop-beyond-entry", "side(" + (buy ? 1 : -1) + ") entry(" + pxText(entry) + ") structuralStop(" + pxText(structural) + ") widenedStop(" + pxText(widened)
+				+ ") not at least 1 tick beyond the entry" + (double.IsNaN(entry) || double.IsNaN(widened) ? "" : " risk$/ct(" + pxText(Math.Abs(entry - widened) * bpvS) + ")"));
+			return false;
+		}
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		private static bool stopOk(bool buy, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return buy ? stop <= entry - tick + tol : stop >= entry + tick - tol;
+		}
+		private static string pxText(double v) { return v.ToString("0.##########", System.Globalization.CultureInfo.InvariantCulture); }
 		private int m_timeStop, m_flatOverride;
 		private bool m_atrTrail;
 		// #159 / T-SR2: the shared sizer's q for the pending entry (0 = skip; proposeSize writes the rate-limited "size 0 (<cap>)" line).
@@ -214,13 +241,16 @@ namespace PowerLanguage.Strategy
 		{
 			double a = DailyContext != null && DailyContext.Valid ? DailyContext.Atr20d : double.NaN, e = Bars.Close[0];
 			if (!(a > 0)) { m_q = 0; logSkip("size 0 (no ATR20)", "no daily ATR20 yet"); return false; }
-			m_q = proposeSize(side, e, e - side * a);
+			double stop = roundPx(EPriceRole.Stop, side > 0, e - side * a);   // GX spec rev 1.3 §4.14.4 step 2: the ATR sizing stop rounded away from the entry
+			if (!stopsOk(side > 0, e, stop, stop)) { m_q = 0; return false; }   // step 4: no cost-floor widen here, so the widened stop is the structural one
+			m_q = proposeSize(side, e, stop, stop);
 			return m_q >= 1;
 		}
 		private void arm(bool buy, double entry, double stop, double target, string name, int holdDays)
 		{
 			GxConfig.InitialStop = EInitialStop.EntryProvided;
-			bool has = Math.Abs(target - entry) > tickSize();
+			target = roundPx(EPriceRole.Target, buy, target);   // GX spec rev 1.3 §4.14.4 step 5: the target rounded away from the entry (rev 1.4: a target 1 tick away is kept)
+			double tk = orderTick(); bool has = Math.Abs(target - entry) >= tk - 1e-6 * tk;
 			GxConfig.TargetMode = has ? ETargetMode.SingleTarget : ETargetMode.None;
 			GxConfig.FinalTargetUnit = ETriggerUnit.Points;
 			GxConfig.FinalTargetValue = has ? Math.Abs(target - entry) : 0;
@@ -229,7 +259,7 @@ namespace PowerLanguage.Strategy
 			GxConfig.MaxHoldDays = holdDays;
 			GxConfig.FlatByHHMM = flatByExchangeHhmm(m_flatOverride);
 			GxConfig.TimeStopMinutes = m_timeStop; GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;
-			ExitMarket mkt = new ExitMarket(); mkt.Tick = tickSize();
+			ExitMarket mkt = new ExitMarket(); mkt.Tick = orderTick();
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = stop; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = 1;

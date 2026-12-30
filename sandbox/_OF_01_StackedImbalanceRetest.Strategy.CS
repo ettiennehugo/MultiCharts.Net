@@ -848,6 +848,13 @@ namespace PowerLanguage.Function
 
 		// ---- Prices: rounding away from the entry (Prog §7.9 item 3) ----
 
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		public static double RoundDown(double px, double tick) { return tick > 0 ? Math.Floor(px / tick + 1e-9) * tick : px; }
 		public static double RoundUp(double px, double tick) { return tick > 0 ? Math.Ceiling(px / tick - 1e-9) * tick : px; }
 
@@ -1478,7 +1485,7 @@ namespace PowerLanguage.Strategy
 			DateTime day = GlobexDate(Bars.Time[0]);
 			if (day != m_day) newDay(day);
 
-			double tick = tickSize();
+			double tick = orderTick();
 			bool rth = isRthBar(Bars.Time[0]);
 			Of01Ladder bar = readFootprint(tick);   // this closed 5m bar's footprint; null when missing or worse than High
 			double delta = barDelta();
@@ -1624,7 +1631,7 @@ namespace PowerLanguage.Strategy
 					+ ") t(" + stamp(Bars.Time[0]) + ") trendDay(" + (m_trendDay == z.Side ? "y" : "n") + ") pullbackDelta(" + _Of01Rules.Num(m_prevDelta) + ")");
 				return;
 			}
-			if (_Of01Rules.SlicedClose(z.Side, close, z.Lo, z.Hi, tickSize())) { cancel(z, "sliced", "close(" + _Of01Rules.Num(close) + ") beyond the far edge"); return; }
+			if (_Of01Rules.SlicedClose(z.Side, close, z.Lo, z.Hi, orderTick())) { cancel(z, "sliced", "close(" + _Of01Rules.Num(close) + ") beyond the far edge"); return; }
 			z.KBars++;
 			if (z.KBars > kAggressionBars(z.Side)) { cancel(z, "no-aggression", "no renewed aggression within " + kAggressionBars(z.Side) + " bars of the test"); }
 		}
@@ -1656,7 +1663,7 @@ namespace PowerLanguage.Strategy
 			}
 			string note = t == EOf01Test.Working ? "" : " missed-no-order";
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " TEST zone(" + z.Id + ") side(" + z.Side + ") t(" + stamp(Bars.Time[0]) + ") filled(" + (filled ? "y" : "n") + ")" + note);
-			logSignal("OF01", z.Side, _Of01Rules.EntryEdge(z.Side, z.Lo, z.Hi), double.IsNaN(z.Stop) ? _Of01Rules.StructuralStop(z.Side, z.Lo, z.Hi, stopBuffer(z.Side), tickSize()) : z.Stop, signalContext(z), filled);
+			logSignal("OF01", z.Side, _Of01Rules.EntryEdge(z.Side, z.Lo, z.Hi), double.IsNaN(z.Stop) ? _Of01Rules.StructuralStop(z.Side, z.Lo, z.Hi, stopBuffer(z.Side), orderTick()) : z.Stop, signalContext(z), filled);
 			if (z == m_armedZone && !filled) disarmAll();
 		}
 
@@ -1842,7 +1849,7 @@ namespace PowerLanguage.Strategy
 		private bool plan(Of01Zone z, double tick)
 		{
 			int s = z.Side;
-			double entry = kMode ? Bars.Close[0] : _Of01Rules.EntryEdge(s, z.Lo, z.Hi);   // variant K: market next bar, planned at this close
+			double entry = kMode ? Bars.Close[0] : roundPx(EPriceRole.LimitEntry, s > 0, _Of01Rules.EntryEdge(s, z.Lo, z.Hi));   // GX spec rev 1.3 §4.14.4 step 1: the limit entry rounded the harder way   // variant K: market next bar, planned at this close
 			if (kMode && !_Of01Rules.KTravelOk(s, z.Extreme, z.Lo, z.Hi, averageTrueRange(Bars, Data1AtrLength)))
 				return planFail(z, "no-travel", "drive extreme(" + _Of01Rules.Num(z.Extreme) + ") < 1 x ATR5 beyond the zone");
 			VpExtra comp = composite(TargetProfileSessions);
@@ -1867,6 +1874,10 @@ namespace PowerLanguage.Strategy
 			if (band == EOf01Band.SkipTight) return planFail(z, "stop-out-of-band", "(tight) d(" + _Of01Rules.Num(Math.Abs(entry - structural)) + ") " + bandTxt);
 			if (band == EOf01Band.SkipWide) return planFail(z, "stop-out-of-band", "(wide) d(" + _Of01Rules.Num(Math.Abs(entry - structural)) + ") " + bandTxt);
 			if (band == EOf01Band.FloorAboveBand) return planFail(z, "floor-above-band", "floorTicks(" + m_floorTicks + ") " + bandTxt);
+			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened (band / floor) stop before proposeSize
+			if (!_Of01Rules.StopOk(s, entry, structural, tick) || !_Of01Rules.StopOk(s, entry, stop, tick))
+				return planFail(z, "invalid-stop", "entry(" + _Of01Rules.Num(entry) + ") structuralStop(" + _Of01Rules.Num(structural) + ") stop(" + _Of01Rules.Num(stop) + ") not at least 1 tick beyond the entry"
+					+ (double.IsNaN(stop) ? "" : " risk$/ct(" + _Of01Rules.Num(Math.Abs(entry - stop) * bpv()) + ")"));
 			double t1;
 			if (kMode) t1 = _Of01Rules.KT1(s, z.Extreme, tick);
 			else if (TargetMode == ETargetMode.FixedR) t1 = _Of01Rules.FixedRTarget(s, entry, stop, targetR(s), tick);
@@ -1887,7 +1898,7 @@ namespace PowerLanguage.Strategy
 		private bool planFail(Of01Zone z, string reason, string detail)
 		{
 			skip(reason, "zone(" + z.Id + ") side(" + z.Side + ") " + detail);
-			logSignal("OF01", z.Side, _Of01Rules.EntryEdge(z.Side, z.Lo, z.Hi), _Of01Rules.StructuralStop(z.Side, z.Lo, z.Hi, stopBuffer(z.Side), tickSize()), signalContext(z), false);
+			logSignal("OF01", z.Side, _Of01Rules.EntryEdge(z.Side, z.Lo, z.Hi), _Of01Rules.StructuralStop(z.Side, z.Lo, z.Hi, stopBuffer(z.Side), orderTick()), signalContext(z), false);
 			cancel(z, reason, detail);
 			return false;
 		}
@@ -2249,7 +2260,7 @@ namespace PowerLanguage.Strategy
 				+ ") trail(buf " + TrailBufferTicksLong + "/" + TrailBufferTicksShort + ") warn(exit " + WarnExit + " freeze " + WarnFreeze + ") closeTop(" + _Of01Rules.Num(CloseTopFrac) + ") volFloor(" + _Of01Rules.Num(VolFloorPct)
 				+ ") timeStop(" + TimeStopBars + ") singleLot(" + SingleLotMode + ") window(" + EntryStartHHMM + "-" + EntryEndHHMM + ") flat(" + FlatHHMM
 				+ ") policy(" + AcceptancePolicy + ") maxTradePct(" + _Of01Rules.Num(MaxSingleTradeNetProfitPct) + ") outlierPct(" + _Of01Rules.Num(OutlierRemovalPct)
-				+ ") costFloor(on) floorTicks(" + m_floorTicks + ") roll(" + RollDetection
+				+ ") costFloor(on) floorTicks(" + m_floorTicks + ")" + tickCfgFields() + " roll(" + RollDetection
 				+ ") evtCoverage(" + (EventConfig.allowPartialCoverage ? "partial" : "strict")
 				+ ") newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off")
 				+ ") flow(McBidAsk Prefer, quality <= High) holdoutCut(2025-01-01)"

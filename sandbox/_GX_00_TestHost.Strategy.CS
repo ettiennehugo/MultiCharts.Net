@@ -237,7 +237,7 @@ namespace PowerLanguage.Strategy
 			bool longSide = EntrySide == ETestGxSide.Long || (EntrySide == ETestGxSide.Alternate && m_nextLong);
 			if (EntrySide == ETestGxSide.Alternate) m_nextLong = !m_nextLong;
 			double entry = Bars.Close[0];
-			double tick = tickSize();
+			double tick = orderTick();
 			double structural = longSide ? Bars.Low[0] - tick : Bars.High[0] + tick;
 			var mkt = new ExitMarket();
 			mkt.Tick = tick;

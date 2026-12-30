@@ -211,7 +211,7 @@ namespace PowerLanguage.Strategy
 			// M-EVENT tier-1 blackout vetoes new SP-09 orders (no flatten: the bracket and the flat-by manage an open trade).
 			EventConfig.enabled = true; EventConfig.blackoutTier = EEventTier.T1; EventConfig.blackoutPreMin = 2; EventConfig.blackoutPostMin = 10;
 			DvpConfig.journalFits = DvpConfig.journalRails = traceOn(ETraceLevel.Verbose);   /* Coder 2026-11-22 (Analyst #152 retest: MT-07 wrote 1.42M DVP FIT/RAIL lines): the per-bar DVP journals are Verbose, not Journal */ base.StartCalc(); requireRing(1, 2000, "SP-09 lookback");   /* Analyst MC17: deep Data1 lookback without raising MaxBarsBack 49 */
-			m_fvg1 = new _FvgDetector(new FvgConfig { enabled = true, dataStream = 1, minTicks = 1, minAtrFrac = 0, atrLen = 14, rthOnly = true, crossSessions = false, maxAgeSessions = 1, fillOn = EFvgFillOn.Close }, tickSize(), TimeSpan.FromMinutes(1));
+			m_fvg1 = new _FvgDetector(new FvgConfig { enabled = true, dataStream = 1, minTicks = 1, minAtrFrac = 0, atrLen = 14, rthOnly = true, crossSessions = false, maxAgeSessions = 1, fillOn = EFvgFillOn.Close }, orderTick(), TimeSpan.FromMinutes(1));
 			m_done = false; m_day = m_chkDay = DateTime.MinValue; m_resting.On = false; m_anchorId = -1; m_orderUntil = DateTime.MinValue;
 			for (int s = 0; s < 2; s++) { m_swOn[s] = false; m_attemptKey[s] = -1; m_lastSweptSeq[s] = -1; }
 			m_cSweep = m_cNoGap = m_cNoDisp = m_cNoDraw = m_cBudget = m_cBlack = m_cSent = 0;
@@ -261,7 +261,7 @@ namespace PowerLanguage.Strategy
 		/// confirmation did), and its range overlaps a live 5m gap of the trade's direction created before this bar.</summary>
 		private void detectSweep(int s, int key, _PriceActionEngine pa1, _FvgDetector f5, DateTime et)
 		{
-			bool buy = s == 1; double tick = tickSize(); DateTime now = Bars.Time[0];
+			bool buy = s == 1; double tick = orderTick(); DateTime now = Bars.Time[0];
 			for (int ago = 0; ago < 5; ago++)
 			{
 				_Pivot p = buy ? pa1.Low(0, ago) : pa1.High(0, ago);
@@ -287,7 +287,7 @@ namespace PowerLanguage.Strategy
 		/// <summary>True when an earlier Data1 bar after the pivot's confirmation already traded 1 tick through it (not a fresh sweep).</summary>
 		private bool sweptBefore(bool buy, _Pivot p)
 		{
-			double tick = tickSize(); _BarRing r = Ring(1);
+			double tick = orderTick(); _BarRing r = Ring(1);
 			for (int ago = 1; r != null && ago < r.Count && ago < 2000; ago++)
 			{
 				RingBar b = (r == null ? _BarRing.NaNBar : r.AgoOrNaN(ago));
@@ -313,7 +313,7 @@ namespace PowerLanguage.Strategy
 		/// level, within 3 bars of the sweep bar. Then the limit at the gap's near edge (short: lo = High3; long: hi = Low3).</summary>
 		private void stepDisplacement(int s, _PriceActionEngine pa5, _FvgDetector f5, DateTime et)
 		{
-			bool buy = s == 1; double tick = tickSize();
+			bool buy = s == 1; double tick = orderTick();
 			int k = Bars.CurrentBar - m_swBar[s];
 			m_ext[s] = buy ? Math.Min(m_ext[s], Bars.Low[0]) : Math.Max(m_ext[s], Bars.High[0]);   // ITH / ITL: sweep bar through this bar
 			Fvg d = m_fvg1.NewThisBar;
@@ -332,8 +332,9 @@ namespace PowerLanguage.Strategy
 			if (et >= until || et.Hour > 15 || (et.Hour == 15 && et.Minute > 30)) { if (journalOn()) trace(ETraceLevel.Journal, $"SP-09 {et:yyyy-MM-dd HH:mm} {side} skipped: past the window order life or 15:30"); return; }
 			if (EventBlackout) { m_cBlack++; if (journalOn()) trace(ETraceLevel.Journal, $"SP-09 {et:yyyy-MM-dd HH:mm} {side} skipped: tier-1 blackout"); return; }
 			if (m_resting.On) { if (journalOn()) trace(ETraceLevel.Journal, $"SP-09 {et:yyyy-MM-dd HH:mm} {side} skipped: another SP-09 limit is working"); return; }
-			double entry = buy ? d.hi : d.lo;
+			double entry = roundPx(EPriceRole.LimitEntry, buy, buy ? d.hi : d.lo);   // GX spec rev 1.3 §4.14.4 step 1: the limit-order entry rounded the harder way
 			double stop = widen(buy, entry, buy ? m_ext[s] - tick : m_ext[s] + tick);
+			if (double.IsNaN(stop)) return;   // GX spec rev 1.3 §4.14.4 step 4: stopsOk logged stop-beyond-entry
 			double risk = Math.Abs(entry - stop);
 			double target = drawTarget(buy, pa5, entry, risk);
 			if (double.IsNaN(target)) { m_cNoDraw++; if (journalOn()) trace(ETraceLevel.Journal, $"SP-09 {et:yyyy-MM-dd HH:mm} {side} skipped: no 5m equal {(buy ? "high" : "low")} pair at least 0.5R beyond {entry}"); return; }
@@ -353,7 +354,7 @@ namespace PowerLanguage.Strategy
 		/// 1 tick. Longs mirror on equal highs (lower high plus 1 tick). The nearest pair at least 0.5R beyond the entry; NaN when none.</summary>
 		private double drawTarget(bool buy, _PriceActionEngine pa5, double entry, double risk)
 		{
-			double tick = tickSize(), best = double.NaN; DateTime now = Bars.Time[0];
+			double tick = orderTick(), best = double.NaN; DateTime now = Bars.Time[0];
 			int n = pa5.PivotCount(0, buy);
 			for (int ago = 0; ago < n; ago++)
 			{
@@ -378,22 +379,50 @@ namespace PowerLanguage.Strategy
 			m_cSweep = m_cNoGap = m_cNoDisp = m_cNoDraw = m_cBudget = m_cBlack = m_cSent = 0;
 		}
 
+		/// <summary>GX spec rev 1.3 §4.14.4 steps 2-4: the structural stop rounded away from the entry (Stop role, orderTick()), widened to the cost floor and
+		/// re-rounded, then stopsOk on both. A failing plan returns NaN, which sized() never sizes.</summary>
 		private double widen(bool buy, double entry, double stop)
 		{
 			int ticks = optionalCostFloor(1);   // T-C2/T-C3: M-INSTR cost floor; Ettienne 2026-12-20 (all signals): no cost row = one Warning, floor 0, stop unchanged; any other unknown floor: Error + throw unknown-field:cost (no 1-tick fallback)
-			double floor = ticks * tickSize();
-			if (buy && entry - stop < floor) return entry - floor;
-			if (!buy && stop - entry < floor) return entry + floor;
-			return stop;
+			double tick = orderTick();
+			double structural = roundPx(EPriceRole.Stop, buy, stop);   // step 2
+			double floor = ticks * tick, widened = structural;
+			if (buy && entry - structural < floor) widened = entry - floor;
+			if (!buy && structural - entry < floor) widened = entry + floor;
+			widened = roundPx(EPriceRole.Stop, buy, widened);   // step 3: the widened stop re-rounded
+			return stopsOk(buy, entry, structural, widened) ? widened : double.NaN;   // step 4
 		}
+		// GX spec rev 1.3 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
+		private double m_structural = double.NaN;
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// stop-beyond-entry skip (rate-limited Info line with risk$/ct). Records the structural stop for sized().</summary>
+		private bool stopsOk(bool buy, double entry, double structural, double widened)
+		{
+			double tick = orderTick();
+			m_structural = structural;
+			if (stopOk(buy, entry, structural, tick) && stopOk(buy, entry, widened, tick)) return true;
+			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+			logSkip("stop-beyond-entry", "side(" + (buy ? 1 : -1) + ") entry(" + pxText(entry) + ") structuralStop(" + pxText(structural) + ") widenedStop(" + pxText(widened)
+				+ ") not at least 1 tick beyond the entry" + (double.IsNaN(entry) || double.IsNaN(widened) ? "" : " risk$/ct(" + pxText(Math.Abs(entry - widened) * bpvS) + ")"));
+			return false;
+		}
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		private static bool stopOk(bool buy, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return buy ? stop <= entry - tick + tol : stop >= entry + tick - tol;
+		}
+		private static string pxText(double v) { return v.ToString("0.##########", System.Globalization.CultureInfo.InvariantCulture); }
 		private int m_timeStop, m_flatOverride;
 		// #159 / T-SR2: the shared sizer's q for the pending entry (0 = skip; proposeSize writes the rate-limited "size 0 (<cap>)" line).
 		private int m_q;
-		private bool sized(double entry, double stop) { m_q = proposeSize(entry > stop ? 1 : -1, entry, stop); return m_q >= 1; }
+		private bool sized(double entry, double stop) { if (double.IsNaN(stop)) { m_q = 0; return false; } m_q = proposeSize(entry > stop ? 1 : -1, entry, m_structural, stop); return m_q >= 1; }   // GX spec rev 1.3 §4.14.4 steps 4 and 6: a NaN stop (stopsOk failed) is never sized; proposeSize gets the rounded structural and widened stops
 		private void arm(bool buy, double entry, double stop, double target, string name, int holdDays)
 		{
 			GxConfig.InitialStop = EInitialStop.EntryProvided;
-			bool has = Math.Abs(target - entry) > tickSize();
+			target = roundPx(EPriceRole.Target, buy, target);   // GX spec rev 1.3 §4.14.4 step 5: the target rounded away from the entry (rev 1.4: a target 1 tick away is kept)
+			double tk = orderTick(); bool has = Math.Abs(target - entry) >= tk - 1e-6 * tk;
 			GxConfig.TargetMode = has ? ETargetMode.SingleTarget : ETargetMode.None;
 			GxConfig.FinalTargetUnit = ETriggerUnit.Points;
 			GxConfig.FinalTargetValue = has ? Math.Abs(target - entry) : 0;
@@ -402,7 +431,7 @@ namespace PowerLanguage.Strategy
 			GxConfig.MaxHoldDays = holdDays;
 			GxConfig.FlatByHHMM = flatByExchangeHhmm(m_flatOverride);
 			GxConfig.TimeStopMinutes = m_timeStop; GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;
-			ExitMarket mkt = new ExitMarket(); mkt.Tick = tickSize();
+			ExitMarket mkt = new ExitMarket(); mkt.Tick = orderTick();
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = stop; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = 1;

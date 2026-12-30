@@ -256,13 +256,15 @@ namespace PowerLanguage.Strategy
 			bool longSide = Bars.Close[0] > m_vah;
 			double entry = Bars.Close[0];
 			double height = m_vah - m_val;
-			double tick = tickSize();
-			double stop = longSide ? m_vah - 0.3 * height : m_val + 0.3 * height;
+			double tick = orderTick();
+			double structural = roundPx(EPriceRole.Stop, longSide, longSide ? m_vah - 0.3 * height : m_val + 0.3 * height);   // GX spec rev 1.3 §4.14.4 step 2
+			double stop = structural;
 			double floor = optionalCostFloor(1) * tick;
 			if ((longSide ? entry - stop : stop - entry) < floor) stop = entry - (longSide ? floor : -floor);
+			stop = roundPx(EPriceRole.Stop, longSide, stop);   // step 3: the widened stop re-rounded
 			double target = longSide ? m_vah + height : m_val - height;
 			int flat = m_event.Hour < 12 ? etToExchangeHhmm(1130) : -1;
-			if (!ok(entry, stop, target, longSide)) { m_done = true; return; }
+			if (!stopsOk(longSide, entry, structural, stop) || !ok(entry, stop, target, longSide)) { m_done = true; return; }   // step 4 before the room check and proposeSize
 			plan(longSide, entry, stop, longSide ? m_vah + 0.5 * height : m_val - 0.5 * height, target, flat);   // Coder 2026-11-22 (catalogue: "T1 50% at 0.5x"): T1 1 lot at 0.5 x VA height beyond the edge
 			m_entryDay = m_day; if (longSide) { if (hostGate(true)) m_le.Send(m_q); } else { if (hostGate(false)) m_se.Send(m_q); }
 		}
@@ -277,9 +279,9 @@ namespace PowerLanguage.Strategy
 			if (!back || m_back > 2) { if (!back && m_back > 2) m_done = true; return; }
 			bool longSide = Bars.Close[0] >= m_poc;
 			double entry = Bars.Close[0];
-			double tick = tickSize();
-			double stop = longSide ? Bars.Low[0] - tick : Bars.High[0] + tick;
-			if (!ok(entry, stop, m_poc, longSide)) { m_done = true; return; }
+			double tick = orderTick();
+			double stop = roundPx(EPriceRole.Stop, longSide, longSide ? Bars.Low[0] - tick : Bars.High[0] + tick);   // GX spec rev 1.3 §4.14.4 step 2 (no cost-floor widen on this path)
+			if (!stopsOk(longSide, entry, stop, stop) || !ok(entry, stop, m_poc, longSide)) { m_done = true; return; }   // step 4 before the room check and proposeSize
 			plan(longSide, entry, stop, m_poc, m_poc, m_event.Hour < 12 ? etToExchangeHhmm(1130) : -1);
 			m_entryDay = m_day; if (longSide) { if (hostGate(true)) m_le.Send(m_q); } else { if (hostGate(false)) m_se.Send(m_q); }
 		}
@@ -297,6 +299,8 @@ namespace PowerLanguage.Strategy
 		{   // Coder 2026-11-22: the entry (catalogue scale; T-SR2: the sizer's q lots) is planned as q lots: T1 (50 percent) at t1Price
 			// when it lies before the target, the rest at the target (a 1-lot q follows SingleLotMode).
 			GxConfig.InitialStop = EInitialStop.EntryProvided;
+			target = roundPx(EPriceRole.Target, longSide, target);   // GX spec rev 1.3 §4.14.4 step 5: the target rounded away from the entry
+			t1Price = roundPx(EPriceRole.Target, longSide, t1Price);   // the T1 price on the grid the same way
 			double t1 = longSide ? t1Price - entry : entry - t1Price, fin = Math.Abs(target - entry);
 			bool scale = t1 > 0 && t1 < fin;
 			GxConfig.TargetMode = scale ? ETargetMode.ScaleOutThenRunner : ETargetMode.SingleTarget;
@@ -309,7 +313,7 @@ namespace PowerLanguage.Strategy
 			GxConfig.FlatByHHMM = flat;
 			GxConfig.TimeStopMinutes = 90;
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize();
+			mkt.Tick = orderTick();
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = stop; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = 1;
@@ -349,7 +353,29 @@ namespace PowerLanguage.Strategy
 
 		// #159 / T-SR2: the shared sizer's q for the pending entry (0 = skip; proposeSize writes the rate-limited "size 0 (<cap>)" line).
 		private int m_q;
-		private bool sized(double entry, double stop) { m_q = proposeSize(entry > stop ? 1 : -1, entry, stop); return m_q >= 1; }
+		// GX spec rev 1.3 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
+		private double m_structural = double.NaN;
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// stop-beyond-entry skip (rate-limited Info line with risk$/ct). Records the structural stop for sized().</summary>
+		private bool stopsOk(bool buy, double entry, double structural, double widened)
+		{
+			double tick = orderTick();
+			m_structural = structural;
+			if (stopOk(buy, entry, structural, tick) && stopOk(buy, entry, widened, tick)) return true;
+			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+			logSkip("stop-beyond-entry", "side(" + (buy ? 1 : -1) + ") entry(" + pxText(entry) + ") structuralStop(" + pxText(structural) + ") widenedStop(" + pxText(widened)
+				+ ") not at least 1 tick beyond the entry" + (double.IsNaN(entry) || double.IsNaN(widened) ? "" : " risk$/ct(" + pxText(Math.Abs(entry - widened) * bpvS) + ")"));
+			return false;
+		}
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		private static bool stopOk(bool buy, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return buy ? stop <= entry - tick + tol : stop >= entry + tick - tol;
+		}
+		private static string pxText(double v) { return v.ToString("0.##########", System.Globalization.CultureInfo.InvariantCulture); }
+		private bool sized(double entry, double stop) { if (double.IsNaN(stop)) { m_q = 0; return false; } m_q = proposeSize(entry > stop ? 1 : -1, entry, m_structural, stop); return m_q >= 1; }   // GX spec rev 1.3 §4.14.4 steps 4 and 6: a NaN stop (stopsOk failed) is never sized; proposeSize gets the rounded structural and widened stops
 		private void honorExit() { GxConfig.ApplyPreset(ExitMode); }   // T-SR1 SR-4: R-multiple presets; Off and the level presets change nothing
 
 

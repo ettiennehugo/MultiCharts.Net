@@ -207,8 +207,12 @@ namespace PowerLanguage.Strategy
 			if (!(run > 0)) return;
 			double entry = Bars.Close[0];
 			int ticks = optionalCostFloor(1);   // T-C2/T-C3: M-INSTR cost floor; Ettienne 2026-12-20 (all signals): no cost row = one Warning, floor 0, stop unchanged; any other unknown floor: Error + throw unknown-field:cost (no 1-tick fallback)
-			double stop = runLow - tickSize();
-			if (entry - stop < ticks * tickSize()) stop = entry - ticks * tickSize();
+			double tick = orderTick();
+			double structural = roundPx(EPriceRole.Stop, true, runLow - tick);   // GX spec rev 1.3 §4.14.4 step 2
+			double stop = structural;
+			if (entry - stop < ticks * tick) stop = entry - ticks * tick;
+			stop = roundPx(EPriceRole.Stop, true, stop);   // step 3: the widened stop re-rounded
+			if (!stopsOk(true, entry, structural, stop)) { m_done = true; return; }   // step 4: stop-beyond-entry (the day is used, as a size-0 skip)
 			if (!sized(entry, stop)) { if (journalOn()) trace(ETraceLevel.Journal, "A2-68 skip: sizer q 0"); m_done = true; return; }
 			GxConfig.TimeStopBars = 5;
 			arm(entry, stop, entry + 0.5 * run);
@@ -228,6 +232,7 @@ namespace PowerLanguage.Strategy
 		private void arm(double entry, double stop, double target)
 		{
 			GxConfig.InitialStop = EInitialStop.EntryProvided;
+			target = roundPx(EPriceRole.Target, true, target);   // GX spec rev 1.3 §4.14.4 step 5: the target rounded away from the entry
 			GxConfig.TargetMode = ETargetMode.SingleTarget;
 			GxConfig.FinalTargetUnit = ETriggerUnit.Points;
 			GxConfig.FinalTargetValue = Math.Abs(target - entry);
@@ -244,7 +249,7 @@ namespace PowerLanguage.Strategy
 			GxConfig.TimeStopMinutes = 0;
 			GxConfig.SingleLotMode = ESingleLotMode.ExitAtT1;
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize();
+			mkt.Tick = orderTick();
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = stop; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = 1;
@@ -274,7 +279,29 @@ namespace PowerLanguage.Strategy
 
 		// #159 / T-SR2: the shared sizer's q for the pending entry (0 = skip; proposeSize writes the rate-limited "size 0 (<cap>)" line).
 		private int m_q;
-		private bool sized(double entry, double stop) { m_q = proposeSize(entry > stop ? 1 : -1, entry, stop); return m_q >= 1; }
+		// GX spec rev 1.3 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
+		private double m_structural = double.NaN;
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// stop-beyond-entry skip (rate-limited Info line with risk$/ct). Records the structural stop for sized().</summary>
+		private bool stopsOk(bool buy, double entry, double structural, double widened)
+		{
+			double tick = orderTick();
+			m_structural = structural;
+			if (stopOk(buy, entry, structural, tick) && stopOk(buy, entry, widened, tick)) return true;
+			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+			logSkip("stop-beyond-entry", "side(" + (buy ? 1 : -1) + ") entry(" + pxText(entry) + ") structuralStop(" + pxText(structural) + ") widenedStop(" + pxText(widened)
+				+ ") not at least 1 tick beyond the entry" + (double.IsNaN(entry) || double.IsNaN(widened) ? "" : " risk$/ct(" + pxText(Math.Abs(entry - widened) * bpvS) + ")"));
+			return false;
+		}
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		private static bool stopOk(bool buy, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return buy ? stop <= entry - tick + tol : stop >= entry + tick - tol;
+		}
+		private static string pxText(double v) { return v.ToString("0.##########", System.Globalization.CultureInfo.InvariantCulture); }
+		private bool sized(double entry, double stop) { if (double.IsNaN(stop)) { m_q = 0; return false; } m_q = proposeSize(entry > stop ? 1 : -1, entry, m_structural, stop); return m_q >= 1; }   // GX spec rev 1.3 §4.14.4 steps 4 and 6: a NaN stop (stopsOk failed) is never sized; proposeSize gets the rounded structural and widened stops
 		private void honorExit() { GxConfig.ApplyPreset(ExitMode); }   // T-SR1 SR-4: R-multiple presets; Off and the level presets change nothing
 
 	}

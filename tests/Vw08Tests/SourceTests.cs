@@ -80,7 +80,7 @@ static partial class Program
 			"reversal: the host exit and the opposite entry are sent on the same closed bar, exit first (B2)");
 
 		// Sizing (NB1).
-		Check(code.Contains("return proposeSize(side, entry, entry - side * tickSize());") && Count(code, "proposeSize(") == 1, "sizing: proposeSize(side, entry, entry - side * tickSize()) with the sizing-only reference stop (NB1)");
+		Check(code.Contains("double stop = roundPx(EPriceRole.Stop, side > 0, entry - side * orderTick());") && code.Contains("return proposeSize(side, entry, stop, stop);") && Count(code, "proposeSize(") == 1, "sizing: proposeSize(side, entry, stop, stop) on the rounded 1-tick reference stop with the sizing-only reference stop (NB1)");
 		Check(code.Contains("if (!_Vw08Rules.ApplySize(ref d, q))") && code.Contains("logSkip(\"size-0\""), "sizing: q < 1 drops the entry (size-0), keeps a reversal's exit");
 
 		// CalcBar intra-bar order (section 4).
