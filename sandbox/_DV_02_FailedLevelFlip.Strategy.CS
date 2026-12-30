@@ -191,7 +191,7 @@ namespace PowerLanguage.Strategy
 		/// <summary>#159 / T-SR2: the shared sizer's q for the entry at `entry` against `stop`, on every bar it is sent (arms M-PORT).
 		/// False (no send) when q is 0; proposeSize writes the rate-limited "size 0 (<cap>)" line.</summary>
 		private int m_q;
-		private bool sizeEntry(int side, double entry, double stop) { m_q = proposeSize(side, entry, m_structural, stop); return m_q >= 1; }   // GX spec rev 1.4 §4.14.4 step 6: the rounded structural and widened stops
+		private bool sizeEntry(int side, double entry, double stop) { m_q = proposeSize(side, entry, m_armStructural, stop); return m_q >= 1; }   // GX spec rev 1.4 §4.14.4 step 6: the structural stop saved at the arm and the rounded widened stop
 		public _DV_02_FailedLevelFlip(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 
 		protected override void Create()
@@ -279,7 +279,7 @@ namespace PowerLanguage.Strategy
 			logSignal("DV02", side, entryPx, stopPx, new Dictionary<string, string> { { "mae", mae.ToString("F2") }, { "control", ControlMode.ToString() } }, taken);
 			if (!taken) { logSkip("setup not met", "mae(" + mae.ToString("F2") + ") noReaction x br(" + (Cfg.noReaction * m_br).ToString("F2") + ") reaction(" + reaction + ")"); m_done = true; return; }
 			if (double.IsNaN(stopPx)) { m_done = true; return; }   // stopsOk refused the plan (its stop-beyond-entry line is written)
-			m_side = side; m_armBar = bar; m_entryPx = entryPx; m_sd = Math.Abs(entryPx - stopPx);   // the stop distance in whole ticks, also used from the fill
+			m_side = side; m_armBar = bar; m_entryPx = entryPx; m_sd = Math.Abs(entryPx - stopPx); m_armStructural = m_structural;   // the stop distance in whole ticks, also used from the fill
 			if (journalOn()) journalArm(side > 0 ? "DV02LE" : "DV02SE", m_entryPx, stopPx, roundPx(EPriceRole.Target, side > 0, m_entryPx + side * m_br), null);
 		}
 
@@ -340,6 +340,8 @@ namespace PowerLanguage.Strategy
 		}
 		// GX spec rev 1.4 §4.14.4 step 2: the rounded structural stop of the last plan; the sizing call passes it to proposeSize with the rounded widened stop.
 		private double m_structural = double.NaN;
+		// #327 audit: the rounded structural stop saved at the arm; the resend sizer (sizeEntry) reuses it, so a later refused plan can't change it.
+		private double m_armStructural = double.NaN;
 		/// <summary>GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
 		/// stop-beyond-entry skip (rate-limited Info line with the rule and risk$/ct). Records the structural stop for the sizing call.</summary>
 		private bool stopsOk(bool buy, double entry, double structural, double widened)

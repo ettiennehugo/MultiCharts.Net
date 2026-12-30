@@ -23,12 +23,14 @@ static partial class Program
 			"m_lxStp.Send(roundPx(EPriceRole.Stop, true, e - m_sd)); m_lxLmt.Send(roundPx(EPriceRole.Target, true, e + m_br));",
 			"m_sxStp.Send(roundPx(EPriceRole.Stop, false, e + m_sd)); m_sxLmt.Send(roundPx(EPriceRole.Target, false, e - m_br));",
 			"?.Send(m_entryPx, m_q)",
-			"m_q = proposeSize(side, entry, m_structural, stop);" } },
+			"m_q = proposeSize(side, entry, m_armStructural, stop);",
+			"m_armStructural = m_structural;" } },
 		{ "_DV_08_", new[] {
 			"double entryPx = roundPx(EPriceRole.LimitEntry, true, lv.price);",
 			"double stopPx = widen(true, entryPx, entryPx - br);",
 			"m_lxStp.Send(roundPx(EPriceRole.Stop, true, e - m_sd)); m_lxLmt.Send(roundPx(EPriceRole.Target, true, e + m_br));",
-			"m_q = proposeSize(side, entry, m_structural, stop);" } },
+			"m_q = proposeSize(side, entry, m_armStructural, stop);",
+			"m_armStructural = m_structural;" } },
 		{ "_DV_15_", new[] {
 			"double entry = roundPx(EPriceRole.LimitEntry, side > 0, m_ema);",
 			"double stop = widen(side > 0, entry, entry - side * bracketFrac() * DailyContext.Atr20d);",
@@ -38,7 +40,8 @@ static partial class Program
 			"trig = roundPx(EPriceRole.StopEntry, true, BarsOfData(2).High[0] + tick);",
 			"double stop = widen(true, trig, hl.price - tick);",
 			"m_target = roundPx(EPriceRole.Target, true, sh.price);",
-			"m_q = proposeSize(side, entry, m_structural, stop);" } },
+			"m_q = proposeSize(side, entry, m_armStructural, stop);",
+			"m_armStructural = m_structural;" } },
 		{ "_MT_02_", new[] {
 			"double structural = roundPx(EPriceRole.Stop, true, m_vah - Cfg.stopHeight * m_height); m_target = roundPx(EPriceRole.Target, true, m_vah + Cfg.targetHeight * m_height);",
 			"m_stop = widen(true, Bars.Close[0], structural);",
@@ -51,7 +54,8 @@ static partial class Program
 			"double trig = roundPx(EPriceRole.StopEntry, m_side > 0,",
 			"double stop = widen(m_side > 0, trig, m_side < 0 ? s.rthHigh + tick : s.rthLow - tick);",
 			"m_poc = roundPx(EPriceRole.Target, m_side > 0, m_poc);",
-			"m_q = proposeSize(side, entry, m_structural, m_stop);" } },
+			"m_q = proposeSize(side, entry, m_armStructural, m_stop);",
+			"m_armStructural = m_structural;" } },
 		{ "_SW_02_", new[] {
 			"double stop = widen(true, c, c - Cfg.disasterAtr * atr);",
 			"m_q = proposeSize(1, c, m_structural, stop);" } },

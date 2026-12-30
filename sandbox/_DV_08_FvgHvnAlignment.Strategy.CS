@@ -185,7 +185,7 @@ namespace PowerLanguage.Strategy
 		/// <summary>#159 / T-SR2: the shared sizer's q for the entry at `entry` against `stop`, on every bar it is sent (arms M-PORT).
 		/// False (no send) when q is 0; proposeSize writes the rate-limited "size 0 (<cap>)" line.</summary>
 		private int m_q;
-		private bool sizeEntry(int side, double entry, double stop) { m_q = proposeSize(side, entry, m_structural, stop); return m_q >= 1; }   // GX spec rev 1.4 §4.14.4 step 6: the rounded structural and widened stops
+		private bool sizeEntry(int side, double entry, double stop) { m_q = proposeSize(side, entry, m_armStructural, stop); return m_q >= 1; }   // GX spec rev 1.4 §4.14.4 step 6: the structural stop saved at the arm and the rounded widened stop
 		public _DV_08_FvgHvnAlignment(object _ctx) : base(_ctx) { m_resting = new RestingEntry(this); NoEntryMinutesBeforeFlat = 25; SizingMode = ESizingMode.ThreeCap; AllocationPct = _PortSize.AllocationPctClassDefault; RiskPct = _PortSize.RiskPctDefault; MaxAdvPct = _PortSize.MaxAdvPctDefault; FixedContracts = _PortSize.FixedContractsDefault; AdvDataStream = _PortSize.AdvDataStreamDefault; }
 
 		protected override void Create()
@@ -249,7 +249,7 @@ namespace PowerLanguage.Strategy
 			double entryPx = roundPx(EPriceRole.LimitEntry, true, lv.price);   // GX spec rev 1.4 §4.14.4 step 1: the buy limit the harder way (down)
 			double stopPx = widen(true, entryPx, entryPx - br);   // steps 2-4: stop = max(structural, cost floor), rounded; NaN when refused
 			if (double.IsNaN(stopPx)) return;
-			m_gap = f; m_level = entryPx; m_br = br; m_sd = entryPx - stopPx;
+			m_gap = f; m_level = entryPx; m_br = br; m_sd = entryPx - stopPx; m_armStructural = m_structural;
 			if (journalOn()) journalArm("DV08LE", m_level, stopPx, roundPx(EPriceRole.Target, true, m_level + br), null);
 		}
 
@@ -291,6 +291,8 @@ namespace PowerLanguage.Strategy
 		}
 		// GX spec rev 1.4 §4.14.4 step 2: the rounded structural stop of the last plan; the sizing call passes it to proposeSize with the rounded widened stop.
 		private double m_structural = double.NaN;
+		// #327 audit: the rounded structural stop saved at the arm; the resend sizer (sizeEntry) reuses it, so a later refused plan can't change it.
+		private double m_armStructural = double.NaN;
 		/// <summary>GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
 		/// stop-beyond-entry skip (rate-limited Info line with the rule and risk$/ct). Records the structural stop for the sizing call.</summary>
 		private bool stopsOk(bool buy, double entry, double structural, double widened)

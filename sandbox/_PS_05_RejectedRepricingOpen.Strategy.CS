@@ -271,7 +271,7 @@ namespace PowerLanguage.Strategy
 				m_poc = roundPx(EPriceRole.Target, m_side > 0, m_poc);   // step 5: the POC target away from the entry, before its check (rev 1.4)
 				if (m_side * (m_poc - trig) <= 0)
 				{ if (journalOn()) trace(ETraceLevel.Journal, $"PS-05 {day:yyyy-MM-dd} skip: target behind trigger"); m_done = true; return; }
-				m_trigger = trig; m_stop = stop;
+				m_trigger = trig; m_stop = stop; m_armStructural = m_structural;
 				if (journalOn()) journalArm(m_side > 0 ? "PS05LE" : "PS05SE", m_trigger, m_stop, m_poc, null);
 			}
 			if (m_side > 0) { (entryOpen() && sizeEntry(1, m_trigger) ? m_leStp : null)?.Send(m_trigger, m_q); m_lxStp.Send(m_stop); } else { (entryOpen() && sizeEntry(-1, m_trigger) ? m_seStp : null)?.Send(m_trigger, m_q); m_sxStp.Send(m_stop); }
@@ -280,7 +280,7 @@ namespace PowerLanguage.Strategy
 		/// <summary>#159 / T-SR2: the shared sizer's q for the entry at `entry` against m_stop, on every bar it is sent (arms M-PORT).
 		/// False (no send) when q is 0; proposeSize writes the rate-limited "size 0 (<cap>)" line.</summary>
 		private int m_q;
-		private bool sizeEntry(int side, double entry) { m_q = proposeSize(side, entry, m_structural, m_stop); return m_q >= 1; }   // GX spec rev 1.4 §4.14.4 step 6: the rounded structural and widened stops
+		private bool sizeEntry(int side, double entry) { m_q = proposeSize(side, entry, m_armStructural, m_stop); return m_q >= 1; }   // GX spec rev 1.4 §4.14.4 step 6: the structural stop saved at the arm and the rounded widened stop
 
 		private DateTime m_bookDay = DateTime.MinValue;
 		private bool sandboxBook()
@@ -322,6 +322,8 @@ namespace PowerLanguage.Strategy
 		}
 		// GX spec rev 1.4 §4.14.4 step 2: the rounded structural stop of the last plan; the sizing call passes it to proposeSize with the rounded widened stop.
 		private double m_structural = double.NaN;
+		// #327 audit: the rounded structural stop saved at the arm; the resend sizer (sizeEntry) reuses it, so a later refused plan can't change it.
+		private double m_armStructural = double.NaN;
 		/// <summary>GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
 		/// stop-beyond-entry skip (rate-limited Info line with the rule and risk$/ct). Records the structural stop for the sizing call.</summary>
 		private bool stopsOk(bool buy, double entry, double structural, double widened)
