@@ -729,7 +729,7 @@ namespace PowerLanguage.Strategy
 		{
 			CultureInfo ci = CultureInfo.InvariantCulture;
 			int k = PivotStrength, prevAgo = m_candPrevAgo;
-			double tick = tickSize();
+			double tick = orderTick();   // GX spec rev 1.4 §4.14.2 item 1: the MinMove / PriceScale order-price tick (never the profile tick)
 			double swingLow = m_candSwingLow, prevLow = m_candPrevLow;
 			// 1. stall or lower low
 			if (!LelxRules.stallOrLowerLow(swingLow, prevLow, EqualLowTicks, tick))
@@ -805,9 +805,10 @@ namespace PowerLanguage.Strategy
 			if (rollOn(1)) { logSkip("roll day", _POCPullbackLELX.skipDetail("Data1 is on a roll: no entry", double.NaN, "RollDetection=" + RollDetectionText(RollDetection))); return; }   // P-11
 			if (entryCutoff()) return;
 			// 10. stop, floor, size, target and GX
-			double entry = close;
-			double structural = LelxRules.ddrLeStructuralStop(swingLow, StopBufferTicks, tick);
-			if (!_POCPullbackLELX.stopBeyondEntry(true, entry, structural)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail("entry stop side", double.NaN, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }
+			double entry = close;   // GX spec rev 1.4 §4.14.3: a market entry carries no order price; its planned entry is the bar close, already on the grid
+			double structural = roundPx(EPriceRole.Stop, BUY, LelxRules.ddrLeStructuralStop(swingLow, StopBufferTicks, tick));   // GX spec rev 1.4 §4.14.4 step 2: Stop role, away from the entry
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk (at least 1 tick beyond the planned entry, tolerance 1e-6 x tick) on the rounded structural stop
+			if (!_POCPullbackLELX.stopOk(BUY, entry, structural, tick)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail(BUY, entry, structural, "structural", Bars.Info.BigPointValue, "StopBufferTicks=" + StopBufferTicks.ToString(ci))); return; }
 			double pointValue = Bars.Info.BigPointValue;
 			if (double.IsNaN(pointValue) || double.IsInfinity(pointValue) || pointValue <= 0)
 			{
@@ -816,13 +817,15 @@ namespace PowerLanguage.Strategy
 				return;
 			}
 			ensureFloor();
-			double widened = _POCPullbackLELX.widenStop(true, entry, structural, m_floorTicks, tick);
+			double widened = roundPx(EPriceRole.Stop, BUY, _POCPullbackLELX.widenStop(BUY, entry, structural, m_floorTicks, tick));   // GX spec rev 1.4 §4.14.4 step 3: widen, then re-round (Stop role)
+			if (!_POCPullbackLELX.stopOk(BUY, entry, widened, tick)) { logSkip("stop wrong side", _POCPullbackLELX.skipDetail(BUY, entry, widened, "widened", pointValue, "CostFloorTicks=" + m_floorTicks.ToString(CultureInfo.InvariantCulture))); return; }
 			double risk = _POCPullbackLELX.riskPerContract(entry, widened, pointValue);
 			double targetPts = double.NaN;
 			if (TargetMode == EDdrTarget.Structural)
 			{
 				double level;
 				if (!structuralLevel(entry, entry - widened, risk, out level)) return;
+				level = roundPx(EPriceRole.Target, BUY, level);   // GX spec rev 1.4 §4.14.4 step 5: Target role, away from the entry (only moves it further past the hurdle)
 				targetPts = level - entry;
 			}
 			if (RecalcPending) { noteSkip("flow recalc pending"); return; }
@@ -865,7 +868,7 @@ namespace PowerLanguage.Strategy
 			level = LelxRules.structuralTargetLong(entry, riskDistance, TargetR, levels);
 			if (double.IsNaN(level))
 			{
-				logSkip("no target clears hurdle", _POCPullbackLELX.skipDetail("levels(" + levels.Count.ToString(ci) + ") needTicks(" + _POCPullbackLELX.ticksOf(TargetR * riskDistance, tickSize()).ToString(ci) + ")", risk, "TargetR=" + _POCPullbackLELX.px(TargetR)));
+				logSkip("no target clears hurdle", _POCPullbackLELX.skipDetail("levels(" + levels.Count.ToString(ci) + ") needTicks(" + _POCPullbackLELX.ticksOf(TargetR * riskDistance, orderTick()).ToString(ci) + ")", risk, "TargetR=" + _POCPullbackLELX.px(TargetR)));
 				return false;
 			}
 			return true;
@@ -909,15 +912,15 @@ namespace PowerLanguage.Strategy
 			GxConfig.ControlExitBarsM1 = ControlExitBarsM1; GxConfig.ControlExitBarsM5 = ControlExitBarsM5; GxConfig.ControlExitBarsM15 = ControlExitBarsM15;
 			GxConfig.ControlExitBarsH1 = ControlExitBarsH1; GxConfig.ControlExitBarsD1 = ControlExitBarsD1;
 			exitPlan(BUY, entry, structural, q, market(structural), ID);
-			// K7: planned target = entry + TargetR x (entry - widened), rounded away from the entry to the next tick (GX §4.2), or the Structural level
-			double plannedTarget = TargetMode == EDdrTarget.Structural ? entry + targetPts : ExitSession.RoundAway(entry, entry + TargetR * (entry - widened), tickSize());
+			// K7: planned target = entry + TargetR x (entry - widened), rounded away from the entry on the absolute tick grid (GX §4.2, GX spec rev 1.4 §4.14.3), or the rounded Structural level
+			double plannedTarget = TargetMode == EDdrTarget.Structural ? entry + targetPts : roundPx(EPriceRole.Target, BUY, entry + TargetR * (entry - widened));
 			if (journalOn()) journalArm(ID, entry, widened, plannedTarget);
 		}
 
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize();
+			mkt.Tick = orderTick();
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
@@ -947,7 +950,7 @@ namespace PowerLanguage.Strategy
 			int n = ExitSession.ControlBars(GxConfig, mkt, out mapped, out warn);
 			CultureInfo ci = CultureInfo.InvariantCulture;
 			bool own = TargetMode == EDdrTarget.Structural;
-			trace(ETraceLevel.Info, "CFG " + ID + " _DeltaDivRevFuturesLELX side(" + (BUY ? "long" : "short") + ") tf(" + mkt.ResolutionLabel + ")"
+			trace(ETraceLevel.Info, "CFG " + ID + " _DeltaDivRevFuturesLELX side(" + (BUY ? "long" : "short") + ") tf(" + mkt.ResolutionLabel + ")" + tickCfgFields()
 				+ " data2(" + (IsExist(2) ? "daily" : "missing") + ") data3(optional " + (IsExist(3) ? BarsOfData(3).Info.Name : "none") + ")"
 				+ " profile(" + (own ? "own-rth" : "default") + " src=" + DevelopingSource.ToString() + " window=" + OwnProfileWindow.ToString() + " ds=" + DevProfileDataStream.ToString(ci) + ")"
 				+ " htfVwap(" + htf + ") flow(on src=" + FlowSource.ToString() + " minQ=" + MinFlowQuality.ToString() + " reset=" + CvdReset.ToString() + ") floor(" + floor + ")"

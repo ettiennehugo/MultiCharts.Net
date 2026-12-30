@@ -259,10 +259,30 @@ namespace PowerLanguage.Strategy
 			return buy ? Math.Min(structural, entry - f) : Math.Max(structural, entry + f);
 		}
 
-		/// <summary>D-10 §2.9 "stop wrong side": the structural stop must be beyond the planned entry (below for a long, above for a short).</summary>
-		public static bool stopBeyondEntry(bool buy, double entry, double stop)
+		/// <summary>D-10 §2.9 "stop wrong side" and GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry (below for a
+		/// long, above for a short), with the tick-relative tolerance 1e-6 x tick so grid prices compare exactly for any tick size. NaN fails.</summary>
+		public static bool stopOk(bool buy, double entry, double stop, double tick)
 		{
-			return buy ? stop < entry : stop > entry;
+			if (double.IsNaN(entry) || double.IsNaN(stop) || !(tick > 0)) return false;
+			double tol = 1e-6 * tick;
+			return buy ? stop <= entry - tick + tol : stop >= entry + tick - tol;
+		}
+
+		/// <summary>Skip-log rule (Ettienne): risk$/ct at a rounded stop, |entry - stop| x BigPointValue, or n/a with the reason when it cannot be computed.</summary>
+		public static string riskCtText(bool buy, double entry, double stop, double bigPointValue)
+		{
+			if (double.IsNaN(entry) || double.IsInfinity(entry)) return "n/a: no entry price";
+			if (double.IsNaN(stop) || double.IsInfinity(stop)) return "n/a: no stop";
+			if (!(buy ? entry - stop > 0 : stop - entry > 0)) return "n/a: stop on or across the entry";
+			if (!(bigPointValue > 0) || double.IsInfinity(bigPointValue)) return "n/a: no big point value";
+			return (Math.Abs(entry - stop) * bigPointValue).ToString("0.00", CultureInfo.InvariantCulture);
+		}
+
+		/// <summary>D-10 §2.9 "stop wrong side" detail for a rounded stop (which = structural or widened) that fails <see cref="stopOk"/>: the entry, the
+		/// stop, then " risk$/ct(..) rule(..)" with risk$/ct from <see cref="riskCtText"/>.</summary>
+		public static string skipDetail(bool buy, double entry, double stop, string which, double bigPointValue, string rule)
+		{
+			return "entry(" + px(entry) + ") " + which + "(" + px(stop) + ") not 1 tick " + (buy ? "below" : "above") + " the entry risk$/ct(" + riskCtText(buy, entry, stop, bigPointValue) + ") rule(" + rule + ")";
 		}
 
 		/// <summary>D-10 §2.6 item 6: risk per contract in dollars, |entry - widened| x BigPointValue (diagnostic only).</summary>
@@ -302,13 +322,11 @@ namespace PowerLanguage.Strategy
 			return globexDate.Year * 10000 + globexDate.Month * 100 + globexDate.Day;
 		}
 
-		/// <summary>D-10 §5.3: structural stop StopAdrFrac x Atr20d beyond the prior POC, rounded away from the entry to a whole tick.</summary>
-		public static double pocStructuralStop(bool buy, double poc, double stopAdrFrac, double atr20d, double tick)
+		/// <summary>D-10 §5.3: structural stop StopAdrFrac x Atr20d beyond the prior POC, unrounded. The host rounds it away from the entry to a whole
+		/// tick with the shared TickGrid (roundPx(EPriceRole.Stop, ..), GX spec rev 1.4 §4.14.8 item 3), replacing the local floor / ceiling.</summary>
+		public static double pocStructuralStop(bool buy, double poc, double stopAdrFrac, double atr20d)
 		{
-			double raw = buy ? poc - stopAdrFrac * atr20d : poc + stopAdrFrac * atr20d;
-			if (!(tick > 0)) return raw;
-			double n = raw / tick;
-			return (buy ? Math.Floor(n + 1e-9) : Math.Ceiling(n - 1e-9)) * tick;
+			return buy ? poc - stopAdrFrac * atr20d : poc + stopAdrFrac * atr20d;
 		}
 
 		/// <summary>D-10 §5.2 item 4: the limit at the prior POC, FrontRunTicks above it (long) or below it (short).</summary>
@@ -543,7 +561,7 @@ namespace PowerLanguage.Strategy
 			_DailyContext daily = DailyContext;
 			double atr = daily != null ? daily.Atr20d : double.NaN;
 			if (!(atr > 0)) { logSkip("warm-up", skipDetail("atr20d(0)", double.NaN, "Atr20d>0")); return; }
-			double tick = tickSize();
+			double tick = orderTick();   // GX spec rev 1.4 §4.14.2 item 1: the MinMove / PriceScale order-price tick (never the profile tick)
 			double p = prior.poc, d = dev.poc;
 			SessionStats s = Session;
 			if (s == null || !pocUntouchedToday(BUY, s.rthLow, s.rthHigh, p))
@@ -558,10 +576,12 @@ namespace PowerLanguage.Strategy
 					double.NaN, "AwayAdrFrac=" + px(AwayAdrFrac)));
 				return;
 			}
-			double entry = pocLimitPrice(BUY, p, FrontRunTicks, tick);
-			double structural = pocStructuralStop(BUY, p, StopAdrFrac, atr, tick);
-			if (!stopBeyondEntry(BUY, entry, structural)) { logSkip("stop wrong side", skipDetail("entry stop side", double.NaN, "StopAdrFrac=" + px(StopAdrFrac))); return; }
-			double widened = widenStop(BUY, entry, structural, m_floorTicks, tick);
+			double entry = roundPx(EPriceRole.LimitEntry, BUY, pocLimitPrice(BUY, p, FrontRunTicks, tick));   // GX spec rev 1.4 §4.14.4 step 1: LimitEntry role, the harder way (buy down, sell up)
+			double structural = roundPx(EPriceRole.Stop, BUY, pocStructuralStop(BUY, p, StopAdrFrac, atr));   // GX spec rev 1.4 §4.14.4 step 2: Stop role, away from the entry
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk (at least 1 tick beyond the planned entry, tolerance 1e-6 x tick) on the rounded structural stop
+			if (!stopOk(BUY, entry, structural, tick)) { logSkip("stop wrong side", skipDetail(BUY, entry, structural, "structural", Bars.Info.BigPointValue, "StopAdrFrac=" + px(StopAdrFrac))); return; }
+			double widened = roundPx(EPriceRole.Stop, BUY, widenStop(BUY, entry, structural, m_floorTicks, tick));   // GX spec rev 1.4 §4.14.4 step 3: widen, then re-round (Stop role)
+			if (!stopOk(BUY, entry, widened, tick)) { logSkip("stop wrong side", skipDetail(BUY, entry, widened, "widened", Bars.Info.BigPointValue, "CostFloorTicks=" + m_floorTicks.ToString(CultureInfo.InvariantCulture))); return; }
 			double risk = riskPerContract(entry, widened, Bars.Info.BigPointValue);
 			if (!pocBandOk(entry - widened, MaxStopAdrFrac, atr))
 			{
@@ -600,7 +620,7 @@ namespace PowerLanguage.Strategy
 		private double riskNow(double entry, double structural)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(structural) || !m_floorResolved) return double.NaN;
-			return riskPerContract(entry, widenStop(BUY, entry, structural, m_floorTicks, tickSize()), Bars.Info.BigPointValue);
+			return riskPerContract(entry, roundPx(EPriceRole.Stop, BUY, widenStop(BUY, entry, structural, m_floorTicks, orderTick())), Bars.Info.BigPointValue);   // GX spec rev 1.4 §4.14.4: risk$/ct at the rounded widened stop
 		}
 
 		/// <summary>D-10 §2.6 item 5 / §2.7: arm embedded GX on every bar the entry is live. GX widens to the same floor, sends the fill-bar stop.</summary>
@@ -626,7 +646,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize();
+			mkt.Tick = orderTick();
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];
@@ -655,7 +675,7 @@ namespace PowerLanguage.Strategy
 			GxConfig.ControlExitBarsH1 = ControlExitBarsH1; GxConfig.ControlExitBarsD1 = ControlExitBarsD1;
 			int n = ExitSession.ControlBars(GxConfig, mkt, out mapped, out warn);
 			CultureInfo ci = CultureInfo.InvariantCulture;
-			trace(ETraceLevel.Info, "CFG " + ID + " _POCPullbackLELX side(" + (BUY ? "long" : "short") + ") tf(" + mkt.ResolutionLabel + ")"
+			trace(ETraceLevel.Info, "CFG " + ID + " _POCPullbackLELX side(" + (BUY ? "long" : "short") + ") tf(" + mkt.ResolutionLabel + ")" + tickCfgFields()
 				+ " data2(" + (IsExist(2) ? "daily" : "missing") + ") data3(" + (IsExist(3) ? BarsOfData(3).Info.Name : "none") + ")"
 				+ " profile(own-rth src=" + DevelopingSource.ToString() + " window=" + OwnProfileWindow.ToString() + " ds=" + DevProfileDataStream.ToString(ci) + ")"
 				+ " htfVwap(" + htf + ") flow(off) floor(" + floor + ")"
