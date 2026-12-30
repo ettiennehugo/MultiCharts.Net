@@ -1280,7 +1280,7 @@ static class Program
 			// pr191-sizing-followup §4.7: the sandbox fixed-1 hosts send the sizer's q on UserSpecified orders (Default ignores Send(n))
 			string a209 = Src("sandbox/_A2_09_NoiseBandLong.Strategy.CS"), a254 = Src("sandbox/_A2_54_UpGapPullback.Strategy.CS");
 			Check(a209.Contains("Contracts.UserSpecified, \"A209LE\"") && a209.Contains("(entryOpen() ? m_le : null)?.Send(m_q);") && a209.Contains("m_q = proposeSize(1, Bars.Close[0], Bars.Close[0] - atr20);") && a209.Contains("logSkip(\"size 0 (no ATR20)\"") && Regex.IsMatch(a209, @"\n\s*NeedsDaily = true;"), "A2_09 sizes on 1 x the daily ATR20 and sends q (UserSpecified)");
-			Check(a254.Contains("Contracts.UserSpecified, \"A254LE\"") && a254.Contains("Contracts.UserSpecified, \"A254SE\"") && a254.Contains("m_restQty = proposeSize(m_side, m_restPx, m_stop);") && !a254.Contains("m_restQty = 1"), "A2_54 sizes the resting entry on its protective stop (was 1) and sends q (UserSpecified)");
+			Check(a254.Contains("Contracts.UserSpecified, \"A254LE\"") && a254.Contains("Contracts.UserSpecified, \"A254SE\"") && a254.Contains("m_restQty = proposeSize(m_side, m_restPx, m_structural, m_stop);") && !a254.Contains("m_restQty = 1"), "A2_54 sizes the resting entry on its rounded structural and protective stops (was 1; GX spec rev 1.4 §4.14.4 step 6) and sends q (UserSpecified)");
 		}
 
 		// ---- #199 Analyst rulings (spec rev 2.2, 2026-12-08): T12 breakout wrong-side stop, note 12 skip levels, note 4 Debug host traces ----

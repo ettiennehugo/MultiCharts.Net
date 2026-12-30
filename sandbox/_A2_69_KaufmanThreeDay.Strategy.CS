@@ -320,7 +320,7 @@ namespace PowerLanguage.Strategy
 			pos = StrategyInfo.MarketPosition;
 			if (ProfitTake && pos != 0 && m_atrAtEntry > 0)
 			{
-				double tgt = StrategyInfo.AvgEntryPrice + Math.Sign(pos) * 2.0 * m_atrAtEntry;
+				double tgt = roundPx(EPriceRole.Target, pos > 0, StrategyInfo.AvgEntryPrice + Math.Sign(pos) * 2.0 * m_atrAtEntry);   // GX spec rev 1.4 §4.14.4 step 5: away from the entry
 				if (pos > 0) m_lt.Send(tgt); else m_st.Send(tgt);
 			}
 			int need = Hold == EHold.ExtraDay ? 2 : 1;
@@ -374,7 +374,8 @@ namespace PowerLanguage.Strategy
 			// #159 / T-SR2 (Confirmed by Ettienne 2026-12-07): the core has no stop, so the sizer's qR uses 1 x the daily ATR20 as the stop
 			// distance (a sizing distance only; no stop order is sent). No valid ATR20 yet (daily warm-up) is a logged skip.
 			double atr20 = DailyContext != null && DailyContext.Valid ? DailyContext.Atr20d : double.NaN;
-			m_q = atr20 > 0 ? proposeSize(side, planned, planned - side * atr20) : 0;
+			double stop = atr20 > 0 ? roundPx(EPriceRole.Stop, side > 0, planned - side * atr20) : double.NaN;   // GX spec rev 1.4 §4.14.4 step 2: the 1 x ATR20 sizing stop (no stop order is sent; no cost floor, unchanged), rounded away from the entry (market entry: the bar price)
+			m_q = atr20 > 0 && stopsOk(side > 0, planned, stop, stop) ? proposeSize(side, planned, stop, stop) : 0;   // step 4 before step 6
 			if (m_q < 1)
 			{
 				m_longSetup = false; m_shortSetup = false;
@@ -391,5 +392,37 @@ namespace PowerLanguage.Strategy
 			}
 			if (side > 0) m_le.Send(m_q); else m_se.Send(m_q);
 		}
+		// GX spec rev 1.4 §4.14.4 step 2: the rounded structural stop of the last plan; the sizing call passes it to proposeSize with the rounded widened stop.
+		private double m_structural = double.NaN;
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// stop-beyond-entry skip (rate-limited Info line with the rule and risk$/ct). Records the structural stop for the sizing call.</summary>
+		private bool stopsOk(bool buy, double entry, double structural, double widened)
+		{
+			double tick = orderTick();
+			m_structural = structural;
+			if (stopOk(buy, entry, structural, tick) && stopOk(buy, entry, widened, tick)) return true;
+			double bpvS = double.NaN; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
+			string rule = !stopOk(buy, entry, structural, tick) ? "structural" : "widened";   // the check that failed (the structural one is checked first)
+			logSkip("stop-beyond-entry", "side(" + (buy ? 1 : -1) + ") entry(" + pxText(entry) + ") structuralStop(" + pxText(structural) + ") widenedStop(" + pxText(widened) + ") tick(" + pxText(tick)
+				+ ") rule(StopOk on the rounded " + rule + " stop: at least 1 tick beyond the entry, tolerance 1e-6 x tick) risk$/ct(" + riskCt(buy, entry, widened, bpvS) + ") structuralRisk$/ct(" + riskCt(buy, entry, structural, bpvS) + ")");
+			return false;
+		}
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		private static bool stopOk(bool buy, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;
+			return buy ? stop <= entry - tick + tol : stop >= entry + tick - tol;
+		}
+		/// <summary>Skip-log rule (Ettienne): risk$/ct at a rounded stop, or n/a with the reason when it cannot be computed.</summary>
+		private static string riskCt(bool buy, double entry, double stop, double bpv)
+		{
+			if (double.IsNaN(entry) || double.IsInfinity(entry)) return "n/a: no entry price";
+			if (double.IsNaN(stop) || double.IsInfinity(stop)) return "n/a: no stop";
+			if (!(buy ? entry - stop > 0 : stop - entry > 0)) return "n/a: stop on or across the entry";
+			if (!(bpv > 0)) return "n/a: no big point value";
+			return pxText(Math.Abs(entry - stop) * bpv);
+		}
+		private static string pxText(double v) { return v.ToString("0.##########", System.Globalization.CultureInfo.InvariantCulture); }
 	}
 }
