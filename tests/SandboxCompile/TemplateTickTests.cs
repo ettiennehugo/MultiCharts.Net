@@ -4,7 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Text.RegularExpressions;
 
-// GX spec rev 1.4 / 1.4 §4.14.4 and §4.14.8 item 2 (tick rounding phase 2, catalogue templates): every catalogue template rounds its entry (StopEntry /
+// GX spec rev 1.4 §4.14.4 and §4.14.8 item 2 (tick rounding phase 2, catalogue templates): every catalogue template rounds its entry (StopEntry /
 // LimitEntry), structural stop and widened stop (Stop role, orderTick() = MinMove / PriceScale) and runs stopsOk on BOTH the rounded structural and
 // the rounded widened stop before proposeSize (tick-relative tolerance 1e-6 x tick); the target is rounded away from the entry (rev 1.4: a target 1 tick
 // away is kept). Source checks per host, and behaviour probes that run each host's own stopsOk / widen / sized / arm on the stub chart (built SandboxLib).
