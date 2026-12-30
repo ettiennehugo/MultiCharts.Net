@@ -18,6 +18,7 @@ static partial class Program
 		Setup();
 		Gx();
 		Source();
+		Ticks();
 		Console.WriteLine("Ps14Tests: " + s_pass + " passed, " + s_fail + " failed");
 		if (s_fail > 0) Environment.Exit(1);
 	}

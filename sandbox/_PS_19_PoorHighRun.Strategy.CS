@@ -307,6 +307,14 @@ namespace PowerLanguage.Function
 		}
 		/// <summary>True when the stop sits on the loss side of the entry (a plan exitPlan and the sizer can use).</summary>
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
+
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
 		/// <summary>The GX target for the journal: entry +/- TargetR x R, R = |entry - widened stop| (GX computes the same from FinalTargetUnit RMultiple).</summary>
 		public static double Target(int side, double entry, double widenedStop, double targetR) { return entry + side * targetR * Math.Abs(entry - widenedStop); }
 		/// <summary>One true range: max(high, prevClose) - min(low, prevClose).</summary>
@@ -602,7 +610,7 @@ namespace PowerLanguage.Strategy
 			logLevel(day, atr);
 			if (double.IsNaN(m_st.LevelHigh) && double.IsNaN(m_st.LevelLow)) return;   // no level today (the level skip lines were written once above)
 			if (double.IsNaN(atr)) { logSkip("warmup", "ATR5 needs " + (_Ps19Rules.AtrLength + 2) + " closed 5-minute bars"); return; }
-			double tick = tickSize();
+			double tick = orderTick();
 			double dL = _Ps19Rules.Delta(DeltaMinTicksLong, DeltaAtrLong, atr, tick), dS = _Ps19Rules.Delta(DeltaMinTicksShort, DeltaAtrShort, atr, tick);
 			int side = m_st.Check(m_c5, dL, dS);
 			if (side == 0) return;
@@ -620,11 +628,11 @@ namespace PowerLanguage.Strategy
 		/// <summary>Section 4 step 6: market next bar, exitPlan in the same CalcBar with the qualifying 5-minute close as the planned entry (N3).</summary>
 		private void marketEntry(int side, double level, double atr, Dictionary<string, string> ctx)
 		{
-			double tick = tickSize(), entry = m_c5;
-			double structural = _Ps19Rules.LevelStop(side, level, side > 0 ? StopAtrLong : StopAtrShort, atr);
-			if (!_Ps19Rules.StopValid(side, entry, structural)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps19Rules.Num(entry) + ") stop(" + _Ps19Rules.Num(structural) + ") on the wrong side"); signal(side, entry, double.NaN, ctx, false); return; }
+			double tick = orderTick(), entry = m_c5;
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Ps19Rules.LevelStop(side, level, side > 0 ? StopAtrLong : StopAtrShort, atr));   // GX spec rev 1.3 §4.14.4 steps 2-3 (the market entry is the 5-minute close, a bar price on the grid)
+			if (!_Ps19Rules.StopOk(side, entry, structural, tick)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps19Rules.Num(entry) + ") stop(" + _Ps19Rules.Num(structural) + ") on the wrong side"); signal(side, entry, double.NaN, ctx, false); return; }
 			ensureFloor();
-			double widened = _Ps19Rules.Widen(side, entry, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps19Rules.Widen(side, entry, structural, m_floorTicks * tick));
 			int q = proposeSize(side, entry, structural, widened);
 			if (q < 1) { sizeZero(side, entry, widened); signal(side, entry, widened, ctx, false); return; }
 			configureGx(side);
@@ -659,7 +667,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_l5; mkt.SignalHigh = m_h5;   // the qualifying closed 5-minute signal bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (flat-by cutoff, news window)
@@ -726,7 +734,7 @@ namespace PowerLanguage.Strategy
 
 		private void armed(string name, int side, double entry, double structural, double widened, int q, Dictionary<string, string> ctx)
 		{
-			double tr = side > 0 ? TargetRLong : TargetRShort, target = _Ps19Rules.Target(side, entry, widened, tr);
+			double tr = side > 0 ? TargetRLong : TargetRShort, target = roundPx(EPriceRole.Target, side > 0, _Ps19Rules.Target(side, entry, widened, tr));   // GX spec rev 1.3 §4.14.4 step 5: the journalled planned target away from the entry
 			ctx["target"] = _Ps19Rules.Num(target);
 			signal(side, entry, widened, ctx, true);
 			if (!journalOn()) return;
@@ -774,7 +782,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor; an unknown floor throws here, on the first closed bar
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") levelMode(" + LevelMode + ") poorFraction(" + _Ps19Rules.Num(PoorFractionLong) + "/" + _Ps19Rules.Num(PoorFractionShort) + ") poorMinRows(" + PoorMinRowsLong + "/" + PoorMinRowsShort
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") levelMode(" + LevelMode + ") poorFraction(" + _Ps19Rules.Num(PoorFractionLong) + "/" + _Ps19Rules.Num(PoorFractionShort) + ") poorMinRows(" + PoorMinRowsLong + "/" + PoorMinRowsShort
 				+ ") deltaMinTicks(" + DeltaMinTicksLong + "/" + DeltaMinTicksShort + ") deltaAtr(" + _Ps19Rules.Num(DeltaAtrLong) + "/" + _Ps19Rules.Num(DeltaAtrShort) + ") stopAtr(" + _Ps19Rules.Num(StopAtrLong) + "/" + _Ps19Rules.Num(StopAtrShort)
 				+ ") targetR(" + _Ps19Rules.Num(TargetRLong) + "/" + _Ps19Rules.Num(TargetRShort) + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") window(" + WindowStartHHMM.ToString("0000", CultureInfo.InvariantCulture) + "-" + WindowEndHHMM.ToString("0000", CultureInfo.InvariantCulture)
 				+ " ET on the 5m close, inclusive) session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Ps19Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

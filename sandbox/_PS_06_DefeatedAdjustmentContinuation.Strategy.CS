@@ -419,6 +419,14 @@ namespace PowerLanguage.Function
 			return side > 0 ? stop < entry : stop > entry;
 		}
 
+		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		public static bool StopOk(int side, double entry, double stop, double tick)
+		{
+			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
+		}
+
 		/// <summary>Section 5 / 5a: the GapTarget price open + mult x gap (short: open - mult x gap).</summary>
 		public static double Target(int side, double open, double gap, double mult) { return side > 0 ? open + mult * gap : open - mult * gap; }
 
@@ -888,9 +896,10 @@ namespace PowerLanguage.Strategy
 			double h, l;
 			if (!confirmingBar(pv.confirmTime, out h, out l)) return false;
 			m_sigHigh = h; m_sigLow = l;
-			double tick = tickSize();
-			double trigger = _Ps06Rules.Trigger(side, h, l, tick), structural = _Ps06Rules.PivotStop(side, pv.price, tick);
-			double target = _Ps06Rules.Target(side, m_day.Open, m_day.Gap, side > 0 ? TargetGapLong : TargetGapShort);
+			double tick = orderTick();
+			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1, 2 and 5: the stop entry the harder way, the structural stop and the target away from it
+			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps06Rules.Trigger(side, h, l, tick)), structural = roundPx(EPriceRole.Stop, lng, _Ps06Rules.PivotStop(side, pv.price, tick));
+			double target = roundPx(EPriceRole.Target, lng, _Ps06Rules.Target(side, m_day.Open, m_day.Gap, side > 0 ? TargetGapLong : TargetGapShort));
 			m_day.Lock(pv.price, pv.extremeTime, trigger, structural, target);
 			if (traceOn(ETraceLevel.Info))
 				trace(ETraceLevel.Info, ID + " SIGNAL side(" + side + ") pivotTime(" + _Ps06Rules.Clock(ToEastern(pv.extremeTime).TimeOfDay) + ") confirm(" + _Ps06Rules.Clock(confirmEt) + ") pivot(" + _Ps06Rules.Num(pv.price)
@@ -949,10 +958,10 @@ namespace PowerLanguage.Strategy
 			string g = gateKey(day);
 			if (g != null) { m_day.Spend(); logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the locked trigger is not armed, attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (_Ps06Rules.TriggerPassed(side, Bars.Close[0], trigger)) { m_day.Spend(); logSkip("trigger-passed", "side(" + side + ") close(" + _Ps06Rules.Num(Bars.Close[0]) + ") already " + (side > 0 ? "at or above" : "at or below") + " the trigger(" + _Ps06Rules.Num(trigger) + ") at the first send: no stop, attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
-			if (ExitMode == EPs06Exit.GapTarget && !_Ps06Rules.TargetOk(side, target, trigger, tickSize())) { m_day.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Ps06Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Ps06Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
-			if (!_Ps06Rules.StopValid(side, trigger, structural)) { m_day.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps06Rules.Num(trigger) + ") stop(" + _Ps06Rules.Num(structural) + ") on the wrong side: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
+			if (ExitMode == EPs06Exit.GapTarget && !_Ps06Rules.TargetOk(side, target, trigger, orderTick())) { m_day.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Ps06Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Ps06Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
+			if (!_Ps06Rules.StopOk(side, trigger, structural, orderTick())) { m_day.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps06Rules.Num(trigger) + ") stop(" + _Ps06Rules.Num(structural) + ") on the wrong side: attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			ensureFloor();
-			double widened = _Ps06Rules.Widen(side, trigger, structural, m_floorTicks * tickSize());
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps06Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);
 			m_day.Arm();   // the attempt is used here; the entry life counts from this first send (I2)
 			if (q < 1) { m_day.Cancel(); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }
@@ -1058,7 +1067,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_sigLow; mkt.SignalHigh = m_sigHigh;   // the confirming 5-minute bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar
@@ -1163,7 +1172,7 @@ namespace PowerLanguage.Strategy
 			m_day.MarkDiag();
 			if (!traceOn(ETraceLevel.Info)) return;
 			trace(ETraceLevel.Info, ID + " DIAG day(" + m_day.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ") side(" + m_day.Side + ") outcome(" + outcome + ") gap(" + _Ps06Rules.Num(m_day.Gap) + ") retraceLevel(" + _Ps06Rules.Num(m_day.Level)
-				+ ") extreme(" + _Ps06Rules.Num(m_day.Extreme) + ") extremeVsValueTicks(" + _Ps06Rules.Num(_Ps06Rules.ExtremeVsValueTicks(m_day.Side, m_day.Extreme, m_day.Vah, m_day.Val, tickSize()))
+				+ ") extreme(" + _Ps06Rules.Num(m_day.Extreme) + ") extremeVsValueTicks(" + _Ps06Rules.Num(_Ps06Rules.ExtremeVsValueTicks(m_day.Side, m_day.Extreme, m_day.Vah, m_day.Val, orderTick()))
 				+ ") touchTime(" + (m_day.Adjusted ? _Ps06Rules.Clock(m_day.TouchEt) : "none") + ") vaCloseTime(" + (m_day.HasValueClose ? _Ps06Rules.Clock(m_day.ValueCloseEt) : "none") + ")");
 		}
 
@@ -1200,7 +1209,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") exitMode(" + ExitMode + ") retracePct(" + _Ps06Rules.Num(RetracePctLong) + "/" + _Ps06Rules.Num(RetracePctShort)
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") exitMode(" + ExitMode + ") retracePct(" + _Ps06Rules.Num(RetracePctLong) + "/" + _Ps06Rules.Num(RetracePctShort)
 				+ ") gapAtr(" + _Ps06Rules.Num(GapMinAtrLong) + "-" + _Ps06Rules.Num(GapMaxAtrLong) + "/" + _Ps06Rules.Num(GapMinAtrShort) + "-" + _Ps06Rules.Num(GapMaxAtrShort) + ") targetGap(" + _Ps06Rules.Num(TargetGapLong) + "/" + _Ps06Rules.Num(TargetGapShort)
 				+ ") validBars(" + EntryValidBarsLong + "/" + EntryValidBarsShort + ") signalEnd(" + SignalEndHHMM + ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") signal(Data2 5-minute, daily Data" + DailyDs
 				+ ") session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") sizing(" + SizingMode + " risk " + _Ps06Rules.Num(RiskPct)

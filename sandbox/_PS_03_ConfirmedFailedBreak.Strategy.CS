@@ -921,7 +921,7 @@ namespace PowerLanguage.Strategy
 		/// idle episode can poke.</summary>
 		private void updateEpisodes(TimeSpan et5)
 		{
-			double tick = tickSize(), atr = double.NaN;
+			double tick = orderTick(), atr = double.NaN;
 			bool atrRead = false;
 			foreach (_Ps03Episode ep in new[] { m_day.Up, m_day.Down })
 			{
@@ -1045,12 +1045,14 @@ namespace PowerLanguage.Strategy
 		private void armStop(DateTime day, TimeSpan closeEt, _Ps03Episode ep, _Pivot pv, double h, double l, int k)
 		{
 			int side = ep.Side;
-			double tick = tickSize(), extreme = ep.Extreme;
-			double trigger = _Ps03Rules.Trigger(side, h, l, tick);
-			double structural = _Ps03Rules.StructuralStop(side, extreme, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick);
+			double tick = orderTick(), extreme = ep.Extreme;
+			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1-2: the stop entry the harder way, the structural stop away from it
+			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps03Rules.Trigger(side, h, l, tick));
+			double structural = roundPx(EPriceRole.Stop, lng, _Ps03Rules.StructuralStop(side, extreme, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick));
 			double t1, final;
 			EPs03Target mode = targetMode();
 			_Ps03Rules.Targets(mode, side, m_day.Poc, m_day.Vah, m_day.Val, side > 0 ? TargetOffsetTicksLong : TargetOffsetTicksShort, tick, out t1, out final);
+			t1 = roundPx(EPriceRole.Target, lng, t1); final = roundPx(EPriceRole.Target, lng, final);   // GX spec rev 1.3 §4.14.4 step 5: targets away from the entry (NaN stays NaN)
 			m_sigHigh = h; m_sigLow = l;
 			if (traceOn(ETraceLevel.Info))
 				trace(ETraceLevel.Info, ID + " SIGNAL side(" + side + ") time(" + _Ps03Rules.Clock(ToEastern(pv.confirmTime).TimeOfDay) + ") " + (side > 0 ? "hl(" : "lh(") + _Ps03Rules.Num(pv.price) + ") trigger(" + _Ps03Rules.Num(trigger)
@@ -1064,7 +1066,7 @@ namespace PowerLanguage.Strategy
 			if (!_Ps03Rules.TargetsOk(mode, side, t1, final, trigger, tick)) { m_day.Spend(); logSkip("no-target", "side(" + side + ") t1(" + _Ps03Rules.Num(t1) + ") final(" + _Ps03Rules.Num(final) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Ps03Rules.Num(trigger) + ") (Target " + Target + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (!_Ps03Rules.StopOk(side, trigger, structural, tick)) { m_day.Spend(); logSkip("stop-beyond-entry", "side(" + side + ") stop(" + _Ps03Rules.Num(structural) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Ps03Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			ensureFloor();
-			double widened = _Ps03Rules.Widen(side, trigger, structural, m_floorTicks * tick);
+			double widened = roundPx(EPriceRole.Stop, lng, _Ps03Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);
 			m_day.Arm(side, trigger, structural, extreme, t1, final);   // the attempt is used here; the entry life counts from this first send
 			if (q < 1) { m_day.Cancel(); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }
@@ -1179,7 +1181,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = m_sigLow; mkt.SignalHigh = m_sigHigh;   // the confirming 5-minute bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar
@@ -1281,7 +1283,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();   // the CFG line reports the floor
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") target(" + Target + ") t1Scale(" + _Ps03Rules.Num(T1ScalePct) + ") insideCloses(" + InsideClosesLong + "/" + InsideClosesShort
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") target(" + Target + ") t1Scale(" + _Ps03Rules.Num(T1ScalePct) + ") insideCloses(" + InsideClosesLong + "/" + InsideClosesShort
 				+ ") maxClosesBeyond(" + MaxClosesBeyondLong + "/" + MaxClosesBeyondShort + ") delta(max(" + DeltaMinTicksLong + "/" + DeltaMinTicksShort + " ticks, " + _Ps03Rules.Num(DeltaAtrLong) + "/" + _Ps03Rules.Num(DeltaAtrShort)
 				+ " x ATR5)) validBars(" + EntryValidBarsLong + "/" + EntryValidBarsShort + ") stopBuffer(" + StopBufferTicksLong + "/" + StopBufferTicksShort + ") targetOffset(" + TargetOffsetTicksLong + "/" + TargetOffsetTicksShort
 				+ ") floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") signal(Data2 5-minute) session(flat-by 15:55 ET, cut-off " + NoEntryMinutesBeforeFlat + " min) newsExitMin("

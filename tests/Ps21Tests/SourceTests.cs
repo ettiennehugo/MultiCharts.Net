@@ -73,7 +73,7 @@ static partial class Program
 		int pPush = lv.IndexOf("m_tr.PushBar(barNo, Bars.High[0], Bars.Low[0]);", StringComparison.Ordinal), pReg = lv.IndexOf("m_tr.Register(e.endBar, e.startBar, e.poc, e.vah, e.val, eps)", StringComparison.Ordinal), pPrune = lv.IndexOf("m_tr.Prune(MaxAgeSessions)", StringComparison.Ordinal), pRoll = lv.IndexOf("(e.crossesRoll || profileCrossesRoll(e))", StringComparison.Ordinal), pUpd = lv.IndexOf("m_tr.UpdateNaked(Bars.High[0], Bars.Low[0], eps);", StringComparison.Ordinal);
 		Check(pPush > 0 && pReg > pPush && pPrune > pReg && pRoll > pPrune && pUpd > pRoll, "levels: buffer, register (replay), prune, roll exclusion, naked update in that order");
 		Check(lv.Contains("OwnCompletedProfiles(1)") && lv.Contains("OwnCompletedProfiles(MaxAgeSessions + 1)") && lv.Contains("!e.isPartial &&") && lv.Contains("for (int i = done.Count - 1; i >= 0; i--)"), "levels: completed Own RTH profiles (OwnCompletedProfiles), oldest first, isPartial skipped");
-		Check(lv.Contains("double eps = _Ps21Rules.Eps(tickSize());"), "levels: eps = tick x 1e-6 (R1)");
+		Check(lv.Contains("double eps = _Ps21Rules.Eps(orderTick());"), "levels: eps = tick x 1e-6 (R1)");
 
 		// ATR5 (section 3, G9).
 		string atr = Between(code, "private double atr5()", "private void touch(");

@@ -18,6 +18,7 @@ static partial class Program
 		Flow();
 		Gx();
 		Source();
+		Ticks();
 		Console.WriteLine("Ps11Tests: " + s_pass + " passed, " + s_fail + " failed");
 		if (s_fail > 0) Environment.Exit(1);
 	}

@@ -96,7 +96,7 @@ static partial class Program
 			"scan: RangeProfile(1, m_open, Bars.Time[1]) through the previous bar, SinglePrints per side, nearest zone to the Data1 close, latch time = the 5-minute close; null across a splice gives no zone");
 		Check(code.Contains("if (pa == null || !pa.IsWarm || pa.LastBarTime == m_paSeen) return null;") && code.Contains("pv.label == EPivotLabel.HL ? EPs20PivotLabel.HL : pv.label == EPivotLabel.LH ? EPs20PivotLabel.LH : EPs20PivotLabel.Other"),
 			"PRICEACTION commits consumed once; the typed EPivotLabel mapped to the rules' label");
-		Check(code.Contains("tradingDayKey(pv.confirmTime) == day") && code.Contains("m_day.LatchTime, pv.price, m_day.ZoneLow, m_day.ZoneHigh, EntryDepth == EPs20Depth.TopOfZone, side > 0 ? TopTicksLong : TopTicksShort, tickSize())"), "pivot classification against the latch time, the zone and the band (I1, I4)");
+		Check(code.Contains("tradingDayKey(pv.confirmTime) == day") && code.Contains("m_day.LatchTime, pv.price, m_day.ZoneLow, m_day.ZoneHigh, EntryDepth == EPs20Depth.TopOfZone, side > 0 ? TopTicksLong : TopTicksShort, orderTick())"), "pivot classification against the latch time, the zone and the band (I1, I4)");
 		string lockS = Between(code, "private bool lockSignal(", "private bool confirmingBar(");
 		Check(lockS.Contains("Session.rthHigh : Session.rthLow") && lockS.Contains("_Ps20Rules.ZoneStop(side, m_day.ZoneLow, m_day.ZoneHigh, tick)") && lockS.Contains("_Ps20Rules.Trigger(side, h, l, tick)"), "signal: trigger beyond the confirming bar, zone stop, ZoneTarget from the session extreme on the signal bar (frozen)");
 
@@ -105,7 +105,7 @@ static partial class Program
 		int a1 = arm.IndexOf("sideOff(side)", StringComparison.Ordinal), a2 = arm.IndexOf("gateKey(day)", StringComparison.Ordinal), a3 = arm.IndexOf("_Ps20Rules.TriggerPassed(", StringComparison.Ordinal),
 			a4 = arm.IndexOf("_Ps20Rules.TargetOk(", StringComparison.Ordinal), a5 = arm.IndexOf("proposeSize(side, trigger, structural, widened)", StringComparison.Ordinal), a6 = arm.IndexOf("m_day.Arm();", StringComparison.Ordinal), a7 = arm.IndexOf("sendStop(q)", StringComparison.Ordinal);
 		Check(a1 > 0 && a2 > a1 && a3 > a2 && a4 > a3 && a5 > a4 && a6 > a5 && a7 > a6, "arm: side, gates, trigger-passed (I3), no-target, sizer, attempt used, first send");
-		Check(arm.Contains("ExitMode == EPs20Exit.ZoneTarget && !_Ps20Rules.TargetOk(side, target, trigger, tickSize())"), "no-target only with ZoneTarget");
+		Check(arm.Contains("ExitMode == EPs20Exit.ZoneTarget && !_Ps20Rules.TargetOk(side, target, trigger, orderTick())"), "no-target only with ZoneTarget");
 		string pend = Between(code, "private void pendingBar(", "private bool sendStop(");
 		int p1 = pend.IndexOf("_Ps20Rules.Expired(m_day.BarsSinceSend, valid)", StringComparison.Ordinal), p2 = pend.IndexOf("_Ps20Rules.TriggerPassed(", StringComparison.Ordinal), p3 = pend.IndexOf("gateKey(day)", StringComparison.Ordinal), p4 = pend.IndexOf("proposeSize(", StringComparison.Ordinal), p5 = pend.IndexOf("sendStop(q);", StringComparison.Ordinal);
 		Check(p1 > 0 && p2 > p1 && p3 > p2 && p4 > p3 && p5 > p4, "pending: expiry, trigger-passed on resend (I3), gates, sizer, resend");
