@@ -404,7 +404,7 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double plannedEntry, double stop, double tick)
 		{
 			if (double.IsNaN(stop) || double.IsNaN(plannedEntry)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= plannedEntry - tick + tol : side < 0 && stop >= plannedEntry + tick - tol;
 		}
 
@@ -545,7 +545,8 @@ namespace PowerLanguage.Function
 		public string Px()
 		{
 			string s = "side(" + Side + ") waist(" + _Ps17Rules.Num(Waist) + ") delta(" + _Ps17Rules.Num(Delta) + ")";
-			if (!double.IsNaN(Widened)) s += " entry(" + _Ps17Rules.Num(StopPx) + ") stop(" + _Ps17Rules.Num(Structural) + ") widenedStop(" + _Ps17Rules.Num(Widened) + ") risk$/ct(" + _Ps17Rules.Num(_Ps17Rules.RiskPerContract(StopPx, Widened, Bpv)) + ")";
+			if (!double.IsNaN(Widened) || !double.IsNaN(Structural)) s += " entry(" + _Ps17Rules.Num(StopPx) + ") stop(" + _Ps17Rules.Num(Structural) + ") widenedStop(" + _Ps17Rules.Num(Widened) + ")";
+			s += ((!(double.IsNaN(Widened) || double.IsInfinity(Widened)) && Side * (StopPx - Widened) > 0) ? " risk$/ct(" + _Ps17Rules.Num(Math.Abs(StopPx - Widened) * Bpv) + ")" : (!(double.IsNaN(Structural) || double.IsInfinity(Structural)) && Side * (StopPx - Structural) > 0) ? " risk$/ct(" + _Ps17Rules.Num(Math.Abs(StopPx - Structural) * Bpv) + ")" : (double.IsNaN(Widened) || double.IsInfinity(Widened)) && (double.IsNaN(Structural) || double.IsInfinity(Structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)");
 			return s;
 		}
 
@@ -678,7 +679,7 @@ namespace PowerLanguage.Function
 
 		private void hl(_Ps17Bar b, Func<int, double, double, double, int> size)
 		{
-			// GX spec rev 1.3 §4.14.4 steps 1-3: the stop entry the harder way (buy stop up, sell stop down), the structural and the widened stop away from it
+			// GX spec rev 1.4 §4.14.4 steps 1-3: the stop entry the harder way (buy stop up, sell stop down), the structural and the widened stop away from it
 			bool lng = Side > 0;
 			double entry = TickGrid.Round(EPriceRole.StopEntry, lng, _Ps17Rules.EntryPrice(Side, b.FiveHigh, b.FiveLow, Tick), Tick);
 			double structural = TickGrid.Round(EPriceRole.Stop, lng, _Ps17Rules.StructuralStop(Side, Waist, OldPeak, StopFrac), Tick);
@@ -920,7 +921,7 @@ namespace PowerLanguage.Strategy
 
 		private void syncBook()
 		{
-			m_bk.Tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale (the rule book builds the stop-entry price from it)
+			m_bk.Tick = orderTick();   // rev 1.4 §4.14.2 item 1: MinMove / PriceScale (the rule book builds the stop-entry price from it)
 			m_bk.Bpv = bpv();
 			m_bk.FloorTicks = m_floorTicks;
 			m_bk.LongAllowed = Side != ESide.ShortOnly; m_bk.ShortAllowed = Side != ESide.LongOnly;
@@ -1112,7 +1113,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market_(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;   // rev 1.4 §4.14.2 item 1: MinMove / PriceScale
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);

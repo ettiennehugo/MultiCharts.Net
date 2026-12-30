@@ -314,11 +314,11 @@ namespace PowerLanguage.Function
 			return side > 0 ? Math.Min(acceptExtreme - tick, rail - stopRailAtr * atr) : Math.Max(acceptExtreme + tick, rail + stopRailAtr * atr);
 		}
 
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry (else stop-beyond-entry); tick-relative tolerance 1e-6 x tick.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry (else stop-beyond-entry); tick-relative tolerance 1e-6 x tick.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
 		}
 
@@ -806,7 +806,7 @@ namespace PowerLanguage.Strategy
 			}
 			if (EventBlackout || newsWindow()) { logSkip("news", "side(" + side + ") " + (EventBlackout ? "tier-1 blackout -2/+10" : "minutesTo(" + _Ps25Rules.Num(minutesToNews()) + ") NewsExitMinutes(" + NewsExitMinutes + ")")); signal(side, c0, double.NaN, ctx, false); return; }
 			if (!htfAccepted(side)) { logSkip("htf", "side(" + side + ") the HTF acceptance state is not met"); signal(side, c0, double.NaN, ctx, false); return; }
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1-3: the stop entry the harder way, the structural and the widened stop away from it
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 1-3: the stop entry the harder way, the structural and the widened stop away from it
 			double entry = roundPx(EPriceRole.StopEntry, lng, _Ps25Rules.EntryPrice(side, h0, l0, tick));
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps25Rules.FartherStop(side, ext, rail, side > 0 ? StopRailAtrLong : StopRailAtrShort, atr, tick));
 			ensureFloor();
@@ -819,7 +819,7 @@ namespace PowerLanguage.Strategy
 			if (mode != EPs25Exit.TrailEx05 && double.IsNaN(target)) { logSkip("no-target", "side(" + side + ") ExitMode(" + mode + ") no rail strictly beyond the entry " + _Ps25Rules.Num(entry)); signal(side, entry, widened, ctx, false); return; }
 			string blk = mode != EPs25Exit.TrailEx05 ? targetBlock(side, target) : null;
 			if (blk != null) { logSkip("no-target", blk); signal(side, entry, widened, ctx, false); return; }
-			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			if (!_Ps25Rules.StopOk(side, entry, structural, tick) || !_Ps25Rules.StopOk(side, entry, widened, tick))
 			{
 				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }

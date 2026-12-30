@@ -950,7 +950,7 @@ namespace PowerLanguage.Strategy
 			if (!m_st.Anchored || !m_st.Crossed || !m_st.HlFound) return;
 			int side = m_st.Side;
 			double tick = orderTick();
-			double trigger = roundPx(EPriceRole.StopEntry, side > 0, _Av07Rules.Trigger(side, m_st.HlHigh, m_st.HlLow, tick));   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way
+			double trigger = roundPx(EPriceRole.StopEntry, side > 0, _Av07Rules.Trigger(side, m_st.HlHigh, m_st.HlLow, tick));   // GX spec rev 1.4 §4.14.4 step 1: the stop entry the harder way
 			if (m_st.AttemptUsed) { m_st.ClearHl(); logSkip("attempt-used", "side(" + side + ") HL trigger(" + _Av07Rules.Num(trigger) + ") after the day's attempt: no arm"); return; }
 			if (closeEt < _Av07Rules.ArmFrom || !IsRthValueBarEt(ToEastern(Bars.Time[0])))
 			{
@@ -966,10 +966,10 @@ namespace PowerLanguage.Strategy
 			if (_Av07Rules.TriggerPassed(side, Bars.Close[0], trigger)) { m_st.AttemptUsed = true; m_st.ClearHl(); logSkip("trigger-passed", "side(" + side + ") close(" + _Av07Rules.Num(Bars.Close[0]) + ") already through trigger(" + _Av07Rules.Num(trigger) + "): attempt used"); return; }
 
 			ensureFloor();
-			double structural = roundPx(EPriceRole.Stop, side > 0, _Av07Rules.Stop(side, m_st.ClimaxHigh, m_st.ClimaxLow, tick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
-			double widened = roundPx(EPriceRole.Stop, side > 0, _Av07Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Av07Rules.Stop(side, m_st.ClimaxHigh, m_st.ClimaxLow, tick));   // GX spec rev 1.4 §4.14.4 step 2: the structural stop away from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Av07Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
 			if (!_Av07Rules.StopBeyond(side, trigger, structural, tick) || !_Av07Rules.StopBeyond(side, trigger, widened, tick)) { m_st.AttemptUsed = true; m_st.ClearHl(); logSkip("stop-beyond-entry", "side(" + side + ") structural(" + _Av07Rules.Num(structural) + ") or widened stop(" + _Av07Rules.Num(widened) + ") not at least 1 tick beyond trigger(" + _Av07Rules.Num(trigger) + ")" + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (trigger - widened) > 0) ? " risk$/ct(" + _Av07Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (trigger - structural) > 0) ? " risk$/ct(" + _Av07Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": attempt used"); return; }
-			double target = roundPx(EPriceRole.Target, side > 0, _Av07Rules.Target(side, trigger, widened, side > 0 ? TargetRLong : TargetRShort));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
+			double target = roundPx(EPriceRole.Target, side > 0, _Av07Rules.Target(side, trigger, widened, side > 0 ? TargetRLong : TargetRShort));   // GX spec rev 1.4 §4.14.4 step 5: the target away from the entry
 			if (!_Av07Rules.TargetOk(side, target, trigger)) { m_st.AttemptUsed = true; m_st.ClearHl(); logSkip("no-target", "side(" + side + ") target(" + _Av07Rules.Num(target) + ") not beyond trigger(" + _Av07Rules.Num(trigger) + "): attempt used"); return; }
 			int q = proposeSize(side, trigger, structural, widened);
 			m_st.AttemptUsed = true;   // the attempt is used when the stop is first armed (or by size-0 here)

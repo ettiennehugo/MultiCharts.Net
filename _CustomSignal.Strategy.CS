@@ -350,7 +350,7 @@ namespace PowerLanguage.Strategy
 		private bool m_runIdIssued;      // issueRunId() made this StartCalc's id already; StartCalc keeps it and clears the flag
 		private bool m_runEndLogged;     // CS-3: RUN-END line written for this run
 		private double m_tick;           // tickSize() cache, reset in StartCalc (VPB-20, moved here by CS-1)
-		private double m_orderTick;      // orderTick() cache (GX spec rev 1.3 §4.14.2: MinMove / PriceScale), reset in StartCalc
+		private double m_orderTick;      // orderTick() cache (GX spec rev 1.4 §4.14.2: MinMove / PriceScale), reset in StartCalc
 		private bool m_orderTickProfileChecked;   // the one profile-vs-MinMove tick Warning was considered this StartCalc
 		private TradeJournal m_journal;  // CS-1, created lazily when ETraceLevel.Journal is on
 		private Dictionary<string, JournalArm> m_journalArms;   // CS-1: by entry order name
@@ -4777,7 +4777,7 @@ namespace PowerLanguage.Strategy
 			m_calcThreadId = 0;                   // set by the first CalcBar of this pass (noteCalcThread)
 			System.Threading.Volatile.Write(ref m_lastCalcBarTicks, 0L);   // MinValue until the first CalcBar
 			m_tick = 0;   // tickSize() re-resolved on first use
-			m_orderTick = 0; m_orderTickProfileChecked = false;   // orderTick() re-resolved on first use (rev 1.3 §4.14.2)
+			m_orderTick = 0; m_orderTickProfileChecked = false;   // orderTick() re-resolved on first use (rev 1.4 §4.14.2)
 			m_instr = null;   // PR-M4: the Data1 profile tick comes from this pass's buildProfiles() only
 			m_journal = null;                                   // CS-1: one file per run
 			m_journalArms = new Dictionary<string, JournalArm>(StringComparer.Ordinal);
@@ -5030,7 +5030,7 @@ namespace PowerLanguage.Strategy
 		}
 
 		/// <summary>
-		/// GX spec rev 1.3 §4.14.2 item 1: the tick for order prices, always Bars.Info.MinMove / PriceScale (tickFromMinMove), never the profile tick.
+		/// GX spec rev 1.4 §4.14.2 item 1: the tick for order prices, always Bars.Info.MinMove / PriceScale (tickFromMinMove), never the profile tick.
 		/// Resolved once per StartCalc, lazily: an unusable tick is the Error line and a throw (as resolveTick); TickGrid.Validate caches the decimal
 		/// places and logs the one non-decimal-tick Warning; when buildProfiles() built a Data1 profile whose tick differs, one Warning names both.
 		/// The same code for every asset class: no symbol category or tick table is read here (BigPointValue only converts to dollars).
@@ -5060,7 +5060,7 @@ namespace PowerLanguage.Strategy
 			return m_orderTick;
 		}
 
-		/// <summary>GX spec rev 1.3 §4.14.3: px on the order-price tick grid (orderTick()) in the role's direction. A |q| &gt; 1e13 price writes its
+		/// <summary>GX spec rev 1.4 §4.14.3: px on the order-price tick grid (orderTick()) in the role's direction. A |q| &gt; 1e13 price writes its
 		/// Error line (traceAlways) before the throw.</summary>
 		protected double roundPx(EPriceRole role, bool longSide, double px)
 		{
@@ -7755,8 +7755,8 @@ namespace PowerLanguage.Strategy
 				m_gxExitReason = "";
 				GxLastCloseReason = null;
 			}
-			mkt.Tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale whatever the host passed
-			structuralStop = roundPx(EPriceRole.Stop, longSide, structuralStop);   // rev 1.3 §4.14.4: idempotent for a host that already rounded
+			mkt.Tick = orderTick();   // rev 1.4 §4.14.2 item 1: MinMove / PriceScale whatever the host passed
+			structuralStop = roundPx(EPriceRole.Stop, longSide, structuralStop);   // rev 1.4 §4.14.4: idempotent for a host that already rounded
 			if (mkt.Bpv <= 0) { try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { } }
 			if (mkt.FloorTicks == 0) mkt.FloorTicks = gxFloorTicks();
 			mkt.EntryStop = structuralStop;
@@ -7768,7 +7768,7 @@ namespace PowerLanguage.Strategy
 			createGxOrders();
 			double stop;
 			try { stop = m_gx.InitialStop(longSide, plannedEntry, mkt); }
-			catch (InvalidOperationException ex) { traceAlways(ETraceLevel.Error, null, ex.Message); throw; }   // rev 1.3 §4.14.3 item 5: the q limit
+			catch (InvalidOperationException ex) { traceAlways(ETraceLevel.Error, null, ex.Message); throw; }   // rev 1.4 §4.14.3 item 5: the q limit
 			m_gxMkt = mkt;
 			m_gxLong = longSide;
 			m_gxQty = qty;

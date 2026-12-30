@@ -67,7 +67,7 @@
 //
 // ## 13. Exits
 // No exit orders of its own. A host that uses GX expresses this overlay with BreakEven AtTrigger and BreakEvenValue 3 in R multiples.
-// Hard stop: the catalogue stop, widened to the instrument cost floor.
+// Hard stop: none. This file does not trade and places no stop.
 // Target: the catalogue target when it is a price known at the signal.
 // Time exit: the catalogue clock, taken from the session API when the rule says the session end.
 // Invalidation: any extra exit named in the assumption.

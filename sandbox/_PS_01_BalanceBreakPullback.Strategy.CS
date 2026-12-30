@@ -419,11 +419,11 @@ namespace PowerLanguage.Function
 			return side > 0 ? compPoc - stopBufferTicks * tick : compPoc + stopBufferTicks * tick;
 		}
 
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry (else stop-beyond-entry); tick-relative tolerance 1e-6 x tick.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry (else stop-beyond-entry); tick-relative tolerance 1e-6 x tick.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
 		}
 
@@ -834,7 +834,7 @@ namespace PowerLanguage.Strategy
 			if (day != m_day) newDay(day);
 			bool sig = takeSignal();
 			int pos = StrategyInfo.MarketPosition;
-			double tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale (the order prices below are built from it)
+			double tick = orderTick();   // rev 1.4 §4.14.2 item 1: MinMove / PriceScale (the order prices below are built from it)
 			if (pos != 0 && !m_inTrade) onFill(pos);
 			if (pos != 0) manage(sig, tick);
 			GxMinutesToNews = minutesToNews();
@@ -1115,13 +1115,13 @@ namespace PowerLanguage.Strategy
 
 		private bool armNewTrigger(DateTime day, IInstrument s, _Pivot pv, double tick)
 		{
-			bool lng = m_side > 0;   // GX spec rev 1.3 §4.14.4 steps 1-3: the stop entry the harder way, the structural and the widened stop away from it
+			bool lng = m_side > 0;   // GX spec rev 1.4 §4.14.4 steps 1-3: the stop entry the harder way, the structural and the widened stop away from it
 			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps01Rules.TriggerPrice(m_side, s.High[0], s.Low[0], tick));
 			int buf = m_side > 0 ? StopBufferTicksLong : StopBufferTicksShort;
 			EPs01StopMode sm = StopMode == EStopMode.HlPivot ? EPs01StopMode.HlPivot : EPs01StopMode.BalancePoc;
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps01Rules.StructuralStop(m_side, sm, m_poc, pv.price, buf, tick));
 			ensureFloor();
-			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
 			if (!_Ps01Rules.StopOk(m_side, trigger, structural, tick))
 			{
 				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
@@ -1143,7 +1143,7 @@ namespace PowerLanguage.Strategy
 			int destOff = m_side > 0 ? DestOffsetTicksLong : DestOffsetTicksShort;
 			if (TargetMode == ETargetMode.BalanceWidth)
 			{
-				t1 = roundPx(EPriceRole.Target, lng, _Ps01Rules.T1Level(m_side, m_vah, m_val, m_side > 0 ? TargetWLong : TargetWShort));   // GX spec rev 1.3 §4.14.4 step 5: targets away from the entry
+				t1 = roundPx(EPriceRole.Target, lng, _Ps01Rules.T1Level(m_side, m_vah, m_val, m_side > 0 ? TargetWLong : TargetWShort));   // GX spec rev 1.4 §4.14.4 step 5: targets away from the entry
 				if (RunnerTarget == ERunnerTarget.NearestDestination)
 				{
 					dest = roundPx(EPriceRole.Target, lng, _Ps01Rules.NearestDestination(m_side, t1, destinations(m_side), tick, destOff));   // NaN (no destination) stays NaN

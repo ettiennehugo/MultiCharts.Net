@@ -313,7 +313,7 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double plannedEntry, double stop, double tick)
 		{
 			if (double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= plannedEntry - tick + tol : side < 0 && stop >= plannedEntry + tick - tol;
 		}
 
@@ -420,10 +420,10 @@ namespace PowerLanguage.Function
 		public string Px()
 		{
 			string s = "side(" + Side + ") edge(" + _Dv06Rules.Num(Edge) + ")";
-			if (double.IsNaN(Stop)) return s;
+			if (!double.IsNaN(Stop)) s += " stop(" + _Dv06Rules.Num(Stop) + ")";
+			s += ((!(double.IsNaN(Stop) || double.IsInfinity(Stop)) && Side * (Edge - Stop) > 0) ? " risk$/ct(" + _Dv06Rules.Num(Math.Abs(Edge - Stop) * Bpv) + ")" : (!(double.IsNaN(Structural) || double.IsInfinity(Structural)) && Side * (Edge - Structural) > 0) ? " risk$/ct(" + _Dv06Rules.Num(Math.Abs(Edge - Structural) * Bpv) + ")" : (double.IsNaN(Stop) || double.IsInfinity(Stop)) && (double.IsNaN(Structural) || double.IsInfinity(Structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)");
 			double r = _Dv06Rules.RiskPerContract(Edge, Stop, Bpv);
-			s += " stop(" + _Dv06Rules.Num(Stop) + ") risk$/ct(" + _Dv06Rules.Num(r) + ")";
-			if (Q > 0 && !double.IsNaN(r)) s += " q(" + Q + ") risk$(" + _Dv06Rules.Num(r * Q) + ")";
+			if (Q > 0 && ((!(double.IsNaN(Stop) || double.IsInfinity(Stop)) && Side * (Edge - Stop) > 0) || (!(double.IsNaN(Structural) || double.IsInfinity(Structural)) && Side * (Edge - Structural) > 0)) && !double.IsNaN(r)) s += " q(" + Q + ") risk$(" + _Dv06Rules.Num(r * Q) + ")";
 			return s;
 		}
 
@@ -515,7 +515,7 @@ namespace PowerLanguage.Function
 			if (k < 0) { ev("no-profile", "no HVN with a peak"); return; }
 			int side = EvalDir;
 			PickPeak = b.HvnPeak[k]; PickLow = b.HvnLow[k]; PickHigh = b.HvnHigh[k];
-			double edge = TickGrid.Round(EPriceRole.LimitEntry, side > 0, _Dv06Rules.NearEdge(side, PickLow, PickHigh), Tick);   // GX spec rev 1.3 §4.14.4 step 1: the limit, the harder way
+			double edge = TickGrid.Round(EPriceRole.LimitEntry, side > 0, _Dv06Rules.NearEdge(side, PickLow, PickHigh), Tick);   // GX spec rev 1.4 §4.14.4 step 1: the limit, the harder way
 			Side = side; Edge = edge; LevelNow = true;
 			if (!_Dv06Rules.EdgeSideOk(side, edge, b.Close))
 			{
@@ -528,7 +528,7 @@ namespace PowerLanguage.Function
 				clearSetup(); return;
 			}
 			Atr = b.Atr;
-			// GX spec rev 1.3 §4.14.4 steps 2, 3 and 5: the structural stop, the widened stop and the target on the tick grid, stops and target away from the edge
+			// GX spec rev 1.4 §4.14.4 steps 2, 3 and 5: the structural stop, the widened stop and the target on the tick grid, stops and target away from the edge
 			Structural = TickGrid.Round(EPriceRole.Stop, side > 0, _Dv06Rules.StructuralStop(side, edge, Atr, side > 0 ? StopFracLong : StopFracShort), Tick);
 			Stop = TickGrid.Round(EPriceRole.Stop, side > 0, _Dv06Rules.Widen(side, edge, Structural, FloorTicks * Tick), Tick);
 			Target = TickGrid.Round(EPriceRole.Target, side > 0, _Dv06Rules.Target(side, edge, Atr, side > 0 ? TargetFracLong : TargetFracShort), Tick);
@@ -866,7 +866,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market_(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;   // rev 1.4 §4.14.2 item 1: MinMove / PriceScale
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);

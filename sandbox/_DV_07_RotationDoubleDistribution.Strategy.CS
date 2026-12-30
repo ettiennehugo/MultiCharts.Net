@@ -418,7 +418,7 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double plannedEntry, double stop, double tick)
 		{
 			if (double.IsNaN(stop) || double.IsNaN(plannedEntry)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= plannedEntry - tick + tol : side < 0 && stop >= plannedEntry + tick - tol;
 		}
 
@@ -518,7 +518,7 @@ namespace PowerLanguage.Function
 		public double LevelOf(int side) { return side > 0 ? Lower : Upper; }
 		public double StructOf(int side) { return side > 0 ? StructL : StructU; }
 		public double WideOf(int side) { return side > 0 ? WideL : WideU; }
-		/// <summary>The side's waist target on the tick grid, away from the level (GX spec rev 1.3 §4.14.4 step 5).</summary>
+		/// <summary>The side's waist target on the tick grid, away from the level (GX spec rev 1.4 §4.14.4 step 5).</summary>
 		public double TargetOf(int side) { return TickGrid.Round(EPriceRole.Target, side > 0, Waist, Tick); }
 		public bool LiveOf(int side) { return side > 0 ? LowerLive : UpperLive; }
 
@@ -543,10 +543,10 @@ namespace PowerLanguage.Function
 		{
 			double level = LevelOf(side), wide = WideOf(side);
 			string s = "side(" + side + ") level(" + _Dv07Rules.Num(level) + ")";
-			if (double.IsNaN(wide)) return s;
+			if (!double.IsNaN(wide) || !double.IsNaN(StructOf(side))) s += " stop(" + _Dv07Rules.Num(StructOf(side)) + ") widenedStop(" + _Dv07Rules.Num(wide) + ") target(" + _Dv07Rules.Num(TargetOf(side)) + ")";
+			s += ((!(double.IsNaN(wide) || double.IsInfinity(wide)) && side * (level - wide) > 0) ? " risk$/ct(" + _Dv07Rules.Num(Math.Abs(level - wide) * Bpv) + ")" : (!(double.IsNaN(StructOf(side)) || double.IsInfinity(StructOf(side))) && side * (level - StructOf(side)) > 0) ? " risk$/ct(" + _Dv07Rules.Num(Math.Abs(level - StructOf(side)) * Bpv) + ")" : (double.IsNaN(wide) || double.IsInfinity(wide)) && (double.IsNaN(StructOf(side)) || double.IsInfinity(StructOf(side))) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)");
 			double r = _Dv07Rules.RiskPerContract(level, wide, Bpv);
-			s += " stop(" + _Dv07Rules.Num(StructOf(side)) + ") widenedStop(" + _Dv07Rules.Num(wide) + ") target(" + _Dv07Rules.Num(TargetOf(side)) + ") risk$/ct(" + _Dv07Rules.Num(r) + ")";
-			if (Q > 0 && side == WorkSide && !double.IsNaN(r)) s += " q(" + Q + ") risk$(" + _Dv07Rules.Num(r * Q) + ")";
+			if (Q > 0 && side == WorkSide && ((!(double.IsNaN(wide) || double.IsInfinity(wide)) && side * (level - wide) > 0) || (!(double.IsNaN(StructOf(side)) || double.IsInfinity(StructOf(side))) && side * (level - StructOf(side)) > 0)) && !double.IsNaN(r)) s += " q(" + Q + ") risk$(" + _Dv07Rules.Num(r * Q) + ")";
 			return s;
 		}
 
@@ -613,7 +613,7 @@ namespace PowerLanguage.Function
 		{
 			Formed = true; Checked = false;
 			clearLevels();
-			// GX spec rev 1.3 §4.14.4 step 1: the levels are the limit prices, rounded the harder way (buy limit down, sell limit up)
+			// GX spec rev 1.4 §4.14.4 step 1: the levels are the limit prices, rounded the harder way (buy limit down, sell limit up)
 			lower = TickGrid.Round(EPriceRole.LimitEntry, true, lower, Tick);
 			upper = TickGrid.Round(EPriceRole.LimitEntry, false, upper, Tick);
 			Lower = lower; Upper = upper; Waist = waist; Atr = atr20d; RthOpen = rthOpen;
@@ -639,7 +639,7 @@ namespace PowerLanguage.Function
 			{
 				if (!LiveOf(s)) continue;
 				double level = LevelOf(s);
-				double st = TickGrid.Round(EPriceRole.Stop, s > 0, _Dv07Rules.StructuralStop(s, level, StopAtrFrac, atr20d), Tick);   // rev 1.3 §4.14.4 steps 2-3
+				double st = TickGrid.Round(EPriceRole.Stop, s > 0, _Dv07Rules.StructuralStop(s, level, StopAtrFrac, atr20d), Tick);   // rev 1.4 §4.14.4 steps 2-3
 				double wd = TickGrid.Round(EPriceRole.Stop, s > 0, _Dv07Rules.Widen(s, level, st, FloorTicks * Tick), Tick);
 				if (s > 0) { StructL = st; WideL = wd; } else { StructU = st; WideU = wd; }
 				// Section 4 step 4: StopOk on the structural and the widened stop against the planned entry (the level), before any proposeSize (AV-07 / VW-04 bug class)
@@ -915,7 +915,7 @@ namespace PowerLanguage.Strategy
 
 		private void syncBook()
 		{
-			m_bk.Tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale
+			m_bk.Tick = orderTick();   // rev 1.4 §4.14.2 item 1: MinMove / PriceScale
 			m_bk.Bpv = bpv();
 			m_bk.LongAllowed = Side != ESide.ShortOnly; m_bk.ShortAllowed = Side != ESide.LongOnly;
 			m_bk.StopAtrFrac = StopAtrFrac;
@@ -1073,7 +1073,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market_(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;   // rev 1.4 §4.14.2 item 1: MinMove / PriceScale
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural;
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);

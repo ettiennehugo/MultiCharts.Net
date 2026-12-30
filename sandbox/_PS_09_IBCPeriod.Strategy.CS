@@ -334,11 +334,11 @@ namespace PowerLanguage.Function
 			return side > 0 ? stop < entry : stop > entry;
 		}
 
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
 		}
 
@@ -465,7 +465,7 @@ namespace PowerLanguage.Function
 			string key = _Ps09Rules.Failure(cHigh, cLow, cClose, ibHigh, ibLow, penShort, penLong, tick, out side);
 			if (key != null) { Done = true; return key; }
 			Side = side;
-			// GX spec rev 1.3 §4.14.4 steps 1, 2 and 5: the stop entry the harder way, the structural stop and the target away from it (tick = MinMove / PriceScale)
+			// GX spec rev 1.4 §4.14.4 steps 1, 2 and 5: the stop entry the harder way, the structural stop and the target away from it (tick = MinMove / PriceScale)
 			Trigger = TickGrid.Round(EPriceRole.StopEntry, side > 0, _Ps09Rules.Trigger(side, cHigh, cLow, tick), tick);
 			Stop = TickGrid.Round(EPriceRole.Stop, side > 0, _Ps09Rules.StructuralStop(side, cHigh, cLow, tick), tick);
 			Target = TickGrid.Round(EPriceRole.Target, side > 0, _Ps09Rules.Target(side, oppositeEdge, ibHigh, ibLow), tick);
@@ -704,7 +704,7 @@ namespace PowerLanguage.Strategy
 			if (!_Ps09Rules.TargetOk(side, target, trigger, orderTick())) { m_day.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Ps09Rules.Num(target) + ", " + TargetMode + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Ps09Rules.Num(trigger) + "): attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (!_Ps09Rules.StopOk(side, trigger, structural, orderTick())) { m_day.Spend(); logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps09Rules.Num(trigger) + ") stop(" + _Ps09Rules.Num(structural) + ") on the wrong side" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps09Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")") + ": attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			ensureFloor();
-			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps09Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: re-rounded, only further from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps09Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.4 §4.14.4 step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);
 			m_day.Arm();   // the attempt is used here
 			if (q < 1) { m_day.Cancel(); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }

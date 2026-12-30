@@ -53,7 +53,7 @@
 // ## 10. Position sizing and risk
 // Size: none: this module sends no order (a journal / veto layer). Its unused arm() template takes q from the caller; a trading version calls sizerNeeds in StartCalc and sizes with the #159 shared sizer's proposeSize (programme overview §7.8.1, §7.8.4).
 // Risk limit: none (no order). The 1 percent budget template is retired with T-SR2 (the sizer's qR is that measure).
-// Size is never shrunk to fit a stop: yes. The floor is InstrumentProfile.costFloorTicks times tickSize().
+// Size is never shrunk to fit a stop: yes. The floor is optionalCostFloor(1) times orderTick() (MinMove / PriceScale).
 //
 // ## 11. Orders, execution, and costs
 // Entry order: named in Create when this file trades.
@@ -159,7 +159,7 @@ namespace PowerLanguage.Strategy
 			bool above = Session.priorRthClose > DailyContext.Sma200; if (journalOn()) trace(ETraceLevel.Error, "VX-08 above SMA200 " + above + ". VIX data is unavailable. No order.");
 		}
 
-		/// <summary>GX spec rev 1.3 §4.14.4 steps 2-4: the structural stop rounded away from the entry (Stop role, orderTick()), widened to the cost floor and
+		/// <summary>GX spec rev 1.4 §4.14.4 steps 2-4: the structural stop rounded away from the entry (Stop role, orderTick()), widened to the cost floor and
 		/// re-rounded, then stopsOk on both. A failing plan returns NaN, which sized() never sizes.</summary>
 		private double widen(bool buy, double entry, double stop)
 		{
@@ -172,9 +172,9 @@ namespace PowerLanguage.Strategy
 			widened = roundPx(EPriceRole.Stop, buy, widened);   // step 3: the widened stop re-rounded
 			return stopsOk(buy, entry, structural, widened) ? widened : double.NaN;   // step 4
 		}
-		// GX spec rev 1.3 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
+		// GX spec rev 1.4 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
 		private double m_structural = double.NaN;
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
 		/// stop-beyond-entry skip (rate-limited Info line with risk$/ct). Records the structural stop for sized().</summary>
 		private bool stopsOk(bool buy, double entry, double structural, double widened)
 		{
@@ -187,7 +187,7 @@ namespace PowerLanguage.Strategy
 				+ ") rule(StopOk on the rounded " + rule + " stop: at least 1 tick beyond the entry, tolerance 1e-6 x tick) risk$/ct(" + riskCt(buy, entry, widened, bpvS) + ") structuralRisk$/ct(" + riskCt(buy, entry, structural, bpvS) + ")");
 			return false;
 		}
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
 		private static bool stopOk(bool buy, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
@@ -209,7 +209,7 @@ namespace PowerLanguage.Strategy
 		private void arm(bool buy, double entry, double stop, double target, string name, int holdDays, int qty)
 		{
 			GxConfig.InitialStop = EInitialStop.EntryProvided;
-			target = roundPx(EPriceRole.Target, buy, target);   // GX spec rev 1.3 §4.14.4 step 5: the target rounded away from the entry (rev 1.4: a target 1 tick away is kept)
+			target = roundPx(EPriceRole.Target, buy, target);   // GX spec rev 1.4 §4.14.4 step 5: the target rounded away from the entry (rev 1.4: a target 1 tick away is kept)
 			double tk = orderTick(); bool has = Math.Abs(target - entry) >= tk - 1e-6 * tk;
 			GxConfig.TargetMode = has ? ETargetMode.SingleTarget : ETargetMode.None;
 			GxConfig.FinalTargetUnit = ETriggerUnit.Points;

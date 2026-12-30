@@ -267,7 +267,7 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>Section 4 step 4: the planned entry must be strictly above the widened stop.</summary>
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
@@ -497,7 +497,7 @@ namespace PowerLanguage.Strategy
 				logSkip("setup-crosses-roll", "date " + dayText(m_day) + ": the below days and the reclaim day span a roll splice (first below bar " + m_setup.FirstBelowBar + ", bar " + Bars.FullSymbolData.Current + ")");
 				m_setup.Reset(); return;
 			}
-			m_structural = roundPx(EPriceRole.Stop, true, _A214Rules.StructuralStop(m_setup.LowBelow, StopAtrBuffer, atr));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop down (long only)   // Rev 1.1 G8: no cost-floor widening at the signal close
+			m_structural = roundPx(EPriceRole.Stop, true, _A214Rules.StructuralStop(m_setup.LowBelow, StopAtrBuffer, atr));   // GX spec rev 1.4 §4.14.4 step 2: the structural stop down (long only)   // Rev 1.1 G8: no cost-floor widening at the signal close
 			m_setup.Reset();
 			m_pending = true; m_pendingDay = DateTime.MinValue;   // the new trading date is set by openEntry
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SIGNAL date(" + dayText(m_day) + ") close(" + _A214Rules.Num(close) + ") stop(" + _A214Rules.Num(m_structural) + ") pendingNextOpen");
@@ -520,10 +520,10 @@ namespace PowerLanguage.Strategy
 			string time = et.TimeOfDay.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
 			double px = Bars.Close[0], tick = orderTick();   // the pre-open price
 			ensureFloor();
-			double widened = roundPx(EPriceRole.Stop, true, _A214Rules.Widen(px, m_structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded   // Rev 1.1 G8: widened once, from the planned entry at the open
-			if (!_A214Rules.StopOk(1, px, m_structural, tick) || !_A214Rules.StopOk(1, px, widened, tick))   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
+			double widened = roundPx(EPriceRole.Stop, true, _A214Rules.Widen(px, m_structural, m_floorTicks * tick));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded   // Rev 1.1 G8: widened once, from the planned entry at the open
+			if (!_A214Rules.StopOk(1, px, m_structural, tick) || !_A214Rules.StopOk(1, px, widened, tick))   // GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			{
-				logSkip("stop-beyond-entry", "day " + dayText(day) + " " + time + " ET: the pre-open price " + _A214Rules.Num(px) + " is not at least 1 tick above the structural stop " + _A214Rules.Num(m_structural) + " or the widened stop " + _A214Rules.Num(widened) + " risk$/ct(" + _A214Rules.Num(Math.Abs(px - widened) * bpv()) + ")");
+				logSkip("stop-beyond-entry", "day " + dayText(day) + " " + time + " ET: the pre-open price " + _A214Rules.Num(px) + " is not at least 1 tick above the structural stop " + _A214Rules.Num(m_structural) + " or the widened stop " + _A214Rules.Num(widened) + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && 1 * (px - widened) > 0) ? " risk$/ct(" + _A214Rules.Num(Math.Abs(px - widened) * bpv()) + ")" : (!(double.IsNaN(m_structural) || double.IsInfinity(m_structural)) && 1 * (px - m_structural) > 0) ? " risk$/ct(" + _A214Rules.Num(Math.Abs(px - m_structural) * bpv()) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(m_structural) || double.IsInfinity(m_structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)"));
 				return;
 			}
 			int sessionsToRoll = RollDetection == ERollDetection.Off ? int.MaxValue : _A214Rules.SessionsToRoll(tradingDayKey(Bars.Time[0]), RollDates);
@@ -543,7 +543,7 @@ namespace PowerLanguage.Strategy
 				logSkip("size-0", "day " + dayText(day) + " " + time + " ET: entry(" + _A214Rules.Num(px) + ") widenedStop(" + _A214Rules.Num(widened) + ") risk$/ct(" + _A214Rules.Num((px - widened) * bpv()) + ") (see the SIZE line for the binding cap)");
 				return;
 			}
-			double target = roundPx(EPriceRole.Target, true, _A214Rules.Target(px, widened, TargetR));   // GX spec rev 1.3 §4.14.4 step 5: the target up
+			double target = roundPx(EPriceRole.Target, true, _A214Rules.Target(px, widened, TargetR));   // GX spec rev 1.4 §4.14.4 step 5: the target up
 			configureGx(target - px);
 			double gxStop = exitPlan(true, px, widened, q, market(widened), "A214LE");
 			if (double.IsNaN(gxStop)) { logSkip("plan-rejected", "day " + dayText(day) + " " + time + " ET: GX exitPlan rejected the plan"); return; }

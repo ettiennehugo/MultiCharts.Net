@@ -15,7 +15,7 @@ partial class Program
 
 	static int Main()
 	{
-		Ticks();   // GX spec rev 1.3 §4.14.4 tick rounding (TickTests.cs)
+		Ticks();   // GX spec rev 1.4 §4.14.4 tick rounding (TickTests.cs)
 		TestAvwapAtr();
 		TestSetupStateMachine();
 		TestFilterDelta();

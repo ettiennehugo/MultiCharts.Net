@@ -15,7 +15,7 @@ class Program
 	static string Src() { return File.ReadAllText(Path.GetFullPath(Path.Combine("..", "..", "sandbox", "_OF_01_StackedImbalanceRetest.Strategy.CS"))); }
 	static string Code() { return Regex.Replace(Src(), @"//[^\n]*", ""); }
 
-	// GX spec rev 1.3 / 1.4 §4.14.4 (tick rounding phase 2): the limit entry rounded the harder way, StopOk on the rounded structural AND the rounded
+	// GX spec rev 1.4 §4.14.4 (tick rounding phase 2): the limit entry rounded the harder way, StopOk on the rounded structural AND the rounded
 	// band / floor stop before proposeSize (tick-relative 1e-6 x tick), orderTick() for order prices and the CFG tick fields. RoundDown / RoundUp stay until phase 4.
 	static void TestTickPhase2()
 	{

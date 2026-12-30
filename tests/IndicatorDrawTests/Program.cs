@@ -175,11 +175,12 @@ namespace IndicatorDrawTests
 				Bars.Sessions.Add(new SessionObject { StartDay = d - 1, StartTime = new TimeSpan(17, 0, 0), EndDay = d, EndTime = new TimeSpan(16, 0, 0) });
 		}
 
-		/// <summary>PLTR stock, Local time zone (the box is America/New_York), RTH sessions Mon-Fri 09:30-16:00.</summary>
+		/// <summary>PLTR stock, exchange time zone (NASDAQ, Eastern), RTH sessions Mon-Fri 09:30-16:00.</summary>
 		public void SetupStock(BuildVolumeOn bvo = BuildVolumeOn.Volume)
 		{
 			var i = Bars.Info;
-			i.Name = "PLTR"; i.Exchange = "NASDAQ"; i.SessionName = "RTH"; i.Category = ESymbolCategory.Stock; i.TimeZone = RequestTimeZone.Local; i.BVO = bvo;
+			i.Name = "PLTR"; i.Exchange = "NASDAQ"; i.SessionName = "RTH"; i.Category = ESymbolCategory.Stock; i.TimeZone = RequestTimeZone.Exchange;   // NASDAQ bars are Eastern, so the fixture does not depend on the machine local zone
+			i.BVO = bvo;
 			i.MinMove = 1; i.PriceScale = 100; i.BigPointValue = 1;
 			i.ASymbolInfo2.SymbolRoot = "PLTR"; i.ASymbolInfo2.PriceScale = 0.01; i.ASymbolInfo2.BigPointValue = 1;
 			i.ASymbolInfo2.SymbolCurrency = ATCenterProxy.interop.MTPA_MCSymbolCurrency.eMTPA_MCSC_USD; i.ASymbolInfo2.SymbolExpiry = new DateTime(2038, 1, 1);

@@ -409,7 +409,7 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double trigger, double stop, double tick)
 		{
 			if (double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= trigger - tick + tol : stop >= trigger + tick - tol;
 		}
 
@@ -730,7 +730,7 @@ namespace PowerLanguage.Function
 			}
 			if (!_Vw04Rules.LhBar(side, HasPrev, b.FiveHigh, b.FiveLow, PrevHigh, PrevLow, b.Vwap)) return;
 			LhFound = true; LhHigh = b.FiveHigh; LhLow = b.FiveLow; LhTime = t;
-			LhTrigger = TickGrid.Round(EPriceRole.StopEntry, side > 0, _Vw04Rules.Trigger(side, b.FiveHigh, b.FiveLow, b.Tick), b.Tick);   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way
+			LhTrigger = TickGrid.Round(EPriceRole.StopEntry, side > 0, _Vw04Rules.Trigger(side, b.FiveHigh, b.FiveLow, b.Tick), b.Tick);   // GX spec rev 1.4 §4.14.4 step 1: the stop entry the harder way
 			ev("J", Nm(side), "time(" + _Vw04Rules.Clock(t) + ") low(" + _Vw04Rules.Num(b.FiveLow) + ") high(" + _Vw04Rules.Num(b.FiveHigh) + ") vwap(" + _Vw04Rules.Num(b.Vwap) + ") trigger(" + _Vw04Rules.Num(LhTrigger) + ")");
 		}
 
@@ -766,12 +766,12 @@ namespace PowerLanguage.Function
 			if (_Vw04Rules.SideOff(side, b.AllowLong, b.AllowShort)) { consume(); log("side-off", what + " blocked by Side: attempt used"); return; }
 			if (_Vw04Rules.TriggerPassed(side, b.Close, trigger)) { consume(); log("trigger-passed", what + ": close(" + _Vw04Rules.Num(b.Close) + ") already at or beyond the trigger: attempt used"); return; }
 			if (!b.IbComplete) { consume(); log("no-ib", what + ": initial balance not complete: attempt used"); return; }
-			double structural = TickGrid.Round(EPriceRole.Stop, side > 0, _Vw04Rules.SigmaStop(side, b.Vwap, b.Sigma, side < 0 ? b.StopSigmaShort : b.StopSigmaLong), tick);   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
-			double widened = TickGrid.Round(EPriceRole.Stop, side > 0, _Vw04Rules.Widen(side, trigger, structural, b.FloorTicks * tick), tick);   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
+			double structural = TickGrid.Round(EPriceRole.Stop, side > 0, _Vw04Rules.SigmaStop(side, b.Vwap, b.Sigma, side < 0 ? b.StopSigmaShort : b.StopSigmaLong), tick);   // GX spec rev 1.4 §4.14.4 step 2: the structural stop away from the entry
+			double widened = TickGrid.Round(EPriceRole.Stop, side > 0, _Vw04Rules.Widen(side, trigger, structural, b.FloorTicks * tick), tick);   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
 			string risk = " risk$(" + _Vw04Rules.Num(Math.Abs(trigger - widened) * b.Bpv) + "/contract)";
 			if (!_Vw04Rules.StopOk(side, trigger, structural, tick) || !_Vw04Rules.StopOk(side, trigger, widened, tick)) { consume(); log("stop-beyond-entry", what + ": structural(" + _Vw04Rules.Num(structural) + ") or stop(" + _Vw04Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (trigger - widened) > 0) ? " risk$/ct(" + _Vw04Rules.Num(Math.Abs(trigger - widened) * b.Bpv) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (trigger - structural) > 0) ? " risk$/ct(" + _Vw04Rules.Num(Math.Abs(trigger - structural) * b.Bpv) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": attempt used"); return; }
 			bool oneSigma = side < 0 ? b.OneSigmaShort : b.OneSigmaLong;
-			double target = TickGrid.Round(EPriceRole.Target, side > 0, _Vw04Rules.Target(side, oneSigma, b.IbHigh, b.IbLow, b.Vwap, b.Sigma), tick);   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
+			double target = TickGrid.Round(EPriceRole.Target, side > 0, _Vw04Rules.Target(side, oneSigma, b.IbHigh, b.IbLow, b.Vwap, b.Sigma), tick);   // GX spec rev 1.4 §4.14.4 step 5: the target away from the entry
 			if (!_Vw04Rules.TargetOk(side, trigger, target, tick)) { consume(); log("no-target", what + ": target " + (oneSigma ? "OneSigma" : "IbExtreme") + "(" + _Vw04Rules.Num(target) + ") not at least 1 tick beyond the trigger" + risk + ": attempt used"); return; }
 			int q = size(side, trigger, structural, widened);
 			consume();
@@ -992,7 +992,7 @@ namespace PowerLanguage.Strategy
 			b.AcceptSigmaLong = AcceptSigmaLong; b.AcceptSigmaShort = AcceptSigmaShort;
 			b.StopSigmaLong = StopSigmaLong; b.StopSigmaShort = StopSigmaShort;
 			b.OneSigmaLong = TargetLong == EVw04Target.OneSigma; b.OneSigmaShort = TargetShort == EVw04Target.OneSigma;
-			b.Tick = orderTick(); b.Bpv = bpv();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale (the book builds and rounds the order prices with it)
+			b.Tick = orderTick(); b.Bpv = bpv();   // rev 1.4 §4.14.2 item 1: MinMove / PriceScale (the book builds and rounds the order prices with it)
 			ensureFloor();
 			b.FloorTicks = m_floorTicks;
 			return b;

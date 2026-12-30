@@ -462,11 +462,11 @@ namespace PowerLanguage.Function
 			return "T1-ADJUSTED side(" + (side > 0 ? "+1" : "-1") + ") origT1(" + Num(origT1) + ") t1(" + Num(t1) + ") entry(" + Num(entry) + ") stop(" + Num(stop) + ") minT1R(" + Num(minR) + ") reason(T1 not beyond entry)";
 		}
 
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry (else stop-beyond-entry); tick-relative tolerance 1e-6 x tick.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry (else stop-beyond-entry); tick-relative tolerance 1e-6 x tick.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
 		}
 
@@ -1016,7 +1016,7 @@ namespace PowerLanguage.Strategy
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " SETUP " + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " side(" + side + ") " + ctxText(ctx));
 			bool book = Variant == EVariant.BookSpec;
 			double stopW = book ? BookSpecStopW : side > 0 ? StopWidthWLong : StopWidthWShort;
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2-3 (the entry is the signal close, a bar price on the grid): the structural and the widened stop away from it
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 2-3 (the entry is the signal close, a bar price on the grid): the structural and the widened stop away from it
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps02Rules.StructuralStop(side, m_vah, m_val, stopW));
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, lng, _Ps02Rules.Widen(c, structural, m_floorTicks * tick));
@@ -1046,7 +1046,7 @@ namespace PowerLanguage.Strategy
 			// #159 / T-SR2 (S7): the shared sizer, q = min(qA, qR, qV) with RiskFractionPct as RiskPct (percent of equity, percent risk and
 			// percent of volume only: the owner's rule). qR uses the widened stop, the stop the order carries. It arms M-PORT on the chart's
 			// equity or the Portfolio book (pm.book). A 0 logs the rate-limited "size 0 (<cap>)" skip; the journal line below adds PS-02's values.
-			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			if (!_Ps02Rules.StopOk(side, c, structural, tick) || !_Ps02Rules.StopOk(side, c, widened, tick))
 			{
 				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
@@ -1063,7 +1063,7 @@ namespace PowerLanguage.Strategy
 				signal(side, c, widened, ctx, false);
 				return;
 			}
-			double t1Orig = roundPx(EPriceRole.Target, lng, _Ps02Rules.T1Level(side, m_vah, m_val, side > 0 ? TargetWLong : TargetWShort));   // GX spec rev 1.3 §4.14.4 step 5: targets away from the entry
+			double t1Orig = roundPx(EPriceRole.Target, lng, _Ps02Rules.T1Level(side, m_vah, m_val, side > 0 ? TargetWLong : TargetWShort));   // GX spec rev 1.4 §4.14.4 step 5: targets away from the entry
 			// Spec 01 rev 1.7 (owner 2026-12-13): a planned T1 that is not beyond the planned entry is moved to MinT1RMultiple x R past it (R = planned entry to the widened stop).
 			// The adjusted T1 is the T1 everywhere (runner destination, GX plan, ARM line, journal), so Prog 7.2a T1-SKIPPED only fires if the fill is at or beyond the adjusted T1.
 			double minT1R = side > 0 ? MinT1RMultipleLong : MinT1RMultipleShort;

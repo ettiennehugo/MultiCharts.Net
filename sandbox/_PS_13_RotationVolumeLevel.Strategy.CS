@@ -405,7 +405,7 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double plannedEntry, double stop, double tick)
 		{
 			if (double.IsNaN(stop) || double.IsNaN(plannedEntry)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= plannedEntry - tick + tol : side < 0 && stop >= plannedEntry + tick - tol;
 		}
 
@@ -547,7 +547,8 @@ namespace PowerLanguage.Function
 		public string Px()
 		{
 			string s = "side(" + Side + ") level(" + _Ps13Rules.Num(Level) + ")";
-			if (!double.IsNaN(Widened)) s += " stop(" + _Ps13Rules.Num(Structural) + ") widenedStop(" + _Ps13Rules.Num(Widened) + ") risk$/ct(" + _Ps13Rules.Num(_Ps13Rules.RiskPerContract(Entry, Widened, Bpv)) + ")";
+			if (!double.IsNaN(Widened) || !double.IsNaN(Structural)) s += " stop(" + _Ps13Rules.Num(Structural) + ") widenedStop(" + _Ps13Rules.Num(Widened) + ")";
+			s += ((!(double.IsNaN(Widened) || double.IsInfinity(Widened)) && Side * (Entry - Widened) > 0) ? " risk$/ct(" + _Ps13Rules.Num(Math.Abs(Entry - Widened) * Bpv) + ")" : (!(double.IsNaN(Structural) || double.IsInfinity(Structural)) && Side * (Entry - Structural) > 0) ? " risk$/ct(" + _Ps13Rules.Num(Math.Abs(Entry - Structural) * Bpv) + ")" : (double.IsNaN(Widened) || double.IsInfinity(Widened)) && (double.IsNaN(Structural) || double.IsInfinity(Structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)");
 			return s;
 		}
 		private void clear(string key, string detail) { ev(key, Px() + " " + detail); Clear(); }
@@ -732,7 +733,7 @@ namespace PowerLanguage.Function
 				FiveCount++;
 				if (_Ps13Rules.HlOk(Side, b.FiveHigh, b.FiveLow, b.FiveClose, b.PrevFiveHigh, b.PrevFiveLow, Level))
 				{
-					double entry = TickGrid.Round(EPriceRole.StopEntry, Side > 0, _Ps13Rules.HlStopPrice(Side, b.FiveHigh, b.FiveLow, Tick), Tick);   // GX spec rev 1.3 §4.14.4 step 1: the Hl stop entry, the harder way
+					double entry = TickGrid.Round(EPriceRole.StopEntry, Side > 0, _Ps13Rules.HlStopPrice(Side, b.FiveHigh, b.FiveLow, Tick), Tick);   // GX spec rev 1.4 §4.14.4 step 1: the Hl stop entry, the harder way
 					if (!_Ps13Rules.StopOk(Side, entry, Structural, Tick) || !_Ps13Rules.StopOk(Side, entry, Widened, Tick))
 					{ clear("stop-beyond-entry", "structuralStop(" + _Ps13Rules.Num(Structural) + ") or widenedStop(" + _Ps13Rules.Num(Widened) + ") not at least 1 tick beyond the Hl stop entry(" + _Ps13Rules.Num(entry) + ")" + ((!(double.IsNaN(Widened) || double.IsInfinity(Widened)) && Side * (entry - Widened) > 0) ? " risk$/ct(" + _Ps13Rules.Num(Math.Abs(entry - Widened) * Bpv) + ")" : (!(double.IsNaN(Structural) || double.IsInfinity(Structural)) && Side * (entry - Structural) > 0) ? " risk$/ct(" + _Ps13Rules.Num(Math.Abs(entry - Structural) * Bpv) + ")" : (double.IsNaN(Widened) || double.IsInfinity(Widened)) && (double.IsNaN(Structural) || double.IsInfinity(Structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": level spent"); return; }
 					if (!_Ps13Rules.TargetOk(Side, Target, entry, Tick)) { clear("no-target", "target(" + _Ps13Rules.Num(Target) + ") not at least 1 tick beyond the Hl stop entry(" + _Ps13Rules.Num(entry) + "): level spent"); return; }
@@ -948,7 +949,7 @@ namespace PowerLanguage.Strategy
 
 		private void syncBook()
 		{
-			m_bk.Tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale (the book builds the Hl stop-entry price from it)
+			m_bk.Tick = orderTick();   // rev 1.4 §4.14.2 item 1: MinMove / PriceScale (the book builds the Hl stop-entry price from it)
 			m_bk.Bpv = bpv();
 			m_bk.HlMode = EntryMode == EEntryMode.Hl;
 			m_bk.LongAllowed = Side != ESide.ShortOnly; m_bk.ShortAllowed = Side != ESide.LongOnly;
@@ -1041,13 +1042,13 @@ namespace PowerLanguage.Strategy
 				for (int i = 0; i < e.hvns.Count; i++) { hl[i] = e.hvns[i].low; hh[i] = e.hvns[i].high; }
 				level = _Ps13Rules.HvnNearEdge(side, e.poc, hl, hh);
 			}
-			level = roundPx(EPriceRole.LimitEntry, side > 0, level);   // GX spec rev 1.3 §4.14.4 step 1: the level limit, the harder way
+			level = roundPx(EPriceRole.LimitEntry, side > 0, level);   // GX spec rev 1.4 §4.14.4 step 1: the level limit, the harder way
 			double atr200 = double.NaN;
 			try { atr200 = DailyContext != null ? DailyContext.Atr20d : double.NaN; } catch (Exception) { atr200 = double.NaN; }   // Atr20d = the Wilder ATR of atrLength (200)
 			if (double.IsNaN(atr200) || !(atr200 > 0)) { logSkip("warmup", at + ": ATR200d (M-DAILY, Data3) not warm"); return; }
 			ensureFloor();
 			double tick = orderTick();
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2, 3 and 5: the structural and the widened stop and the target away from the level
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 2, 3 and 5: the structural and the widened stop and the target away from the level
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps13Rules.StructuralStop(side, level, side > 0 ? StopAtrFracLong : StopAtrFracShort, atr200));
 			double widened = roundPx(EPriceRole.Stop, lng, _Ps13Rules.Widen(side, level, structural, m_floorTicks * tick));
 			double target = roundPx(EPriceRole.Target, lng, _Ps13Rules.Target(side, level, structural, TargetR));

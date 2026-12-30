@@ -264,7 +264,7 @@ namespace PowerLanguage.Strategy
 			double structural = m_side > 0 ? m_extreme - tick : m_extreme + tick;
 			double cap = entry - m_side * 1.2 * atr;
 			if (m_side * (entry - structural) > m_side * (entry - cap)) structural = cap;
-			structural = roundPx(EPriceRole.Stop, m_side > 0, structural);   // GX spec rev 1.3 §4.14.4 step 2: the structural stop rounded away from the entry
+			structural = roundPx(EPriceRole.Stop, m_side > 0, structural);   // GX spec rev 1.4 §4.14.4 step 2: the structural stop rounded away from the entry
 			double floor = optionalCostFloor(1) * tick, widened = structural;
 			if (m_side * (entry - structural) < floor) widened = entry - m_side * floor;
 			widened = roundPx(EPriceRole.Stop, m_side > 0, widened);   // step 3: the widened stop re-rounded
@@ -306,9 +306,9 @@ namespace PowerLanguage.Strategy
 
 		// #159 / T-SR2: the shared sizer's q for the pending entry (0 = skip; proposeSize writes the rate-limited "size 0 (<cap>)" line).
 		private int m_q;
-		// GX spec rev 1.3 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
+		// GX spec rev 1.4 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
 		private double m_structural = double.NaN;
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
 		/// stop-beyond-entry skip (rate-limited Info line with risk$/ct). Records the structural stop for sized().</summary>
 		private bool stopsOk(bool buy, double entry, double structural, double widened)
 		{
@@ -321,7 +321,7 @@ namespace PowerLanguage.Strategy
 				+ ") rule(StopOk on the rounded " + rule + " stop: at least 1 tick beyond the entry, tolerance 1e-6 x tick) risk$/ct(" + riskCt(buy, entry, widened, bpvS) + ") structuralRisk$/ct(" + riskCt(buy, entry, structural, bpvS) + ")");
 			return false;
 		}
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
 		private static bool stopOk(bool buy, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
@@ -338,12 +338,12 @@ namespace PowerLanguage.Strategy
 			return pxText(Math.Abs(entry - stop) * bpv);
 		}
 		private static string pxText(double v) { return v.ToString("0.##########", System.Globalization.CultureInfo.InvariantCulture); }
-		private bool sized(double entry, double stop) { if (double.IsNaN(stop)) { m_q = 0; return false; } m_q = proposeSize(entry > stop ? 1 : -1, entry, m_structural, stop); return m_q >= 1; }   // GX spec rev 1.3 §4.14.4 steps 4 and 6: a NaN stop (stopsOk failed) is never sized; proposeSize gets the rounded structural and widened stops
+		private bool sized(double entry, double stop) { if (double.IsNaN(stop)) { m_q = 0; return false; } m_q = proposeSize(entry > stop ? 1 : -1, entry, m_structural, stop); return m_q >= 1; }   // GX spec rev 1.4 §4.14.4 steps 4 and 6: a NaN stop (stopsOk failed) is never sized; proposeSize gets the rounded structural and widened stops
 
 		private void armGx(bool longSide, double entry, double stop, double target, int flatHHMM, string name)
 		{
 			GxConfig.InitialStop = EInitialStop.EntryProvided;
-			target = roundPx(EPriceRole.Target, longSide, target);   // GX spec rev 1.3 §4.14.4 step 5: the target rounded away from the entry
+			target = roundPx(EPriceRole.Target, longSide, target);   // GX spec rev 1.4 §4.14.4 step 5: the target rounded away from the entry
 			// Coder 2026-11-22 (catalogue: "Target: mu_major (T1 50% at the void minimum)"): 2 lots, T1 1 lot at the void minimum when it
 			// lies between the entry and mu_major, the other lot at mu_major.
 			double t1 = longSide ? m_void - entry : entry - m_void, fin = Math.Abs(target - entry);

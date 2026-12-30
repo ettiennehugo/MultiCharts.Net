@@ -198,7 +198,7 @@ static partial class Program
 			Check(bk.State == _Dv06Book.Done && Has(bk, "size-0") && bk.AttemptUsed && !Send(bk), s + ": q 0 at the arm -> size-0, attempt used");
 			s_sizeQ = 2;
 
-			// StopOk on the structural and the widened stop BEFORE proposeSize (AV-07 / AV-03 regression). GX spec rev 1.3 §4.14.4: the structural stop is rounded away
+			// StopOk on the structural and the widened stop BEFORE proposeSize (AV-07 / AV-03 regression). GX spec rev 1.4 §4.14.4: the structural stop is rounded away
 			// from the edge first, so a stop that is only float noise off the edge (ATR20d 1e-9) snaps to the edge and fails, while ATR20d 1 (structural 0.15 points,
 			// inside 1 tick) now rounds out to 1 tick and passes (before rev 1.3 it was stop-beyond-entry).
 			foreach (int floor in new[] { 14, 0 })
@@ -226,7 +226,7 @@ static partial class Program
 			if (side > 0) bk.TargetFracLong = 0; else bk.TargetFracShort = 0;
 			Step(bk, W(side));
 			Check(bk.State == _Dv06Book.Done && Has(bk, "no-target") && bk.AttemptUsed && s_sizeCalls == 0, s + ": target on the edge -> no-target, attempt used");
-			// GX spec rev 1.3 §4.14.4 step 5: a target inside 1 tick (0.04 points) rounds away from the edge to 1 tick and passes (before rev 1.3: no-target).
+			// GX spec rev 1.4 §4.14.4 step 5: a target inside 1 tick (0.04 points) rounds away from the edge to 1 tick and passes (before rev 1.3: no-target).
 			bk = Book();
 			if (side > 0) bk.TargetFracLong = 0.001; else bk.TargetFracShort = 0.001;
 			Step(bk, W(side));

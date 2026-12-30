@@ -339,11 +339,11 @@ namespace PowerLanguage.Function
 		/// <summary>True when the stop sits on the loss side of the entry.</summary>
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
 
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
 		}
 		/// <summary>Back-inside cancel: long close &lt;= IB high, short close &gt;= IB low (section 4 step 4, section 5a).</summary>
@@ -752,7 +752,7 @@ namespace PowerLanguage.Strategy
 			string why;
 			if (!hostGate(side, out why)) { m_st.Spend(); logSkip("gate", "side(" + side + ") hostGate blocked at the acceptance: " + (why ?? "no reason") + " (attempt used)"); signal(side, m_c5, double.NaN, ctx, false); return; }
 			double tick = orderTick(), entry = Bars.Close[0];
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2 and 5 (the market entry is the 5-minute close, a bar price on the grid): the structural stop and the target away from it
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 2 and 5 (the market entry is the 5-minute close, a bar price on the grid): the structural stop and the target away from it
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps08Rules.InsideStop(side, m_ibHigh, m_ibLow, side > 0 ? StopInsideIbLong : StopInsideIbShort, m_ib));
 			double target = ExitMode == EPs08Exit.IbTarget ? roundPx(EPriceRole.Target, lng, _Ps08Rules.IbTarget(side, m_ibHigh, m_ibLow, side > 0 ? TargetIbLong : TargetIbShort, m_ib)) : double.NaN;
 			if (ExitMode == EPs08Exit.IbTarget && !_Ps08Rules.TargetAhead(side, entry, target, tick)) { m_st.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Ps08Rules.Num(target) + ") not 1 tick beyond entry(" + _Ps08Rules.Num(entry) + ") (attempt used)"); signal(side, entry, double.NaN, ctx, false); return; }
@@ -798,7 +798,7 @@ namespace PowerLanguage.Strategy
 			if (!_Ps08Rules.HlPivot(side, pv.isHigh, lb, pv.price, m_ibHigh, m_ibLow, pv.confirmTime, m_st.AcceptTime)) return;
 			IInstrument d2 = BarsOfData(2);
 			if (d2.Time[0] != pa.LastBarTime) return;   // the confirming 5-minute bar is the one PRICEACTION just committed
-			double trig = roundPx(EPriceRole.StopEntry, side > 0, _Ps08Rules.StopTrigger(side, d2.High[0], d2.Low[0], orderTick()));   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way
+			double trig = roundPx(EPriceRole.StopEntry, side > 0, _Ps08Rules.StopTrigger(side, d2.High[0], d2.Low[0], orderTick()));   // GX spec rev 1.4 §4.14.4 step 1: the stop entry the harder way
 			armStop(day, side, trig, "pivot(" + _Ps08Rules.Num(pv.price) + " " + lb + ")");
 		}
 
@@ -811,7 +811,7 @@ namespace PowerLanguage.Strategy
 			string why;
 			if (!hostGate(side, out why)) { m_st.Spend(); logSkip("gate", "side(" + side + ") hostGate blocked at the HL arm: " + (why ?? "no reason") + " (attempt used)"); signal(side, trigger, double.NaN, ctx, false); return; }
 			double tick = orderTick();
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2 and 5: the structural stop and the target away from the stop entry
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 2 and 5: the structural stop and the target away from the stop entry
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps08Rules.InsideStop(side, m_ibHigh, m_ibLow, side > 0 ? StopInsideIbLong : StopInsideIbShort, m_ib));
 			double target = ExitMode == EPs08Exit.IbTarget ? roundPx(EPriceRole.Target, lng, _Ps08Rules.IbTarget(side, m_ibHigh, m_ibLow, side > 0 ? TargetIbLong : TargetIbShort, m_ib)) : double.NaN;
 			if (ExitMode == EPs08Exit.IbTarget && !_Ps08Rules.TargetAhead(side, trigger, target, tick)) { m_st.Spend(); logSkip("no-target", "side(" + side + ") target(" + _Ps08Rules.Num(target) + ") not 1 tick beyond trigger(" + _Ps08Rules.Num(trigger) + ") (attempt used)"); signal(side, trigger, double.NaN, ctx, false); return; }
@@ -836,7 +836,7 @@ namespace PowerLanguage.Strategy
 			if (fresh && m_st.ElapseSignalBar()) { cancelPending("expired", "side(" + side + ") stop(" + _Ps08Rules.Num(m_st.Trigger) + ") not filled within EntryValidBars(" + (side > 0 ? EntryValidBarsLong : EntryValidBarsShort) + ") 5-minute bars"); return; }
 			string g = gateKey(day);
 			if (g != null) { cancelPending(g, "side(" + side + ") " + gateDetail(g, day) + ": pending stop cancelled, attempt used"); return; }
-			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps08Rules.Widen(side, m_st.Trigger, m_st.Stop, m_floorTicks * orderTick()));   // rev 1.3 §4.14.4 step 3 (pending bar)
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps08Rules.Widen(side, m_st.Trigger, m_st.Stop, m_floorTicks * orderTick()));   // rev 1.4 §4.14.4 step 3 (pending bar)
 			int q = proposeSize(side, m_st.Trigger, m_st.Stop, widened);
 			if (q < 1) { cancelPending("size-0", "side(" + side + ") pending stop(" + _Ps08Rules.Num(m_st.Trigger) + ") sizer q 0 (see the SIZE line for the binding cap): stop cancelled, attempt used"); return; }
 			double gxStop;

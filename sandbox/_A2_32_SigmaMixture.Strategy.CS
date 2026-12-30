@@ -276,7 +276,7 @@ namespace PowerLanguage.Function
 		public static bool StopBeyondEntry(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(stop) || double.IsNaN(entry)) return true;
-			return side * (entry - stop) < tick - 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side * (entry - stop) < tick - 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 		}
 		/// <summary>Cost floor: a stop closer than floorDistance to the entry moves out to it; 0 (no cost row) leaves it unchanged.</summary>
 		public static double Widen(int side, double entry, double stop, double floorDistance)
@@ -794,18 +794,18 @@ namespace PowerLanguage.Strategy
 			double atr = m_atr.Atr;
 			if (double.IsNaN(atr)) { logSkip("warmup", "side(" + side + ") ATR(14, 30m) not ready (" + m_atr.Bars + " complete RTH 30-minute bars): the attempt is kept"); return; }
 			m_day.Spend();   // section 4 step 6: the entry, or a side-off / stop-beyond-entry / no-target / size-0 skip, uses the day's attempt
-			double structural = roundPx(EPriceRole.Stop, side > 0, _A232Rules.StructuralStop(side, edge, side > 0 ? StopAtrLong : StopAtrShort, atr));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double structural = roundPx(EPriceRole.Stop, side > 0, _A232Rules.StructuralStop(side, edge, side > 0 ? StopAtrLong : StopAtrShort, atr));   // GX spec rev 1.4 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
-			double widened = roundPx(EPriceRole.Stop, side > 0, _A232Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
-			double target = roundPx(EPriceRole.Target, side > 0, _A232Rules.Target(side, entry, m_levels.Centres));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _A232Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
+			double target = roundPx(EPriceRole.Target, side > 0, _A232Rules.Target(side, entry, m_levels.Centres));   // GX spec rev 1.4 §4.14.4 step 5: the target away from the entry
 			double minR = side > 0 ? MinTargetRLong : MinTargetRShort;
 			var ctx = new Dictionary<string, string> { { "edge", _A232Rules.Num(edge) }, { "atr30m", _A232Rules.Num(atr) }, { "sigmaHat", _A232Rules.Num(m_levels.SigmaHat) }, { "time", _A232Rules.Hhmm(closeEt) } };
 			if (journalOn())
 				trace(ETraceLevel.Journal, ID + " SIGNAL side(" + side + ") time(" + _A232Rules.Hhmm(closeEt) + ") entry(" + _A232Rules.Num(entry) + ") edge(" + _A232Rules.Num(edge) + ") atr30m(" + _A232Rules.Num(atr)
 					+ ") stop(" + _A232Rules.Num(structural) + ") widenedStop(" + _A232Rules.Num(widened) + ") target(" + _A232Rules.Num(target) + ")");
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, side, day) + ": the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
-			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize; bpvS is for risk$/ct on the skip line
-			if (_A232Rules.StopBeyondEntry(side, entry, structural, tick) || _A232Rules.StopBeyondEntry(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") structuralStop(" + _A232Rules.Num(structural) + ") stop(" + _A232Rules.Num(widened) + ") not at least 1 tick beyond the entry" + " risk$/ct(" + _A232Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" + ": the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
+			double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }   // GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize; bpvS is for risk$/ct on the skip line
+			if (_A232Rules.StopBeyondEntry(side, entry, structural, tick) || _A232Rules.StopBeyondEntry(side, entry, widened, tick)) { logSkip("stop-beyond-entry", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") structuralStop(" + _A232Rules.Num(structural) + ") stop(" + _A232Rules.Num(widened) + ") not at least 1 tick beyond the entry" + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (entry - widened) > 0) ? " risk$/ct(" + _A232Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (entry - structural) > 0) ? " risk$/ct(" + _A232Rules.Num(Math.Abs(entry - structural) * bpvS) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": the day is used"); signal(side, entry, double.NaN, ctx, false); return; }
 			if (double.IsNaN(target)) { logSkip("no-target", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") no component centre beyond the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
 			if (!_A232Rules.FarEnough(side, entry, widened, target, minR))
 			{

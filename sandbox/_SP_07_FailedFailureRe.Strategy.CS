@@ -371,7 +371,7 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double trigger, double stop, double tick)
 		{
 			if (double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= trigger - tick + tol : stop >= trigger + tick - tol;
 		}
 
@@ -925,7 +925,7 @@ namespace PowerLanguage.Strategy
 			}
 			if (!_Sp07Rules.HlBar(side, prevOk, m_bL, m_bH, prevLow, prevHigh, s.Edge)) return;
 			s.HlFound = true; s.HlLow = m_bL; s.HlHigh = m_bH; s.HlBlocked = false;
-			s.Trigger = roundPx(EPriceRole.StopEntry, side > 0, _Sp07Rules.Trigger(side, m_bH, m_bL, orderTick()));   // GX spec rev 1.3 §4.14.4 step 1: the stop entry the harder way
+			s.Trigger = roundPx(EPriceRole.StopEntry, side > 0, _Sp07Rules.Trigger(side, m_bH, m_bL, orderTick()));   // GX spec rev 1.4 §4.14.4 step 1: the stop entry the harder way
 			if (journalOn())
 				trace(ETraceLevel.Journal, ID + " HL time(" + _Sp07Rules.Clock(m_bEnd.TimeOfDay) + ") side(" + side + ") low(" + _Sp07Rules.Num(m_bL) + ") high(" + _Sp07Rules.Num(m_bH) + ") trigger(" + _Sp07Rules.Num(s.Trigger) + ")");
 			tryArm(s, day, closeEt);
@@ -947,13 +947,13 @@ namespace PowerLanguage.Strategy
 			if (!entryOpen()) { logSkip("entry-cutoff", what + ": entry cut-off passed, not armed, attempt kept"); s.HlBlocked = true; return; }
 			if (_Sp07Rules.SideOff(side, Side != ESide.ShortOnly, Side != ESide.LongOnly)) { spend(s); logSkip("side-off", what + " blocked by Side(" + Side + "): attempt and failure used"); return; }
 			if (_Sp07Rules.TriggerPassed(side, Bars.Close[0], trigger)) { spend(s); logSkip("trigger-passed", what + ": close(" + _Sp07Rules.Num(Bars.Close[0]) + ") already at or beyond the trigger: attempt and failure used"); return; }
-			double structural = roundPx(EPriceRole.Stop, side > 0, _Sp07Rules.StructuralStop(side, s.FailExtreme, tick));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double structural = roundPx(EPriceRole.Stop, side > 0, _Sp07Rules.StructuralStop(side, s.FailExtreme, tick));   // GX spec rev 1.4 §4.14.4 step 2: the structural stop away from the entry
 			if (!_Sp07Rules.StopOk(side, trigger, structural, tick)) { spend(s); logSkip("stop-beyond-entry", what + ": stop(" + _Sp07Rules.Num(structural) + ") not at least 1 tick beyond the trigger" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Sp07Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")") + ": attempt and failure used"); return; }
-			double target = roundPx(EPriceRole.Target, side > 0, _Sp07Rules.Target(side, trigger, side > 0 ? TargetWidthLong : TargetWidthShort, s.W));   // GX spec rev 1.3 §4.14.4 step 5: the target away from the entry
+			double target = roundPx(EPriceRole.Target, side > 0, _Sp07Rules.Target(side, trigger, side > 0 ? TargetWidthLong : TargetWidthShort, s.W));   // GX spec rev 1.4 §4.14.4 step 5: the target away from the entry
 			if (!_Sp07Rules.TargetOk(side, trigger, target, tick)) { spend(s); logSkip("no-target", what + ": target(" + _Sp07Rules.Num(target) + ") not at least 1 tick beyond the trigger: attempt and failure used"); return; }
 			ensureFloor();
-			double widened = roundPx(EPriceRole.Stop, side > 0, _Sp07Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
-			if (!_Sp07Rules.StopOk(side, trigger, widened, tick)) { spend(s); logSkip("stop-beyond-entry", what + ": widened stop(" + _Sp07Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + " risk$/ct(" + _Sp07Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")" + ": attempt and failure used"); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize (the structural check is above)
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Sp07Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
+			if (!_Sp07Rules.StopOk(side, trigger, widened, tick)) { spend(s); logSkip("stop-beyond-entry", what + ": widened stop(" + _Sp07Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + (double.IsNaN(widened) || double.IsInfinity(widened) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - widened) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Sp07Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")") + ": attempt and failure used"); return; }   // GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize (the structural check is above)
 			int q = proposeSize(side, trigger, structural, widened);
 			m_book.AttemptUsed = true;                                  // the attempt is used when the stop is first armed
 			if (q < 1)

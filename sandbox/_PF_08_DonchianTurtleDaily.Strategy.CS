@@ -231,8 +231,8 @@ namespace PowerLanguage.Strategy
 				return;
 			}
 			if (m_skipDay || m_hi.Count < 55) return;
-			double buy = roundPx(EPriceRole.StopEntry, true, extreme(m_hi, 55, true) + tick);   // GX spec rev 1.3 §4.14.4 step 1: the stop-order entry rounded the harder way
-			double sell = roundPx(EPriceRole.StopEntry, false, extreme(m_lo, 55, false) - tick);   // GX spec rev 1.3 §4.14.4 step 1: the stop-order entry rounded the harder way
+			double buy = roundPx(EPriceRole.StopEntry, true, extreme(m_hi, 55, true) + tick);   // GX spec rev 1.4 §4.14.4 step 1: the stop-order entry rounded the harder way
+			double sell = roundPx(EPriceRole.StopEntry, false, extreme(m_lo, 55, false) - tick);   // GX spec rev 1.4 §4.14.4 step 1: the stop-order entry rounded the harder way
 			double exitLong = extreme(m_lo, 20, false) - tick;
 			double exitShort = extreme(m_hi, 20, true) + tick;
 			if (Bars.Open[0] >= buy)
@@ -257,7 +257,7 @@ namespace PowerLanguage.Strategy
 		/// 20-day exit stop. The widened stop is the structural one, so the catalogue's "no 14-tick widen" holds; qA / qV also apply.</summary>
 		private int size(int side, double entry, double stop)
 		{
-			double s = roundPx(EPriceRole.Stop, side > 0, stop);   // GX spec rev 1.3 §4.14.4 step 2: the 20-day exit stop rounded away from the entry
+			double s = roundPx(EPriceRole.Stop, side > 0, stop);   // GX spec rev 1.4 §4.14.4 step 2: the 20-day exit stop rounded away from the entry
 			if (!stopsOk(side > 0, entry, s, s)) return 0;   // step 4: no cost-floor widen (catalogue), so the widened stop is the structural one
 			return proposeSize(side, entry, s, s);
 		}
@@ -269,7 +269,7 @@ namespace PowerLanguage.Strategy
 			return v;
 		}
 
-		/// <summary>GX spec rev 1.3 §4.14.4 steps 2-4: the structural stop rounded away from the entry (Stop role, orderTick()), widened to the cost floor and
+		/// <summary>GX spec rev 1.4 §4.14.4 steps 2-4: the structural stop rounded away from the entry (Stop role, orderTick()), widened to the cost floor and
 		/// re-rounded, then stopsOk on both. A failing plan returns NaN, which sized() never sizes.</summary>
 		private double widen(bool buy, double entry, double stop)
 		{
@@ -282,9 +282,9 @@ namespace PowerLanguage.Strategy
 			widened = roundPx(EPriceRole.Stop, buy, widened);   // step 3: the widened stop re-rounded
 			return stopsOk(buy, entry, structural, widened) ? widened : double.NaN;   // step 4
 		}
-		// GX spec rev 1.3 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
+		// GX spec rev 1.4 §4.14.4 step 2: the rounded structural stop of the last plan; sized() passes it to proposeSize with the rounded widened stop.
 		private double m_structural = double.NaN;
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop and the rounded widened stop, before proposeSize. A failure is the
 		/// stop-beyond-entry skip (rate-limited Info line with risk$/ct). Records the structural stop for sized().</summary>
 		private bool stopsOk(bool buy, double entry, double structural, double widened)
 		{
@@ -297,7 +297,7 @@ namespace PowerLanguage.Strategy
 				+ ") rule(StopOk on the rounded " + rule + " stop: at least 1 tick beyond the entry, tolerance 1e-6 x tick) risk$/ct(" + riskCt(buy, entry, widened, bpvS) + ") structuralRisk$/ct(" + riskCt(buy, entry, structural, bpvS) + ")");
 			return false;
 		}
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick, exact on grid prices for any tick size.</summary>
 		private static bool stopOk(bool buy, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
@@ -321,7 +321,7 @@ namespace PowerLanguage.Strategy
 		private void arm(bool buy, double entry, double stop, double target, string name, int holdDays)
 		{
 			GxConfig.InitialStop = EInitialStop.EntryProvided;
-			target = roundPx(EPriceRole.Target, buy, target);   // GX spec rev 1.3 §4.14.4 step 5: the target rounded away from the entry (rev 1.4: a target 1 tick away is kept)
+			target = roundPx(EPriceRole.Target, buy, target);   // GX spec rev 1.4 §4.14.4 step 5: the target rounded away from the entry (rev 1.4: a target 1 tick away is kept)
 			double tk = orderTick(); bool has = Math.Abs(target - entry) >= tk - 1e-6 * tk;
 			GxConfig.TargetMode = has ? ETargetMode.SingleTarget : ETargetMode.None;
 			GxConfig.FinalTargetUnit = ETriggerUnit.Points;

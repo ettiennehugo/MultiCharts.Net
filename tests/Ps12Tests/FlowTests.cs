@@ -149,7 +149,7 @@ static partial class Program
 			var sb = new Sim(side); sb.Widened = 5000; sb.ToArmed();
 			Check(sb.Bk.State == _PS12Book.None && sb.Has("stop-beyond-entry") && sb.Bk.AttemptUsed, S(side) + " stop not 1 tick beyond -> stop-beyond-entry");
 
-			// GX spec rev 1.3 §4.14.4 step 4: the structural stop is checked too, even when the cost floor widened the stop clear of the entry.
+			// GX spec rev 1.4 §4.14.4 step 4: the structural stop is checked too, even when the cost floor widened the stop clear of the entry.
 			var ss = new Sim(side); ss.Structural = Sim.C; ss.Widened = ss.P(-8); ss.ToArmed();
 			Check(ss.Bk.State == _PS12Book.None && ss.Has("stop-beyond-entry") && ss.Bk.AttemptUsed, S(side) + " structural stop on the cluster with the widened stop clear -> stop-beyond-entry");
 			var sx = new Sim(side); sx.Structural = sx.P(2); sx.Widened = sx.P(-8); sx.ToArmed();

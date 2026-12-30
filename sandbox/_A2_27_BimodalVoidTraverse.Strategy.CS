@@ -313,7 +313,7 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>Section 5: the widened stop must be at least 1 tick beyond the planned entry.</summary>
-		public static bool StopOk(int side, double entry, double stop, double tick) { return !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick; }   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
+		public static bool StopOk(int side, double entry, double stop, double tick) { return !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick; }   // GX spec rev 1.4 §4.14.4 item 4: tick-relative tolerance
 
 		/// <summary>Section 5 (G8): true when T1 (the far edge) is beyond the planned entry (ScaleOutThenRunner); otherwise a single target at the far mu.</summary>
 		public static bool ScalePlan(int side, double entry, double t1) { return side * (t1 - entry) > 0; }
@@ -853,11 +853,11 @@ namespace PowerLanguage.Strategy
 			double entry = c5;
 			double atr5 = m_atr5.Atr;
 			if (double.IsNaN(atr5)) { logSkip("warmup", at + ": ATR5 not available (" + m_atr5.Count + " closed 24-hour 5-minute bars, 14 needed)"); return; }
-			double structural = roundPx(EPriceRole.Stop, side > 0, _A227Rules.StructuralStop(side, entry, side > 0 ? m_st.Mu1 : m_st.Mu2, tick, side > 0 ? StopCapAtrLong : StopCapAtrShort, atr5));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double structural = roundPx(EPriceRole.Stop, side > 0, _A227Rules.StructuralStop(side, entry, side > 0 ? m_st.Mu1 : m_st.Mu2, tick, side > 0 ? StopCapAtrLong : StopCapAtrShort, atr5));   // GX spec rev 1.4 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
-			double widened = roundPx(EPriceRole.Stop, side > 0, _A227Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
-			if (!_A227Rules.StopOk(side, entry, structural, tick) || !_A227Rules.StopOk(side, entry, widened, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } m_st.Spend(); logSkip("stop-beyond-entry", at + ": structural stop " + _A227Rules.Num(structural) + " or widened stop " + _A227Rules.Num(widened) + " is not at least 1 tick beyond the planned entry " + _A227Rules.Num(entry) + " risk$/ct(" + _A227Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" + ": the day is used"); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
-			double t1 = roundPx(EPriceRole.Target, side > 0, side > 0 ? m_st.E2 : m_st.E1);   // GX spec rev 1.3 §4.14.4 step 5: both targets away from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _A227Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
+			if (!_A227Rules.StopOk(side, entry, structural, tick) || !_A227Rules.StopOk(side, entry, widened, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } m_st.Spend(); logSkip("stop-beyond-entry", at + ": structural stop " + _A227Rules.Num(structural) + " or widened stop " + _A227Rules.Num(widened) + " is not at least 1 tick beyond the planned entry " + _A227Rules.Num(entry) + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (entry - widened) > 0) ? " risk$/ct(" + _A227Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (entry - structural) > 0) ? " risk$/ct(" + _A227Rules.Num(Math.Abs(entry - structural) * bpvS) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": the day is used"); return; }   // GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
+			double t1 = roundPx(EPriceRole.Target, side > 0, side > 0 ? m_st.E2 : m_st.E1);   // GX spec rev 1.4 §4.14.4 step 5: both targets away from the entry
 			double target = roundPx(EPriceRole.Target, side > 0, side > 0 ? m_st.Mu2 : m_st.Mu1);
 			double minR = side > 0 ? MinTargetRLong : MinTargetRShort;
 			if (!_A227Rules.TargetOk(side, entry, target, widened, minR))

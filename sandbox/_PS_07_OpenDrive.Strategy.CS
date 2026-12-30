@@ -352,11 +352,11 @@ namespace PowerLanguage.Function
 		/// <summary>True when the stop sits on the loss side of the entry (a plan exitPlan and the sizer can use).</summary>
 		public static bool StopValid(int side, double entry, double stop) { return !double.IsNaN(entry) && !double.IsNaN(stop) && side * (entry - stop) > 0; }
 
-		/// <summary>GX spec rev 1.3 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
+		/// <summary>GX spec rev 1.4 §4.14.4 step 4: the stop is at least 1 tick beyond the planned entry; tick-relative tolerance 1e-6 x tick.</summary>
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
-			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			double tol = 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
 			return side > 0 ? stop <= entry - tick + tol : side < 0 && stop >= entry + tick - tol;
 		}
 		/// <summary>The GX target for the journal: entry +/- targetR x R, R = |entry - widened stop|; NaN for the Trail cell (targetR NaN).</summary>
@@ -727,7 +727,7 @@ namespace PowerLanguage.Strategy
 			if (d2.Time[0] != pa.LastBarTime) return;   // the confirming 5-minute bar is the one PRICEACTION just committed
 			m_sigHigh = d2.High[0]; m_sigLow = d2.Low[0];
 			double tick = orderTick();
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 1-2: the stop entry the harder way, the structural stop away from it
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 1-2: the stop entry the harder way, the structural stop away from it
 			double trigger = roundPx(EPriceRole.StopEntry, lng, _Ps07Rules.StopTrigger(side, m_sigHigh, m_sigLow, tick)), structural = roundPx(EPriceRole.Stop, lng, _Ps07Rules.PivotStop(side, pv.price, tick));
 			m_st.Lock(pv.price, depth, trigger, structural);
 			if (journalOn()) trace(ETraceLevel.Journal, ID + " PULLBACK side(" + side + ") depth(" + _Ps07Rules.Num(depth) + ") pivot(" + _Ps07Rules.Num(pv.price) + ") confirmHigh(" + _Ps07Rules.Num(m_sigHigh) + ") confirmLow(" + _Ps07Rules.Num(m_sigLow)
@@ -745,7 +745,7 @@ namespace PowerLanguage.Strategy
 			if (g != null) { m_st.Spend(); logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the locked pivot is not armed, attempt used"); signal(side, trigger, double.NaN, ctx, false); return; }
 			if (!_Ps07Rules.StopOk(side, trigger, structural, orderTick())) { m_st.Spend(); double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps07Rules.Num(trigger) + ") stop(" + _Ps07Rules.Num(structural) + ") on the wrong side" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps07Rules.Num(Math.Abs(trigger - structural) * bpvS) + ")")); return; }
 			ensureFloor();
-			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps07Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: re-rounded, only further from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps07Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.4 §4.14.4 step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);
 			m_st.Arm();   // the attempt is used here
 			if (q < 1) { m_st.Cancel(); sizeZero(side, trigger, widened); signal(side, trigger, widened, ctx, false); return; }
@@ -926,7 +926,7 @@ namespace PowerLanguage.Strategy
 
 		private void armed(string name, int side, double entry, double structural, double widened, int q, Dictionary<string, string> ctx)
 		{
-			double tr = targetR(), target = roundPx(EPriceRole.Target, side > 0, _Ps07Rules.Target(side, entry, widened, tr));   // GX spec rev 1.3 §4.14.4 step 5: the journalled planned target away from the entry
+			double tr = targetR(), target = roundPx(EPriceRole.Target, side > 0, _Ps07Rules.Target(side, entry, widened, tr));   // GX spec rev 1.4 §4.14.4 step 5: the journalled planned target away from the entry
 			ctx["target"] = _Ps07Rules.Num(target);
 			signal(side, entry, widened, ctx, true);
 			if (!journalOn()) return;

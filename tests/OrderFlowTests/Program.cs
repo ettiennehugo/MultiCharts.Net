@@ -1281,7 +1281,7 @@ static class Program
 			// host wiring (MC-bound methods: source checks)
 			string cs = System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_CustomSignal.Strategy.CS"));
 			string code = System.Text.RegularExpressions.Regex.Replace(cs, @"//[^\n]*", "");
-			// GX spec rev 1.3 §4.14.2: the strict MinMove / PriceScale read moved from resolveTick() into minMoveTick(), shared with orderTick(); resolveTick() returns
+			// GX spec rev 1.4 §4.14.2: the strict MinMove / PriceScale read moved from resolveTick() into minMoveTick(), shared with orderTick(); resolveTick() returns
 			// the profile tick first, then minMoveTick(). The two bodies are checked as one.
 			string rtk0 = MethodBody(cs, "private double resolveTick()") ?? "";
 			string rtk = rtk0.IndexOf("return minMoveTick();") > 0 ? rtk0 + (MethodBody(cs, "private double minMoveTick()") ?? "") : "";

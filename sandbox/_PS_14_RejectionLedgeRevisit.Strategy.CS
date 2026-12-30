@@ -457,7 +457,7 @@ namespace PowerLanguage.Function
 		public static string PreSizeCheck(int side, double entry, double level, double tick, int floorTicks, bool usePoc, double poc,
 			out double structural, out double widened, out double target, out bool fromPoc)
 		{
-			// GX spec rev 1.3 §4.14.4 steps 2, 3 and 5 (the market entry is the 5-minute close, a bar price on the grid): the structural and the widened stop and the
+			// GX spec rev 1.4 §4.14.4 steps 2, 3 and 5 (the market entry is the 5-minute close, a bar price on the grid): the structural and the widened stop and the
 			// target on the tick grid, away from the entry, before the checks below
 			structural = TickGrid.Round(EPriceRole.Stop, side > 0, StructuralStop(side, level, tick), tick);
 			widened = TickGrid.Round(EPriceRole.Stop, side > 0, WidenedStop(side, level, tick, floorTicks), tick);
@@ -1029,7 +1029,7 @@ namespace PowerLanguage.Strategy
 			double structural, widened, target; bool fromPoc;
 			string pre = _Ps14Rules.PreSizeCheck(side, entry, s.Level, tick, m_floorTicks, TargetMode == EPs14Target.PocElseR, poc, out structural, out widened, out target, out fromPoc);
 			string at = "side(" + sd + ") rejection at " + time + " ET entry(" + _Ps14Rules.Num(entry) + ") level(" + _Ps14Rules.Num(s.Level) + ") widenedStop(" + _Ps14Rules.Num(widened)
-				+ ") risk$/ct(" + _Ps14Rules.Num(Math.Abs(entry - widened) * bpv()) + "): ";
+				+ ")" + (double.IsNaN(widened) || double.IsInfinity(widened) ? " risk$/ct(n/a: no stop)" : !(side * (entry - widened) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps14Rules.Num(Math.Abs(entry - widened) * bpv()) + ")") + ": ";
 			if (m_st.DayUsed) { m_st.Spend(); logSkip("attempt-used", at + "the day's entry is used: ledge spent"); return; }
 			if (StrategyInfo.MarketPosition != 0) { logSkip("position-open", at + "a position is open: ledge kept"); return; }
 			if (et.TimeOfDay < _Ps14Rules.EntryFrom) { logSkip("before-0945", at + "entries start at 09:45 ET: ledge kept"); return; }

@@ -294,7 +294,7 @@ namespace PowerLanguage.Function
 		}
 
 		/// <summary>Section 5: the stop must be at least 1 tick beyond the planned entry.</summary>
-		public static bool StopOk(int side, double entry, double stop, double tick) { return !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick; }   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
+		public static bool StopOk(int side, double entry, double stop, double tick) { return !double.IsNaN(stop) && side * (entry - stop) >= tick - 1e-6 * tick; }   // GX spec rev 1.4 §4.14.4 item 4: tick-relative tolerance
 
 		public static double T1(int side, double lo, double hi, double w, double frac) { return side > 0 ? hi + frac * w : lo - frac * w; }
 		public static double FinalTarget(int side, double lo, double hi, double w, double mult) { return side > 0 ? hi + mult * w : lo - mult * w; }
@@ -865,15 +865,15 @@ namespace PowerLanguage.Strategy
 			double w = m_hi - m_lo;
 			double atr30 = m_atr30.Atr;
 			if (double.IsNaN(atr30)) { logSkip("warmup", at + ": ATR(14, 30m) not available (" + m_atr30.Count + " complete RTH 30-minute bars, 14 needed)"); return; }
-			double structural = roundPx(EPriceRole.Stop, side > 0, _A230Rules.StructuralStop(side, entry, m_lo, m_hi, w, side > 0 ? StopInsideFracLong : StopInsideFracShort, side > 0 ? StopCapAtrLong : StopCapAtrShort, atr30));   // GX spec rev 1.3 §4.14.4 step 2: the structural stop away from the entry
+			double structural = roundPx(EPriceRole.Stop, side > 0, _A230Rules.StructuralStop(side, entry, m_lo, m_hi, w, side > 0 ? StopInsideFracLong : StopInsideFracShort, side > 0 ? StopCapAtrLong : StopCapAtrShort, atr30));   // GX spec rev 1.4 §4.14.4 step 2: the structural stop away from the entry
 			ensureFloor();
-			double widened = roundPx(EPriceRole.Stop, side > 0, _A230Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
-			double t1 = roundPx(EPriceRole.Target, side > 0, _A230Rules.T1(side, m_lo, m_hi, w, side > 0 ? T1RangeFracLong : T1RangeFracShort));   // GX spec rev 1.3 §4.14.4 step 5: both targets away from the entry
+			double widened = roundPx(EPriceRole.Stop, side > 0, _A230Rules.Widen(side, entry, structural, m_floorTicks * tick));   // GX spec rev 1.4 §4.14.4 step 3: the widened stop re-rounded
+			double t1 = roundPx(EPriceRole.Target, side > 0, _A230Rules.T1(side, m_lo, m_hi, w, side > 0 ? T1RangeFracLong : T1RangeFracShort));   // GX spec rev 1.4 §4.14.4 step 5: both targets away from the entry
 			double target = roundPx(EPriceRole.Target, side > 0, _A230Rules.FinalTarget(side, m_lo, m_hi, w, side > 0 ? TargetRangeLong : TargetRangeShort));
 			string plan = _A230Rules.TargetPlan(side, entry, t1, target);
 			if (plan == "target-passed") { m_st.Spend(); logSkip("target-passed", at + ": planned entry " + _A230Rules.Num(entry) + " is at or beyond the final target " + _A230Rules.Num(target) + ": the day is used"); return; }
 			if (plan == "no-target") { m_st.Spend(); logSkip("no-target", at + ": neither T1 " + _A230Rules.Num(t1) + " nor the final target " + _A230Rules.Num(target) + " is beyond the planned entry " + _A230Rules.Num(entry) + ": the day is used"); return; }
-			if (!_A230Rules.StopOk(side, entry, structural, tick) || !_A230Rules.StopOk(side, entry, widened, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } m_st.Spend(); logSkip("stop-beyond-entry", at + ": structural stop " + _A230Rules.Num(structural) + " or stop " + _A230Rules.Num(widened) + " is not at least 1 tick beyond the planned entry " + _A230Rules.Num(entry) + " risk$/ct(" + _A230Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" + ": the day is used"); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
+			if (!_A230Rules.StopOk(side, entry, structural, tick) || !_A230Rules.StopOk(side, entry, widened, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } m_st.Spend(); logSkip("stop-beyond-entry", at + ": structural stop " + _A230Rules.Num(structural) + " or stop " + _A230Rules.Num(widened) + " is not at least 1 tick beyond the planned entry " + _A230Rules.Num(entry) + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (entry - widened) > 0) ? " risk$/ct(" + _A230Rules.Num(Math.Abs(entry - widened) * bpvS) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (entry - structural) > 0) ? " risk$/ct(" + _A230Rules.Num(Math.Abs(entry - structural) * bpvS) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": the day is used"); return; }   // GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			int q = proposeSize(side, entry, structural, widened);
 			if (q < 1)
 			{

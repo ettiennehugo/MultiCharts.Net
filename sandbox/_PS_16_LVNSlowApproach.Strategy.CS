@@ -362,7 +362,7 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double entry, double stop, double tick)
 		{
 			if (double.IsNaN(entry) || double.IsNaN(stop)) return false;
-			return side * (entry - stop) >= tick - 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative tolerance
+			return side * (entry - stop) >= tick - 1e-6 * tick;   // GX spec rev 1.4 §4.14.4 item 4: tick-relative tolerance
 		}
 		/// <summary>Section 5 (locked, section 14 item 5): the developing POC must be at least 1 tick beyond the planned entry (long above, short below), else no-target.</summary>
 		public static bool TargetOk(int side, double entry, double poc, double tick)
@@ -862,7 +862,7 @@ namespace PowerLanguage.Strategy
 			m_st.Spend();   // locked, section 14 item 6 / step 10: a qualifying signal uses the day, traded or blocked
 			double tick = orderTick();
 			double entry = m_c5;
-			bool lng = side > 0;   // GX spec rev 1.3 §4.14.4 steps 2, 3 and 5 (the market entry is the 5-minute close, a bar price on the grid): stops and target away from it
+			bool lng = side > 0;   // GX spec rev 1.4 §4.14.4 steps 2, 3 and 5 (the market entry is the 5-minute close, a bar price on the grid): stops and target away from it
 			double structural = roundPx(EPriceRole.Stop, lng, _Ps16Rules.FarStop(side, zLow, zHigh, side > 0 ? StopBufferTicksLong : StopBufferTicksShort, tick));
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, lng, _Ps16Rules.Widen(side, entry, structural, m_floorTicks * tick));
@@ -877,7 +877,7 @@ namespace PowerLanguage.Strategy
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": the day is used"); signal(side, entry, widened, ctx, false); return; }
 			if (!_Ps16Rules.TargetOk(side, entry, poc, tick)) { logSkip("no-target", "side(" + side + ") entry(" + _Ps16Rules.Num(entry) + ") developing RTH POC(" + _Ps16Rules.Num(poc) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the entry: the day is used"); signal(side, entry, widened, ctx, false); return; }
-			// GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
+			// GX spec rev 1.4 §4.14.4 step 4: StopOk on the rounded structural stop before the widened-stop check
 			if (!_Ps16Rules.StopOk(side, entry, structural, tick))
 			{
 				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }
