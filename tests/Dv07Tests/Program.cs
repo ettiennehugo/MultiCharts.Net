@@ -17,6 +17,7 @@ static partial class Program
 	{
 		Rules();
 		Setup();
+		Ticks();
 		Gx();
 		Source();
 		Console.WriteLine("Dv07Tests: " + s_pass + " passed, " + s_fail + " failed");

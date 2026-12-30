@@ -82,7 +82,10 @@ static partial class Program
 		k = NewBook();
 		Check(!FormAt(k, 5002, Wa, 0) && Has(k, "stop-beyond-entry") && s_sizeCalls == 0, "regression: a structural stop at the level (ATR 0) fails StopOk before any proposeSize -> stop-beyond-entry, both spent");
 		k = NewBook(); k.FloorTicks = 0;
-		Check(!FormAt(k, 5002, Wa, 1) && Has(k, "stop-beyond-entry") && s_sizeCalls == 0, "regression: a 0.15-point structural stop (< 1 tick) with no floor -> stop-beyond-entry before sizing");
+		Check(FormAt(k, 5002, Wa, 1) && !Has(k, "stop-beyond-entry") && k.StructOf(+1) == Lo - Tick && k.StructOf(-1) == Up + Tick && s_sizeCalls == 0,
+			"GX spec rev 1.3 §4.14.4: a 0.15-point structural stop (< 1 tick) with no floor rounds away to 1 tick and passes StopOk (before rev 1.3: stop-beyond-entry)");
+		k = NewBook(); k.FloorTicks = 0;
+		Check(!FormAt(k, 5002, Wa, 1e-9) && Has(k, "stop-beyond-entry") && s_sizeCalls == 0, "regression: a structural stop only float noise off the level (ATR 1e-9) snaps to the level -> stop-beyond-entry before sizing");
 		k = NewBook(); k.Tick = 2;
 		Check(FormAt(k) && k.AnyLive, "both stops at least 1 tick beyond with a coarse tick: armed");
 		k = NewBook();

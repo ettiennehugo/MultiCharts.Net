@@ -6,7 +6,7 @@ using System.Text;
 using PowerLanguage.Function;
 
 // Off-MC tests for the GX engine in _GenericExit.Strategy.CS (specs/generic-exit-manager-spec.md rev 1.1 §8.3).
-static class Program
+static partial class Program
 {
 	static int s_fail, s_pass;
 	static void Check(bool ok, string what) { if (ok) s_pass++; else { s_fail++; Console.WriteLine("FAIL " + what); } }
@@ -30,6 +30,7 @@ static class Program
 	static void Main()
 	{
 		Defaults();
+		TickGridMatrix();
 		InitialStops();
 		Disaster();
 		Triggers();
@@ -159,7 +160,7 @@ static class Program
 			double swd = Math.Max(Math.Abs(5000 - (4988 - 0.25)), Math.Abs((5012 + 0.25) - 5000));
 			Check(Near(e.DisasterDistance(5000, m), swd), "SwingExtreme disaster is the larger side");
 			double prior = e.DisasterDistance(5000, m);
-			Check(Near(ExitSession.HandoverStop(lng, 5002, 3.5), lng ? 4998.5 : 5005.5), (lng ? "long" : "short") + " handover stop is fill ∓ the prior flat distance");
+			Check(Near(ExitSession.HandoverStop(lng, 5002, 3.5, 0.25), lng ? 4998.5 : 5005.5), (lng ? "long" : "short") + " handover stop is fill ∓ the prior flat distance");
 			var p = new ExitPosition();
 			Check(e.DisasterThisBar(p, true, 5000, m) && p.DisasterCalling && Near(p.DisasterDistance, prior), "disaster called while flat");
 			Check(!e.DisasterThisBar(p, false, 5002, m) && !p.DisasterCalling, "disaster not called in a position");
@@ -978,12 +979,12 @@ static class Program
 		Check(Near(dist, 4.75), "the planned NQ distance is the 19-tick floor, wider than 1.5 x 8 ticks");
 		Check(Near(dist * m.Bpv, 95), "the fill-bar stop amount is that distance times the point value");
 		double fill = 20010;
-		double live = ExitSession.HandoverStop(true, fill, dist);
+		double live = ExitSession.HandoverStop(true, fill, dist, m.Tick);
 		Check(Near(live, fill - dist) && Math.Abs(live - (signal - dist)) > 1, "a long fill that gaps up is stopped at the fill minus the distance");
 		double splan = _ExitEngine.InitialStop(EInitialStop.AtrMultiple, false, signal, m, cfg, true);
 		double sdist = Math.Abs(signal - splan);
 		double sfill = 19990;
-		double slive = ExitSession.HandoverStop(false, sfill, sdist);
+		double slive = ExitSession.HandoverStop(false, sfill, sdist, m.Tick);
 		Check(Near(sdist, dist) && Near(slive, sfill + sdist) && Math.Abs(slive - (signal + sdist)) > 1, "a short fill that gaps down is stopped at the fill plus the distance");
 	}
 

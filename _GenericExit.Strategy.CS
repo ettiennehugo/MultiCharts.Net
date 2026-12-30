@@ -375,6 +375,141 @@ namespace PowerLanguage.Function
 		}
 	}
 
+	/// <summary>GX spec rev 1.3 §4.14.3: the role of a strategy price, which sets the rounding direction (longSide = the trade's side).
+	/// Stop and Target round away from the entry; LimitEntry and StopEntry round the harder way.</summary>
+	public enum EPriceRole { Stop, Target, LimitEntry, StopEntry }
+
+	/// <summary>
+	/// GX spec rev 1.3 §4.14.3: the one tick-rounding helper for GX, _CustomSignal and every host. Absolute grid anchored at 0 (never at
+	/// the entry), a scaled tolerance max(1e-9, 1.5e-14 x |q|) in grid steps, and a decimal result built from the tick's decimal places
+	/// so grid prices do not drift. The tick is always the instrument's own MinMove / PriceScale (§4.14.2): no asset-class branch and no
+	/// tick table here. BigPointValue never enters this class.
+	/// </summary>
+	public static class TickGrid
+	{
+		/// <summary>Largest decimal place count tried by <see cref="TickDecimals"/> (§4.14.3 item 4).</summary>
+		public const int MaxDecimals = 10;
+		/// <summary>|q| above this is an Error and a throw (§4.14.3 item 5).</summary>
+		public const double MaxSteps = 1e13;
+		const double Eps52 = 2.220446049250313e-16;   // 2^-52, the double epsilon
+
+		sealed class TickInfo
+		{
+			public readonly double Tick; public readonly int D; public readonly decimal TickDec;
+			public TickInfo(double tick, int d) { Tick = tick; D = d; TickDec = d >= 0 ? (decimal)Math.Round(tick, d) : 0m; }
+		}
+
+		static volatile TickInfo s_last;   // the last tick used (one per symbol in practice); one immutable object, so a reader never sees a torn pair
+
+		/// <summary>True for a usable tick: finite and &gt; 0.</summary>
+		public static bool IsValid(double tick) { return tick > 0 && !double.IsInfinity(tick) && !double.IsNaN(tick); }
+
+		/// <summary>§4.14.3 item 4: the smallest d in 0..10 with |Math.Round(tick, d) - tick| &lt;= 4 x 2^-52 x |tick|, or -1 when there is none
+		/// (1/3, 0.1/3, 1/7: the double grid fallback of item 5).</summary>
+		public static int TickDecimals(double tick)
+		{
+			if (!IsValid(tick)) return -1;
+			double lim = 4 * Eps52 * Math.Abs(tick);
+			for (int d = 0; d <= MaxDecimals; d++)
+				if (Math.Abs(Math.Round(tick, d) - tick) <= lim) return d;
+			return -1;
+		}
+
+		/// <summary>The Error text for an unusable tick (§4.14.2 item 5).</summary>
+		public static string InvalidTickText(double tick)
+		{
+			return "TICK Error: tick " + tick.ToString("R", CultureInfo.InvariantCulture) + " is not a usable tick (NaN, infinite or <= 0); there is no fallback tick: set Min Movement / Price Scale for the symbol";
+		}
+
+		/// <summary>The Warning text for a tick with no exact decimal form (§4.14.3 item 5).</summary>
+		public static string NonDecimalText(double tick)
+		{
+			return "TICK Warning: tick " + tick.ToString("R", CultureInfo.InvariantCulture) + " has no exact decimal form within " + MaxDecimals.ToString(CultureInfo.InvariantCulture) + " places; prices use double grid math";
+		}
+
+		/// <summary>§4.14.2 item 1: the Warning when the M-INSTR profile tick differs from the MinMove / PriceScale tick (order prices use the latter).</summary>
+		public static string ProfileTickText(double profileTick, double tick)
+		{
+			string t = tick.ToString("R", CultureInfo.InvariantCulture);
+			return "TICK Warning: profile tick " + profileTick.ToString("R", CultureInfo.InvariantCulture) + " differs from MinMove / PriceScale tick " + t + "; order prices use " + t;
+		}
+
+		/// <summary>§4.14.3 item 6: the startup tick check, run where the tick is resolved. An unusable tick adds the Error line to log and throws
+		/// InvalidOperationException; a tick with no decimal form adds the Warning line and returns -1 (double grid math); else returns d.
+		/// Also caches d for <see cref="Round"/>.</summary>
+		public static int Validate(double tick, IList<string> log)
+		{
+			if (!IsValid(tick))
+			{
+				string e = InvalidTickText(tick);
+				if (log != null) log.Add(e);
+				throw new InvalidOperationException(e);
+			}
+			TickInfo ti = InfoOf(tick);
+			if (ti.D < 0 && log != null) log.Add(NonDecimalText(tick));
+			return ti.D;
+		}
+
+		/// <summary>The startup CFG / INSTR fields of §4.14.7: " tick(t) tickDp(d)", tickDp(double) for the double fallback.</summary>
+		public static string CfgFields(double tick)
+		{
+			int d = IsValid(tick) ? InfoOf(tick).D : -1;
+			return " tick(" + tick.ToString("0.##########", CultureInfo.InvariantCulture) + ") tickDp(" + (d < 0 ? "double" : d.ToString(CultureInfo.InvariantCulture)) + ")";
+		}
+
+		static TickInfo InfoOf(double tick)
+		{
+			TickInfo ti = s_last;
+			if (ti != null && ti.Tick == tick) return ti;
+			ti = new TickInfo(tick, TickDecimals(tick));
+			s_last = ti;
+			return ti;
+		}
+
+		/// <summary>True when the role rounds up for this side (§4.14.3 table): Stop long down / short up; Target long up / short down;
+		/// LimitEntry buy down / sell up; StopEntry buy up / sell down.</summary>
+		public static bool RoundsUp(EPriceRole role, bool longSide)
+		{
+			return role == EPriceRole.Target || role == EPriceRole.StopEntry ? longSide : !longSide;
+		}
+
+		/// <summary>§4.14.3: px on the absolute grid of tick, in the role's direction. NaN / infinite px gives NaN (the caller's NaN check applies).
+		/// An unusable tick or |q| &gt; 1e13 throws InvalidOperationException whose message is the Error line.</summary>
+		public static double Round(EPriceRole role, bool longSide, double px, double tick)
+		{
+			return Snap(px, tick, RoundsUp(role, longSide));
+		}
+
+		/// <summary>px rounded down to the grid (an on-grid price, within the tolerance, stays).</summary>
+		public static double Down(double px, double tick) { return Snap(px, tick, false); }
+
+		/// <summary>px rounded up to the grid (an on-grid price, within the tolerance, stays).</summary>
+		public static double Up(double px, double tick) { return Snap(px, tick, true); }
+
+		/// <summary>The grid step n of a price (the same n Round uses before it builds the price).</summary>
+		public static long Step(double px, double tick, bool up)
+		{
+			if (!IsValid(tick)) throw new InvalidOperationException(InvalidTickText(tick));
+			double q = px / tick;
+			if (double.IsNaN(q) || double.IsInfinity(q) || Math.Abs(q) > MaxSteps)
+				throw new InvalidOperationException("TICK Error: price " + px.ToString("R", CultureInfo.InvariantCulture) + " is " + q.ToString("R", CultureInfo.InvariantCulture)
+					+ " steps of tick " + tick.ToString("R", CultureInfo.InvariantCulture) + ", beyond the " + MaxSteps.ToString("0e0", CultureInfo.InvariantCulture) + " steps a double resolves");
+			double tol = Math.Max(1e-9, 1.5e-14 * Math.Abs(q));
+			double n0 = Math.Round(q);
+			double n = Math.Abs(q - n0) <= tol ? n0 : (up ? Math.Ceiling(q) : Math.Floor(q));
+			return (long)n;
+		}
+
+		static double Snap(double px, double tick, bool up)
+		{
+			if (double.IsNaN(px) || double.IsInfinity(px)) return double.NaN;
+			long n = Step(px, tick, up);
+			TickInfo ti = InfoOf(tick);
+			if (ti.D < 0) return n * tick;
+			return (double)(n * ti.TickDec);
+		}
+	}
+
 	/// <summary>One run of the exit state machine. Hosts send orders. This type decides levels, quantities and the one exit reason.</summary>
 	public sealed class ExitSession
 	{
@@ -682,7 +817,7 @@ namespace PowerLanguage.Function
 
 		public static double RawStop(EInitialStop mode, bool longSide, double entry, ExitMarket mkt, ExitConfig c)
 		{
-			double tick = mkt.Tick > 0 ? mkt.Tick : 0.25;
+			double tick = mkt.Tick;   // rev 1.3 §4.14.2 item 4: the instrument's own tick, no futures fallback (an unusable tick is the startup Error)
 			if (mode == EInitialStop.EntryProvided) return mkt.EntryStop;
 			if (mode == EInitialStop.FixedTicks) return longSide ? entry - c.StopTicks * tick : entry + c.StopTicks * tick;
 			if (mode == EInitialStop.SignalBarExtreme) return longSide ? mkt.SignalLow - tick : mkt.SignalHigh + tick;
@@ -693,9 +828,15 @@ namespace PowerLanguage.Function
 
 		public double InitialStop(bool longSide, double entry, ExitMarket mkt)
 		{
-			EInitialStop mode = Effective.InitialStop;
-			double raw = RawStop(mode, longSide, entry, mkt, Config);
-			return Widen(entry, raw, FloorDistance(mkt.Tick, mkt.FloorTicks));
+			return GridStop(Effective.InitialStop, longSide, entry, mkt, Config);
+		}
+
+		/// <summary>Rev 1.3 §4.14.5: RawStop rounded with the Stop role (away from the entry), widened to the cost floor (Widen stays a pure
+		/// distance function), then rounded again, on the absolute grid of mkt.Tick. Every EInitialStop mode, Percent and EntryProvided included.</summary>
+		public static double GridStop(EInitialStop mode, bool longSide, double entry, ExitMarket mkt, ExitConfig c)
+		{
+			double raw = TickGrid.Round(EPriceRole.Stop, longSide, RawStop(mode, longSide, entry, mkt, c), mkt.Tick);
+			return TickGrid.Round(EPriceRole.Stop, longSide, Widen(entry, raw, FloorDistance(mkt.Tick, mkt.FloorTicks)), mkt.Tick);
 		}
 
 		/// <summary>§4.12 price distance from a flat bar's close. Level modes use the larger of the two sides. Never below the cost floor.</summary>
@@ -734,9 +875,10 @@ namespace PowerLanguage.Function
 			return true;
 		}
 
-		public static double HandoverStop(bool longSide, double fill, double priorDisasterDistance)
+		/// <summary>The live stop rebuilt from the fill (fill -/+ the planned distance), rounded with the Stop role (rev 1.3 §4.14.5).</summary>
+		public static double HandoverStop(bool longSide, double fill, double priorDisasterDistance, double tick)
 		{
-			return longSide ? fill - priorDisasterDistance : fill + priorDisasterDistance;
+			return TickGrid.Round(EPriceRole.Stop, longSide, longSide ? fill - priorDisasterDistance : fill + priorDisasterDistance, tick);
 		}
 
 		public bool NoteFillBarStop(bool prevFlat, bool nowFlat, double prevNet, double nowNet, int bar)
@@ -773,10 +915,11 @@ namespace PowerLanguage.Function
 			return d;
 		}
 
+		/// <summary>Rev 1.3 §4.14.5: the level on the absolute grid, Target role (away from the entry; replaces the entry-anchored RoundAway here).</summary>
 		public static double TriggerLevel(bool longSide, double entry, double distance, double tick)
 		{
 			double raw = longSide ? entry + distance : entry - distance;
-			return RoundAway(entry, raw, tick);
+			return TickGrid.Round(EPriceRole.Target, longSide, raw, tick);
 		}
 
 		public static int T1Qty(int q, double scalePct, ESingleLotMode single, ETargetMode mode)
@@ -1314,12 +1457,20 @@ namespace PowerLanguage.Function
 			return Math.Min(oldStop, cappedS);
 		}
 
+		/// <summary>The BE level (fill +/- offset ticks) rounded with the Stop role (rev 1.3 §4.14.5): at offset 0 an off-grid fill rounds away from the entry.</summary>
 		public static double BreakEvenStop(bool longSide, double entry, int offsetTicks, double tick)
 		{
-			return longSide ? entry + offsetTicks * tick : entry - offsetTicks * tick;
+			return TickGrid.Round(EPriceRole.Stop, longSide, longSide ? entry + offsetTicks * tick : entry - offsetTicks * tick, tick);
 		}
 
+		/// <summary>The trail candidate of the mode, rounded with the Stop role before Tighten (rev 1.3 §4.14.5).</summary>
 		public double TrailCandidate(ExitPosition p, ExitBar bar)
+		{
+			double raw = RawTrailCandidate(p, bar);
+			return double.IsInfinity(raw) ? raw : TickGrid.Round(EPriceRole.Stop, p.Long, raw, bar.Tick);   // -/+ infinity = no level yet (host trail levels): kept, Tighten ignores it
+		}
+
+		double RawTrailCandidate(ExitPosition p, ExitBar bar)
 		{
 			double tick = bar.Tick;
 			if (Effective.TrailMode == ETrailMode.Chandelier)
@@ -1465,7 +1616,7 @@ namespace PowerLanguage.Function
 			p.SegmentQty = p.OpenQty;
 			if (Config.AddStopMode == EAddStopMode.RaiseToAddLow)
 			{
-				double candidate = p.Long ? addExtreme - tick : addExtreme + tick;
+				double candidate = TickGrid.Round(EPriceRole.Stop, p.Long, p.Long ? addExtreme - tick : addExtreme + tick, tick);   // rev 1.3 §4.14.5
 				bool through;
 				p.Stop = Tighten(p.Long, p.Stop, candidate, close, tick, out through);
 			}
@@ -1732,7 +1883,7 @@ namespace PowerLanguage.Function
 		public static double InitialStop(EInitialStop mode, bool longSide, double entry, ExitMarket mkt, ExitConfig c, bool entryProvidedOk)
 		{
 			if (ExitSession.InvalidReason(mode, c, entryProvidedOk) != null) mode = EInitialStop.AtrMultiple;
-			return ExitSession.Widen(entry, ExitSession.RawStop(mode, longSide, entry, mkt, c), ExitSession.FloorDistance(mkt.Tick, mkt.FloorTicks));
+			return ExitSession.GridStop(mode, longSide, entry, mkt, c);
 		}
 	}
 }
@@ -2004,7 +2155,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket Market()
 		{
 			var m = new ExitMarket();
-			m.Tick = tickSize();
+			m.Tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale for order prices
 			try { m.Bpv = Bars.Info.BigPointValue; } catch (Exception) { m.Bpv = 1; }
 			m.FloorTicks = FloorTicks();
 			m.AtrStop = m_atrS; m.AtrTrail = m_atrT; m.Ema = m_ema;
@@ -2082,7 +2233,7 @@ namespace PowerLanguage.Strategy
 			m_exitReason = "";
 			EInitialStop mode = m_wrap.Effective.InitialStop;
 			bool level = mode == EInitialStop.SignalBarExtreme || mode == EInitialStop.SwingExtreme;
-			double live = level || !(m_disasterPx > 0) ? m_wrap.InitialStop(longSide, fill, m_mkt) : ExitSession.HandoverStop(longSide, fill, m_disasterPx);
+			double live = level || !(m_disasterPx > 0) ? m_wrap.InitialStop(longSide, fill, m_mkt) : ExitSession.HandoverStop(longSide, fill, m_disasterPx, m_mkt.Tick);
 			double equity = this.InitialCapital + this.NetProfit;
 			m_wrap.Open(m_wrapPos, longSide, pe, ps, fill, live, lots, m_mkt.Tick, m_mkt.Bpv, equity, "", gxExchangeTime(Bars.Time[0]), 0);
 			double arm = Math.Abs(pe - ps) * m_mkt.Bpv * lots;

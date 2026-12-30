@@ -198,14 +198,21 @@ static partial class Program
 			Check(bk.State == _Dv06Book.Done && Has(bk, "size-0") && bk.AttemptUsed && !Send(bk), s + ": q 0 at the arm -> size-0, attempt used");
 			s_sizeQ = 2;
 
-			// StopOk on the structural and the widened stop BEFORE proposeSize (AV-07 / AV-03 regression): ATR20d 1 -> structural 0.15 inside 1 tick of the edge.
+			// StopOk on the structural and the widened stop BEFORE proposeSize (AV-07 / AV-03 regression). GX spec rev 1.3 §4.14.4: the structural stop is rounded away
+			// from the edge first, so a stop that is only float noise off the edge (ATR20d 1e-9) snaps to the edge and fails, while ATR20d 1 (structural 0.15 points,
+			// inside 1 tick) now rounds out to 1 tick and passes (before rev 1.3 it was stop-beyond-entry).
 			foreach (int floor in new[] { 14, 0 })
 			{
 				bk = Book(floor);
-				bk.TargetFracLong = 1.0; bk.TargetFracShort = 1.0;   // target 1 point: valid, so only the stop check can stop the arm before proposeSize
-				Step(bk, W(side, 1.0));
+				bk.TargetFracLong = 1.0; bk.TargetFracShort = 1.0;
+				Step(bk, W(side, 1e-9));
 				Check(bk.State == _Dv06Book.Done && Has(bk, "stop-beyond-entry") && bk.AttemptUsed && s_sizeCalls == 0 && !Send(bk),
-					s + ": structural stop within 1 tick of the edge with floor " + floor + " -> stop-beyond-entry before proposeSize (size calls " + s_sizeCalls + ")");
+					s + ": structural stop at the edge (float noise off it) with floor " + floor + " -> stop-beyond-entry before proposeSize (size calls " + s_sizeCalls + ")");
+				bk = Book(floor);
+				bk.TargetFracLong = 1.0; bk.TargetFracShort = 1.0;   // target 1 point: valid
+				Step(bk, W(side, 1.0));
+				Check(bk.State == _Dv06Book.Pending && !Has(bk, "stop-beyond-entry") && bk.Structural == edge - side * 0.25 && s_sizeCalls >= 1,
+					s + ": a 0.15-point structural stop rounds away to 1 tick (" + bk.Structural + ") and passes StopOk with floor " + floor);
 			}
 			// Floor widening from the stored FloorTicks: ATR20d 10 -> structural 1.5 points, widened to 14 ticks.
 			bk = Book(14);
@@ -214,11 +221,16 @@ static partial class Program
 			bk = Book(0);
 			Step(bk, W(side, 10));
 			Check(bk.State == _Dv06Book.Pending && Near(bk.Stop, edge - side * 1.5), s + ": no cost row (floor 0): the stop is unchanged");
-			// no-target: TargetAtrFrac so small the target is inside 1 tick (stop still valid).
+			// no-target: TargetAtrFrac 0 puts the target on the edge (stop still valid).
+			bk = Book();
+			if (side > 0) bk.TargetFracLong = 0; else bk.TargetFracShort = 0;
+			Step(bk, W(side));
+			Check(bk.State == _Dv06Book.Done && Has(bk, "no-target") && bk.AttemptUsed && s_sizeCalls == 0, s + ": target on the edge -> no-target, attempt used");
+			// GX spec rev 1.3 §4.14.4 step 5: a target inside 1 tick (0.04 points) rounds away from the edge to 1 tick and passes (before rev 1.3: no-target).
 			bk = Book();
 			if (side > 0) bk.TargetFracLong = 0.001; else bk.TargetFracShort = 0.001;
 			Step(bk, W(side));
-			Check(bk.State == _Dv06Book.Done && Has(bk, "no-target") && bk.AttemptUsed && s_sizeCalls == 0, s + ": target inside 1 tick -> no-target, attempt used");
+			Check(bk.State == _Dv06Book.Pending && !Has(bk, "no-target") && bk.Target == edge + side * 0.25, s + ": a target inside 1 tick rounds away to 1 tick (" + bk.Target + ") and arms");
 
 			// No setup outcomes (no attempt arises).
 			bk = Book();

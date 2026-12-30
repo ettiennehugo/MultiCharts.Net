@@ -33,8 +33,8 @@
 //
 // ## 5. Timing
 // Signal evaluated: closed Data1 bars only, after base.CalcBar.
-// Intra-bar order (spec 52 section 4): (00) rollResetOn(1) on every closed Data1 bar before any early return (flat: today's decision dropped, roll-window); (0) the day
-// reset; (2) the POC-exit check on the last RTH value bar (GxInvalidate), GxInvalidate cleared by the strategy whenever flat; (3) GxMinutesToNews = minutesToNews(),
+// Intra-bar order (spec 52 section 4): (0) the day reset, then (00) rollResetOn(1), both on every closed Data1 bar before any early return (rollResetOn(1) while flat:
+// today's decision dropped, roll-window); (2) the POC-exit check on the last RTH value bar (GxInvalidate), GxInvalidate cleared by the strategy whenever flat; (3) GxMinutesToNews = minutesToNews(),
 // exitBar; (1) right after exitBar, before any early return: the unfilled-entry disarm (flat with GX armed after the bar following a send), or a same-bar fill and exit
 // (flat with GX disarmed); (4) the decision bar (steps 2-5) and the market Send in the same CalcBar.
 // Order sent: market next bar, on the decision bar only (never resent).
@@ -308,7 +308,8 @@ namespace PowerLanguage.Function
 		public static bool StopOk(int side, double plannedEntry, double stop, double tick)
 		{
 			if (double.IsNaN(stop) || double.IsNaN(plannedEntry)) return false;
-			return side > 0 ? stop <= plannedEntry - tick + Eps : side < 0 && stop >= plannedEntry + tick - Eps;
+			double tol = 1e-6 * tick;   // GX spec rev 1.3 §4.14.4 item 4: tick-relative, exact on grid prices for any tick size
+			return side > 0 ? stop <= plannedEntry - tick + tol : side < 0 && stop >= plannedEntry + tick - tol;
 		}
 
 		/// <summary>Section 5 time exit: GX MaxHoldDays = HoldSessions - 1 (the entry session counts as session 1).</summary>
@@ -517,9 +518,11 @@ namespace PowerLanguage.Function
 				else ev(key, (key == "open-below-poc" ? "P: rthOpen(" : "b: rthOpen(") + _Sw04Rules.Num(b.RthOpen) + ") not strictly " + (key == "open-below-poc" ? "above" : "below") + " poc(" + _Sw04Rules.Num(b.CompPoc) + ")");
 				return;
 			}
-			Side = side; Poc = b.CompPoc; Atr = b.Atr; Entry = b.Close;
-			Structural = _Sw04Rules.StructuralStop(side, Poc, Atr, StopFrac);
-			Stop = _Sw04Rules.Widen(side, Entry, Structural, FloorTicks * Tick);
+			// GX spec rev 1.3 §4.14.4: the planned entry (the decision close, a bar price: StopEntry leaves an on-grid close unchanged), the structural and
+			// the widened stop on the tick grid, stops away from the entry
+			Side = side; Poc = b.CompPoc; Atr = b.Atr; Entry = TickGrid.Round(EPriceRole.StopEntry, side > 0, b.Close, Tick);
+			Structural = TickGrid.Round(EPriceRole.Stop, side > 0, _Sw04Rules.StructuralStop(side, Poc, Atr, StopFrac), Tick);
+			Stop = TickGrid.Round(EPriceRole.Stop, side > 0, _Sw04Rules.Widen(side, Entry, Structural, FloorTicks * Tick), Tick);
 			// Section 4 step 5: the structural and the widened stop are checked against the planned entry (the decision close) before proposeSize.
 			if (!_Sw04Rules.StopOk(side, Entry, Structural, Tick) || !_Sw04Rules.StopOk(side, Entry, Stop, Tick))
 			{
@@ -652,7 +655,7 @@ namespace PowerLanguage.Strategy
 
 		private int maxHoldDays() { return _Sw04Rules.MaxHoldDays(HoldSessions); }
 
-		/// <summary>Spec 52 section 4 intra-bar order: (00) rollResetOn(1) before any early return, with (0) the day reset; (2) the POC exit (GxInvalidate) while held,
+		/// <summary>Spec 52 section 4 intra-bar order: (0) the day reset, then (00) rollResetOn(1), both before any early return; (2) the POC exit (GxInvalidate) while held,
 		/// GxInvalidate cleared when flat; (3) GxMinutesToNews, exitBar; (1) the unfilled-entry disarm right after exitBar, before any early return; (4) the decision.</summary>
 		protected override void CalcBar()
 		{
@@ -703,7 +706,7 @@ namespace PowerLanguage.Strategy
 
 		private void syncBook()
 		{
-			m_bk.Tick = tickSize(); m_bk.Bpv = bpv(); m_bk.FloorTicks = m_floorTicks;
+			m_bk.Tick = orderTick(); m_bk.Bpv = bpv(); m_bk.FloorTicks = m_floorTicks;
 			m_bk.LongAllowed = Side != ESide.ShortOnly; m_bk.ShortAllowed = Side != ESide.LongOnly;
 			m_bk.PocExitOn = PocExit == ESw04PocExit.RthClose;
 			m_bk.StopFrac = StopAtrFrac;
@@ -829,7 +832,7 @@ namespace PowerLanguage.Strategy
 		private ExitMarket market_(double structural)
 		{
 			ExitMarket mkt = new ExitMarket();
-			mkt.Tick = tickSize(); mkt.FloorTicks = m_floorTicks;
+			mkt.Tick = orderTick(); mkt.FloorTicks = m_floorTicks;   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale
 			try { mkt.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			mkt.EntryStop = structural; mkt.SignalLow = Bars.Low[0]; mkt.SignalHigh = Bars.High[0];   // the decision bar
 			mkt.BarKind = EGxBarKind.Minute; mkt.BarMinutes = barMinutes(1);   // Data1 minutes: GX steps on every closed Data1 bar (hold deadline, news window)
@@ -898,7 +901,7 @@ namespace PowerLanguage.Strategy
 			m_cfgLogged = true;
 			ensureFloor();
 			if (!traceOn(ETraceLevel.Info)) return;
-			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ") side(" + Side + ") HoldSessions(" + HoldSessions + ") maxHoldDays(" + maxHoldDays() + ") StopAtrFrac(" + _Sw04Rules.Num(StopAtrFrac) + ") PocExit(" + PocExit
+			trace(ETraceLevel.Info, ID + " CFG v(" + RulesVersion + ")" + tickCfgFields() + " side(" + Side + ") HoldSessions(" + HoldSessions + ") maxHoldDays(" + maxHoldDays() + ") StopAtrFrac(" + _Sw04Rules.Num(StopAtrFrac) + ") PocExit(" + PocExit
 				+ ") composite(" + _Sw04Rules.CompositeSessions + ") decision(" + _Sw04Rules.Clock(_Sw04Rules.DecisionTime(m_rthStart)) + " ET) floorTicks(" + m_floorTicks + ") roll(" + RollDetection + ") daily(Data" + DailyConfig.dataStream
 				+ ") hold(overnight) newsExitMin(" + (NewsExitMinutes > 0 ? NewsExitMinutes.ToString(CultureInfo.InvariantCulture) : "off") + ") cutOffMin(" + NoEntryMinutesBeforeFlat
 				+ ") sizing(" + SizingMode + " risk " + _Sw04Rules.Num(RiskPct) + ") family(" + PortfolioFamily + ")");

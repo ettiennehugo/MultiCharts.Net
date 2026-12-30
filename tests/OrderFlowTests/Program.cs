@@ -1281,7 +1281,10 @@ static class Program
 			// host wiring (MC-bound methods: source checks)
 			string cs = System.IO.File.ReadAllText(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "../../_CustomSignal.Strategy.CS"));
 			string code = System.Text.RegularExpressions.Regex.Replace(cs, @"//[^\n]*", "");
-			string rtk = MethodBody(cs, "private double resolveTick()") ?? "";
+			// GX spec rev 1.3 §4.14.2: the strict MinMove / PriceScale read moved from resolveTick() into minMoveTick(), shared with orderTick(); resolveTick() returns
+			// the profile tick first, then minMoveTick(). The two bodies are checked as one.
+			string rtk0 = MethodBody(cs, "private double resolveTick()") ?? "";
+			string rtk = rtk0.IndexOf("return minMoveTick();") > 0 ? rtk0 + (MethodBody(cs, "private double minMoveTick()") ?? "") : "";
 			int iN = rtk.IndexOf("name = Bars.Info.Name;"), iTry = rtk.IndexOf("try"), iNameErr = rtk.IndexOf("string error = tickError(name, mm, ps);");
 			int iT = rtk.IndexOf("double t = tickFromMinMove(mm, ps);"), iR = rtk.IndexOf("if (t > 0) return t;"), iE = rtk.IndexOf("traceAlways(ETraceLevel.Error, name, error);"), iX = rtk.IndexOf("throw new InvalidOperationException(error);");
 			int iC = rtk.IndexOf("catch (Exception ex)"), iCE = rtk.IndexOf("traceAlways(ETraceLevel.Error, name, readError);"), iCX = rtk.IndexOf("throw new InvalidOperationException(readError, ex);");
