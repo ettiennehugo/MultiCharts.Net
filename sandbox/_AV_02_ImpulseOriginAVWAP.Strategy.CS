@@ -1203,7 +1203,7 @@ namespace PowerLanguage.Strategy
 			double widened = roundPx(EPriceRole.Stop, a.Side > 0, _Av02Rules.Widen(a.Side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			if (!_Av02Rules.StopOk(a.Side, trigger, structural, tick) || !_Av02Rules.StopOk(a.Side, trigger, widened, tick))   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			{
-				skip("invalid-stop", "side(" + a.Side + ") trigger(" + _Av02Rules.Num(trigger) + ") structuralStop(" + _Av02Rules.Num(structural) + ") stop(" + _Av02Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + (double.IsNaN(widened) ? "" : " risk$/ct(" + _Av02Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")"));
+				skip("invalid-stop", "side(" + a.Side + ") trigger(" + _Av02Rules.Num(trigger) + ") structuralStop(" + _Av02Rules.Num(structural) + ") stop(" + _Av02Rules.Num(widened) + ") not at least 1 tick beyond the trigger"  + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && a.Side * (trigger - widened) > 0) ? " risk$/ct(" + _Av02Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && a.Side * (trigger - structural) > 0) ? " risk$/ct(" + _Av02Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)"));
 				a.Failed = true; a.FailReason = "invalid-stop";
 				return;
 			}

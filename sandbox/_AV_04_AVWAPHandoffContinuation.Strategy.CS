@@ -1223,7 +1223,7 @@ namespace PowerLanguage.Strategy
 			if (side > 0) (entryOpen() ? m_le : null)?.Send(m_q);
 			else (entryOpen() ? m_se : null)?.Send(m_q);
 			m_sent = true; m_sentRisk = Math.Abs(entry - widened) * bpv();
-			double t1 = side > 0 ? entry + t1Points : entry - t1Points;
+			double t1 = roundPx(EPriceRole.Target, side > 0, side > 0 ? entry + t1Points : entry - t1Points);   // GX spec rev 1.3 §4.14.4 step 5: the journalled t1 away from the entry (journal only; GX gets t1Points)
 			if (traceOn(ETraceLevel.Info))
 				trace(ETraceLevel.Info, ID + " ARM side(" + side + ") entry(" + _Av04Rules.Num(entry) + ") stop(" + _Av04Rules.Num(gxStop) + ") t1(" + _Av04Rules.Num(t1) + ") R(" + _Av04Rules.Num(Math.Abs(entry - gxStop))
 					+ ") q(" + q + ") av1(" + _Av04Rules.Num(s.Av1.Value) + ") av2(" + _Av04Rules.Num(av2) + ") av2Slope(" + _Av04Rules.Num(av2Slope(s)) + ") p1Sma(" + _Av04Rules.Num(s.Av2.Sma) + ") pullback(" + _Av04Rules.Num(pbExtreme)

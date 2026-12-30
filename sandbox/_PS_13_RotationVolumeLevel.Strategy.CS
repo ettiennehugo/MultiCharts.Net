@@ -599,7 +599,7 @@ namespace PowerLanguage.Function
 			Side = side; Level = level; BoxH = boxH; BoxL = boxL; Structural = structural; Widened = widened; Target = target;
 			if (sideOff(side)) { clear("side-off", "blocked by Side: level spent"); return false; }
 			if (!_Ps13Rules.StopOk(side, level, structural, Tick) || !_Ps13Rules.StopOk(side, level, widened, Tick))
-			{ clear("stop-beyond-entry", "structural or widened stop not at least 1 tick beyond the level: level spent"); return false; }
+			{ clear("stop-beyond-entry", "structuralStop(" + _Ps13Rules.Num(structural) + ") or widenedStop(" + _Ps13Rules.Num(widened) + ") not at least 1 tick beyond the level(" + _Ps13Rules.Num(level) + ")" + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (level - widened) > 0) ? " risk$/ct(" + _Ps13Rules.Num(Math.Abs(level - widened) * Bpv) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (level - structural) > 0) ? " risk$/ct(" + _Ps13Rules.Num(Math.Abs(level - structural) * Bpv) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": level spent"); return false; }
 			if (!_Ps13Rules.TargetOk(side, target, level, Tick)) { clear("no-target", "target(" + _Ps13Rules.Num(target) + ") not at least 1 tick beyond the level: level spent"); return false; }
 			ArmDay = CountedDay = b.Day; Sessions = 0; FtMet = !(FollowThroughFrac > 0); CheckedDay = DateTime.MinValue; Crossed = false;
 			Working = false; Sent = false; Q = 0; Hl = HlNone; StopPx = double.NaN;
@@ -734,7 +734,7 @@ namespace PowerLanguage.Function
 				{
 					double entry = TickGrid.Round(EPriceRole.StopEntry, Side > 0, _Ps13Rules.HlStopPrice(Side, b.FiveHigh, b.FiveLow, Tick), Tick);   // GX spec rev 1.3 §4.14.4 step 1: the Hl stop entry, the harder way
 					if (!_Ps13Rules.StopOk(Side, entry, Structural, Tick) || !_Ps13Rules.StopOk(Side, entry, Widened, Tick))
-					{ clear("stop-beyond-entry", "structural or widened stop not at least 1 tick beyond the Hl stop entry(" + _Ps13Rules.Num(entry) + "): level spent"); return; }
+					{ clear("stop-beyond-entry", "structuralStop(" + _Ps13Rules.Num(Structural) + ") or widenedStop(" + _Ps13Rules.Num(Widened) + ") not at least 1 tick beyond the Hl stop entry(" + _Ps13Rules.Num(entry) + ")" + ((!(double.IsNaN(Widened) || double.IsInfinity(Widened)) && Side * (entry - Widened) > 0) ? " risk$/ct(" + _Ps13Rules.Num(Math.Abs(entry - Widened) * Bpv) + ")" : (!(double.IsNaN(Structural) || double.IsInfinity(Structural)) && Side * (entry - Structural) > 0) ? " risk$/ct(" + _Ps13Rules.Num(Math.Abs(entry - Structural) * Bpv) + ")" : (double.IsNaN(Widened) || double.IsInfinity(Widened)) && (double.IsNaN(Structural) || double.IsInfinity(Structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + ": level spent"); return; }
 					if (!_Ps13Rules.TargetOk(Side, Target, entry, Tick)) { clear("no-target", "target(" + _Ps13Rules.Num(Target) + ") not at least 1 tick beyond the Hl stop entry(" + _Ps13Rules.Num(entry) + "): level spent"); return; }
 					Hl = HlStop; StopPx = entry;
 					if (win(b)) send(b, size, false);

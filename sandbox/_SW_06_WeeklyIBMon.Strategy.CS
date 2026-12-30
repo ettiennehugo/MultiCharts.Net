@@ -922,7 +922,7 @@ namespace PowerLanguage.Strategy
 			if (sideOff(side)) { spend(side, trigger, ctx, "side-off", "blocked by Side(" + Side + ")"); return; }
 			string g = gateKey(day);
 			if (g != null) { spend(side, trigger, ctx, g, gateDetail(g, day)); return; }
-			if (!_Sw06Rules.StopOk(side, trigger, structural, tick)) { spend(side, trigger, ctx, "stop-beyond-entry", "stop mid(" + _Sw06Rules.Num(structural) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")"); return; }
+			if (!_Sw06Rules.StopOk(side, trigger, structural, tick)) { spend(side, trigger, ctx, "stop-beyond-entry", "stop mid(" + _Sw06Rules.Num(structural) + ") not at least 1 tick " + (side > 0 ? "below" : "above") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Sw06Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")")); return; }
 			if (!_Sw06Rules.TargetOk(side, target, trigger, tick)) { spend(side, trigger, ctx, "no-target", "target(" + _Sw06Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Sw06Rules.Num(trigger) + ")"); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Sw06Rules.Widen(side, trigger, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded

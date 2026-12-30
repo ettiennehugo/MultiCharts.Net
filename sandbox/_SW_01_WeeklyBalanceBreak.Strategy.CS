@@ -18,7 +18,7 @@
 // bars from the first send (RTH-only sends and fills), the stop edge - 0.25 W widened to the cost floor, the target edge + 1.0 W, hold up to 15 sessions;
 // one trade per break; the break ends on a close back inside, after BreakValidDays, on a roll or on the fill; the short side is the mechanical mirror.
 // Research assumption: none beyond the locked spec 22 section 14 decisions (all ten locked by Ettienne 2026-12-27). Prices the rules derive from W (the
-// stop and the target) are rounded to the tick away from the entry for the stop and toward the entry for the target (order prices sit on the tick grid).
+// stop and the target) are rounded to the tick away from the entry, for the stop and for the target (order prices sit on the tick grid; GX spec rev 1.3 §4.14.1).
 // The port (Gate, ExitMode EGxPreset, hostGate / entryCutoff, sandboxBook / RestingEntry, the Data1 ring lbBar / requireRing, the 60-bar Data1 window
 // compare at RTH hour closes, the 15:55 ET flat-window close) is replaced by this rebuild; the file and class name are kept (spec 22 section 14 item 9).
 //
@@ -419,7 +419,7 @@ namespace PowerLanguage.Function
 			return side > 0 ? Floor(eVah - mult * w, tick) : Ceil(eVal + mult * w, tick);
 		}
 
-		/// <summary>Section 5 / 5a: the target eVah + mult x W (short: eVal - mult x W), rounded to the tick toward the entry.</summary>
+		/// <summary>Section 5 / 5a: the target eVah + mult x W (short: eVal - mult x W), rounded to the tick away from the entry.</summary>
 		public static double TargetPrice(int side, double eVah, double eVal, double w, double mult, double tick)
 		{
 			return side > 0 ? Ceil(eVah + mult * w, tick) : Floor(eVal - mult * w, tick);   // GX spec rev 1.3 §4.14.1 Target role: away from the entry (long up, short down); the Floor / Ceil helpers move to TickGrid in Phase 4
@@ -954,7 +954,7 @@ namespace PowerLanguage.Strategy
 			if (g != null) { dropSignal(g, "side(" + side + ") " + gateDetail(g, day) + ": the locked trigger is not sent; the break stays armed", trigger, ctx); return; }
 			if (_Sw01Rules.TriggerPassed(side, Bars.Close[0], trigger)) { dropSignal("trigger-passed", "side(" + side + ") close(" + _Sw01Rules.Num(Bars.Close[0]) + ") already " + (side > 0 ? "at or above" : "at or below") + " the trigger(" + _Sw01Rules.Num(trigger) + ") at the first send: no stop; the break stays armed", trigger, ctx); return; }
 			if (!_Sw01Rules.TargetOk(side, target, trigger, orderTick())) { dropSignal("no-target", "side(" + side + ") target(" + _Sw01Rules.Num(target) + ") not at least 1 tick " + (side > 0 ? "above" : "below") + " the planned entry(" + _Sw01Rules.Num(trigger) + "); the break stays armed", trigger, ctx); return; }
-			if (!_Sw01Rules.StopOk(side, trigger, structural, orderTick())) { dropSignal("plan-rejected", "side(" + side + ") trigger(" + _Sw01Rules.Num(trigger) + ") stop(" + _Sw01Rules.Num(structural) + ") not at least 1 tick beyond the trigger; the break stays armed", trigger, ctx); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
+			if (!_Sw01Rules.StopOk(side, trigger, structural, orderTick())) { dropSignal("plan-rejected", "side(" + side + ") trigger(" + _Sw01Rules.Num(trigger) + ") stop(" + _Sw01Rules.Num(structural) + ") not at least 1 tick beyond the trigger" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Sw01Rules.Num(Math.Abs(trigger - structural) * bpv()) + ")") + "; the break stays armed", trigger, ctx); return; }   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Sw01Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			if (!_Sw01Rules.StopOk(side, trigger, widened, orderTick())) { dropSignal("plan-rejected", "side(" + side + ") trigger(" + _Sw01Rules.Num(trigger) + ") widenedStop(" + _Sw01Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + " risk$/ct(" + _Sw01Rules.Num(Math.Abs(trigger - widened) * bpv()) + ")" + "; the break stays armed", trigger, ctx); return; }

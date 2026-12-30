@@ -834,7 +834,7 @@ namespace PowerLanguage.Strategy
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day)); m_st.ResetRuns(); signal(side, m_c5, double.NaN, ctx, false); return; }
 			double tick = orderTick(), entry = Bars.Close[0];
 			double structural = roundPx(EPriceRole.Stop, side > 0, _Ps24Rules.LevelStop(side, level, side > 0 ? StopAtrLong : StopAtrShort, atr));   // GX spec rev 1.3 §4.14.4 steps 2-3 (the market entry is the close, a bar price on the grid)
-			if (!_Ps24Rules.StopOk(side, entry, structural, tick)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps24Rules.Num(entry) + ") stop(" + _Ps24Rules.Num(structural) + ") on the wrong side"); m_st.ResetRuns(); return; }
+			if (!_Ps24Rules.StopOk(side, entry, structural, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps24Rules.Num(entry) + ") stop(" + _Ps24Rules.Num(structural) + ") on the wrong side" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (entry - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps24Rules.Num(Math.Abs(entry - structural) * bpvS) + ")")); m_st.ResetRuns(); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps24Rules.Widen(side, entry, structural, m_floorTicks * tick));
 			int q = proposeSize(side, entry, structural, widened);
@@ -894,7 +894,7 @@ namespace PowerLanguage.Strategy
 			var ctx = new Dictionary<string, string> { { "level", Level.ToString() }, { "L", _Ps24Rules.Num(m_st.Level) }, { "entryMode", EntryMode.ToString() }, { "basis", basis } };
 			string g = gateKey(day);
 			if (g != null) { logSkip(g, "side(" + side + ") " + gateDetail(g, day) + ": acceptance cancelled before the stop was armed"); m_st.ResetRuns(); signal(side, trigger, double.NaN, ctx, false); return; }
-			if (!_Ps24Rules.StopOk(side, trigger, structural, orderTick())) { logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps24Rules.Num(trigger) + ") stop(" + _Ps24Rules.Num(structural) + ") on the wrong side"); m_st.ResetRuns(); return; }
+			if (!_Ps24Rules.StopOk(side, trigger, structural, orderTick())) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") trigger(" + _Ps24Rules.Num(trigger) + ") stop(" + _Ps24Rules.Num(structural) + ") on the wrong side" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (trigger - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps24Rules.Num(Math.Abs(trigger - structural) * bpvS) + ")")); m_st.ResetRuns(); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps24Rules.Widen(side, trigger, structural, m_floorTicks * orderTick()));   // step 3: re-rounded, only further from the entry
 			int q = proposeSize(side, trigger, structural, widened);

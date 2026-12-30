@@ -523,7 +523,7 @@ namespace PowerLanguage.Strategy
 			double widened = roundPx(EPriceRole.Stop, true, _A214Rules.Widen(px, m_structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded   // Rev 1.1 G8: widened once, from the planned entry at the open
 			if (!_A214Rules.StopOk(1, px, m_structural, tick) || !_A214Rules.StopOk(1, px, widened, tick))   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			{
-				logSkip("stop-beyond-entry", "day " + dayText(day) + " " + time + " ET: the pre-open price " + _A214Rules.Num(px) + " is not at least 1 tick above the structural stop " + _A214Rules.Num(m_structural) + " and the widened stop " + _A214Rules.Num(widened) + " risk$/ct(" + _A214Rules.Num(Math.Abs(px - widened) * bpv()) + ")");
+				logSkip("stop-beyond-entry", "day " + dayText(day) + " " + time + " ET: the pre-open price " + _A214Rules.Num(px) + " is not at least 1 tick above the structural stop " + _A214Rules.Num(m_structural) + " or the widened stop " + _A214Rules.Num(widened) + " risk$/ct(" + _A214Rules.Num(Math.Abs(px - widened) * bpv()) + ")");
 				return;
 			}
 			int sessionsToRoll = RollDetection == ERollDetection.Off ? int.MaxValue : _A214Rules.SessionsToRoll(tradingDayKey(Bars.Time[0]), RollDates);

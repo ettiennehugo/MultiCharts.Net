@@ -433,7 +433,7 @@ namespace PowerLanguage.Function
 		public int ValidCloses = 2;
 		public double DeltaLong, DeltaShort;          // price distances
 		public double MultLong = 2, MultShort = 2, PauseLong = 0.7, PauseShort = 0.7;
-		public double Tick = 0.25;
+		public double Tick = 0.25, Bpv = 50;   // Bpv: BigPointValue, for risk$/ct on the skip lines
 		public DateTime Day = DateTime.MinValue;
 		public double TouchHigh = double.NaN, TouchLow = double.NaN;
 		public DateTime TouchDay;
@@ -545,8 +545,8 @@ namespace PowerLanguage.Function
 			Structural = st; Stop = wd; Target = tg;
 			if (!_PS12Rules.TargetOk(side, Target, Cluster)) { AttemptUsed = true; clear("no-target", px() + " target(" + _PS12Rules.Num(Target) + ") not beyond the cluster: attempt used", false); return; }
 			// GX spec rev 1.3 §4.14.4 step 4: the rounded structural stop as well as the rounded widened stop
-			if (!_PS12Rules.StopBeyondEntry(side, Structural, Cluster, Tick)) { AttemptUsed = true; clear("stop-beyond-entry", px() + " structuralStop(" + _PS12Rules.Num(Structural) + ") not 1 tick beyond the cluster: attempt used", false); return; }
-			if (!_PS12Rules.StopBeyondEntry(side, Stop, Cluster, Tick)) { AttemptUsed = true; clear("stop-beyond-entry", px() + " stop(" + _PS12Rules.Num(Stop) + ") not 1 tick beyond the cluster: attempt used", false); return; }
+			if (!_PS12Rules.StopBeyondEntry(side, Structural, Cluster, Tick)) { AttemptUsed = true; clear("stop-beyond-entry", px() + " structuralStop(" + _PS12Rules.Num(Structural) + ") not 1 tick beyond the cluster(" + _PS12Rules.Num(Cluster) + ")" + (double.IsNaN(Structural) || double.IsInfinity(Structural) ? " risk$/ct(n/a: no stop)" : !(side * (Cluster - Structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _PS12Rules.Num(Math.Abs(Cluster - Structural) * Bpv) + ")") + ": attempt used", false); return; }
+			if (!_PS12Rules.StopBeyondEntry(side, Stop, Cluster, Tick)) { AttemptUsed = true; clear("stop-beyond-entry", px() + " stop(" + _PS12Rules.Num(Stop) + ") not 1 tick beyond the cluster(" + _PS12Rules.Num(Cluster) + ")" + (double.IsNaN(Stop) || double.IsInfinity(Stop) ? " risk$/ct(n/a: no stop)" : !(side * (Cluster - Stop) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _PS12Rules.Num(Math.Abs(Cluster - Stop) * Bpv) + ")") + ": attempt used", false); return; }
 			if (HlMode) { State = WaitTouch; Working = false; return; }
 			int q = size(side, Cluster, Stop);
 			if (q < 1) { AttemptUsed = true; clear("size-0", px() + " sizer q 0 at the arm: attempt used", false); return; }
@@ -636,8 +636,8 @@ namespace PowerLanguage.Function
 			if (b.News) { clear("news", px() + " HL / LH inside the news window", false); return; }
 			if (!_PS12Rules.TargetOk(side, Target, entry)) { AttemptUsed = true; clear("no-target", px() + " target(" + _PS12Rules.Num(Target) + ") not beyond the HL / LH close(" + _PS12Rules.Num(entry) + "): attempt used", false); return; }
 			// GX spec rev 1.3 §4.14.4 step 4: the rounded structural stop as well as the rounded widened stop
-			if (!_PS12Rules.StopBeyondEntry(side, Structural, entry, Tick)) { AttemptUsed = true; clear("stop-beyond-entry", px() + " structuralStop(" + _PS12Rules.Num(Structural) + ") not 1 tick beyond the HL / LH close: attempt used", false); return; }
-			if (!_PS12Rules.StopBeyondEntry(side, Stop, entry, Tick)) { AttemptUsed = true; clear("stop-beyond-entry", px() + " stop not 1 tick beyond the HL / LH close: attempt used", false); return; }
+			if (!_PS12Rules.StopBeyondEntry(side, Structural, entry, Tick)) { AttemptUsed = true; clear("stop-beyond-entry", px() + " structuralStop(" + _PS12Rules.Num(Structural) + ") not 1 tick beyond the HL / LH close(" + _PS12Rules.Num(entry) + ")" + (double.IsNaN(Structural) || double.IsInfinity(Structural) ? " risk$/ct(n/a: no stop)" : !(side * (entry - Structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _PS12Rules.Num(Math.Abs(entry - Structural) * Bpv) + ")") + ": attempt used", false); return; }
+			if (!_PS12Rules.StopBeyondEntry(side, Stop, entry, Tick)) { AttemptUsed = true; clear("stop-beyond-entry", px() + " stop(" + _PS12Rules.Num(Stop) + ") not 1 tick beyond the HL / LH close(" + _PS12Rules.Num(entry) + ")" + (double.IsNaN(Stop) || double.IsInfinity(Stop) ? " risk$/ct(n/a: no stop)" : !(side * (entry - Stop) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _PS12Rules.Num(Math.Abs(entry - Stop) * Bpv) + ")") + ": attempt used", false); return; }
 			int q = size(side, entry, Stop);
 			if (q < 1) { AttemptUsed = true; clear("size-0", px() + " HL / LH entry sizer q 0: attempt used", false); return; }
 			Q = q; PlannedEntry = entry;
@@ -854,6 +854,7 @@ namespace PowerLanguage.Strategy
 		{
 			double tick = orderTick();   // rev 1.3 §4.14.2 item 1: MinMove / PriceScale (the book builds the cluster limit from it)
 			m_bk.Tick = tick;
+			try { m_bk.Bpv = Bars.Info.BigPointValue; } catch (Exception) { }
 			m_bk.HlMode = EntryMode == EEntryMode.HlConfirm;
 			m_bk.LongAllowed = Side != ESide.ShortOnly; m_bk.ShortAllowed = Side != ESide.LongOnly;
 			m_bk.ValidCloses = ValidCloses;

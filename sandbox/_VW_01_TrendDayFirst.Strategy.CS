@@ -1563,7 +1563,7 @@ namespace PowerLanguage.Strategy
 			if (!_Vw01Rules.StopOk(m_side, trigger, structural, tick) || !_Vw01Rules.StopOk(m_side, trigger, widened, tick))   // GX spec rev 1.3 §4.14.4 step 4: StopOk on the rounded structural and the rounded widened stop before proposeSize
 			{
 				double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { }   // risk$/ct on the skip line
-				skip("invalid-stop", "side(" + m_side + ") trigger(" + _Vw01Rules.Num(trigger) + ") structuralStop(" + _Vw01Rules.Num(structural) + ") stop(" + _Vw01Rules.Num(widened) + ") not at least 1 tick beyond the trigger" + (double.IsNaN(widened) ? "" : " risk$/ct(" + _Vw01Rules.Num(Math.Abs(trigger - widened) * bpvS) + ")"));
+				skip("invalid-stop", "side(" + m_side + ") trigger(" + _Vw01Rules.Num(trigger) + ") structuralStop(" + _Vw01Rules.Num(structural) + ") stop(" + _Vw01Rules.Num(widened) + ") not at least 1 tick beyond the trigger"  + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && m_side * (trigger - widened) > 0) ? " risk$/ct(" + _Vw01Rules.Num(Math.Abs(trigger - widened) * bpvS) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && m_side * (trigger - structural) > 0) ? " risk$/ct(" + _Vw01Rules.Num(Math.Abs(trigger - structural) * bpvS) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)"));
 				disarmPending();
 				m_done = true;
 				return false;

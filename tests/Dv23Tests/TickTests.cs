@@ -34,5 +34,30 @@ static partial class Program
 		Check(_Dv23Rules.Decide(true, false, 5003, 5010, 4999.9, 0.25, 1, 1, out sd, out tg) == null && sd == -1 && Math.Abs(tg - 5000.0) < 1e-9, "DV-23 short: IBL 4999.9 + 1 tick = 5000.15 rounds down to 5000 (" + tg + ")");
 		Check(_Dv23Rules.Decide(true, false, 101, 101.237, 100.5, 0.01, 2, 2, out sd, out tg) == null && sd == +1 && Math.Abs(tg - 101.22) < 1e-9, "DV-23 stock (tick 0.01): 101.237 - 2 ticks = 101.217 rounds up to 101.22 (" + tg + ")");
 		Check(_Dv23Rules.Decide(true, false, 100.6, 101.2, 100.503, 0.01, 2, 2, out sd, out tg) == null && sd == -1 && Math.Abs(tg - 100.52) < 1e-9, "DV-23 stock (tick 0.01) short: 100.503 + 2 ticks = 100.523 rounds down to 100.52 (" + tg + ")");
+		// Ettienne's skip-log rule: every stop skip line (stop-beyond-entry, a plan-rejected / invalid-stop / bad-stop stop check) carries risk$/ct,
+		// computed at the rounded stops, or risk$/ct(n/a: reason) when it cannot be computed (no stop, or the stop on the wrong side of the entry).
+		{
+			string[] rkLines = src.Split('\n');
+			int rkFound = 0; var rkMissing = new System.Collections.Generic.List<string>();
+			for (int i = 0; i < rkLines.Length; i++)
+			{
+				string ln = rkLines[i];
+				if (ln.TrimStart().StartsWith("//", StringComparison.Ordinal)) continue;
+				bool call = false;
+				foreach (string c in new[] { "logSkip(", "skip(", "log(", "clear(", "spend(", "dropSignal(", "cancelPending(" })
+					foreach (string k in new[] { "stop-beyond-entry", "plan-rejected", "invalid-stop", "bad-stop" })
+						{ int ci = ln.IndexOf(c, StringComparison.Ordinal); if (ci >= 0 && ln.IndexOf("\"" + k + "\"", ci, StringComparison.Ordinal) > ci) call = true; }
+				if (!call) continue;
+				string stmt = ln; int j = i;
+				while (j + 1 < rkLines.Length && !stmt.TrimEnd().EndsWith(";", StringComparison.Ordinal) && j < i + 6) { j++; stmt += "\n" + rkLines[j]; }
+				if (stmt.Contains("GX exitPlan rejected") || !(stmt.Contains("stop") || stmt.Contains("Stop"))) continue;
+				rkFound++;
+				bool rkOk = stmt.Contains("risk$/ct");
+				if (!rkOk && stmt.Contains(" + risk")) rkOk = src.Contains("string risk = \" risk$/ct(");
+				if (!rkOk && stmt.Contains("at + ")) { int ai = src.IndexOf("string at = ", StringComparison.Ordinal); rkOk = ai >= 0 && src.Substring(ai, Math.Min(600, src.Length - ai)).Contains("risk$/ct("); }
+				if (!rkOk) rkMissing.Add((i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
+			}
+			Check(rkFound > 0 && rkMissing.Count == 0, "skip-log rule: every stop skip line carries risk$/ct (lines found " + rkFound + ", missing at " + string.Join(",", rkMissing.ToArray()) + ")");
+		}
 	}
 }

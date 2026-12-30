@@ -630,7 +630,7 @@ namespace PowerLanguage.Strategy
 		{
 			double tick = orderTick(), entry = m_c5;
 			double structural = roundPx(EPriceRole.Stop, side > 0, _Ps19Rules.LevelStop(side, level, side > 0 ? StopAtrLong : StopAtrShort, atr));   // GX spec rev 1.3 §4.14.4 steps 2-3 (the market entry is the 5-minute close, a bar price on the grid)
-			if (!_Ps19Rules.StopOk(side, entry, structural, tick)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps19Rules.Num(entry) + ") stop(" + _Ps19Rules.Num(structural) + ") on the wrong side"); signal(side, entry, double.NaN, ctx, false); return; }
+			if (!_Ps19Rules.StopOk(side, entry, structural, tick)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") entry(" + _Ps19Rules.Num(entry) + ") stop(" + _Ps19Rules.Num(structural) + ") on the wrong side" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (entry - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _Ps19Rules.Num(Math.Abs(entry - structural) * bpvS) + ")")); signal(side, entry, double.NaN, ctx, false); return; }
 			ensureFloor();
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Ps19Rules.Widen(side, entry, structural, m_floorTicks * tick));
 			int q = proposeSize(side, entry, structural, widened);

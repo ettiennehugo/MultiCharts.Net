@@ -1052,7 +1052,7 @@ namespace PowerLanguage.Strategy
 			double widened = roundPx(EPriceRole.Stop, side > 0, _Av03Rules.Widen(side, planned, structural, m_floorTicks * tick));   // GX spec rev 1.3 §4.14.4 step 3: the widened stop re-rounded
 			if (!_Av03Rules.StopBeyond(side, planned, structural, tick) || !_Av03Rules.StopBeyond(side, planned, widened, tick))
 			{
-				logSkip("stop-beyond-entry", at + "entry(" + _Av03Rules.Num(planned) + ") structuralStop(" + _Av03Rules.Num(structural) + ") or widenedStop(" + _Av03Rules.Num(widened) + ") is not at least 1 tick beyond the planned entry (the run's attempt is used)");
+				logSkip("stop-beyond-entry", at + "entry(" + _Av03Rules.Num(planned) + ") structuralStop(" + _Av03Rules.Num(structural) + ") or widenedStop(" + _Av03Rules.Num(widened) + ") is not at least 1 tick beyond the planned entry" + ((!(double.IsNaN(widened) || double.IsInfinity(widened)) && side * (planned - widened) > 0) ? " risk$/ct(" + _Av03Rules.Num(Math.Abs(planned - widened) * bpv()) + ")" : (!(double.IsNaN(structural) || double.IsInfinity(structural)) && side * (planned - structural) > 0) ? " risk$/ct(" + _Av03Rules.Num(Math.Abs(planned - structural) * bpv()) + ")" : (double.IsNaN(widened) || double.IsInfinity(widened)) && (double.IsNaN(structural) || double.IsInfinity(structural)) ? " risk$/ct(n/a: no stop)" : " risk$/ct(n/a: stop on the wrong side of the entry)") + " (the run's attempt is used)");
 				return;
 			}
 			int q = proposeSize(side, planned, structural, widened);

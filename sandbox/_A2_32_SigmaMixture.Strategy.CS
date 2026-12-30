@@ -819,7 +819,7 @@ namespace PowerLanguage.Strategy
 		/// <summary>Section 4 step 4: market next bar, exitPlan in the same CalcBar with the signal close as the planned entry.</summary>
 		private void marketEntry(int side, double entry, double structural, double widened, double target, Dictionary<string, string> ctx)
 		{
-			if (!_A232Rules.StopValid(side, entry, structural)) { logSkip("plan-rejected", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") stop(" + _A232Rules.Num(structural) + ") on the wrong side"); signal(side, entry, double.NaN, ctx, false); return; }
+			if (!_A232Rules.StopValid(side, entry, structural)) { double bpvS = 0; try { bpvS = Bars.Info.BigPointValue; } catch (Exception) { } logSkip("plan-rejected", "side(" + side + ") entry(" + _A232Rules.Num(entry) + ") stop(" + _A232Rules.Num(structural) + ") on the wrong side" + (double.IsNaN(structural) || double.IsInfinity(structural) ? " risk$/ct(n/a: no stop)" : !(side * (entry - structural) > 0) ? " risk$/ct(n/a: stop on the wrong side of the entry)" : " risk$/ct(" + _A232Rules.Num(Math.Abs(entry - structural) * bpvS) + ")")); signal(side, entry, double.NaN, ctx, false); return; }
 			m_q = proposeSize(side, entry, structural, widened);
 			if (m_q < 1) { sizeZero(side, entry, widened); signal(side, entry, widened, ctx, false); return; }
 			configureGx(entry, target);
